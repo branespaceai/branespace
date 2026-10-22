@@ -78,6 +78,37 @@ class PersonalCoreStorageRestoration(Protocol):
         """Validate the native artifact without replacing or adopting a database."""
         ...
 
+    def prepare_recovery(
+        self,
+        *,
+        native_tool_directory: Path | None,
+        archive_path: Path,
+        archive_digest: str,
+        fingerprint: CoreStorageFingerprint,
+        tool_version: str,
+        recovery: CoreStorageRecovery,
+        prepared_archive_path: Path,
+    ) -> CoreStorageRecovery:
+        """Prepare a separate native archive, never replace the selected database.
+
+        The exact declared plan must be returned with verified prepared facts.
+        The host retains exclusive maintenance; existing/partial output cannot be
+        adopted or retried implicitly. Original archive bytes remain unchanged.
+        This is called only for a plan explicitly requiring schema preparation.
+        """
+        ...
+
+    def verify_recovery_preparation(
+        self,
+        *,
+        native_tool_directory: Path | None,
+        archive_path: Path,
+        fingerprint: CoreStorageFingerprint,
+        recovery: CoreStorageRecovery,
+    ) -> CoreStorageFingerprint:
+        """Read back the exact prepared archive under its fixed source/target plan."""
+        ...
+
     def current_history(
         self, *, transition: CoreHistoryTransition | None = None
     ) -> CoreHistoryAdmission:

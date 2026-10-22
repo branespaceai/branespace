@@ -1,5 +1,6 @@
 """Personal recovery through real host custody and SQLite native replacement."""
 
+import hashlib
 import os
 import sqlite3
 import unittest
@@ -407,7 +408,7 @@ backup = create_personal_backup(home=home, directory=home.parent/'backup',
 assert backup.revision.revision == 1
 """)
 
-    def restore(self, *, lost_ack=False):
+    def restore(self, *, lost_ack=False, schema=False):
         source = """
 import sys
 from contextlib import closing
@@ -418,7 +419,7 @@ from branespace.app.services.backups.personal_restore import (
     prepare_personal_restore, apply_personal_restore, reconcile_personal_restore)
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.runtime.personal_restore import _PreparedReplacement
+from branespace.data_layer.sqlite.runtime.personal_restore import _PreparedReplacement, SQLitePersonalCoreRestoration
 from branespace.kernel.domain.substrate.storage import (
     CORE_HISTORY_TRANSITION_EVENT, CORE_PROVIDER_ADMITTED_EVENT)
 home = Path(sys.argv[1]).resolve()
@@ -430,6 +431,16 @@ assert record.intent.recovery.source.revision == 1
 assert record.intent.recovery.target == before.admitted_revision
 arguments = dict(home=home, restore_id=record.intent.restore_id,
                  review_digest=record.intent.review_ack_digest)
+"""
+        if schema:
+            source += """
+from hashlib import file_digest
+prepared_path = home.parent/'safety'/'prepared-core.dump'
+assert prepared_path.is_file()
+assert record.intent.recovery.requires_preparation and record.intent.recovery.prepared
+assert record.intent.recovery.prepared_fingerprint_digest != record.intent.backup.fingerprint_digest
+with (home.parent/'backup'/'core.dump').open('rb') as stream:
+    assert file_digest(stream, 'sha256').hexdigest() == record.intent.backup.archive_digest
 """
         if lost_ack:
             source += """
@@ -444,7 +455,11 @@ with patch.object(_PreparedReplacement, 'replace', lost):
         pass
     else:
         raise AssertionError('Lost acknowledgement was accepted')
-with patch.object(_PreparedReplacement, 'replace', side_effect=AssertionError('Replayed restore')):
+with (
+    patch.object(_PreparedReplacement, 'replace', side_effect=AssertionError('Replayed restore')),
+    patch.object(SQLitePersonalCoreRestoration, 'prepare_recovery',
+                 side_effect=AssertionError('Repeated preparation')),
+):
     result = reconcile_personal_restore(home=home, restore_id=record.intent.restore_id)
 """
         else:
@@ -463,6 +478,14 @@ with closing(connect_readonly_database(database_path(home))) as connection:
     assert len(rows) == 1
 assert reconcile_personal_restore(home=home, restore_id=record.intent.restore_id) == result
 print('RESTORED_WITH_CURRENT_ARTIFACT_AND_CANONICAL_RECOVERY')
+"""
+        if schema:
+            source += """
+with closing(connect_readonly_database(database_path(home))) as connection:
+    assert connection.execute("SELECT name FROM sqlite_schema WHERE name='maintenance_probe'").fetchone() is not None
+    canonical = __import__('json').loads(rows[0]['payload_json'])['recovery']
+    assert canonical['prepared_fingerprint_digest'] == record.intent.recovery.prepared_fingerprint_digest
+    assert canonical['source_migration_digest'] != canonical['migration_digest']
 """
         self.assertIn("RESTORED_WITH_CURRENT_ARTIFACT", self.python(source).stdout)
 
@@ -494,9 +517,114 @@ try:
     prepare_personal_restore(home=home, backup_directory=home.parent/'backup',
                              safety_directory=home.parent/'safety')
 except CoreStorageUnavailable as error:
-    assert 'unchanged-schema' in str(error), str(error)
+    assert 'no declared forward schema recovery route' in str(error), str(error)
 else:
     raise AssertionError('Undeclared schema recovery was admitted')
 assert not (home.parent/'safety').exists()
+assert select_core_storage(home).binding == before
+""")
+
+    def declare_schema_recovery(self):
+        script = (
+            self.source
+            / "branespace/data_layer/sqlite/migrations/substrate/9999_maintenance_probe.sql"
+        )
+        catalog = self.source / "branespace/data_layer/sqlite/database/recovery_catalog.py"
+        digest = hashlib.sha256(script.read_bytes()).hexdigest()
+        catalog.write_text(
+            catalog.read_text()
+            + (
+                "\n# Exact synthetic declaration in the copied trusted test artifact.\n"
+                "APPROVED_FORWARD_RECOVERY_MIGRATIONS = (CoreStorageMigration("
+                f"'9999', 'maintenance_probe', '{digest}'),)\n"
+            )
+        )
+
+    def test_schema_update_restores_preupdate_backup_at_current_schema_and_revision(self):
+        self.upgrade(migration=True)
+        self.declare_schema_recovery()
+        self.cli("storage-maintain")
+        self.restore(schema=True)
+        self.cli("init")
+        self.upgrade(migration=False)
+        self.cli("storage-maintain")
+        self.cli("init")
+
+    def test_schema_recovery_reconciles_lost_replacement_ack_without_replay(self):
+        self.upgrade(migration=True)
+        self.declare_schema_recovery()
+        self.cli("storage-maintain")
+        self.restore(schema=True, lost_ack=True)
+        self.cli("init")
+
+    def test_changed_prepared_schema_archive_cannot_enter_replacement(self):
+        self.upgrade(migration=True)
+        self.declare_schema_recovery()
+        self.cli("storage-maintain")
+        self.python("""
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from branespace.app.services.backups.personal_restore import (
+    prepare_personal_restore, apply_personal_restore, inspect_personal_restore,
+)
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
+from branespace.data_layer.sqlite.runtime.personal_restore import _PreparedReplacement
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+home = Path(sys.argv[1]).resolve()
+before = capture_settled_binding(home)
+record = prepare_personal_restore(home=home, backup_directory=home.parent/'backup',
+                                  safety_directory=home.parent/'safety')
+with (home.parent/'safety'/'prepared-core.dump').open('ab') as stream:
+    stream.write(b'Synthetic changed prepared archive')
+with patch.object(_PreparedReplacement, 'replace', side_effect=AssertionError('Replacement dispatched')):
+    try:
+        apply_personal_restore(home=home, restore_id=record.intent.restore_id,
+                               review_digest=record.intent.review_ack_digest)
+    except CoreStorageUnavailable as error:
+        assert 'prepared recovery bytes changed' in str(error), str(error)
+    else:
+        raise AssertionError('Changed prepared archive was accepted')
+assert capture_settled_binding(home) == before
+observed = inspect_personal_restore(home=home, restore_id=record.intent.restore_id)
+assert observed['phase'] == 'prepared' and observed['admission_matches']
+""")
+
+    def test_interrupted_schema_preparation_preserves_live_admission_and_never_adopts_output(self):
+        self.upgrade(migration=True)
+        self.declare_schema_recovery()
+        self.cli("storage-maintain")
+        self.python("""
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.backups.personal_restore import prepare_personal_restore
+from branespace.data_layer.sqlite.runtime.personal_restore import SQLitePersonalCoreRestoration
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+home = Path(sys.argv[1]).resolve()
+before = select_core_storage(home).binding
+original = SQLitePersonalCoreRestoration.prepare_recovery
+def interrupt(self, **kwargs):
+    original(self, **kwargs)
+    raise RuntimeError('Synthetic lost preparation acknowledgement')
+arguments = dict(home=home, backup_directory=home.parent/'backup', safety_directory=home.parent/'safety')
+with patch.object(SQLitePersonalCoreRestoration, 'prepare_recovery', interrupt):
+    try:
+        prepare_personal_restore(**arguments)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('Lost preparation acknowledgement was accepted')
+assert (home.parent/'safety'/'prepared-core.dump').is_file()
+assert select_core_storage(home).binding == before
+with patch.object(SQLitePersonalCoreRestoration, 'prepare_recovery',
+                  side_effect=AssertionError('Preparation replayed')):
+    try:
+        prepare_personal_restore(**arguments)
+    except CoreStorageUnavailable:
+        pass
+    else:
+        raise AssertionError('Existing recovery workspace was adopted')
 assert select_core_storage(home).binding == before
 """)

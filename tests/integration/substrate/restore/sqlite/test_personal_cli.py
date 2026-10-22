@@ -176,6 +176,35 @@ class PersonalBackupCLITests(unittest.TestCase):
         self.assertEqual(self.cli("restore", "inspect", "--home", self.home)["total"], 0)
         select_core_storage(self.home)
 
+    def test_reconcile_passes_explicit_native_tool_directory_to_selected_adapter(self):
+        directory = self.root / "native-tools"
+        with (
+            patch.object(
+                personal_restore,
+                "reconcile_personal_restore",
+                side_effect=RuntimeError("Synthetic refusal"),
+            ) as reconcile,
+            redirect_stderr(io.StringIO()),
+            redirect_stdout(io.StringIO()),
+        ):
+            result = main(
+                [
+                    "backup",
+                    "restore",
+                    "reconcile",
+                    "--home",
+                    str(self.home),
+                    "--intent",
+                    "fixture",
+                    "--native-tool-directory",
+                    str(directory),
+                ]
+            )
+        self.assertEqual(result, 1)
+        reconcile.assert_called_once_with(
+            home=self.home, restore_id="fixture", native_tool_directory=directory
+        )
+
     def test_provider_errors_do_not_expose_private_details(self):
         cases = (
             (personal, "create_personal_backup", ("create", "--destination", self.directory)),

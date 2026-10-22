@@ -39,6 +39,9 @@ def require_provider_admission_chain(
                     or recovery.source.binding_digest != previous_digest
                     or actual is not None
                     and recovery.source != actual
+                    or current_migrations is not None
+                    and current_migrations
+                    != (recovery.source_migration_digest or recovery.migration_digest)
                 ):
                     raise ValueError
                 actual = recovery.target

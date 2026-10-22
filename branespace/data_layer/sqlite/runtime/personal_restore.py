@@ -5,6 +5,7 @@ import sqlite3
 import stat
 import time
 from contextlib import closing, contextmanager
+from dataclasses import asdict, replace
 from threading import get_ident
 
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
@@ -18,11 +19,14 @@ from branespace.data_layer.sqlite.database.native_snapshot import (
 from branespace.data_layer.sqlite.database.native_snapshot import (
     fingerprint as sqlite_fingerprint,
 )
+from branespace.data_layer.sqlite.database.recovery_catalog import forward_recovery_catalog
 from branespace.data_layer.sqlite.runtime.archive import (
     TOOL_VERSION,
     NativeCoreArchive,
     _archive,
     _digest,
+    _inspect,
+    prepare_forward_archive,
     verify_core_archive,
 )
 from branespace.data_layer.sqlite.runtime.exclusions import current_exclusions, publish_exclusions
@@ -41,6 +45,7 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageRecovery,
     CoreStorageRevision,
     CoreStorageUnavailable,
+    storage_payload_digest,
 )
 
 
@@ -96,10 +101,17 @@ def _target(path):
             os.close(directory)
 
 
-def _selection(connection, revision, history):
+def _selection(connection, revision, history, *, admission_migration_digest=None):
     _require_personal_namespace(connection, expected_history=history)
     require_selected_revision(
-        connection, revision, migration_digest=migration_manifest_digest(), expected_history=history
+        connection,
+        revision,
+        migration_digest=(
+            migration_manifest_digest()
+            if admission_migration_digest is None
+            else admission_migration_digest
+        ),
+        expected_history=history,
     )
     require_catalog(connection)
 
@@ -114,13 +126,32 @@ class SQLitePersonalCoreRestoration:
             or type(fingerprint) is not CoreStorageFingerprint
             or source_revision.identity != self._revision.identity
             or fingerprint.history.identity != self._revision.identity
-            or fingerprint.migration_digest != migration_manifest_digest()
         ):
-            raise CoreStorageUnavailable("SQLite recovery has no supported unchanged-schema route.")
-        if source_revision == self._revision:
-            return None
+            raise CoreStorageUnavailable("SQLite recovery source identity is invalid.")
+        current_digest = migration_manifest_digest()
+        if fingerprint.migration_digest == current_digest:
+            if source_revision == self._revision:
+                return None
+            return CoreStorageRecovery(
+                source_revision, self._revision, fingerprint.digest, current_digest
+            )
+        if source_revision.revision >= self._revision.revision:
+            raise CoreStorageUnavailable(
+                "SQLite schema recovery requires an earlier admitted revision."
+            )
+        catalog = forward_recovery_catalog(fingerprint.migration_digest)
+        if catalog.target_digest != current_digest:
+            raise CoreStorageUnavailable("SQLite recovery target differs from the selected schema.")
         return CoreStorageRecovery(
-            source_revision, self._revision, fingerprint.digest, fingerprint.migration_digest
+            source_revision,
+            self._revision,
+            fingerprint.digest,
+            current_digest,
+            route="forward_schema.v1",
+            source_migration_digest=catalog.source_digest,
+            transformation_digest=storage_payload_digest(
+                [asdict(item) for item in catalog.transformations]
+            ),
         )
 
     def _recovery(self, recovery, fingerprint=None):
@@ -132,9 +163,19 @@ class SQLitePersonalCoreRestoration:
             or recovery.migration_digest != migration_manifest_digest()
             or fingerprint is not None
             and self.recovery_plan(source_revision=recovery.source, fingerprint=fingerprint)
-            != recovery
+            != recovery.plan
         ):
             raise CoreStorageUnavailable("SQLite forward recovery differs from its fixed route.")
+        if recovery.requires_preparation:
+            catalog = forward_recovery_catalog(recovery.source_migration_digest)
+            if (
+                catalog.target_digest != recovery.migration_digest
+                or storage_payload_digest([asdict(item) for item in catalog.transformations])
+                != recovery.transformation_digest
+            ):
+                raise CoreStorageUnavailable(
+                    "SQLite recovery transformations differ from the fixed route."
+                )
         return recovery.source
 
     def verify_backup(
@@ -165,7 +206,110 @@ class SQLitePersonalCoreRestoration:
                 NativeCoreArchive(fingerprint, archive_digest, os.fstat(descriptor).st_size),
                 revision,
                 require_active=check,
+                migrations=(
+                    forward_recovery_catalog(recovery.source_migration_digest).source
+                    if recovery is not None and recovery.requires_preparation
+                    else None
+                ),
             )
+
+    def prepare_recovery(
+        self,
+        *,
+        native_tool_directory,
+        archive_path,
+        archive_digest,
+        fingerprint,
+        tool_version,
+        recovery,
+        prepared_archive_path,
+    ):
+        revision = self._recovery(recovery, fingerprint)
+        if (
+            recovery is None
+            or not recovery.requires_preparation
+            or recovery.prepared
+            or native_tool_directory is not None
+            or tool_version != TOOL_VERSION
+        ):
+            raise CoreStorageUnavailable(
+                "SQLite recovery preparation requires its exact unfinished plan."
+            )
+        deadline = time.monotonic() + 300
+
+        def check():
+            if time.monotonic() >= deadline:
+                raise CoreStorageUnavailable(
+                    "SQLite recovery preparation exceeded its time budget."
+                )
+
+        with _archive(archive_path, create=False) as (descriptor, held):
+
+            def active():
+                check()
+                held()
+
+            result = prepare_forward_archive(
+                archive_path,
+                NativeCoreArchive(fingerprint, archive_digest, os.fstat(descriptor).st_size),
+                revision,
+                prepared_archive_path,
+                require_active=active,
+            )
+        return replace(
+            recovery,
+            prepared_fingerprint_digest=result.prepared.fingerprint.digest,
+            prepared_archive_digest=result.prepared.archive_digest,
+            prepared_tool_version=result.prepared.tool_version,
+        )
+
+    def verify_recovery_preparation(
+        self,
+        *,
+        native_tool_directory,
+        archive_path,
+        fingerprint,
+        recovery,
+    ):
+        revision = self._recovery(recovery, fingerprint)
+        if (
+            recovery is None
+            or not recovery.requires_preparation
+            or not recovery.prepared
+            or native_tool_directory is not None
+            or recovery.prepared_tool_version != TOOL_VERSION
+        ):
+            raise CoreStorageUnavailable("SQLite prepared recovery identity is unsupported.")
+        catalog = forward_recovery_catalog(recovery.source_migration_digest)
+        deadline = time.monotonic() + 300
+        with _archive(archive_path, create=False) as (descriptor, held):
+
+            def check():
+                held()
+                if time.monotonic() >= deadline:
+                    raise CoreStorageUnavailable(
+                        "SQLite recovery verification exceeded its time budget."
+                    )
+
+            before = _digest(descriptor, require_active=check)
+            if before[0] != recovery.prepared_archive_digest:
+                raise CoreStorageUnavailable("SQLite prepared recovery bytes changed.")
+            actual = _inspect(
+                archive_path,
+                revision,
+                fingerprint.history,
+                require_active=check,
+                migrations=catalog.target,
+                admission_migration_digest=catalog.source_digest,
+            )
+            if (
+                actual.digest != recovery.prepared_fingerprint_digest
+                or (actual.event_id, actual.event_sequence)
+                != (fingerprint.event_id, fingerprint.event_sequence)
+                or _digest(descriptor, require_active=check) != before
+            ):
+                raise CoreStorageUnavailable("SQLite prepared recovery snapshot changed.")
+            return actual
 
     def current_history(self, *, transition=None):
         with (
@@ -178,7 +322,18 @@ class SQLitePersonalCoreRestoration:
             revision = self._revision
             if transition is not None and history.transition_digest != transition.digest:
                 revision = self._recovery(transition.recovery)
-            _selection(connection, revision, history)
+            _selection(
+                connection,
+                revision,
+                history,
+                admission_migration_digest=(
+                    transition.recovery.source_migration_digest
+                    if transition is not None
+                    and transition.recovery is not None
+                    and history.transition_digest != transition.digest
+                    else None
+                ),
+            )
             require_held()
             return history
 
@@ -212,10 +367,16 @@ class SQLitePersonalCoreRestoration:
         ):
             raise CoreStorageUnavailable("Personal restoration requires its exact fixed intent.")
         source_revision = self._recovery(transition.recovery)
-        revision = (
-            source_revision
-            if expected_fingerprint.digest == transition.fingerprint_digest
-            else self._revision
+        recovery = transition.recovery
+        replacement_digest = (
+            recovery.prepared_fingerprint_digest
+            if recovery is not None and recovery.requires_preparation
+            else transition.fingerprint_digest
+        )
+        restoring_source = expected_fingerprint.digest == replacement_digest
+        revision = source_revision if restoring_source else self._revision
+        admission_digest = (
+            recovery.source_migration_digest if restoring_source and recovery is not None else None
         )
         try:
             with (
@@ -233,10 +394,19 @@ class SQLitePersonalCoreRestoration:
                 if connection.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()[0] != "exclusive":
                     raise CoreStorageUnavailable("SQLite restoration exclusion is unavailable.")
                 connection.execute("BEGIN EXCLUSIVE")
-                _selection(connection, revision, expected_history)
+                _selection(
+                    connection,
+                    revision,
+                    expected_history,
+                    admission_migration_digest=admission_digest,
+                )
                 if (
                     sqlite_fingerprint(
-                        connection, revision, expected_history, require_active=require_held
+                        connection,
+                        revision,
+                        expected_history,
+                        require_active=require_held,
+                        admission_migration_digest=admission_digest,
                     )
                     != expected_fingerprint
                 ):
@@ -266,6 +436,20 @@ class SQLitePersonalRestoreLease:
         self._source_revision = (
             revision if transition.recovery is None else transition.recovery.source
         )
+        recovery = transition.recovery
+        self._source_migration_digest = (
+            None if recovery is None else recovery.source_migration_digest
+        )
+        self._replacement_fingerprint = (
+            recovery.prepared_fingerprint_digest
+            if recovery is not None and recovery.requires_preparation
+            else transition.fingerprint_digest
+        )
+        self._replacement_archive = (
+            recovery.prepared_archive_digest
+            if recovery is not None and recovery.requires_preparation
+            else transition.backup_digest
+        )
         self._thread, self._deadline = get_ident(), time.monotonic() + 300
         self._closed, self._unknown, self._confirmed = False, False, None
 
@@ -285,7 +469,7 @@ class SQLitePersonalRestoreLease:
     def _require_fingerprint(self, expected):
         if (
             type(expected) is not CoreStorageFingerprint
-            or expected.digest != self._transition.fingerprint_digest
+            or expected.digest != self._replacement_fingerprint
             or expected.history.identity != self._transition.identity
             or expected.history.history_id != self._transition.backup_history_id
             or (expected.event_id, expected.event_sequence)
@@ -302,7 +486,7 @@ class SQLitePersonalRestoreLease:
         if (
             native_tool_directory is not None
             or tool_version != TOOL_VERSION
-            or archive_digest != self._transition.backup_digest
+            or archive_digest != self._replacement_archive
         ):
             raise CoreStorageUnavailable("SQLite replacement archive identity is unsupported.")
         with (
@@ -318,7 +502,11 @@ class SQLitePersonalRestoreLease:
             if _digest(descriptor, require_active=check)[0] != archive_digest:
                 raise CoreStorageUnavailable("SQLite replacement archive bytes changed.")
             actual = sqlite_fingerprint(
-                source, self._source_revision, fingerprint.history, require_active=check
+                source,
+                self._source_revision,
+                fingerprint.history,
+                require_active=check,
+                admission_migration_digest=self._source_migration_digest,
             )
             if actual != fingerprint:
                 raise CoreStorageUnavailable("SQLite replacement archive contents changed.")
@@ -338,6 +526,7 @@ class SQLitePersonalRestoreLease:
                 self._source_revision,
                 expected.history,
                 require_active=self._custody,
+                admission_migration_digest=self._source_migration_digest,
             )
         if actual != expected:
             raise CoreStorageUnavailable("SQLite replacement does not match the fixed backup.")

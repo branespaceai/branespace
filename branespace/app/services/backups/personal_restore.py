@@ -34,7 +34,11 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_maintenance,
     require_storage_maintenance,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageFingerprint,
+    CoreStorageRecovery,
+    CoreStorageUnavailable,
+)
 
 
 @contextmanager
@@ -103,6 +107,44 @@ def _verify(home, selected, restoration, directory, manifest, native_tool_direct
         raise CoreStorageUnavailable("Native backup verification differs from its manifest.")
     verify_objects(directory, manifest.objects)
     return recovery
+
+
+def _plan(recovery):
+    return None if recovery is None else recovery.plan
+
+
+def _prepared_fingerprint(restoration, recovery, original, archive_path, native_tool_directory):
+    actual = restoration.verify_recovery_preparation(
+        native_tool_directory=native_tool_directory,
+        archive_path=archive_path,
+        fingerprint=original,
+        recovery=recovery,
+    )
+    if (
+        type(actual) is not CoreStorageFingerprint
+        or actual.digest != recovery.prepared_fingerprint_digest
+        or actual.migration_digest != recovery.migration_digest
+        or (actual.history, actual.event_id, actual.event_sequence)
+        != (original.history, original.event_id, original.event_sequence)
+    ):
+        raise CoreStorageUnavailable("Prepared recovery differs from its fixed source and route.")
+    return actual
+
+
+def _replacement_input(restoration, intent, backup, native_tool_directory):
+    recovery = intent.recovery
+    if recovery is None or not recovery.requires_preparation:
+        return (
+            Path(intent.backup_directory) / "core.dump",
+            backup.fingerprint,
+            backup.archive_digest,
+            backup.tool_version,
+        )
+    path = Path(intent.safety_directory) / "prepared-core.dump"
+    fingerprint = _prepared_fingerprint(
+        restoration, recovery, backup.fingerprint, path, native_tool_directory
+    )
+    return path, fingerprint, recovery.prepared_archive_digest, recovery.prepared_tool_version
 
 
 def verify_personal_backup(*, home, backup_directory, native_tool_directory=None, vault=None):
@@ -176,6 +218,33 @@ def prepare_personal_restore(
         _verify(
             home, selected, services.restoration, safety_directory, safety, native_tool_directory
         )
+        if recovery is not None and recovery.requires_preparation:
+            prepared_path = Path(safety_directory) / "prepared-core.dump"
+            completed = services.restoration.prepare_recovery(
+                native_tool_directory=native_tool_directory,
+                archive_path=Path(backup_directory) / "core.dump",
+                archive_digest=backup.archive_digest,
+                fingerprint=backup.fingerprint,
+                tool_version=backup.tool_version,
+                recovery=recovery,
+                prepared_archive_path=prepared_path,
+            )
+            if (
+                type(completed) is not CoreStorageRecovery
+                or completed.plan != recovery
+                or not completed.prepared
+            ):
+                raise CoreStorageUnavailable(
+                    "Native preparation differs from the declared recovery route."
+                )
+            _prepared_fingerprint(
+                services.restoration,
+                completed,
+                backup.fingerprint,
+                prepared_path,
+                native_tool_directory,
+            )
+            recovery = completed
         intent = CoreRestoreIntent(
             str(uuid4()),
             binding.admission,
@@ -276,17 +345,20 @@ def apply_personal_restore(
             recovery = _verify(
                 home, selected, services.restoration, directory, manifest, native_tool_directory
             )
-            if recovery != (intent.recovery if manifest == backup else None):
+            if recovery != (_plan(intent.recovery) if manifest == backup else None):
                 raise CoreStorageUnavailable("Restore recovery route changed after preparation.")
+        archive_path, fingerprint, archive_digest, tool_version = _replacement_input(
+            services.restoration, intent, backup, native_tool_directory
+        )
         with services.restoration.restoration(
             expected_fingerprint=safety.fingerprint, transition=intent.transition()
         ) as lease:
             with lease.prepare_replacement(
                 native_tool_directory=native_tool_directory,
-                archive_path=Path(intent.backup_directory) / "core.dump",
-                archive_digest=backup.archive_digest,
-                fingerprint=backup.fingerprint,
-                tool_version=backup.tool_version,
+                archive_path=archive_path,
+                archive_digest=archive_digest,
+                fingerprint=fingerprint,
+                tool_version=tool_version,
             ) as prepared:
                 enter_restore_replacement(anchor, intent)
                 prepared.replace()
@@ -295,7 +367,7 @@ def apply_personal_restore(
         return _finish(home, selected, services, anchor, intent, admission, backup, retention)
 
 
-def reconcile_personal_restore(*, home, restore_id, vault=None):
+def reconcile_personal_restore(*, home, restore_id, native_tool_directory=None, vault=None):
     """Observe one exact prior attempt; never dispatch or retry native replacement."""
     with _owner(home, vault) as (home, selected, services, _, anchor):
         record = read_restore_record(anchor, restore_id)
@@ -305,12 +377,9 @@ def reconcile_personal_restore(*, home, restore_id, vault=None):
             )
         intent = record.intent
         backup, _, retention = restore_artifacts(anchor, intent)
-        if (
-            services.restoration.recovery_plan(
-                source_revision=backup.revision, fingerprint=backup.fingerprint
-            )
-            != intent.recovery
-        ):
+        if services.restoration.recovery_plan(
+            source_revision=backup.revision, fingerprint=backup.fingerprint
+        ) != _plan(intent.recovery):
             raise CoreStorageUnavailable("Restore provider artifact changed.")
         transition = intent.transition()
         current = services.restoration.current_history(transition=transition)
@@ -323,10 +392,13 @@ def reconcile_personal_restore(*, home, restore_id, vault=None):
             observe_restore_publication(anchor, intent, current)
         elif current == backup.fingerprint.history and record.phase == "entered":
             require_closed_restore_record(anchor, intent)
+            _, fingerprint, _, _ = _replacement_input(
+                services.restoration, intent, backup, native_tool_directory
+            )
             with services.restoration.restoration(
-                expected_fingerprint=backup.fingerprint, transition=transition
+                expected_fingerprint=fingerprint, transition=transition
             ) as lease:
-                lease.confirm_replacement(backup.fingerprint)
+                lease.confirm_replacement(fingerprint)
                 current = lease.publish_history(transition, retention)
                 observe_restore_publication(anchor, intent, current)
         else:

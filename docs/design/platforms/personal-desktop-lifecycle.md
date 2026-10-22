@@ -20227,3 +20227,54 @@ adapters need their native preparation, and normal-update backup requirements re
 closed. No actual migration was added to the recovery allowlist: tests supply exact
 synthetic trusted declarations within their isolated process. No historical dev
 importer, performance benchmark, release repinning or qualification was introduced.
+
+
+### SQLite prepared recovery connected to explicit restore — R&D, 2026-10-22
+
+The provider-independent personal restore workflow now consumes the adapter's
+prepared native archive. A forward-schema plan separately binds original/current
+schema identities and the trusted transformation digest. Successful preparation adds
+the prepared fingerprint, archive digest and native format identity; an incomplete
+plan cannot enter a restore intent or canonical history transition. The original
+backup remains immutable. The safety archive retains the separate prepared database
+copy, and the existing review digest binds its complete provenance before replacement.
+
+SQLite validates the source canonical admission against its historical schema while
+checking the prepared database against the current schema. Native replacement uses
+only the fixed prepared bytes. Canonical history publication then advances admission
+to the retained current revision without inventing a provider-admission event.
+Reconciliation confirms the prepared fingerprint and never repeats preparation or
+replacement. Later ordinary admission after recovery also passes. Other adapters
+retain their existing unchanged-schema paths until their native preparation is
+implemented; no concrete engine branch was added to the host workflow.
+
+The complete isolated tests copy trusted source into a disposable artifact, create a
+native backup, add a declared SQL migration, admit that new artifact, and restore the
+older backup while preserving the current application/schema revision. They also
+cover lost replacement acknowledgement, altered prepared bytes rejected before
+replacement, and interrupted preparation leaving the live admission unchanged without
+adopting the retained output. Native-tool selection is now carried through CLI
+reconciliation as well, so server adapters need no hidden utility-directory assumption.
+
+Commands and outcomes:
+
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_restore`
+  passed 19 tests in 108.735s (including existing files, deletion and uncertain-outcome
+  recovery behavior).
+- `python -B -m unittest -v tests.unit.substrate.storage.test_recovery_admission`
+  passed 10 tests in 0.003s. Partial plans cannot be published; canonical receipt and
+  preceding/current schema checks remain closed and exact.
+- `python -B -m unittest -v tests.integration.substrate.restore.sqlite.test_personal_cli.PersonalBackupCLITests`
+  passed seven tests in 59.265s, including the public process round trip and explicit
+  reconciliation utility selection.
+- Ruff, formatting, diff checks and the architecture guard passed. No source file or
+  directory was added by this slice; affected source files remain within structural
+  limits.
+
+SQLite's explicit schema-changing recovery path is now connected and demonstrated for
+an exactly declared test migration. The production recovery allowlist is still empty;
+no unreviewed historical migration was enabled. Native preparation for PostgreSQL,
+MySQL, Oracle and SQL Server, and automatic pre-update backup orchestration, remain
+open. Normal updates still refuse schema work without their complete backup/recovery
+prerequisite. No release qualification, public deployment, final artifact build or
+compatibility repinning ran.

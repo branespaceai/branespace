@@ -60,7 +60,7 @@ def register_backup_parsers(
     for action, description in descriptions.items():
         command = restores.add_parser(action, help=description, description=description)
         add_home_argument(command)
-        if action in {"prepare", "apply"}:
+        if action in {"prepare", "apply", "reconcile"}:
             _tools(command)
         if action == "prepare":
             command.add_argument("--snapshot", type=Path, required=True)
@@ -196,7 +196,11 @@ def run_backup_restore(args: argparse.Namespace) -> int:
                 native_tool_directory=_absolute(args.native_tool_directory),
             )
         elif action == "reconcile":
-            result = personal_restore.reconcile_personal_restore(**common, restore_id=args.intent)
+            result = personal_restore.reconcile_personal_restore(
+                **common,
+                restore_id=args.intent,
+                native_tool_directory=_absolute(args.native_tool_directory),
+            )
         else:
             raise ValueError("Unknown restore action.")
         _write(

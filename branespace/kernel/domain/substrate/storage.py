@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -183,10 +183,11 @@ class CoreHistoryAdmission:
 
 @dataclass(frozen=True, slots=True)
 class CoreStorageRecovery:
-    """A verified unchanged-schema restore retains the later selected revision.
+    """An exact adapter recovery route retains the later selected revision.
 
-    This records provenance, not a fabricated provider-admission event. Schema
-    transformations require a separately implemented adapter route.
+    A forward-schema plan lacks prepared archive facts until native preparation
+    succeeds. Only its complete form may enter a canonical restore transition.
+    Neither form is a provider-admission event or replacement authority.
     """
 
     source: CoreStorageRevision
@@ -194,6 +195,11 @@ class CoreStorageRecovery:
     fingerprint_digest: str
     migration_digest: str
     route: str = "unchanged_schema.v1"
+    source_migration_digest: str | None = None
+    transformation_digest: str | None = None
+    prepared_fingerprint_digest: str | None = None
+    prepared_archive_digest: str | None = None
+    prepared_tool_version: str | None = None
 
     def __post_init__(self):
         if (
@@ -201,11 +207,73 @@ class CoreStorageRecovery:
             or type(self.target) is not CoreStorageRevision
             or self.source.identity != self.target.identity
             or self.source.revision >= self.target.revision
-            or self.route != "unchanged_schema.v1"
+            or self.route not in {"unchanged_schema.v1", "forward_schema.v1"}
         ):
             raise CoreStorageUnavailable("Forward recovery requires an exact supported route.")
         _digest(self.fingerprint_digest)
         _digest(self.migration_digest)
+        prepared = (
+            self.prepared_fingerprint_digest,
+            self.prepared_archive_digest,
+            self.prepared_tool_version,
+        )
+        if not self.requires_preparation:
+            if any(
+                value is not None
+                for value in (self.source_migration_digest, self.transformation_digest, *prepared)
+            ):
+                raise CoreStorageUnavailable(
+                    "Unchanged-schema recovery cannot claim a transformation."
+                )
+            return
+        _digest(self.source_migration_digest)
+        _digest(self.transformation_digest)
+        if self.source_migration_digest == self.migration_digest:
+            raise CoreStorageUnavailable("Forward-schema recovery must change its schema.")
+        if any(value is not None for value in prepared):
+            _digest(self.prepared_fingerprint_digest)
+            _digest(self.prepared_archive_digest)
+            if (
+                type(self.prepared_tool_version) is not str
+                or not self.prepared_tool_version
+                or len(self.prepared_tool_version) > 256
+                or any(ord(c) < 32 or ord(c) > 126 for c in self.prepared_tool_version)
+            ):
+                raise CoreStorageUnavailable("Prepared recovery tool identity is invalid.")
+            if self.prepared_fingerprint_digest == self.fingerprint_digest:
+                raise CoreStorageUnavailable(
+                    "Forward recovery must bind a distinct prepared snapshot."
+                )
+
+    @property
+    def requires_preparation(self):
+        return self.route == "forward_schema.v1"
+
+    @property
+    def prepared(self):
+        return not self.requires_preparation or self.prepared_fingerprint_digest is not None
+
+    @property
+    def plan(self):
+        return replace(
+            self,
+            prepared_fingerprint_digest=None,
+            prepared_archive_digest=None,
+            prepared_tool_version=None,
+        )
+
+    def to_payload(self):
+        result = asdict(self)
+        if not self.requires_preparation:
+            for name in (
+                "source_migration_digest",
+                "transformation_digest",
+                "prepared_fingerprint_digest",
+                "prepared_archive_digest",
+                "prepared_tool_version",
+            ):
+                result.pop(name)
+        return result
 
     @classmethod
     def from_payload(cls, payload):
@@ -216,7 +284,9 @@ class CoreStorageRecovery:
                 revision["identity"] = CoreStoreIdentity(**revision["identity"])
                 values[name] = CoreStorageRevision(**revision)
             result = cls(**values)
-            if asdict(result) != payload:
+            # Canonical unchanged-schema receipts retain their original closed
+            # shape; private dataclass records also encode explicit None fields.
+            if payload not in (asdict(result), result.to_payload()):
                 raise ValueError
             return result
         except KeyError, TypeError, ValueError:
@@ -252,6 +322,7 @@ class CoreHistoryTransition:
             type(self.recovery) is not CoreStorageRecovery
             or self.recovery.target.identity != self.identity
             or self.recovery.fingerprint_digest != self.fingerprint_digest
+            or not self.recovery.prepared
         ):
             raise CoreStorageUnavailable("Restore recovery differs from its fixed source.")
         for value in (
@@ -289,6 +360,8 @@ class CoreHistoryTransition:
         result = asdict(self)
         if self.recovery is None:
             result.pop("recovery")
+        else:
+            result["recovery"] = self.recovery.to_payload()
         return result
 
     @classmethod
