@@ -91,14 +91,13 @@ class _WindowsMedia:
                 descriptor=security,
             )
         with _stream(self.api, handle, writable=True) as stream:
-            # Retain identity without data/delete access that would conflict with
-            # SQL Server's own sharing mode. No handle permits file replacement.
+            # A shared reader permits SQL Server's writer and denies replacement.
+            # Attribute-only handles do not participate in Windows share checks.
             retained = self.api.open(
                 self._directory,
                 name,
                 directory=False,
-                metadata_only=True,
-                read_security=True,
+                share_write=True,
             )
             try:
                 item = _WindowsFile(self, name, retained, stream)
@@ -171,7 +170,7 @@ class _WindowsFile:
     def remove(self):
         self.require_held()
         self.stream.close()
-        # The retained metadata handle denies delete while SQL Server works.
+        # The retained shared reader denies delete while SQL Server works.
         # Cleanup needs a fresh DELETE handle: drop only this file's hold, then
         # revalidate identity, permissions and sealed bytes before marking it.
         self._owner.api.close(self._handle)

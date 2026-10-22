@@ -197,7 +197,7 @@ class WindowsDatabaseApi:
         writable: bool = False,
         descriptor=None,
         delete_access: bool = False,
-        read_security: bool = False,
+        share_write: bool = False,
     ) -> int:
         raw_name = name.encode("utf-16-le")
         if not raw_name or len(raw_name) > 65532:
@@ -221,9 +221,7 @@ class WindowsDatabaseApi:
             access = _READ_ATTRIBUTES
         if delete_access:
             access |= 0x10000
-        if read_security:
-            access |= 0x20000
-        sharing = 3 if directory or writable or create or metadata_only else 1
+        sharing = 3 if directory or writable or create or metadata_only or share_write else 1
         code = self._create(
             c.byref(result),
             access,

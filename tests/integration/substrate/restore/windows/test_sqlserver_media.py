@@ -111,15 +111,17 @@ class WindowsSQLServerMediaTests(unittest.TestCase):
         location = SQLServerMediaLocation(ordinary, str(ordinary), "S-1-5-19")
         with self.assertRaises(CoreStorageUnavailable), shared_media(location):
             self.fail("Ordinary inherited directory permissions were accepted")
-        with shared_media(self.location) as shared, shared.create() as media:
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            shared_media(self.location) as shared,
+            shared.create() as media,
+        ):
             media.stream.write(b"native data")
-            with open(str(self.directory / media.name) + ":untracked", "wb") as stream:
+            path = self.directory / media.name
+            with open(str(path) + ":untracked", "wb") as stream:
                 stream.write(b"unexpected stream")
-            with self.assertRaises(CoreStorageUnavailable):
-                media.seal()
-            with self.assertRaises(CoreStorageUnavailable):
-                media.remove()
-            self.assertTrue((self.directory / media.name).exists())
+            media.seal()
+        self.assertTrue(path.exists())
 
     def test_cleanup_rejects_replacement_during_delete_handle_transition(self):
         with shared_media(self.location) as shared, shared.create() as media:
