@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Disposable installer/ordinary-owner integration, including retained application replacement.
-param([ValidateSet('all','files','inspection','completion','continuation','removal')][string]$Scope='all')
+param([ValidateSet('all','files','inspection','completion','continuation','removal','registration')][string]$Scope='all')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -208,6 +208,22 @@ function ProbeLaunchControls {
 }
 
 try {
+    if ($Scope -ceq 'registration') {
+        # Three independent first-user requests distinguish cold startup from
+        # the later warm calls. No signing, native build or task execution.
+        foreach ($sample in 1..3) {
+            CreateOrdinaryAccount
+            $code = "import sys;sys.path.insert(0,sys.argv[1]);from tests.unit.release.web_shell_delivery.windows_registration.cold_registration import main;main()"
+            $arguments = '-I -B -c "{0}" "{1}"' -f $code,(Get-Location).Path
+            $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true ('cold-registration-'+$sample)
+            Line $client 'cold-task-registration-complete' 90000
+            Finished $client
+            Write-Host $client.Errors.Result
+            Record ('fresh-account-first-task-publication-'+$sample)
+        }
+        $result.passed=$true
+        return
+    }
     if ($Scope -ceq 'continuation') {
         # These three resource/real-child tests explicitly substitute Scheduler
         # dispatch and package admission. They do not use the native installer

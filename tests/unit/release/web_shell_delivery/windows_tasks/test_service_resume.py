@@ -497,7 +497,7 @@ class RunningPackageFixtureTests(unittest.TestCase):
 
     def test_task_diagnostics_keep_only_closed_phases_and_preserve_result(self):
         expected = SimpleNamespace(
-            stderr="fixture-task:script-entered\nprivate request content\nfixture-task:unknown\n"
+            stderr="fixture-task:script-entered:2\nprivate request content\nfixture-task:unknown:3\n"
         )
         with patch.object(subprocess, "run", return_value=expected) as execute:
             self.support._task_diagnostics(self.home, self.windows)
@@ -507,14 +507,19 @@ class RunningPackageFixtureTests(unittest.TestCase):
         files = list((self.home / "logs").glob("fixture-task-*.json"))
         self.assertEqual(len(files), 1)
         record = json.loads(files[0].read_bytes())
-        self.assertEqual(set(record), {"operation", "elapsed_seconds", "phases"})
+        self.assertEqual(
+            set(record), {"operation", "elapsed_seconds", "phases", "phase_milliseconds"}
+        )
         self.assertEqual(record["operation"], "publish")
         self.assertEqual(record["phases"], ["script-entered"])
+        self.assertEqual(record["phase_milliseconds"], {"script-entered": 2})
         self.assertNotIn("private request content", files[0].read_text())
 
     def test_task_timeout_is_preserved_without_replay_or_raw_diagnostics(self):
         error = subprocess.TimeoutExpired(
-            ["inert"], 15, stderr=b"fixture-task:registration-dispatch\nprivate request content"
+            ["inert"],
+            15,
+            stderr=b"fixture-task:registration-dispatch:14200\nprivate request content",
         )
         with patch.object(subprocess, "run", side_effect=error) as execute:
             self.support._task_diagnostics(self.home, self.windows)
@@ -526,6 +531,7 @@ class RunningPackageFixtureTests(unittest.TestCase):
         self.assertEqual(len(files), 1)
         record = json.loads(files[0].read_bytes())
         self.assertEqual(record["phases"], ["registration-dispatch"])
+        self.assertEqual(record["phase_milliseconds"], {"registration-dispatch": 14200})
         self.assertNotIn("private request content", files[0].read_text())
 
 

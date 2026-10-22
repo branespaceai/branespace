@@ -11,6 +11,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -86,13 +87,19 @@ def _task_diagnostics(home, windows):
         if script.count(needle) != 1:
             raise AssertionError("Task diagnostic marker no longer matches its source")
         script = script.replace(
-            needle, "[Console]::Error.WriteLine('fixture-task:" + label + "')\n" + needle, 1
+            needle,
+            "[Console]::Error.WriteLine('fixture-task:"
+            + label
+            + ":' + $fixtureTaskClock.ElapsedMilliseconds)\n"
+            + needle,
+            1,
         )
-    windows._TASK_SCRIPT = script
+    windows._TASK_SCRIPT = "$fixtureTaskClock = [Diagnostics.Stopwatch]::StartNew()\n" + script
     request, execute = windows._task_request, subprocess.run
 
     def observed_request(paths, operation, selection):
         phases_seen = []
+        phase_milliseconds = {}
         started = time.monotonic()
 
         def observed_run(command, **options):
@@ -109,11 +116,12 @@ def _task_diagnostics(home, windows):
             finally:
                 if isinstance(raw, bytes):
                     raw = raw.decode("utf-8", errors="replace")
-                phases_seen.extend(
-                    line.removeprefix("fixture-task:")
-                    for line in raw.splitlines()
-                    if line in {"fixture-task:" + label for _, label in phases}
-                )
+                allowed = {label for _, label in phases}
+                for line in raw.splitlines():
+                    match = re.fullmatch(r"fixture-task:([a-z-]+):([0-9]{1,9})", line)
+                    if match is not None and match[1] in allowed:
+                        phases_seen.append(match[1])
+                        phase_milliseconds[match[1]] = int(match[2])
 
         try:
             with patch.object(subprocess, "run", side_effect=observed_run):
@@ -128,6 +136,7 @@ def _task_diagnostics(home, windows):
                         "operation": operation,
                         "elapsed_seconds": round(time.monotonic() - started, 3),
                         "phases": phases_seen,
+                        "phase_milliseconds": phase_milliseconds,
                     }
                 ),
             )
