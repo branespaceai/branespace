@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload, PowerShell download/install/update and native command checks | Complete Windows/Chocolatey user workflow, production signing and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two-account stopped registration retirement, application deletion and explicit file-phase repair pass while preserving instance data; native running-supervisor resource handoff passes separately | Windows running update through its original Task Scheduler entry, uninstall/reinstall completion and running-Core composition, cold first-registration timeout investigation, recovery before owner settlement, and combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update completes files and registrations; two-account stopped registration retirement and native removal preserve instance data; inert signed-package install/remove/reinstall and explicit file-phase repair pass; native running-supervisor resource handoff passes separately | Windows running update through its original Task Scheduler entry, running-Core removal composition, cold first-registration timeout investigation, recovery before owner settlement, and combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -19572,3 +19572,47 @@ account peers are manually started because those accounts have no interactive
 desktop; real task publication/readback/removal and file custody are exercised.
 This remains disposable R&D, not a full running-Core uninstall or release
 qualification.
+
+### Windows uninstall and fresh reinstallation — R&D, 2026-10-22
+
+The preceding empty-registry gap is fixed. Confirmed removal releases its inert
+original inventory readers, retains the exact directory/lock identities alongside
+the owners-settled recovery record, and removes only that empty registry after
+application absence. The pending hold spans this cleanup. Replacement objects,
+unknown records and active readers prevent completion; the original partial state
+can be finished explicitly. Completed removal requires both application and
+registry absence before its receipt is archived. First installation still refuses
+an existing inventory instead of adopting uncertain state.
+
+Native run [39740827804](https://github.com/branespaceai/branespace/actions/runs/39740827804),
+job `119697365352`, passed in 4 minutes 33 seconds at source
+`66345e290cb0075d91848014d36dcab60367cf63`. It runs
+`owner_inspection_probe.ps1 -Scope removal` through the existing focused workflow.
+Besides the preceding all-account and file-removal cases, it verifies:
+
+- interrupted registry cleanup, including original lock deletion before directory
+  completion, replacement-directory refusal and preservation of unknown files;
+- actual authenticated native install, removal, then fresh installation at the same
+  path, without intervening fixture cleanup or inventory adoption;
+- refusal by the old recovery helper to affect the reinstalled application;
+- normal removal of that reinstalled application with a new receipt; and
+- continued initial-install refusal of an unproven existing empty inventory.
+
+The prior run `39740076309` passed these scenario assertions but ended with a
+failed job status because an expected native refusal escaped as PowerShell's last
+exit code. The harness now reports zero only after all assertions and cleanup
+succeed; exceptions still fail. Its complete rerun passed. Both logs remain in
+`/private/tmp/brane-windows-reinstall-119694900739.log` and
+`/private/tmp/brane-windows-reinstall-119697365352.log`.
+
+Native MSVC compilation uses `/W4 /WX`. Whitespace and the three affected code
+directory structure checks passed; the architecture guard passed with its existing
+480 warnings and no new exception. No unrelated product suite was rerun.
+
+The signed install fixture is inert and uses a disposable certificate. It proves
+the native application-file lifecycle, not packaged Core startup or production
+signing. Hosted ordinary-account peers remain manually launched; the earlier
+real Windows sign-in evidence is separate. Running-Core update/removal composition,
+pre-owner-settlement recovery and Chocolatey integration remain open. No main
+checkout integration, dependency repin, final release artifact or public
+publication occurred.
