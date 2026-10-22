@@ -18870,3 +18870,27 @@ records initialization phase markers and a bounded stack dump at 60 seconds,
 before its external deadline, to distinguish storage initialization from later
 native inspection. No timeout increase or product relaxation is inferred from
 this observation.
+
+
+### Real Windows continuation composition — R&D, 2026-10-22
+
+A separate bounded `windows-continuation` CI scope now exercises the unchanged
+Windows handoff with real Core and Shell children against fresh private SQLite.
+It requires actual child readiness before private journal completion, HTTP
+responses at the retained Shell origin after the updater closes its listeners,
+continued maintenance exclusion, and normal native shutdown with unchanged
+storage selection. The fixture retains explicit synthetic release/HTML and
+Scheduler-dispatch substitutions; it does not establish full package replacement
+or real login-service dispatch. Existing resource and lost-acknowledgement cases
+run alongside it. The new scope installs the exact source revision and existing
+pinned dependency versions into the disposable host Python used by clean children.
+
+The portable real-child setup passed locally using a disposable interpreter and
+fresh home under `/private/tmp`. The initial local attempt had used the main
+checkout's editable interpreter for the clean child; that failure was retained
+at `/private/tmp/brane-real-core-continuation-kc57v79g`. The corrected runtime
+`/private/tmp/brane-core-fixture-runtime-2jyvhitj` loaded this worktree and passed
+startup/HTTP/shutdown; its fixture and child log are retained at
+`/private/tmp/brane-real-core-continuation-tj9rlnmi`. No developer instance or
+existing interpreter was changed. Eleven focused protocol/authority checks pass.
+Native Windows continuation execution is pending.

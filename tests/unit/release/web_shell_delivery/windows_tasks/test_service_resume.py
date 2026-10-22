@@ -2,10 +2,13 @@
 
 Native tests substitute package/release admission and Task Scheduler dispatch;
 private pipes, process identity, sockets, runtime/storage locks, journals and the
-service runner are real. The session is inert: no Core, database or external work.
+service runner are real. Resource-only tests use inert sessions. The separate
+running continuation starts real Core/Shell against a fresh private SQLite home;
+its release bytes/HTML and Scheduler dispatch remain explicit fixture substitutes.
 """
 
 import hashlib
+import http.client
 import os
 import queue
 import socket
@@ -14,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
@@ -38,7 +42,7 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, load, save
-from branespace.app.runtime.web_shell import control, windows_control
+from branespace.app.runtime.web_shell import control, supervisor, windows_control
 from branespace.app.runtime.web_shell.installed_endpoints import (
     _acquire_installed_runtime_lock,
     _reserve_loopback_listener,
@@ -369,6 +373,64 @@ class InertSession:
         return 0
 
 
+def real_release(root, home):
+    """Synthetic release admission; actual Shell server and child execution."""
+    from branespace.app.runtime.web_shell.installed_core import capture_release_file
+    from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
+    from tests.unit.release.web_shell_runtime import shell_asset_fixture
+
+    assets = root / "assets"
+    if not assets.exists():
+        shell_asset_fixture.write_fixture(assets)
+    payloads = {
+        "branespace-web-shell/" + path.relative_to(assets).as_posix(): path.read_bytes()
+        for path in assets.rglob("*")
+        if path.is_file()
+    }
+    for name in (
+        "server.py",
+        "_web_shell_artifact.py",
+        "_web_shell_http.py",
+        "_web_shell_windows.py",
+    ):
+        payloads["branespace-web-shell/" + name] = (
+            shell_asset_fixture.RUNTIME_ROOT / name
+        ).read_bytes()
+    marker = root / "synthetic-release.txt"
+    if not marker.exists():
+        write_bytes(marker, b"Disposable continuation fixture; no release qualification.\n")
+    captured = capture_release_file(marker, role="synthetic continuation release")
+    release = VerifiedWebShellRelease(
+        *(captured,) * 5, archive_payloads=payloads, manifest={}, core_version="synthetic"
+    )
+    spec = WebShellLaunchSpec(captured.path, captured.sha256, *([captured.path] * 4), app_home=home)
+    return release, spec
+
+
+def real_session(paths, spec, **kwargs):
+    release, _ = real_release(paths.home.parent, paths.home)
+    try:
+        with patch.object(supervisor, "verify_web_shell_release", return_value=release):
+            session = supervisor.start_web_shell(spec, **kwargs)
+    except BaseException:
+        # Only this fresh synthetic instance; preserve startup failure evidence.
+        traceback.print_exc(file=sys.stderr)
+        raise
+    if session is None:
+        raise AssertionError("Continuation unexpectedly entered setup")
+    write_bytes(
+        paths.home / "fixture-children.json",
+        json_bytes(
+            {
+                "children": [
+                    {"role": child.role, "pid": child.process.pid} for child in session._children
+                ]
+            }
+        ),
+    )
+    return session
+
+
 def native_child(root, mode):
     paths = native_paths(Path(root))
     original_send = control.send_control_payload
@@ -378,40 +440,48 @@ def native_child(root, mode):
             raise OSError("Fixture disconnected before acknowledging reservation")
         return original_send(channel, value)
 
-    with (
-        patch.object(native_resume, "_windows_selected", side_effect=fixture_selected),
-        patch.object(
-            native_resume,
-            "select_core_storage",
-            return_value=SimpleNamespace(
-                binding=SimpleNamespace(to_bytes=lambda: b"fixture-storage")
-            ),
-        ),
-        patch.object(application, "windows_update_completion", return_value=nullcontext()),
-        patch.object(DesktopSelection, "require_runtime"),
-        patch(
-            "branespace.app.runtime.custody.registrations.SharedPackageRegistration.for_selection",
-            return_value=None,
-        ),
-        patch.object(
-            runner,
-            "start_web_shell",
-            side_effect=lambda spec, *, native_custody, **_: InertSession(
-                paths.home, native_custody
-            ),
-        ),
-        patch.object(control, "send_control_payload", side_effect=send),
-    ):
+    def start(spec, **kwargs):
+        if mode == "core":
+            return real_session(paths, spec, **kwargs)
+        return InertSession(paths.home, kwargs["native_custody"])
+
+    with ExitStack() as scope:
+        scope.enter_context(
+            patch.object(native_resume, "_windows_selected", side_effect=fixture_selected)
+        )
+        if mode != "core":
+            scope.enter_context(
+                patch.object(
+                    native_resume,
+                    "select_core_storage",
+                    return_value=SimpleNamespace(
+                        binding=SimpleNamespace(to_bytes=lambda: b"fixture-storage")
+                    ),
+                )
+            )
+        scope.enter_context(
+            patch.object(application, "windows_update_completion", return_value=nullcontext())
+        )
+        scope.enter_context(patch.object(DesktopSelection, "require_runtime"))
+        scope.enter_context(
+            patch(
+                "branespace.app.runtime.custody.registrations.SharedPackageRegistration.for_selection",
+                return_value=None,
+            )
+        )
+        scope.enter_context(patch.object(runner, "start_web_shell", side_effect=start))
+        scope.enter_context(patch.object(control, "send_control_payload", side_effect=send))
         result = runner.run(paths)
     print("resumed-service-exit:" + str(result), flush=True)
 
 
 @unittest.skipUnless(os.name == "nt", "Native ordinary Windows account required")
-class WindowsServiceResumeNativeTests(unittest.TestCase):
+class WindowsServiceResumeNativeFixture(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.paths = native_paths(self.root)
         ensure_home(self.paths.home)
+        self.prepare_home()
         self.paths.prepare()
         with runtime.personal_storage_runtime(self.paths.home):
             pass
@@ -426,15 +496,7 @@ class WindowsServiceResumeNativeTests(unittest.TestCase):
             ).mark_initial_pairing_issued(),
         )
         self.selected = DesktopSelection(
-            WebShellLaunchSpec(
-                compatibility_record_path=self.root / "release.json",
-                expected_compatibility_record_sha256="sha256:" + "a" * 64,
-                compatibility_lock_path=self.root / "lock.json",
-                shell_archive_path=self.root / "shell.tar.gz",
-                core_wheel_path=self.root / "core.whl",
-                integration_contract_path=self.root / "contract.md",
-                app_home=self.paths.home,
-            ),
+            self.selection_spec(),
             self.metadata.installation_id,
             Path(sys.executable).absolute(),
         )
@@ -447,7 +509,7 @@ class WindowsServiceResumeNativeTests(unittest.TestCase):
             "before_sha256": "b" * 64,
             "after_sha256": hashlib.sha256(json_bytes(self.selected.payload())).hexdigest(),
             "storage_before_sha256": "c" * 64,
-            "storage_after_sha256": hashlib.sha256(b"fixture-storage").hexdigest(),
+            "storage_after_sha256": hashlib.sha256(self.storage_bytes()).hexdigest(),
             "was_running": True,
         }
         write_bytes(
@@ -497,14 +559,48 @@ class WindowsServiceResumeNativeTests(unittest.TestCase):
         self.process = None
         self.addCleanup(self.cleanup_child)
 
+    def prepare_home(self):
+        pass
+
+    def selection_spec(self):
+        return WebShellLaunchSpec(
+            compatibility_record_path=self.root / "release.json",
+            expected_compatibility_record_sha256="sha256:" + "a" * 64,
+            compatibility_lock_path=self.root / "lock.json",
+            shell_archive_path=self.root / "shell.tar.gz",
+            core_wheel_path=self.root / "core.whl",
+            integration_contract_path=self.root / "contract.md",
+            app_home=self.paths.home,
+        )
+
+    def storage_bytes(self):
+        return b"fixture-storage"
+
+    @property
+    def ports(self):
+        return self._ports
+
+    def tearDown(self):
+        self.assertEqual(load_installed_runtime_metadata(self.paths.home), self.metadata)
+
     def cleanup_child(self):
         process = self.process
         if process is None:
             return
         if process.poll() is None:
-            # Inert disposable fixture only: no Core, database or effect custody.
-            process.kill()
-            process.wait(5)
+            try:
+                control.request_installed_runtime_control(
+                    self.paths.home, control.WebShellControlRequest.create("shutdown")
+                )
+                process.wait(20)
+            except OSError, control.WebShellControlError, subprocess.TimeoutExpired:
+                # Exact disposable fixture process only; no user instance.
+                process.kill()
+                process.wait(5)
+        if not process.stderr.closed:
+            diagnostic = process.stderr.read(8192)
+            if diagnostic:
+                print(diagnostic, file=sys.stderr, flush=True)
         for stream in (process.stdin, process.stdout, process.stderr):
             stream.close()
 
@@ -545,6 +641,8 @@ class WindowsServiceResumeNativeTests(unittest.TestCase):
             deadline=time.monotonic() + 30,
         )
 
+
+class WindowsServiceResumeNativeTests(WindowsServiceResumeNativeFixture):
     def test_runner_adopts_own_locks_and_preserves_listeners_after_updater_releases_custody(self):
         self.assertEqual(self.invoke(), "completed")
         self.assertEqual(self.line(), "resumed-service-ready")
@@ -602,18 +700,71 @@ class WindowsServiceResumeNativeTests(unittest.TestCase):
             self.fail("Unfinished update admitted a runtime")
         self.agent.start.assert_called_once()
 
-    @property
-    def ports(self):
-        return self._ports
 
-    def tearDown(self):
-        self.assertEqual(load_installed_runtime_metadata(self.paths.home), self.metadata)
+class WindowsRunningResumeNativeTests(WindowsServiceResumeNativeFixture):
+    def prepare_home(self):
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+
+        initialize_selected_core(self.paths.home)
+
+    def selection_spec(self):
+        return real_release(self.root, self.paths.home)[1]
+
+    def storage_bytes(self):
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+
+        return capture_settled_binding(self.paths.home).to_bytes()
+
+    def test_real_core_shell_ready_before_completion_and_same_origin_after_handoff(self):
+        from branespace.app.runtime.desktop.files import read_json
+        from branespace.bootstrap.storage.files import read_bindings
+
+        before = read_bindings(self.paths.home)
+        self.assertEqual(self.invoke("core"), "completed")
+        self.assertEqual(registration_update._read(self.paths)["phase"], "completed")
+        self.assertEqual(runner.read_state(self.paths)["state"], "running")
+        children = read_json(self.paths.home / "fixture-children.json")["children"]
+        self.assertEqual({child["role"] for child in children}, {"Core", "Shell"})
+        self.assertTrue(all(type(child["pid"]) is int and child["pid"] > 0 for child in children))
+        self.stack.close()
+        self.receipt.listeners.close()
+        connection = http.client.HTTPConnection("127.0.0.1", self.metadata.shell_port, timeout=10)
+        try:
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), b"<!doctype html><p>asset fixture</p>")
+        finally:
+            connection.close()
+        status = control.request_installed_runtime_control(
+            self.paths.home, control.WebShellControlRequest.create("status")
+        )
+        self.assertEqual((status.state, status.shell_origin), ("ok", self.metadata.shell_origin))
+        self.assertIsNone(status.trusted_launch)
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            runtime.personal_storage_maintenance(self.paths.home),
+        ):
+            self.fail("Maintenance entered live Core")
+        stopped = control.request_installed_runtime_control(
+            self.paths.home, control.WebShellControlRequest.create("shutdown")
+        )
+        self.assertEqual(stopped.state, "ok")
+        output, error = self.process.communicate(timeout=30)
+        self.assertEqual(
+            (self.process.returncode, output.strip(), error), (0, "resumed-service-exit:0", "")
+        )
+        self.assertEqual(runner.read_state(self.paths)["state"], "stopped")
+        with runtime.personal_storage_maintenance(self.paths.home):
+            self.assertEqual(read_bindings(self.paths.home), before)
+        self.agent.start.assert_called_once()
 
 
-def exercise_native_resume():
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(WindowsServiceResumeNativeTests)
+def exercise_native_resume(*, running=False):
+    case = WindowsRunningResumeNativeTests if running else WindowsServiceResumeNativeTests
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(case)
     result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
-    if result.testsRun != 2 or result.skipped or not result.wasSuccessful():
+    if result.testsRun != (1 if running else 2) or result.skipped or not result.wasSuccessful():
         raise AssertionError("Native Windows service continuation did not pass")
 
 

@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Disposable installer/ordinary-owner integration, including retained application replacement.
-param([ValidateSet('all','files','inspection','completion')][string]$Scope='all')
+param([ValidateSet('all','files','inspection','completion','continuation')][string]$Scope='all')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -277,7 +277,7 @@ try {
     Seal $bin $true; Seal $runtime $true; Seal $shared $true; Seal $candidate $true
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
-    if ($Scope -cne 'completion') { ProbeCurrentInteractiveOwner }
+    if ($Scope -notin @('completion','continuation')) { ProbeCurrentInteractiveOwner }
     $name = 'brn' + [guid]::NewGuid().ToString('N').Substring(0,12)
     $random = New-Object byte[] 32
     $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -290,6 +290,16 @@ try {
     $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-owner'
     Line $client 'ready'
     Record 'ordinary-owner-published-real-private-selection-and-task'
+    if ($Scope -ceq 'continuation') {
+        Send $client @{operation='running-service-resume'}
+        Line $client 'ordinary-process-service-resume-checks-passed' 120000
+        Send $client @{operation='finish'}
+        Line $client 'ordinary-owner-cleanup-complete'
+        Finished $client
+        Record 'real-core-shell-continuation-at-retained-origin-and-cooperative-shutdown'
+        $result.passed=$true
+        return
+    }
     . (Join-Path $fixtures '..\windows_tasks\task_controls.ps1')
     if ($Scope -cne 'completion') {
         ProbeInteractiveInspection
