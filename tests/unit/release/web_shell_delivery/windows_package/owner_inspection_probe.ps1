@@ -645,4 +645,7 @@ try {
     $report = $result | ConvertTo-Json -Depth 4
     $report | Set-Content -LiteralPath (Join-Path $work 'result.json')
     Write-Host $report
+    # Expected native refusals are asserted at their call sites. Report success
+    # only after all scenarios and cleanup finish, not the last refusal's code.
+    if ($result.passed) {$global:LASTEXITCODE=0}
 }
