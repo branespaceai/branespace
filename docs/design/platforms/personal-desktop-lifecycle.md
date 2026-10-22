@@ -19049,3 +19049,82 @@ The next independent Windows implementation work is initial publication: the
 existing initial native reservation must be connected to authenticated file
 materialization, a fresh empty consumer inventory, and explicit completion.
 That path must create no instance, task or database.
+
+
+### Native Windows first installation — R&D, 2026-10-22
+
+The native candidate owner now supports first installation into an absent,
+protected application destination. It retains the authenticated payload, creates
+an initial reservation before extraction, creates and freezes a fresh empty
+consumer inventory, and verifies the materialized candidate before publishing an
+exact initial-completion receipt. Existing applications, inventories, requests
+and receipts are not overwritten or adopted. Update/staging requests cannot use
+initial completion. Partial extraction keeps the startup reservation; uncertain
+completion retains its pending or completion evidence for explicit inspection.
+No candidate entrypoint, account task, database, instance or browser authority
+is created. PowerShell/Chocolatey command integration and interrupted repair
+remain unfinished.
+
+At `b9c385904668d1871958a315641a1e2c4edd4951`, Windows run `39713396796`,
+job `119609760768`, passed native signature/payload verification, all new initial
+publication cases, and image-relocation custody. The initial cases covered exact
+files and empty inventory, refusal of an existing application, invalid request
+IDs without effects, interruption before files, refusal to retry that attempt,
+retention of an orphan inventory, receipt collision, rejection of update-stage
+completion, and a missing service entry retaining its startup hold. MSVC compiled
+the changed native sources with warnings treated as errors. The log is retained
+at `/private/tmp/brane-windows-initial-119609760768.log`.
+
+That run later failed a separate inherited-child test after its readiness pipe
+closed early. The old fixture discarded the child's diagnostic and treated any
+valid numeric handle as proof that an unrelated object had been inherited. A
+local deterministic probe reproduced that false assertion by making the reported
+number name the authorized ready pipe while excluding the original unrelated
+handle. The fixture now compares a temporary file's identity, duplicates Windows
+handles before CRT adoption, and has positive controls for actual inheritance
+and numeric reuse. Bounded child diagnostics now survive failure. Product handle
+inheritance and runtime permissions were not changed. Twelve local protocol
+checks pass; three Windows-only cases are skipped locally. Focused native run
+`39714528025`, job `119613362086`, at `842c21418` passed the full startup-custody
+fixture and its 34 Python checks (33 passed, one expected platform skip), including
+both identity controls and two child generations. Its selector skipped the
+already-passed acquisition checks without changing default coverage. The original
+log is `/private/tmp/brane-windows-startup-fixed-119613362086.log`. The original
+failure remains preserved; its discarded child error cannot retrospectively
+establish that numeric reuse was its exact cause.
+
+The shared guard also passed the existing stopped-update completion regression:
+run `39713828741`, job `119611144827`, at `b9c385904`. It exercised authenticated
+replacement, ordinary-owner selected-storage admission, private/public selection
+completion and native task settlement. The original log is retained at
+`/private/tmp/brane-windows-initial-update-119611144827.log`. Its existing synthetic
+release and manual ordinary-participant launch substitutions remain; it does not
+prove the pending real running-task VM workflow. Ten local authority/inspection
+checks also passed; eight Windows-only handle tests were skipped locally.
+
+The six affected structural scopes satisfy the 15-entry/1,000-source-line policy
+without exceptions. Ruff check/format, workflow parsing and whitespace checks
+pass. No final artifacts, compatibility locks, provider selections, developer
+instances or production services changed; no qualification claim follows.
+
+Exact focused commands used for this slice (R&D, not release gates):
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows.test_windows_application_lease tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection
+python -B -m unittest -v tests.unit.app.runtime.test_web_shell_protocol
+ruff check tests/unit/app/runtime/test_web_shell_protocol.py --no-cache
+ruff format --check tests/unit/app/runtime/test_web_shell_protocol.py --no-cache
+git diff --check
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-download
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-completion
+gh workflow run ci.yml --repo branespaceai/branespace --ref codex/macos-package-coordinator-rnd -f focused_check=windows-startup
+```
+
+The first native run's overall result remains failed despite its passing new
+installation checks. The separate stopped-update and corrected-startup runs
+passed. No exhaustive qualification suite was run. Remaining Windows delivery
+work includes the production native command/build entry, PowerShell/Chocolatey
+orchestration, explicit interrupted repair, the combined running-task VM update,
+and production signing. Homebrew's supported upgrade/removal integration,
+final signing automation and combined private-repository integration also remain
+open in the full five-part goal.
