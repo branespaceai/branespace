@@ -773,9 +773,13 @@ import hashlib
 digest = hashlib.sha256(b"branespace.windows_package_consumers.v1\n" + public).hexdigest()
 print("PRIVATE_INVENTORY_READY " + digest, flush=True)
 assert input() == "frozen"
+from time import monotonic
+inspection_started = monotonic()
+print("PRIVATE_INSPECTION_STARTED", file=sys.stderr, flush=True)
 with registered_package_consumers(paths, application, (public,)) as snapshot:
     assert len(snapshot.consumers) == 1 and snapshot.consumers[0].selection == selection
     snapshot.require_current()
+print("PRIVATE_INSPECTION_BASELINE", round(monotonic()-inspection_started, 3), file=sys.stderr, flush=True)
 # These inspections run while the elevated fixture retains both the shared
 # registry and the two native entry images. No app entry may be launched here.
 for index, changed in ((1, b"S-1-5-18"), (4, b"c" * 64), (6, b"retiring")):
@@ -785,6 +789,7 @@ for index, changed in ((1, b"S-1-5-18"), (4, b"c" * 64), (6, b"retiring")):
         paths, application, (b"\n".join(fields),)
     ):
         raise AssertionError("A mismatched public record was accepted")
+    print("PRIVATE_INSPECTION_REJECTION", index, round(monotonic()-inspection_started, 3), file=sys.stderr, flush=True)
 with rejected("registration_changed"), registered_package_consumers(paths, application, (public, public)):
     raise AssertionError("A duplicate public record was accepted")
 with rejected("registration_inventory_unavailable"), registered_package_consumers(paths, application, ()):

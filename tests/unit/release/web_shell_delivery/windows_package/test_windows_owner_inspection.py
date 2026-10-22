@@ -62,6 +62,75 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
                     registrations._package_owner_records(("\n".join(fields) + "\n").encode())
                 read.assert_not_called()
 
+    def test_invalid_windows_records_never_open_private_inventory(self):
+        anchor = SimpleNamespace(platform="win32")
+        invalid = []
+        for index, value in (
+            (0, "wrong"),
+            (1, self.sid + "1"),
+            (2, "../label"),
+            (3, "bad-identity"),
+            (4, "G" * 64),
+            (6, "retiring"),
+        ):
+            fields = self.fields.copy()
+            fields[index] = value
+            invalid.append((("\n".join(fields) + "\n").encode(),))
+        invalid.extend(((self.body, self.body), (self.body[:-1],)))
+        changed = self.fields.copy()
+        changed[4] = "c" * 64
+        invalid.append((self.body, ("\n".join(changed) + "\n").encode()))
+        with (
+            patch(
+                "branespace.app.runtime.desktop.inputs_windows.shared_directory", return_value=True
+            ),
+            patch.object(registrations, "registered_consumers") as private,
+        ):
+            for records in invalid:
+                with (
+                    self.subTest(records=records),
+                    self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+                    registrations.registered_package_consumers(
+                        anchor, Path("/shared/app"), records
+                    ),
+                ):
+                    self.fail("Invalid public records reached a private snapshot")
+            private.assert_not_called()
+
+    def test_well_formed_changed_selection_still_requires_exact_private_inventory(self):
+        anchor = SimpleNamespace(platform="win32")
+        application = Path("/shared/app")
+        selected = SimpleNamespace(
+            interpreter=application / "runtime/python.exe",
+            spec=SimpleNamespace(compatibility_record_path=application / "release/record.json"),
+        )
+        scope = MagicMock()
+        scope.__enter__.return_value.consumers = [
+            SimpleNamespace(paths=object(), selection=selected)
+        ]
+        changed = self.fields.copy()
+        changed[4] = "c" * 64
+        with (
+            patch(
+                "branespace.app.runtime.desktop.inputs_windows.shared_directory", return_value=True
+            ),
+            patch.object(registrations, "registered_consumers", return_value=scope) as private,
+            patch.object(
+                registrations.windows,
+                "_task_executable",
+                return_value=application / "bin/BranespaceService.exe",
+            ),
+            patch.object(
+                registrations, "_registration_facts", return_value=tuple(self.fields[:-1])
+            ),
+            self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+            registrations.registered_package_consumers(
+                anchor, application, (("\n".join(changed) + "\n").encode(),)
+            ),
+        ):
+            self.fail("Changed selection passed exact private matching")
+        private.assert_called_once_with(anchor, application)
+
     def test_response_is_only_digest_of_public_request_after_exact_current_inventory(self):
         anchor = object()
         scope = MagicMock()

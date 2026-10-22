@@ -706,6 +706,27 @@ def registered_package_consumers(
         if not shared_directory(application):
             raise DesktopServiceError("registration_inventory_unavailable")
         owner = windows.user_sid()
+        # Reject inert shape/identity failures before opening private selections
+        # or repeatedly querying Task Scheduler. Exact private matching below
+        # still decides whether any well-formed record is current.
+        labels = set()
+        for raw in records:
+            fields = raw.split(b"\n")
+            if (
+                len(fields) != 8
+                or fields[0] != b"branespace.windows_package_consumer.v1"
+                or fields[1] != owner.encode("ascii")
+                or re.fullmatch(rb"ai\.branespace\.desktop\.[0-9a-f]{24}", fields[2]) is None
+                or re.fullmatch(
+                    rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", fields[3]
+                )
+                is None
+                or any(re.fullmatch(rb"[0-9a-f]{64}", fields[i]) is None for i in (4, 5))
+                or fields[6:] != [b"active", b""]
+                or fields[2] in labels
+            ):
+                raise DesktopServiceError("registration_changed")
+            labels.add(fields[2])
     elif application.lstat().st_uid != 0:
         raise DesktopServiceError("registration_inventory_unavailable")
     with registered_consumers(anchor, application) as snapshot:
