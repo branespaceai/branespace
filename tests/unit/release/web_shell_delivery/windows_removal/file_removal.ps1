@@ -93,7 +93,8 @@ foreach ($kind in @('hardlink','junction','stream')) {
     $app=EmptyApplication
     $id=[guid]::NewGuid().ToString()
     $helper=RecoveryPath $app $id
-    $outside=Join-Path $work ('physical-'+$kind)
+    $outside=$app+'-physical' # Hard links require the same volume as the application.
+    $materializations.Add($outside)
     $null=New-Item -ItemType Directory -Path $outside
     $sentinel=Join-Path $outside 'private.bin'
     [IO.File]::WriteAllText($sentinel,'physical data remains outside application removal')
