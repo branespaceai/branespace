@@ -64,6 +64,7 @@ def compose_core_storage(context):
     from branespace.data_layer.oracle.runtime.personal import (
         OraclePersonalCoreBackup,
         OraclePersonalCoreStorageBootstrap,
+        backup_for_update,
     )
     from branespace.data_layer.oracle.runtime.privileges import probe_initialization_credentials
     from branespace.data_layer.oracle.runtime.restoration import OraclePersonalCoreRestoration
@@ -115,6 +116,9 @@ def compose_core_storage(context):
         maintain=bootstrap.maintain,
         inspect_maintenance=bootstrap.inspect_maintenance,
         backup=OraclePersonalCoreBackup(operator, runtime, revision),
+        backup_for_update=partial(
+            backup_for_update, operator, runtime, revision, expected_history=context.history
+        ),
         restoration=OraclePersonalCoreRestoration(operator, runtime, revision),
         record_schemas=OracleRecordSchemaMaintenance(
             operator, runtime, revision, expected_history=context.history

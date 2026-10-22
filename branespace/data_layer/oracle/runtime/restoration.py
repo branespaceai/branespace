@@ -465,14 +465,22 @@ class OraclePersonalCoreRestoration:
         with open_connection(self._operator, maintenance=True) as connection:
             transactions = OracleUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
-                current = inspect_current_history(connection, transactions)
-                self._selection(connection, current, transactions)
+                if plan is None:
+                    current = inspect_current_history(connection, transactions)
+                    self._selection(connection, current, transactions)
+                    catalog = require_catalog(connection, transactions=transactions)
+                else:
+                    # Verify retained source bytes against their trusted declaration,
+                    # including while the selected schema is awaiting maintenance.
+                    _require_personal_namespace(connection)
+                    require_maintenance_privileges(connection, self._runtime)
+                    catalog = None
                 return verify_core_archive(
                     connection,
                     archive_path=archive_path,
                     archive_digest=archive_digest,
                     fingerprint=fingerprint,
-                    catalog=require_catalog(connection, transactions=transactions),
+                    catalog=catalog,
                     runtime_user=self._runtime.user,
                     expected_profile=None if plan is None else plan.declaration.catalog_profile,
                     migrations=None if plan is None else plan.source,

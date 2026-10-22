@@ -20805,3 +20805,39 @@ preparation during reconciliation. Log:
 `/private/tmp/brane-mysql-candidate-backup-verification-fixed.log`. Scoped Ruff and
 diff checks passed. Both owned TLS MySQL containers were removed. These are native
 R&D checks, not installer integration or release qualification.
+
+
+### Oracle candidate captures a pre-update native backup — R&D, 2026-10-22
+
+The Oracle adapter now supplies the existing `backup_for_update` port. It verifies
+the exact installed/candidate revisions, reviewed pending migrations, historical
+native catalog and empty, separately provisioned recovery workspace before capture.
+The source migration catalog is retained by the native backup service through anchor
+enrollment, snapshot fingerprinting and Data Pump export.
+
+Forward archive verification uses its trusted historical catalog independently of
+current-schema readiness. This permits verification before maintenance and of a
+retained backup during an interrupted update. Ordinary current-schema verification,
+workspace isolation, capture/replacement admission and history publication remain
+separate checks. No verification operation dispatches import or DDL.
+
+The real Oracle run passed **two tests in 329.937s**:
+
+- `OracleSchemaRecoveryTests.test_pre_update_inspection_rejects_undeclared_route_and_changed_native_schema`;
+- `OracleSchemaRecoveryTests.test_candidate_native_backup_captures_old_schema_and_restores_forward`.
+
+The refusal check also covers a mismatched candidate revision and proves no backup
+files were created. The round trip exercises the host update-backup entry point,
+then a synthetic approved schema update, explicit forward preparation/restoration,
+unchanged current binding, removal of later synthetic data and successful fresh
+writes. Log: `/private/tmp/brane-oracle-candidate-native-backup.log`. The owned 4 GiB
+Oracle container was removed.
+
+The shared backup/recovery architecture checks passed **10 tests in 0.409s**. The
+repository structure check passed with no errors (7,382 source files, 1,363 owned
+directories; 484 existing size warnings). Logs:
+`/private/tmp/brane-candidate-backup-port-architecture.log` and
+`/private/tmp/brane-candidate-backup-structure.log`. Scoped Ruff and diff checks
+passed. Production migration/recovery allowlists remain empty. Native installer
+backup-progress integration, SQL Server native archive composition and release
+qualification remain unfinished.

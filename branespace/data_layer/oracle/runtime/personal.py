@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 
+from branespace.data_layer.oracle.database.catalog import require_catalog
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.migrations import (
+    forward_recovery_catalog,
     load_migrations,
     require_migration_history,
 )
@@ -170,11 +172,48 @@ class OraclePersonalCoreStorageBootstrap:
             return applied
 
 
+def backup_for_update(operator, runtime, revision, scope, *, expected_history=None):
+    """Capture the original schema through the candidate's trusted native backup port."""
+    if type(scope) is not CoreStorageMaintenanceScope or scope.after != revision:
+        raise CoreStorageUnavailable("Update backup differs from its candidate revision.")
+    scope.require_compatible_forward()
+    if not scope.database_backup_required:
+        raise CoreStorageUnavailable("Update backup requires pending reviewed schema work.")
+    bootstrap = OraclePersonalCoreStorageBootstrap(
+        operator, runtime, expected_history=expected_history
+    )
+    if bootstrap.inspect_maintenance(scope.before, revision) != scope:
+        raise CoreStorageUnavailable("Update backup scope changed before capture.")
+    catalog = forward_recovery_catalog(scope.applied_migration_digest)
+    if (
+        catalog.target_digest != scope.migration_digest
+        or catalog.declaration.transformations != scope.pending
+    ):
+        raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
+    with open_connection(operator, maintenance=True) as connection:
+        transactions = OracleUnitOfWork(connection, readonly=True)
+        with transactions.read_snapshot():
+            require_selected_revision(
+                connection, scope.before, transactions=transactions, migrations=catalog.source
+            )
+            require_catalog(
+                connection,
+                transactions=transactions,
+                migrations=catalog.source,
+                expected_profile=catalog.declaration.catalog_profile,
+            )
+    with recovery_workspace(operator, runtime):
+        pass
+    return OraclePersonalCoreBackup(operator, runtime, scope.before, recovery_catalog=catalog)
+
+
 class OraclePersonalCoreBackup:
     """Native database capture while the host owns maintenance and recovery admission."""
 
-    def __init__(self, operator, runtime, revision):
+    def __init__(self, operator, runtime, revision, *, recovery_catalog=None):
         self._operator, self._runtime, self._revision = operator, runtime, revision
+        self._catalog = recovery_catalog
+        self._migrations = None if recovery_catalog is None else recovery_catalog.source
 
     def enroll_anchor(self, enrollment):
         from branespace.data_layer.oracle.runtime.history import OracleHistoryStore
@@ -192,7 +231,12 @@ class OraclePersonalCoreBackup:
             _require_personal_namespace(connection)
             transactions = OracleUnitOfWork(connection)
             with transactions.transaction(defer_unstarted=True) as scope:
-                require_selected_revision(connection, self._revision, transactions=transactions)
+                require_selected_revision(
+                    connection,
+                    self._revision,
+                    transactions=transactions,
+                    migrations=self._migrations,
+                )
                 require_maintenance_privileges(connection, self._runtime)
                 return OracleHistoryStore(connection, transactions).enroll_anchor(
                     enrollment, scope=scope
@@ -225,7 +269,9 @@ class OraclePersonalCoreBackup:
             # The ordinary writer gate permits coherent native readers on other
             # connections. It remains held until every host archive domain is done.
             with transactions.transaction(defer_unstarted=True) as scope:
-                require_selected_revision(control, self._revision, transactions=transactions)
+                require_selected_revision(
+                    control, self._revision, transactions=transactions, migrations=self._migrations
+                )
                 require_maintenance_privileges(control, self._runtime)
                 OracleHistoryReader(control, transactions).require_current(expected_history)
                 with open_connection(self._operator, maintenance=True) as connection:
@@ -285,7 +331,15 @@ class _PersonalCaptureLease:
 
         self._require_open()
         return native_snapshot(
-            self, self._connection, self._history, self._namespace._revision, timeout=300
+            self,
+            self._connection,
+            self._history,
+            self._namespace._revision,
+            timeout=300,
+            migrations=self._namespace._migrations,
+            expected_profile=None
+            if self._namespace._catalog is None
+            else self._namespace._catalog.declaration.catalog_profile,
         )
 
     def close(self):
