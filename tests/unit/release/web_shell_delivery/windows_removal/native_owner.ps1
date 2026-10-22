@@ -51,11 +51,8 @@ Line $client 'ordinary-owner-cleanup-complete'
 Finished $client
 Record 'native-owner-removal-completed-hold-retained'
 
-# The preceding single-account protocol has completed; discard only its exact
-# disposable pending marker before constructing a fresh two-account transaction.
-Remove-Item -LiteralPath $reservation -Force
-$reservation=$null
-# A fresh operation with no registered consumers must also acquire real custody.
+# The preceding single-account protocol has completed. A fresh operation with
+# no registered consumers must also acquire real custody.
 # Reset only this completed disposable marker; no product retry clears it.
 Remove-Item -LiteralPath $reservation -Force
 $reservation=$null
