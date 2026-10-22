@@ -9,6 +9,7 @@ its release bytes/HTML and Scheduler dispatch remain explicit fixture substitute
 
 import hashlib
 import http.client
+import json
 import os
 import queue
 import socket
@@ -474,6 +475,58 @@ def native_child(root, mode):
         scope.enter_context(patch.object(control, "send_control_payload", side_effect=send))
         result = runner.run(paths)
     print("resumed-service-exit:" + str(result), flush=True)
+
+
+class RunningPackageFixtureTests(unittest.TestCase):
+    def setUp(self):
+        from tests.unit.release.web_shell_delivery.windows_tasks import running_package_support
+
+        self.support = running_package_support
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = ensure_home(self.root / "home")
+        self.paths = SimpleNamespace(home=self.home)
+
+        def request(_paths, _operation, _selection):
+            return subprocess.run(
+                ["fixture-powershell.exe", "-EncodedCommand", "inert"],
+                stderr=subprocess.DEVNULL,
+                encoding="utf-8",
+            )
+
+        self.windows = SimpleNamespace(_TASK_SCRIPT=windows._TASK_SCRIPT, _task_request=request)
+
+    def test_task_diagnostics_keep_only_closed_phases_and_preserve_result(self):
+        expected = SimpleNamespace(
+            stderr="fixture-task:script-entered\nprivate request content\nfixture-task:unknown\n"
+        )
+        with patch.object(subprocess, "run", return_value=expected) as execute:
+            self.support._task_diagnostics(self.home, self.windows)
+            result = self.windows._task_request(self.paths, "publish", object())
+        self.assertIs(result, expected)
+        execute.assert_called_once()
+        files = list((self.home / "logs").glob("fixture-task-*.json"))
+        self.assertEqual(len(files), 1)
+        record = json.loads(files[0].read_bytes())
+        self.assertEqual(set(record), {"operation", "elapsed_seconds", "phases"})
+        self.assertEqual(record["operation"], "publish")
+        self.assertEqual(record["phases"], ["script-entered"])
+        self.assertNotIn("private request content", files[0].read_text())
+
+    def test_task_timeout_is_preserved_without_replay_or_raw_diagnostics(self):
+        error = subprocess.TimeoutExpired(
+            ["inert"], 15, stderr=b"fixture-task:registration-dispatch\nprivate request content"
+        )
+        with patch.object(subprocess, "run", side_effect=error) as execute:
+            self.support._task_diagnostics(self.home, self.windows)
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                self.windows._task_request(self.paths, "publish", object())
+        self.assertIs(caught.exception, error)
+        execute.assert_called_once()
+        files = list((self.home / "logs").glob("fixture-task-*.json"))
+        self.assertEqual(len(files), 1)
+        record = json.loads(files[0].read_bytes())
+        self.assertEqual(record["phases"], ["registration-dispatch"])
+        self.assertNotIn("private request content", files[0].read_text())
 
 
 @unittest.skipUnless(os.name == "nt", "Native ordinary Windows account required")

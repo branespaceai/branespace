@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-download, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-storage, linux-dnf, application-updates]
+        options: [all, windows-download, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-vm-fixture, windows-storage, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -214,6 +214,50 @@ jobs:
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows_package/owner_inspection_probe.ps1
           -Scope $env:BRANESPACE_WINDOWS_OWNER_SCOPE
+
+  windows-vm-fixture:
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-vm-fixture' }}
+    name: Windows / disposable running-update fixture validation
+    runs-on: windows-2025
+    timeout-minutes: 3
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Parse the administrator fixture without executing it
+        shell: powershell
+        run: |
+          $path = (Resolve-Path './tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1').Path
+          $tokens = $null; $errors = $null
+          $null = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          Write-Host 'RUNNING_UPDATE_VM_POWERSHELL_SYNTAX_PASSED'
+      - name: Exercise cleanup after interrupted fixture preparation
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $id = [guid]::NewGuid().ToString()
+          $work = Join-Path $env:ProgramFiles ('BranespaceUpdateRnD-' + $id)
+          $null = New-Item -ItemType Directory -Path $work
+          $certificate = $null
+          try {
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $identity = @{fixture_id=$id;owner_sid=$sid;signer_owner_sid=$sid}
+            $identity | ConvertTo-Json | Set-Content (Join-Path $work 'fixture-identity.json')
+            # This certificate never enters a trusted Root store.
+            $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Branespace running-update RnD ' + $id) -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddMinutes(10)
+            @{thumbprint=$certificate.Thumbprint} | ConvertTo-Json | Set-Content (Join-Path $work 'certificate.json')
+            & ./tests/unit/release/web_shell_delivery/windows_tasks/running_package_vm.ps1 -Mode Finish -Work $work
+            if (Test-Path ('Cert:\CurrentUser\My\' + $certificate.Thumbprint)) { throw 'Fixture certificate was not removed.' }
+            if (Test-Path (Join-Path $work 'selection.json')) { throw 'Cleanup unexpectedly needed prepared selection.' }
+            Write-Host 'INTERRUPTED_FIXTURE_CERTIFICATE_CLEANUP_PASSED'
+          } finally {
+            if ($null -ne $certificate -and (Test-Path ('Cert:\CurrentUser\My\' + $certificate.Thumbprint))) {
+              Remove-Item ('Cert:\CurrentUser\My\' + $certificate.Thumbprint) -DeleteKey -Force
+            }
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
 
   windows-storage:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'application-updates' }}

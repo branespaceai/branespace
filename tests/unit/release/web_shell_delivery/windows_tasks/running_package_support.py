@@ -1,0 +1,235 @@
+"""Disposable Windows package rehearsal hooks; never part of a release.
+
+Only release/catalog admission is synthetic. Native application custody, task
+identity, selected storage, update coordination, Core/Shell and shutdown are real.
+The copied test runtime opts in through its own .pth and fixture.json files.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import time
+import traceback
+from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+
+def coordinates():
+    from branespace.app.runtime.desktop import windows
+
+    application = Path(sys.executable).absolute().parent.parent
+    configuration = json.loads((application / "fixture.json").read_bytes())
+    identity = configuration["fixture_id"]
+    if (
+        configuration["schema"] != "branespace.windows_running_package_rnd.v1"
+        or str(UUID(identity)) != identity
+        or windows.user_sid() != configuration["owner_sid"]
+    ):
+        raise AssertionError("Unexpected disposable fixture account or application")
+    user, local = windows.user_paths()
+    home = user / "branespace-rnd" / ("running-package-" + identity) / "instance"
+    return application, configuration, home, user, local
+
+
+def release(**values):
+    from branespace.app.runtime.web_shell.installed_core import capture_release_file
+    from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
+
+    record = Path(values["compatibility_record_path"])
+    expected = values["expected_compatibility_record_sha256"]
+    if "sha256:" + hashlib.sha256(record.read_bytes()).hexdigest() != expected:
+        raise AssertionError("Disposable compatibility bytes changed")
+    captured = capture_release_file(record, role="synthetic Windows update release")
+    payloads = {}
+    with tarfile.open(record.parent / "shell.tar.gz", "r:gz") as archive:
+        for member in archive:
+            if (
+                not member.isfile()
+                or member.name in payloads
+                or not member.name.startswith("branespace-web-shell/")
+                or ".." in Path(member.name).parts
+                or not 0 < member.size <= 1024 * 1024
+                or len(payloads) >= 32
+            ):
+                raise AssertionError("Unexpected disposable Shell payload")
+            with archive.extractfile(member) as stream:
+                payloads[member.name] = stream.read()
+    return VerifiedWebShellRelease(
+        *(captured,) * 5, archive_payloads=payloads, manifest={}, core_version="synthetic"
+    )
+
+
+def _task_diagnostics(home, windows):
+    """Keep fixed phase labels for the cold request, without task XML or input."""
+    from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+    script = windows._TASK_SCRIPT
+    phases = (
+        ("$failure = 'service_operation_unverified'", "script-entered"),
+        ("  $request = [Console]::In.ReadToEnd() | ConvertFrom-Json", "utility-imported"),
+        ("  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()", "request-read"),
+        ("  $scheduler.Connect()", "scheduler-created"),
+        ("  $folder = $scheduler.GetFolder('\\')", "scheduler-connected"),
+        ("  $task = $null\n  try", "definition-prepared"),
+        ("    $task = $folder.RegisterTaskDefinition", "registration-dispatch"),
+        ("  if ($null -eq $task) {\n    if ($request.operation", "registration-returned"),
+        ("    RequireTask $task\n    switch", "definition-readback"),
+    )
+    for needle, label in phases:
+        if script.count(needle) != 1:
+            raise AssertionError("Task diagnostic marker no longer matches its source")
+        script = script.replace(
+            needle, "[Console]::Error.WriteLine('fixture-task:" + label + "')\n" + needle, 1
+        )
+    windows._TASK_SCRIPT = script
+    request, execute = windows._task_request, subprocess.run
+
+    def observed_request(paths, operation, selection):
+        phases_seen = []
+        started = time.monotonic()
+
+        def observed_run(command, **options):
+            if "-EncodedCommand" not in command:
+                return execute(command, **options)
+            raw = b""
+            try:
+                result = execute(command, **(options | {"stderr": subprocess.PIPE}))
+                raw = result.stderr
+                return result
+            except subprocess.TimeoutExpired as error:
+                raw = error.stderr or b""
+                raise
+            finally:
+                if isinstance(raw, bytes):
+                    raw = raw.decode("utf-8", errors="replace")
+                phases_seen.extend(
+                    line.removeprefix("fixture-task:")
+                    for line in raw.splitlines()
+                    if line in {"fixture-task:" + label for _, label in phases}
+                )
+
+        try:
+            with patch.object(subprocess, "run", side_effect=observed_run):
+                return request(paths, operation, selection)
+        finally:
+            if paths.home != home:
+                raise AssertionError("Diagnostic request escaped the disposable home")
+            write_bytes(
+                home / "logs" / ("fixture-task-" + uuid4().hex + ".json"),
+                json_bytes(
+                    {
+                        "operation": operation,
+                        "elapsed_seconds": round(time.monotonic() - started, 3),
+                        "phases": phases_seen,
+                    }
+                ),
+            )
+
+    windows._task_request = observed_request
+
+
+def install():
+    if os.name != "nt":
+        raise AssertionError("This fixture requires its Windows runtime")
+    application, configuration, home, _user, _local = coordinates()
+    from branespace.app.runtime.custody import direct_update, registration_update
+    from branespace.app.runtime.desktop import application as desktop_application
+    from branespace.app.runtime.desktop import runner, selection, windows
+    from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+    from branespace.app.runtime.web_shell import release_custody, supervisor
+
+    # The archive and entrypoint signatures still undergo native authentication.
+    # Only the synthetic release envelope and empty starter catalog are replaced.
+    desktop_application.catalog_roots = lambda _root: ()
+    for owner in (
+        desktop_application,
+        direct_update,
+        registration_update,
+        selection,
+        supervisor,
+        release_custody,
+    ):
+        owner.verify_web_shell_release = release
+    _task_diagnostics(home, windows)
+    start = supervisor.start_web_shell
+
+    def observed_start(spec, **options):
+        if spec.app_home != home:
+            raise AssertionError("Runtime escaped the disposable home")
+        path = home / "logs" / ("fixture-runtime-" + str(os.getpid()) + ".json")
+        try:
+            session = start(spec, **options)
+        except BaseException:
+            write_bytes(
+                home / "logs" / ("fixture-startup-" + uuid4().hex + ".txt"),
+                traceback.format_exc().encode()[-32768:],
+            )
+            raise
+        if session is None:
+            raise AssertionError("Unexpected setup in a paired fixture")
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.GetConsoleWindow.restype = ctypes.c_void_p
+        api.GetCurrentProcess.restype = ctypes.c_void_p
+        api.IsProcessInJob.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        in_job = ctypes.c_int()
+        if not api.IsProcessInJob(api.GetCurrentProcess(), None, ctypes.byref(in_job)):
+            session.stop()
+            raise AssertionError("Cannot inspect the disposable runner job")
+        facts = {
+            "pid": os.getpid(),
+            "console_attached": bool(api.GetConsoleWindow()),
+            "in_job": bool(in_job.value),
+            "application": str(application),
+            "generation": configuration["generation"],
+            "children": [
+                {"role": child.role, "pid": child.process.pid} for child in session._children
+            ],
+            "state": "running",
+        }
+        try:
+            write_bytes(path, json_bytes(facts))
+        except BaseException:
+            session.stop()
+            raise
+
+        class Observation:
+            def __enter__(self):
+                session.__enter__()
+                return self
+
+            def wait(self):
+                result = session.wait()
+                facts["result"] = result
+                return result
+
+            def __exit__(self, *args):
+                try:
+                    return session.__exit__(*args)
+                finally:
+                    facts["state"] = "settled"
+                    facts["child_exits"] = [child.process.poll() for child in session._children]
+                    write_bytes(path, json_bytes(facts), replace=True)
+                    for child in session._children:
+                        tail = child.errors.private_tail()
+                        if tail:
+                            write_bytes(
+                                home
+                                / "logs"
+                                / ("fixture-" + str(os.getpid()) + "-" + child.role + ".txt"),
+                                tail[-32768:],
+                            )
+
+        return Observation()
+
+    runner.start_web_shell = observed_start

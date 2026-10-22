@@ -18962,3 +18962,47 @@ test directories satisfy the structure checker without exceptions (12 and 14
 files respectively; largest source files 781 and 619 physical lines). PowerShell
 execution and the same three continuation tests were verified by the passing
 Windows job rather than inferred from a local parser.
+
+
+### Combined running Windows package rehearsal preparation — R&D, 2026-10-22
+
+The disposable VM fixture now prepares a fresh Administrators-owned application
+and authenticated candidate, with real Branespace/BranespaceService entrypoints
+and the existing native update coordinator. Its ordinary-owner stages use the
+normal registration/start/remove operations and the original Task Scheduler
+entry. Core/Shell, selected-storage admission, native file publication, private
+completion and restart remain real. The release envelope and empty starter
+catalog are explicitly synthetic; no release or compatibility lock is qualified.
+An inert package resource differs between generations so the chosen SQLite
+provider must admit the actual changed code/resource digest while retaining
+its database and history identity.
+
+Preparation copies only a prior disposable runtime and verifies all 3,716 current
+Core source files against a manifest before copying. The transfer contains only
+33 changed Core files plus the three native helpers and fixture inputs. Native
+helpers compiled successfully with MinGW's strict warning checks inside the
+existing network-isolated, mount-free builder; the builder was stopped afterward.
+The seven-member synthetic Shell payload was assembled and read back through
+the fixture verifier. These preparation checks do not prove the VM workflow.
+
+Fixed phase markers around the ordinary Task Scheduler request preserve a
+possible first-registration timeout without replay. Two focused checks verify
+that success/timeout results are preserved and arbitrary stderr is excluded
+from the private phase report. The test keeps the existing request deadline.
+The administrator script requires separate Prepare/Update/Finish actions,
+retains uncertain attempts, and never automatically kills the mutating updater.
+It uses a one-day code-signing fixture identity in the preparing Administrator's
+own certificate stores; explicit Finish removes that identity and retains the
+application/data diagnostics. This temporary trust setup and the complete VM
+run have not yet been performed. Native PowerShell syntax verification is
+pending before any manual execution request.
+
+The challenge review found that fixture certificate cleanup depended on a late
+selection record. Preparation now records its identity before copying/signing,
+and Finish can remove the exact temporary certificate even if preparation never
+reached that selection. Cleanup does not require CodexBuddy to remain available.
+The focused Windows job parses the actual script and exercises this early-failure
+cleanup with an untrusted temporary certificate; execution is pending. Two local
+diagnostic regressions, Python AST/YAML parsing, Ruff check/format, whitespace,
+and both affected structural scopes pass without exceptions. No VM preparation
+or update has been attempted.
