@@ -18928,3 +18928,16 @@ through the existing desktop directory helper before preparing release inputs.
 No product ACL validation is relaxed. The original failure log remains at
 `/private/tmp/brane-windows-real-continuation-119577445122.log`. The real-child
 Windows continuation rerun remains pending.
+
+
+Run `39704411185` at `6902f6fef0373f981f4143d82a151c3fc08ab67f` failed
+before entering any continuation test. The unrelated fixture startup-task
+publication exceeded the product's 15-second PowerShell request bound; its
+log remains at `/private/tmp/brane-windows-real-continuation-119580938035.log`.
+The publication outcome was unverified and was not retried. This cold-account
+registration observation remains open for the full Windows installation check.
+The focused continuation scope now starts its same three tests directly in an
+ordinary disposable account, avoiding native compilation, signing and startup-task
+publication that those tests do not consume. Their existing explicit Scheduler
+and release-admission substitutions, real private custody/Core/Shell behavior,
+and test deadlines remain unchanged. Native verification is pending.

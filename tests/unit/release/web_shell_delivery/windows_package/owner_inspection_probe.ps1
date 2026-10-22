@@ -36,6 +36,16 @@ function Seal([string]$path, [bool]$directory) {
     }
     if ($directory) { [IO.Directory]::SetAccessControl($path,$acl) } else { [IO.File]::SetAccessControl($path,$acl) }
 }
+function CreateOrdinaryAccount {
+    $name = 'brn' + [guid]::NewGuid().ToString('N').Substring(0,12)
+    $random = New-Object byte[] 32
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $generator.GetBytes($random) } finally { $generator.Dispose() }
+    $password = ConvertTo-SecureString ('Aa1!'+[Convert]::ToBase64String($random)) -AsPlainText -Force
+    $user = New-LocalUser -Name $name -Password $password -AccountNeverExpires -PasswordNeverExpires -Description 'Disposable Branespace read-only inspection'
+    $script:account = @{Name=$name; Sid=$user.SID; Password=$password}
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+}
 function StartChild([string]$exe, [string]$arguments, [bool]$ordinary, [string]$role) {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $exe; $start.Arguments = $arguments
@@ -196,6 +206,21 @@ function ProbeLaunchControls {
 }
 
 try {
+    if ($Scope -ceq 'continuation') {
+        # These three resource/real-child tests explicitly substitute Scheduler
+        # dispatch and package admission. They do not use the native installer
+        # fixture's unrelated signed app, registry or startup-task publication.
+        CreateOrdinaryAccount
+        $code = "import sys;sys.path.insert(0,sys.argv[1]);from tests.unit.release.web_shell_delivery.windows_tasks.test_service_resume import exercise_native_resume;exercise_native_resume();exercise_native_resume(running=True);print('ordinary-process-service-resume-checks-passed',flush=True)"
+        $arguments = '-I -B -c "{0}" "{1}"' -f $code,(Get-Location).Path
+        $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-continuation'
+        Line $client 'ordinary-process-service-resume-checks-passed' 120000
+        Finished $client
+        Write-Host $client.Errors.Result
+        Record 'real-core-shell-continuation-at-retained-origin-and-cooperative-shutdown'
+        $result.passed=$true
+        return
+    }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'A native C compiler is required.' }
@@ -278,28 +303,11 @@ try {
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
     if ($Scope -notin @('completion','continuation')) { ProbeCurrentInteractiveOwner }
-    $name = 'brn' + [guid]::NewGuid().ToString('N').Substring(0,12)
-    $random = New-Object byte[] 32
-    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $generator.GetBytes($random) } finally { $generator.Dispose() }
-    $password = ConvertTo-SecureString ('Aa1!'+[Convert]::ToBase64String($random)) -AsPlainText -Force
-    $user = New-LocalUser -Name $name -Password $password -AccountNeverExpires -PasswordNeverExpires -Description 'Disposable Branespace read-only inspection'
-    $account = @{Name=$name; Sid=$user.SID; Password=$password}
-    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+    CreateOrdinaryAccount
     $arguments = '-I -S -B "{0}" "{1}" "{2}"' -f (Join-Path $bin 'client.py'),(Get-Location).Path,$shared
     $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-owner'
     Line $client 'ready'
     Record 'ordinary-owner-published-real-private-selection-and-task'
-    if ($Scope -ceq 'continuation') {
-        Send $client @{operation='running-service-resume'}
-        Line $client 'ordinary-process-service-resume-checks-passed' 120000
-        Send $client @{operation='finish'}
-        Line $client 'ordinary-owner-cleanup-complete'
-        Finished $client
-        Record 'real-core-shell-continuation-at-retained-origin-and-cooperative-shutdown'
-        $result.passed=$true
-        return
-    }
     . (Join-Path $fixtures '..\windows_tasks\task_controls.ps1')
     if ($Scope -cne 'completion') {
         ProbeInteractiveInspection
