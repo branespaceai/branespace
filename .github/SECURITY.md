@@ -1354,6 +1354,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Historical turn, pending-input, routing and occurrence facts grant no current mutation or dispatch:
   current-history selection and capacity preserve prior states without replay. Resuming a
   restored schedule captures new recurring intent under ordinary current permissions.
+- The approved forward-recovery boundary (ADR-175, 2026-10-22) permits an earlier
+  backup only through a trusted adapter's exact supported route to the selected
+  artifact/schema. Original archives remain immutable; historical catalogs and
+  transformations come from trusted code, not archive-supplied SQL. Native recovery
+  workspace is not another instance store. Canonical restoration binds original
+  and prepared fingerprints and retained current admission without fabricated
+  admission events, renumbered history, downgrade or effect replay. Unknown or
+  partial replacement stays closed. This authorizes implementation; it does not
+  claim any adapter transition already works or relax the update preflight gate.
 - ADR-175's bounded online vector provisioning exception uses only the selected
   trusted adapter and separate operator credentials. Ordinary runtime and feature
   plugins retain no DDL authority. Exact space/generation scope, adapter-chosen

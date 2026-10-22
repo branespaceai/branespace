@@ -3,7 +3,6 @@
 import hashlib
 from dataclasses import dataclass
 from functools import lru_cache
-from importlib import resources
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,6 +21,7 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
     require_storage_maintenance,
 )
+from branespace.data_layer.native_files import resources
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
@@ -174,7 +174,9 @@ def _artifact_digest(root) -> str:
             relative = prefix + item.name
             if item.is_dir():
                 visit(item, relative + "/")
-            elif item.is_file() and item.name.endswith((".py", ".sql", ".json")):
+            elif not item.is_file():
+                raise CoreStorageUnavailable("Bundled storage artifact entry is unavailable.")
+            elif item.name.endswith((".py", ".sql", ".json")):
                 name, content = relative.encode(), item.read_bytes()
                 digest.update(len(name).to_bytes(8))
                 digest.update(name)

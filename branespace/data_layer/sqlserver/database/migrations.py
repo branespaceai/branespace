@@ -3,8 +3,8 @@
 import json
 from dataclasses import dataclass
 from hashlib import sha256
-from importlib import resources
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.sqlserver.database.connection import (
     _LEGACY_SUBSTRATE_TABLES,
     _MEMORY_CORPUS_TABLES,

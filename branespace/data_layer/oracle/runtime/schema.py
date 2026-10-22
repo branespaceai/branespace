@@ -1,7 +1,8 @@
 """The exact Oracle managed lifecycle resource, installed with the native schema."""
 
 from hashlib import sha256
-from importlib import resources
+
+from branespace.data_layer.native_files import resources
 
 SCHEMA = (
     resources.files("branespace.data_layer.oracle.migrations")

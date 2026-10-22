@@ -3,10 +3,10 @@
 import json
 import re
 from hashlib import sha256
-from importlib import resources
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.oracle.agents.memory.initial_layout import InitialMemoryLayoutJournal
 from branespace.data_layer.oracle.agents.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.oracle.agents.memory.native_layout import generation_definition

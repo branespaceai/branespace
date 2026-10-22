@@ -2,8 +2,8 @@
 
 import json
 import re
-from importlib import resources
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.postgresql.database.migrations import (
     manifest_digest,
     require_migration_history,

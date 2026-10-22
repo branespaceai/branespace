@@ -6,11 +6,11 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass
-from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Protocol
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.sqlite.transactions.write_queue import (
     SQLiteWriterAdmissionReentry,
     SQLiteWriterAdmissionTimeout,
@@ -394,7 +394,9 @@ def _migration_resources(root: Traversable) -> Iterator[Traversable]:
     for resource in root.iterdir():
         if resource.is_dir():
             yield from _migration_resources(resource)
-        elif resource.is_file() and resource.name.endswith(".sql"):
+        elif not resource.is_file():
+            raise MigrationError("Migration resource entry is unavailable.")
+        elif resource.name.endswith(".sql"):
             yield resource
 
 

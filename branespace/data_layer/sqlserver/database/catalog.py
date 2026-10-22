@@ -2,8 +2,8 @@
 
 import json
 import re
-from importlib import resources
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.sqlserver.database.connection import _SUBSTRATE_TABLES
 from branespace.data_layer.sqlserver.database.migrations import (
     manifest_digest,

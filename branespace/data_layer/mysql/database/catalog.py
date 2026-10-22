@@ -2,7 +2,6 @@
 
 import json
 import re
-from importlib import resources
 
 from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES
 from branespace.data_layer.mysql.database.migrations import (
@@ -10,6 +9,7 @@ from branespace.data_layer.mysql.database.migrations import (
     require_migration_history,
 )
 from branespace.data_layer.mysql.database.statements import row, rows
+from branespace.data_layer.native_files import resources
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,

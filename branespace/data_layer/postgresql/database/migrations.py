@@ -7,8 +7,8 @@ import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from importlib import resources
 
+from branespace.data_layer.native_files import resources
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 

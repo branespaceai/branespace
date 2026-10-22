@@ -3,7 +3,6 @@
 import json
 from dataclasses import dataclass
 from hashlib import sha256
-from importlib import resources
 
 from branespace.data_layer.mysql.database.connection import (
     _LEGACY_SUBSTRATE_TABLES,
@@ -14,6 +13,7 @@ from branespace.data_layer.mysql.database.connection import (
 )
 from branespace.data_layer.mysql.database.statements import execute, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
+from branespace.data_layer.native_files import resources
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 _SOURCES = (

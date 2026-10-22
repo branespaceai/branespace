@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, linux-dnf, application-updates]
+        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-resources, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -360,7 +360,7 @@ jobs:
           }
 
   windows-storage:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'application-updates' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'windows-resources' || inputs.focused_check == 'application-updates' }}
     name: Windows / native storage and lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 10
@@ -405,13 +405,17 @@ jobs:
           python -m pip check
 
       - name: Check manual update discovery without an instance
+        if: ${{ inputs.focused_check != 'windows-resources' }}
         run: >-
           python -B -m unittest -v
           tests.unit.app.inspection.test_application_updates
           tests.unit.release.web_shell_delivery.windows.test_windows_desktop
 
+      - name: Check deep package resources for every database provider
+        run: python -B -m unittest -v tests.unit.substrate.storage.test_package_resources
+
       - name: Run disposable native file, recovery and update regressions
-        if: ${{ inputs.focused_check != 'application-updates' }}
+        if: ${{ inputs.focused_check != 'application-updates' && inputs.focused_check != 'windows-resources' }}
         env:
           BRANESPACE_DISPOSABLE_SHARED_APPLICATION_TEST: "1"
         # Hosted Windows uses an administrator account. This does not qualify

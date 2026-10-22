@@ -10304,11 +10304,11 @@ preparation, update integration and the complete installed workflow remain.
 No performance benchmark, release qualification, repin or public deployment ran;
 the owner's development home and Windows IIS/MSSQL application were untouched.
 
-## Restore a pre-update backup into the selected version — proposed 2026-10-19
+## Restore a pre-update backup into the selected version — approved 2026-10-22
 
-**Status: proposed; not implementation authority.** This bounded amendment would
-extend ADR-175's personal recovery/admission contract. ADR-162's installation
-owner and ADR-175's separate explicit restoration authority remain unchanged.
+**Status: owner approved 2026-10-22; implementation R&D.** The accepted in-place
+ADR-175 amendment governs this work. This plan is supporting material. ADR-162's
+installation owner and separate explicit restoration authority remain unchanged.
 
 ### Observed problem and intended experience
 
@@ -10373,10 +10373,10 @@ recovery preserves the selected version but requires explicit adapter support an
 tests for each supported transition. An unavailable route postpones that update
 before file replacement; it does not silently choose another provider.
 
-### Implementation and evidence after approval
+### Implementation and evidence
 
-Record the bounded ADR-175 amendment and coordinated register/security/invariant
-updates first. Start with an actual code-only SQLite update, then one exact
+The ADR-175 amendment and coordinated register/security/invariant updates record
+the approval. Start with an actual code-only SQLite update, then one exact
 compatible additive schema change, using the same typed contracts later exercised
 by PostgreSQL, Oracle, MySQL and SQL Server adapters. Prove unchanged source
 archives, selected destination and current revision; correct new history and
@@ -19952,3 +19952,27 @@ under existing update custody before application replacement. This is tracked
 implementation work under the approved normal-update/backup decisions, not a
 claim that schema-changing updates already work. Code-only updates retain their
 existing evidence; no database benchmark or live-instance mutation was performed.
+
+
+## Windows candidate resource paths — R&D correction, 2026-10-22
+
+The owner-reported running-update fixture reached candidate inspection without
+creating an application hold, private update attempt or registration journal.
+Its installed SQLite catalog and database had 118 migrations. The longer candidate
+path exposed only 115 even though all 118 SQL files existed: Windows legacy path
+reads omitted versions 0035, 0037 and 0038. A process-only diagnostic using extended
+filesystem paths restored all 118 and passed read-only update inspection for the
+one running consumer. The old Core/Shell and failed candidate remain retained.
+
+The correction uses extended native resource addresses for filesystem-backed
+Windows packages across all five storage adapters. Relative artifact names and
+bytes, zip resource readers, module origins, instance paths and OS policy remain
+unchanged. Unreadable migration/artifact entries now fail explicitly instead of
+silently disappearing from an inventory. Focused local resource, storage digest
+and governance checks pass; Windows-native deep-path CI and the corrected running
+update rehearsal remain required. No database engine integration, release
+qualification, public publication or development-home mutation is claimed.
+
+The independently approved forward-recovery amendment is recorded in ADR-175,
+its register, ADR-162, security guidance and focused governance checks. That
+approval has not yet implemented forward recovery or automatic update backup.

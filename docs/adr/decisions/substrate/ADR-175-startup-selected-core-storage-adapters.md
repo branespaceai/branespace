@@ -5,31 +5,21 @@ Date: 2026-10-05
 ## Status
 
 Accepted
-Owner-approved 2026-10-05: preserve initialization during replacement; separate
-native-authenticated OS-vault setup and same-deployment restoration under ADR-173/174.
-Ordinary Shell, vault upserts and DB-backed onboarding retain their authority.
-Clarified 2026-10-09/10: ADR-010 grants, ADR-121 Memory Job custody and ADR-122
-computer execution use selected persistence without changing authority or uncertainty;
-startup factories receive admitted inputs, not private bootstrap/discovery authority.
-Clarified 2026-10-12: native setup may probe transient credentials before vault creation.
-Owner-approved 2026-10-12: personal loopback TCP; verified TLS otherwise, using normal
-trust or imported public CA bytes. Owner-directed 2026-10-16: one selected database,
-at least 3NF, holds instance relational data including plugin content/vectors; physical
-files remain separate. Fresh databases/dev reset replace legacy import work.
-Owner-approved 2026-10-17: ADR-161 online native vector preparation uses separate
-operator authority; ADR-013/150 native record preparation retains exclusive maintenance,
-historical references and schema custody. Runtime DDL remains forbidden; optional
-external plugin databases retain ADR-154 authority selection, not hidden fallback.
-Owner-approved in-place amendment, 2026-10-16: ADR-162 normal updates delegate exact compatible-storage
-admission; other maintenance retains separate confirmation.
-Owner-approved 2026-10-18: personal native ownership may authorize same-instance backup
-and explicit recovery without managed enrollment; updates delegate capture, never restore.
-Clarified 2026-10-18: selected sessions expose the caller-captured history pin to consumers;
-reading it neither adopts database history nor authorizes restoration. ADR-162 clarifies
-that personal recovery requires ordinary fresh native browser pairing, without
-reviving historical browser authority or changing its recorded lifecycle. ADR-134's
-personal recovery clarification separates current work from retained historical turns
-and inputs; ADR-171/172 apply the same no-replay boundary to routing and schedules.
+Owner-approved 2026-10-05: immutable initialization and separate native vault setup/restoration;
+ADR-173/174 and ordinary Shell/vault/onboarding authority remain unchanged.
+Clarified 2026-10-09/10: selected persistence preserves ADR-010/121/122 authority and uncertainty;
+startup factories receive admitted inputs, not bootstrap/discovery authority.
+Owner-approved 2026-10-12: transient setup probes; personal loopback TCP, verified TLS otherwise.
+Owner-directed 2026-10-16: one selected database, at least 3NF, holds relational content/vectors;
+physical files remain separate. Fresh databases/dev reset replace legacy import work.
+Owner-approved 2026-10-17: separate operator authority for ADR-161 online vector preparation;
+ADR-013/150 record preparation retains exclusive maintenance and historical schema custody.
+Runtime DDL remains forbidden; optional external plugin databases retain ADR-154 authority.
+Owner-approved 2026-10-16: ADR-162 updates delegate exact compatible-storage admission only.
+Owner-approved 2026-10-18: personal backup and explicit recovery need no managed enrollment;
+updates delegate capture, never restore. Selected sessions expose caller-captured history only.
+ADR-162 retains fresh native pairing; ADR-134/171/172 retain historical work without replay.
+Owner-approved 2026-10-22: exact forward recovery retains selected revision/admission provenance.
 Implementation authorized; acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
@@ -253,12 +243,22 @@ acknowledgement without repeating replacement or minting a new history. READY in
 insufficient. Failed publication permits no rollback; ADR-173 reconfirmation remains required. Old
 queued work, routing and schedule receipts grant no replay; resuming a schedule captures new intent.
 
+Earlier backups are admissible only through a trusted adapter-declared exact forward recovery
+route to the selected artifact/schema. Validate immutable source bytes, retained manifest and
+historical catalog against adapter-owned declarations, never archive-supplied executable SQL.
+Typed ports bind source/prepared fingerprints, transformations and retained current admission.
+Native preparation uses recovery workspace under exclusive maintenance, not a second instance
+store. The canonical restore receipt binds this provenance without fabricated admission events
+or renumbered history. Preserve the current provider, destination, namespace, store identity and
+admitted revision; no application/schema downgrade follows. Unknown or destructive routes fail
+before replacement; partial transformation retains explicit recovery custody without blind retry.
+
 This does not detect every out-of-band same-history rollback or joint replay of anchor and DB.
-Ordinary maintenance does not advance history; native setup authority alone cannot authorize
-restoration. An exact normal update may capture its required recovery point automatically, but
-restoration requires a separate owner action. Its exact schema/artifact recovery route must be
-demonstrated before capture satisfies an update prerequisite; retained executables alone are
-insufficient.
+Ordinary maintenance does not advance history; native setup alone cannot authorize restoration.
+An exact normal update may capture its recovery point, but restoration requires a separate owner
+action. Its exact schema/artifact recovery route must be demonstrated before satisfying an update
+prerequisite. Retained executables alone are insufficient. Forward recovery replaces exact-revision
+only restoration; its cost is adapter-owned historical catalogs and tested transformations.
 
 ### Engine and storage-owner independence
 

@@ -287,6 +287,17 @@ Forward-maintenance scope and provider backup/recovery prerequisites precede fil
 replacement; exclusion and canonical receipts remain mandatory. Other provider or
 destination choices, incompatible/unknown maintenance and uncertain completion
 retain guided recovery. Managed ADR-174 authority remains unchanged.
+The owner-approved 2026-10-22 forward-recovery amendment permits explicit restoration
+from an earlier backup through an exact trusted adapter route while retaining the current
+selected artifact/schema and destination. Immutable source validation, native preparation,
+complete current-tail/deletion retention and canonical admission provenance remain mandatory;
+no admission-event fabrication, history renumbering, downgrade or automatic restore follows.
+A code-only update invalidating its prior backup supplies concrete pressure. The durable
+recovery contract and alternatives (same-revision refusal or excluded downgrade) belong to
+ADR-175, coordinated with ADR-162's existing capture-only delegation. This bounded, engine-
+independent amendment needs no new number, companion or identity retirement. Implementation
+and transition qualification remain separate; no historical dev-data importer is authorized.
+
 The owner-approved 2026-10-18 amendment extends same-instance backup and explicit
 restoration to personal native ownership without managed enrollment. The selected
 adapter captures the database; file/configuration archives remain separate and bound

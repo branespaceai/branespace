@@ -11,9 +11,9 @@ import tempfile
 import time
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
-from importlib import resources
 from pathlib import Path
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.native_files.archive import private_archive as _archive
 from branespace.data_layer.postgresql.database.archive_envelope import MAGIC, pack, unpack
 from branespace.data_layer.postgresql.database.catalog import require_catalog

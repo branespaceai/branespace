@@ -8,10 +8,10 @@ import json
 import time
 from dataclasses import dataclass
 from hashlib import sha256
-from importlib import resources
 
 from oracledb import DatabaseError
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.oracle.database.connection import (
     _LEGACY_SUBSTRATE_TABLES,
     _MEMORY_CORPUS_TABLES,
