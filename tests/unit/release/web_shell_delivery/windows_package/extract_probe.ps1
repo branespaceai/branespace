@@ -7,7 +7,8 @@ if ($env:BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST -cne '1' -or
     $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows') {throw 'Disposable Windows CI only.'}
 $work=Join-Path $env:RUNNER_TEMP ('brane-extract-'+[Guid]::NewGuid().ToString('N'))
 $stage=Join-Path $env:ProgramFiles ('BranespaceExtractRnD-'+[Guid]::NewGuid().ToString('N'))
-$null=New-Item -ItemType Directory -Path $work,$stage
+$commandRoot=$stage+'-command'
+$null=New-Item -ItemType Directory -Path $work,$stage,$commandRoot
 $utf8=[Text.UTF8Encoding]::new($false)
 $checks=[Collections.Generic.List[string]]::new()
 $Selection=$Selection.Clone()
@@ -76,9 +77,29 @@ function Extract([string]$name,[int]$expected,[string]$destination,[string]$mode
     } finally {if (-not $process.HasExited) {$process.Kill();$null=$process.WaitForExit(5000)};$process.Dispose()}
     $checks.Add($name);Write-Host ('native-extraction-'+$name)
 }
+function Installer([string]$name,[string[]]$arguments,[int]$expected,[string]$message) {
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=Join-Path $stage 'BranespaceInstaller.exe'
+    $start.Arguments=($arguments | ForEach-Object {'"'+$_+'"'}) -join ' '
+    $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    $process=[Diagnostics.Process]::Start($start)
+    try {
+        $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(60000) -or -not $output.Wait(1000) -or -not $errors.Wait(1000)) {throw 'Data-free installer command deadline.'}
+        [IO.File]::WriteAllText((Join-Path $work ($name+'.log')),$output.Result+$errors.Result,$utf8)
+        if ($process.ExitCode -ne $expected -or ($message -and -not ($output.Result+$errors.Result).Contains($message))) {
+            throw ('Installer '+$name+' exit='+$process.ExitCode+' output='+$output.Result+' diagnostics='+$errors.Result)
+        }
+    } finally {
+        # These cases have an empty inventory and create no instance/task/database.
+        if (-not $process.HasExited) {$process.Kill();$null=$process.WaitForExit(5000)}
+        $process.Dispose()
+    }
+    $checks.Add($name);Write-Host ('native-installer-'+$name)
+}
 try {
     Add-Type -AssemblyName System.IO.Compression
-    Seal $stage $true
+    Seal $stage $true;Seal $commandRoot $true
     Copy-Item -LiteralPath (Join-Path $Directory 'BranespaceInstaller.exe') -Destination $stage
     Seal (Join-Path $stage 'BranespaceInstaller.exe') $false
     $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -95,6 +116,12 @@ try {
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
+    $installerBuild=Join-Path $work 'installer-build'
+    $null=& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory $installerBuild
+    Copy-Item -LiteralPath (Join-Path $installerBuild 'BranespaceInstaller.exe') -Destination (Join-Path $stage 'BranespaceInstaller.exe') -Force
+    $signature=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath (Join-Path $stage 'BranespaceInstaller.exe') -Certificate $Certificate -HashAlgorithm SHA256
+    if ($signature.Status -ne 'Valid') {throw 'Product installer fixture signature failed.'}
+    Seal (Join-Path $stage 'BranespaceInstaller.exe') $false
     Inputs @(@{name='small.txt';bytes=32},@{name='nested/data.bin';bytes=8388608},@{name='empty/';bytes=0},@{name=('powers'+[char]0x00b2+'.txt');bytes=16})
     $destination=Join-Path $stage 'valid'
     Extract 'valid-streaming-application-data' 0 $destination
@@ -212,6 +239,42 @@ try {
     Extract 'initial-receipt-never-overwritten' 76 $collision 'initial'
     if ([IO.File]::ReadAllText($priorReceipt,$utf8) -cne 'prior completion evidence' -or
         [IO.File]::ReadAllText((Join-Path $stage '.initial-prior-receipt.branespace-update-pending'),$utf8) -cne $initialIntent) {throw 'Prior receipt or uncertain hold changed.'}
+    # Exercise the shipped command and build, not a probe which duplicates its
+    # orchestration. Payload files are signed fixtures; no candidate is executed.
+    $commandApp=Join-Path $commandRoot 'Branespace'
+    $commandId=[guid]::NewGuid().ToString()
+    $coordinates=@($chosen.ExpectedVersion,$chosen.ExpectedArchitecture,$chosen.ExpectedCompatibilitySha256,
+        $chosen.ExpectedArchiveSha256,[string]$chosen.ExpectedArchiveBytes,$chosen.AllowedSignerSha256[0])
+    Installer 'first-installation-command' (@('install',$commandApp,$commandId)+$coordinates) 0 'installation-complete'
+    $commandReceipt=$commandApp+'.branespace-installed.'+$commandId
+    $commandIntent="branespace.windows_initial_install.v1`n$commandId`n$($chosen.ExpectedArchiveSha256)`n"
+    if ([IO.File]::ReadAllText($commandReceipt,$utf8) -cne $commandIntent -or
+        [IO.Directory]::GetFileSystemEntries((Join-Path $commandRoot '.Branespace.branespace-consumers')).Length -ne 1) {throw 'Command first-installation state differs.'}
+    Installer 'existing-first-installation-refused' (@('install',$commandApp,$commandId)+$coordinates) 65 'expected installed/absent state'
+    $commandNext=[guid]::NewGuid().ToString()
+    Installer 'empty-inventory-update-command' (@('update',$commandApp,$commandNext)+$coordinates) 0 'update-complete'
+    if (-not [IO.File]::Exists($commandApp+'.branespace-completed.'+$commandNext) -or
+        -not [IO.Directory]::Exists($commandApp+'.branespace-previous.'+$commandNext) -or
+        [IO.File]::Exists((Join-Path $commandRoot '.Branespace.branespace-update-pending'))) {throw 'Command update state differs.'}
+    foreach ($item in $candidateInputs) {
+        if ($item.ContainsKey('file') -and (Get-FileHash -LiteralPath (Join-Path $commandApp $item.name)).Hash -cne
+            (Get-FileHash -LiteralPath $item.file).Hash) {throw 'Command-published bytes differ.'}
+    }
+    $invalid=Join-Path $commandRoot 'Invalid'
+    Installer 'invalid-command-no-effects' (@('repair',$invalid,$commandId)+$coordinates) 64 'Usage:'
+    Installer 'invalid-id-no-effects' (@('install',$invalid,'../invalid')+$coordinates) 64 'Usage:'
+    $overflow=$coordinates.Clone();$overflow[4]='9223372036854775808'
+    Installer 'overflowing-size-no-effects' (@('install',$invalid,$commandId)+$overflow) 64 'Usage:'
+    Installer 'duplicate-signer-no-effects' (@('install',$invalid,$commandId)+$coordinates+@($coordinates[5])) 64 'Usage:'
+    $untrusted=$coordinates.Clone();$untrusted[5]='0'*64
+    Installer 'untrusted-payload-no-effects' (@('install',$invalid,$commandId)+$untrusted) 65 'could not be authenticated'
+    if (@(Get-ChildItem -LiteralPath $commandRoot -Force | Where-Object {$_.Name -like '*Invalid*'}).Count) {throw 'Rejected command changed its target.'}
+    $heldInitial=Join-Path $commandRoot 'Interrupted'
+    Extract 'command-interruption-fixture' 0 $heldInitial 'initial-interrupt'
+    $heldMarker=Join-Path $commandRoot '.Interrupted.branespace-update-pending'
+    $heldBytes=[IO.File]::ReadAllText($heldMarker,$utf8)
+    Installer 'interrupted-first-installation-not-retried' (@('install',$heldInitial,$initialId)+$coordinates) 75 'phase=initial-installation'
+    if ([IO.Directory]::Exists($heldInitial) -or [IO.File]::ReadAllText($heldMarker,$utf8) -cne $heldBytes) {throw 'Command replayed or cleared interrupted installation.'}
     Extract 'update-staging-cannot-use-initial-completion' 0 (Join-Path $stage 'initial-wrong-operation') 'initial-stage'
     if (-not [IO.File]::Exists((Join-Path $stage '.initial-wrong-operation.branespace-update-pending')) -or
         [IO.File]::Exists((Join-Path $stage ('initial-wrong-operation.branespace-installed.'+$initialId)))) {throw 'Wrong operation cleared its hold.'}
@@ -285,7 +348,8 @@ try {
     $wrong=$candidateInputs.Clone();$wrong[0]=@{name='bin/Branespace.exe';file=$x86}
     Inputs $wrong
     Extract 'candidate-signed-wrong-architecture-refused' 75 (Join-Path $stage 'candidate-x86') 'candidate'
-    Write-Host (([ordered]@{qualified=$false;payload_executed=$false;instance_opened=$false;passed=$true;checks=@($checks)})|ConvertTo-Json -Depth 4)
+    Write-Host (([ordered]@{qualified=$false;candidate_entry_executed=$false;native_installer_executed=$true;instance_opened=$false;passed=$true;checks=@($checks)})|ConvertTo-Json -Depth 4)
 } finally {
     if ([IO.Directory]::Exists($stage)) {Remove-Item -LiteralPath $stage -Recurse -Force}
+    if ([IO.Directory]::Exists($commandRoot)) {Remove-Item -LiteralPath $commandRoot -Recurse -Force}
 }

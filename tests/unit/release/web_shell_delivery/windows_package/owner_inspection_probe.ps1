@@ -254,6 +254,8 @@ try {
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) { throw 'Native inspection compilation failed.' }
+    $installerBuild=Join-Path $work 'installer-build'
+    $null=& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory $installerBuild
     $directoryFixture=$shared+'-directory-custody'; $materializations.Add($directoryFixture)
     & (Join-Path $work 'DirectoryCustodyProbe.exe') $directoryFixture
     $result['native_directory_exit'] = $LASTEXITCODE
@@ -281,6 +283,8 @@ try {
         $signed = Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath (Join-Path $work $name) -Certificate $certificate -HashAlgorithm SHA256
         if ($signed.Status -ne 'Valid') { throw 'Disposable native signature failed.' }
     }
+    $signed=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath (Join-Path $installerBuild 'BranespaceInstaller.exe') -Certificate $certificate -HashAlgorithm SHA256
+    if ($signed.Status -ne 'Valid') {throw 'Product installer signature failed.'}
     Write-Host 'preflight-fixture-native-entries-signed'
     $bin = Join-Path $shared 'bin'
     $runtime = Join-Path $shared 'runtime'
@@ -428,7 +432,7 @@ try {
     } finally { if ($null -ne $archive) { $archive.Dispose() }; $output.Dispose() }
     Write-Host 'preflight-fixture-canonical-archive-written'
     $installer = Join-Path $payload 'BranespaceInstaller.exe'
-    Copy-Item -LiteralPath $probe -Destination $installer
+    Copy-Item -LiteralPath (Join-Path $installerBuild 'BranespaceInstaller.exe') -Destination $installer
     $doc = [ordered]@{schema='branespace.windows_download.v1';version='0.1.0';architecture='x86_64'
         compatibility_sha256=(Get-FileHash $compatibility -Algorithm SHA256).Hash.ToLowerInvariant()
         archive_sha256=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant();archive_bytes=(Get-Item $zip).Length
@@ -468,6 +472,7 @@ try {
     }
     foreach ($scenario in $preparations) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
+        if ($scenario -ceq 'complete') {$destination=$shared+'.branespace-worker.'+$id}
         $materializations.Add($destination)
         $materializations.Add($shared+'.branespace-next.'+$id)
         if ($scenario -ceq 'complete') {
@@ -475,7 +480,12 @@ try {
             $completionFiles.Add($receipt); $completionFiles.Add($receipt+'.files')
         }
         $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
-        $server=StartChild $probe $arguments $false ('authenticated-preparation-'+$scenario)
+        if ($scenario -ceq 'complete') {
+            $arguments='update "{0}" {1} {2} x86_64 {3} {4} {5} {6}' -f $shared,$id,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin
+            $server=StartChild $installer $arguments $false 'product-installer-command-update'
+        } else {
+            $server=StartChild $probe $arguments $false ('authenticated-preparation-'+$scenario)
+        }
         Line $server 'candidate-ready' 45000
         AwaitOwnerListener $server $id
         Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario=$scenario}
@@ -490,7 +500,7 @@ try {
         } else {
             if ($scenario -in @('stop','complete')) {
                 Line $client $(if ($scenario -ceq 'complete') {'native-stopped-private-update-completed-with-state-unchanged'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
-                Line $server $(if ($scenario -ceq 'complete') {'stopped-private-update-completed-and-task-settled=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
+                Line $server $(if ($scenario -ceq 'complete') {'update-complete'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
             } elseif ($scenario -ceq 'unreserved') {
                 Line $client 'native-preparation-unreserved-cancelled-with-private-data-unchanged' 60000
                 Line $server 'preparation-unreserved-stop-refused=1' 60000
@@ -552,7 +562,7 @@ try {
                         $entry.Process.Dispose(); $entry.Closed=$true
                     }
                     Copy-Item -LiteralPath ($receipt+'.files') -Destination (Join-Path $work 'retained-publication-journal.txt')
-                    Record 'authenticated-stopped-private-update-completion-and-native-task-settlement'
+                    Record 'product-installer-command-authenticated-stopped-update-and-native-task-settlement'
                 } else {
                     # Explicit teardown of this data-free stopped fixture only.
                     Remove-Item -LiteralPath $marker -Force
