@@ -12,6 +12,7 @@ $shared = Join-Path $env:ProgramFiles ('BranespaceInspectionRnD-' + [Guid]::NewG
 $candidate = $shared + '-candidate'
 $null = New-Item -ItemType Directory -Path $work
 $account = $null
+$accounts = New-Object Collections.Generic.List[object]
 $reservation = $null; $reservationWriter = $null
 $certificate = $null; $store = $null
 $payload = $shared + '-payload'
@@ -44,6 +45,7 @@ function CreateOrdinaryAccount {
     $password = ConvertTo-SecureString ('Aa1!'+[Convert]::ToBase64String($random)) -AsPlainText -Force
     $user = New-LocalUser -Name $name -Password $password -AccountNeverExpires -PasswordNeverExpires -Description 'Disposable Branespace read-only inspection'
     $script:account = @{Name=$name; Sid=$user.SID; Password=$password}
+    $accounts.Add($script:account)
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
 }
 function StartChild([string]$exe, [string]$arguments, [bool]$ordinary, [string]$role) {
@@ -616,7 +618,7 @@ try {
             $child.Process.Dispose()
         }
     }
-    if ($null -ne $account) {
+    foreach ($account in $accounts) {
         $actual = Get-LocalUser -SID $account.Sid -ErrorAction SilentlyContinue
         if ($null -ne $actual -and $actual.Name -ceq $account.Name) { Remove-LocalUser -SID $account.Sid }
         $account.Password.Dispose()

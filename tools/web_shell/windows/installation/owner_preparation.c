@@ -264,6 +264,7 @@ struct bw_owner_removal {
     const BwConsumerSnapshot *inventory;
     BwOwnerLaunch *launch;
     BwOwnerChannel *channel;
+    HANDLE peer;
     DWORD thread;
     char digest[65], selection[65], operation[37];
     int state; /* 1 inspected; 2 dispatched/unknown; 3 prepared; 4 terminal. */
@@ -349,6 +350,7 @@ BwOwnerRemoval *bw_owner_removal_open(const BwConsumerSnapshot *snapshot,
         !(owner->launch = bw_owner_launch_removal(app, account, identity)) ||
         !(owner->channel = bw_owner_listen(sid, id)) || !bw_owner_launch_start(owner->launch) ||
         !bw_owner_accept(owner->channel, remaining(until, 10000)) ||
+        !(owner->peer = bw_owner_peer_exit_handle(owner->channel)) ||
         !bw_owner_send(owner->channel, body, used, remaining(until, 10000)) ||
         !removal_received(owner, "inspected", until) || !removal_current(owner, 0)) goto done;
     owner->state = 1; ok = 1;
@@ -383,7 +385,8 @@ int bw_owner_removal_retire(BwOwnerRemoval *owner, DWORD timeout) {
     if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
         !removal_received(owner, "completed", until)) return 0;
     bw_owner_close(owner->channel); owner->channel = NULL;
-    if (!bw_owner_launch_complete_removal(owner->launch, BW_OWNER_UPDATE_COMPLETED, remaining(until, 5000))) return 0;
+    if (WaitForSingleObject(owner->peer, remaining(until, 5000)) != WAIT_OBJECT_0 ||
+        !bw_owner_launch_complete_removal(owner->launch, BW_OWNER_UPDATE_COMPLETED, remaining(until, 5000))) return 0;
     owner->state = 4; return 1;
 }
 
@@ -396,7 +399,8 @@ int bw_owner_removal_cancel(BwOwnerRemoval *owner, DWORD timeout) {
     if (!length || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
         !removal_received(owner, "cancelled", until)) return 0;
     bw_owner_close(owner->channel); owner->channel = NULL;
-    if (!bw_owner_launch_complete_removal(owner->launch, BW_OWNER_UPDATE_CANCELLED, remaining(until, 5000))) return 0;
+    if (WaitForSingleObject(owner->peer, remaining(until, 5000)) != WAIT_OBJECT_0 ||
+        !bw_owner_launch_complete_removal(owner->launch, BW_OWNER_UPDATE_CANCELLED, remaining(until, 5000))) return 0;
     owner->state = 4; return 1;
 }
 
@@ -404,5 +408,136 @@ void bw_owner_removal_release(BwOwnerRemoval *owner) {
     if (!owner || owner->thread != GetCurrentThreadId()) return;
     bw_owner_close(owner->channel);
     bw_owner_launch_release(owner->launch);
+    if (owner->peer) CloseHandle(owner->peer);
     HeapFree(GetProcessHeap(), 0, owner);
+}
+
+/* All-account removal retains its protected hold after every terminal reply.
+ * The original inventory is borrowed; the fresh empty inventory and native
+ * image-write custody stay owned here until the installer finishes or exits. */
+enum removal_phase { REMOVAL_INSPECTED, REMOVAL_PREPARING, REMOVAL_PREPARED,
+    REMOVAL_RESERVING, REMOVAL_RETIRING, REMOVAL_HELD, REMOVAL_CANCELLING, REMOVAL_CANCELLED };
+struct bw_removal_group {
+    BwConsumerSnapshot *inventory, *empty;
+    BwOwnerRemoval **owners;
+    BranespaceWindowsUpdateGuard *guard;
+    wchar_t *application;
+    size_t count;
+    DWORD thread, intent_size;
+    ULONGLONG until;
+    char intent[192];
+    enum removal_phase phase;
+};
+
+static int removal_group_current(BwRemovalGroup *group) {
+    return group && group->thread == GetCurrentThreadId() && bw_consumers_current(group->inventory);
+}
+
+void bw_removal_group_release(BwRemovalGroup *group) {
+    if (!group || group->thread != GetCurrentThreadId()) return;
+    for (size_t i = 0; i < group->count; ++i) bw_owner_removal_release(group->owners[i]);
+    if (group->owners) HeapFree(GetProcessHeap(), 0, group->owners);
+    bw_consumers_release(group->empty);
+    if (group->guard) branespace_windows_update_guard_close(group->guard);
+    if (group->application) HeapFree(GetProcessHeap(), 0, group->application);
+    HeapFree(GetProcessHeap(), 0, group);
+}
+
+BwRemovalGroup *bw_removal_group_open(BwConsumerSnapshot *inventory, const char *operation) {
+    const wchar_t *application = bw_consumers_application(inventory);
+    size_t count = 0, own = 0;
+    const struct bw_consumer *records = bw_consumers_records(inventory, &count);
+    if (!application || !records || count > BW_CONSUMER_LIMIT || !bw_consumers_current(inventory)) return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        char raw[BW_CONSUMER_RECORD_LIMIT];
+        if (!bw_consumer_encode(&records[i], raw) || strcmp(records[i].state, "active")) return NULL;
+        int order = i ? strcmp(records[i-1].sid, records[i].sid) : -1;
+        if (order > 0 || (i && !order && strcmp(records[i-1].registration, records[i].registration) >= 0)) return NULL;
+        own = order ? 1 : own+1;
+        if (own > 64) return NULL;
+    }
+    BwRemovalGroup *group = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*group));
+    if (!group) return NULL;
+    group->thread = GetCurrentThreadId(); group->inventory = inventory;
+    group->until = GetTickCount64()+120000;
+    size_t bytes = (wcslen(application)+1)*sizeof(wchar_t);
+    group->application = HeapAlloc(GetProcessHeap(), 0, bytes);
+    if (!group->application) goto failed;
+    memcpy(group->application, application, bytes);
+    if (!bw_owner_removal_intent(inventory, operation, group->intent, &group->intent_size)) goto failed;
+    if (count) {
+        group->owners = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, count*sizeof(*group->owners));
+        if (!group->owners) goto failed;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (i && !strcmp(records[i-1].sid, records[i].sid)) continue;
+        BwOwnerRemoval *owner = bw_owner_removal_open(inventory, records[i].sid, operation,
+            remaining(group->until, 120000));
+        if (!owner) goto failed;
+        group->owners[group->count++] = owner;
+    }
+    if (!removal_group_current(group)) goto failed;
+    return group;
+failed:
+    bw_removal_group_release(group);
+    return NULL;
+}
+
+int bw_removal_group_prepare(BwRemovalGroup *group) {
+    if (!group || group->phase != REMOVAL_INSPECTED || !remaining(group->until, 120000) ||
+        !removal_group_current(group)) return 0;
+    group->phase = REMOVAL_PREPARING;
+    for (size_t i = 0; i < group->count; ++i) {
+        char intent[192]; DWORD length = 0;
+        if (!bw_owner_removal_prepare(group->owners[i], remaining(group->until, 120000)) ||
+            !bw_owner_removal_reservation(group->owners[i], intent, &length) ||
+            length != group->intent_size || memcmp(intent, group->intent, length)) return 0;
+    }
+    if (!removal_group_current(group)) return 0;
+    group->phase = REMOVAL_PREPARED;
+    return 1;
+}
+
+int bw_removal_group_cancel(BwRemovalGroup *group) {
+    if (!group || group->thread != GetCurrentThreadId() ||
+        (group->phase != REMOVAL_INSPECTED && group->phase != REMOVAL_PREPARING &&
+         group->phase != REMOVAL_PREPARED)) return 0;
+    group->phase = REMOVAL_CANCELLING;
+    ULONGLONG until = GetTickCount64()+35000;
+    int settled = 1;
+    for (size_t i = 0; i < group->count; ++i)
+        if (!bw_owner_removal_cancel(group->owners[i], remaining(until, 35000))) settled = 0;
+    if (settled) group->phase = REMOVAL_CANCELLED;
+    return settled;
+}
+
+int bw_removal_group_retire(BwRemovalGroup *group) {
+    if (!group || group->phase != REMOVAL_PREPARED || !remaining(group->until, 120000) ||
+        !removal_group_current(group)) return 0;
+    for (size_t i = 0; i < group->count; ++i) {
+        char intent[192]; DWORD length = 0;
+        if (!bw_owner_removal_reservation(group->owners[i], intent, &length) ||
+            length != group->intent_size || memcmp(intent, group->intent, length)) return 0;
+    }
+    if (!removal_group_current(group)) return 0;
+    group->phase = REMOVAL_RESERVING; /* No cancellation or replay after this attempt. */
+    if (branespace_windows_update_guard(group->application, group->intent, group->intent_size,
+        BRANESPACE_GUARD_RESERVE, &group->guard) != BRANESPACE_GUARD_OK ||
+        !removal_group_current(group) || bw_consumers_thaw(group->inventory) != BW_CONSUMERS_OK) return 0;
+    group->phase = REMOVAL_RETIRING;
+    for (size_t i = 0; i < group->count; ++i)
+        if (!bw_owner_removal_retire(group->owners[i], remaining(group->until, 120000))) return 0;
+    if (!bw_consumers_thawed(group->inventory)) return 0;
+    /* Confirmed terminal replies include ordinary child exit and exact task
+     * cleanup. Release installer-side native image readers before claiming. */
+    for (size_t i = 0; i < group->count; ++i) {
+        bw_owner_removal_release(group->owners[i]); group->owners[i] = NULL;
+    }
+    size_t count = 1;
+    if (bw_consumers_freeze(group->application, 1, &group->empty) != BW_CONSUMERS_OK ||
+        !bw_consumers_records(group->empty, &count) || count || !bw_consumers_current(group->empty) ||
+        branespace_windows_update_guard_claim(group->guard) != BRANESPACE_GUARD_OK ||
+        !bw_consumers_current(group->empty)) return 0;
+    group->phase = REMOVAL_HELD;
+    return 1;
 }

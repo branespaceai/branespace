@@ -1,3 +1,22 @@
+function CheckRemovalTask([string]$sid, [string]$id, [bool]$retained) {
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try {$suffix=-join ($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($sid)) | ForEach-Object {$_.ToString('x2')})}
+    finally {$hash.Dispose()}
+    $taskPath='\ai.branespace.package-remove.'+$id+'.'+$suffix
+    $scheduler=New-Object -ComObject 'Schedule.Service'; $scheduler.Connect(); $folder=$scheduler.GetFolder('\')
+    $present=@($folder.GetTasks(1) | Where-Object {$_.Path -ceq $taskPath})
+    if ($retained) {
+        if ($present.Count -ne 1) {throw 'Unconfirmed removal task was not retained.'}
+        $task=$present[0]
+        if ($task.State -eq 4 -or @($scheduler.GetRunningTasks(1) | Where-Object {$_.Path -ceq $taskPath}).Count -ne 0 -or
+            $task.Definition.Actions.Count -ne 1 -or $task.Definition.Actions.Item(1).Path -cne ($shared+'\bin\Branespace.exe') -or
+            $task.Definition.Actions.Item(1).Arguments -cne ('--branespace-package-retire '+$id) -or
+            $task.Definition.Principal.RunLevel -ne 0 -or $task.Definition.Settings.AllowHardTerminate -or
+            $task.Definition.Settings.ExecutionTimeLimit -cne 'PT0S') {throw 'Retained removal task definition changed.'}
+        [IO.File]::WriteAllText((Join-Path $work ($id+'-'+$suffix+'-unconfirmed-removal-task.xml')),$task.Xml)
+        $folder.DeleteTask($taskPath,0) # Explicit fixture cleanup after private cancellation was observed.
+    } elseif ($present.Count -ne 0) {throw 'Confirmed native removal left its temporary task.'}
+}
 # Dot-sourced only by the explicitly enabled disposable native-owner fixture.
 # Real ordinary-account registration cleanup; application/data bytes stay present.
 $inventory=@{}
@@ -15,23 +34,7 @@ foreach ($scenario in @('cancel','unreserved','retire')) {
     Finished $server
     Send $client @{operation='owner-scope-released';id=$id}
     Line $client ('native-removal-'+$scenario+'-private-data-preserved') 30000
-    $hash=[Security.Cryptography.SHA256]::Create()
-    try {$suffix=-join ($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($account.Sid.Value)) | ForEach-Object {$_.ToString('x2')})}
-    finally {$hash.Dispose()}
-    $taskPath='\ai.branespace.package-remove.'+$id+'.'+$suffix
-    $scheduler=New-Object -ComObject 'Schedule.Service'; $scheduler.Connect(); $folder=$scheduler.GetFolder('\')
-    $present=@($folder.GetTasks(1) | Where-Object {$_.Path -ceq $taskPath})
-    if ($scenario -ceq 'unreserved') {
-        if ($present.Count -ne 1) {throw 'Unconfirmed removal task was not retained.'}
-        $task=$present[0]
-        if ($task.State -eq 4 -or @($scheduler.GetRunningTasks(1) | Where-Object {$_.Path -ceq $taskPath}).Count -ne 0 -or
-            $task.Definition.Actions.Count -ne 1 -or $task.Definition.Actions.Item(1).Path -cne ($shared+'\bin\Branespace.exe') -or
-            $task.Definition.Actions.Item(1).Arguments -cne ('--branespace-package-retire '+$id) -or
-            $task.Definition.Principal.RunLevel -ne 0 -or $task.Definition.Settings.AllowHardTerminate -or
-            $task.Definition.Settings.ExecutionTimeLimit -cne 'PT0S') {throw 'Retained removal task definition changed.'}
-        [IO.File]::WriteAllText((Join-Path $work 'unconfirmed-removal-task.xml'),$task.Xml)
-        $folder.DeleteTask($taskPath,0) # Explicit fixture cleanup after private cancellation was observed.
-    } elseif ($present.Count -ne 0) {throw 'Confirmed native removal left its temporary task.'}
+    CheckRemovalTask $account.Sid.Value $id ($scenario -ceq 'unreserved')
     foreach ($path in $inventory.Keys) {
         if ((Get-FileHash -LiteralPath $path).Hash -cne $inventory[$path]) {throw 'Removal changed application bytes.'}
     }
@@ -47,3 +50,69 @@ Send $client @{operation='finish'}
 Line $client 'ordinary-owner-cleanup-complete'
 Finished $client
 Record 'native-owner-removal-completed-hold-retained'
+
+# The preceding single-account protocol has completed; discard only its exact
+# disposable pending marker before constructing a fresh two-account transaction.
+Remove-Item -LiteralPath $reservation -Force
+$reservation=$null
+$participants=@()
+for ($number=0; $number -lt 2; ++$number) {
+    if ($number -eq 1) {CreateOrdinaryAccount}
+    $peer=StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true ('ordinary-removal-'+$number)
+    Line $peer 'ready'
+    $participants+=@{Account=$account;Client=$peer}
+}
+$participants=@($participants | Sort-Object {$_.Account.Sid.Value})
+foreach ($scenario in @('cancel','busy','retire')) {
+    $id=[guid]::NewGuid().ToString()
+    $server=StartChild $probe ('remove-group "{0}" {1} {2}' -f $shared,$id,$scenario) $false ('native-removal-group-'+$scenario)
+    Line $server 'ready'
+    for ($number=0; $number -lt $participants.Count; ++$number) {
+        $entry=$participants[$number]; $account=$entry.Account
+        AwaitOwnerListener $server $id
+        $mode=if ($scenario -ceq 'busy' -and $number -eq 0) {'group-busy-prepared'} else {'group-'+$scenario}
+        Send $entry.Client @{operation='native-removal';id=$id;scenario=$mode}
+    }
+    foreach ($entry in $participants) {Line $entry.Client 'native-removal-command-returned' 120000}
+    Line $server 'native-removal-group-settled' 120000
+    Finished $server
+    for ($number=0; $number -lt $participants.Count; ++$number) {
+        $entry=$participants[$number]
+        $mode=if ($scenario -ceq 'busy' -and $number -eq 0) {'group-busy-prepared'} else {'group-'+$scenario}
+        Send $entry.Client @{operation='owner-scope-released';id=$id}
+        Line $entry.Client ('native-removal-'+$mode+'-private-data-preserved')
+        CheckRemovalTask $entry.Account.Sid.Value $id ($scenario -ceq 'busy' -and $number -eq 1)
+    }
+    foreach ($path in $inventory.Keys) {
+        if ((Get-FileHash -LiteralPath $path).Hash -cne $inventory[$path]) {throw 'All-account removal changed application bytes.'}
+    }
+    $pending=Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
+    if ($scenario -ceq 'retire') {
+        $reservation=$pending
+        $retained=[IO.File]::ReadAllText($reservation)
+        if ($retained -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) {throw 'All-account removal lost its native hold.'}
+        [IO.File]::WriteAllText((Join-Path $work 'group-removal-pending.txt'),$retained)
+    } elseif ([IO.File]::Exists($pending)) {throw 'Cancelled or postponed group removal reserved application files.'}
+    Record ('two-account-native-removal-'+$scenario+'-data-and-app-preserved')
+}
+foreach ($entry in $participants) {
+    Send $entry.Client @{operation='finish'}
+    Line $entry.Client 'ordinary-owner-cleanup-complete'
+    Finished $entry.Client
+}
+Record 'two-account-removal-claimed-native-custody-and-retained-hold'
+
+# A fresh operation with no registered consumers must also acquire real custody.
+# Reset only this completed disposable marker; no product retry clears it.
+Remove-Item -LiteralPath $reservation -Force
+$reservation=$null
+$id=[guid]::NewGuid().ToString()
+$server=StartChild $probe ('remove-group "{0}" {1} retire' -f $shared,$id) $false 'native-removal-empty'
+Line $server 'ready'
+Line $server 'native-removal-group-settled'
+Finished $server
+$reservation=Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
+if ([IO.File]::ReadAllText($reservation) -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) {
+    throw 'Empty-inventory removal did not retain its exact hold.'
+}
+Record 'empty-inventory-removal-claimed-native-custody-and-retained-hold'

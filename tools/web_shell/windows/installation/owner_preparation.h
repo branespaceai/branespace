@@ -76,4 +76,14 @@ int bw_owner_removal_reservation(BwOwnerRemoval *owner, char body[192], DWORD *l
 int bw_owner_removal_retire(BwOwnerRemoval *owner, DWORD timeout_ms);
 int bw_owner_removal_cancel(BwOwnerRemoval *owner, DWORD timeout_ms);
 void bw_owner_removal_release(BwOwnerRemoval *owner);
+/* All accounts prepare before reservation/retirement. Successful Retire retains
+ * a fresh empty registry and exclusive native application custody; it does not
+ * delete any file or clear the pending hold. Failures after reservation require
+ * explicit repair and cannot be cancelled/replayed. Caller retains inventory. */
+typedef struct bw_removal_group BwRemovalGroup;
+BwRemovalGroup *bw_removal_group_open(BwConsumerSnapshot *inventory, const char *operation);
+int bw_removal_group_prepare(BwRemovalGroup *group);
+int bw_removal_group_cancel(BwRemovalGroup *group);
+int bw_removal_group_retire(BwRemovalGroup *group);
+void bw_removal_group_release(BwRemovalGroup *group);
 #endif

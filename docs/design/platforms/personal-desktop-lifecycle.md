@@ -19411,3 +19411,39 @@ pending real running-update VM rehearsal, Chocolatey, supported Homebrew
 integration and signed release automation remain open. No main checkout, owner
 instance, production service, release artifact or compatibility pin changed.
 This remains R&D; no release qualification was performed.
+
+
+### Native Windows installer-to-owner removal — R&D, 2026-10-22
+
+Source `29d7978030e9b4c60aaa549183abb5aac4d3665a` passed private native run
+[39730101307](https://github.com/branespaceai/branespace/actions/runs/39730101307),
+job `119662932164`. The retained log is
+`/private/tmp/brane-windows-native-removal-119662932164.log`.
+The actual native installer coordinator and ordinary native/Python participant
+completed preparation/cancellation, refused removal without its exact protected
+reservation, and completed reserved startup/task/public/private registration
+removal. The existing SQLite test row and every prior home-file hash remained
+unchanged. Application files stayed present and unchanged. Confirmed terminal
+replies removed only their exact temporary task; the unconfirmed task and native
+pending marker remained until explicit disposable fixture cleanup.
+
+This uses a real ordinary Windows account, native pipe identity, application
+leases, protected reservation, Task Scheduler definition and private registration.
+The hosted account has no interactive desktop, so the fixture manually starts
+its native participant. No Core or selected user database runs; the retained
+SQLite row is synthetic. This is not complete running-Core uninstall or release
+qualification. Cross-account coordination, application-file removal and explicit
+interrupted repair remain separate follow-ups at this source revision.
+
+The local focused command passed all 45 tests:
+
+```text
+python -B -m unittest -v tests.unit.release.web_shell_delivery.windows_removal.test_owner_protocol tests.unit.release.web_shell_delivery.windows_removal.test_running_retirement tests.unit.release.web_shell_delivery.windows_removal.test_reserved_client tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation
+```
+
+Scoped Ruff, formatting, YAML parsing, whitespace and six affected-directory
+structure checks passed. The architecture guard passed with 7,369 source files,
+1,360 Git-owned directories, 949 legacy Python packages and 480 existing warnings;
+no structural exception was added. The native job compiled product/fixture C with
+warnings as errors and executed the actual PowerShell fixture. Main checkout,
+development home, public services and final release artifacts were unchanged.

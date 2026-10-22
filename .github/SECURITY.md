@@ -327,8 +327,8 @@ Branespace is currently a local-first, same-user, trusted-host system:
   before acknowledgement. Verified native process exit precedes acquisition of
   private storage, runner and runtime locks and exact task cleanup. Cancellation
   releases admission before reopening Core intake; an uncertain stop retains the
-  private journal and native hold without replay. Final cross-owner installer
-  orchestration and application-file removal remain separate.
+  private journal and native hold without replay. Final application-file removal
+  remains separate.
   The native removal participant uses its own fixed task action and account-scoped
   task name, with the same no-hard-termination lifetime as update participants.
   The installer sends only the removal prefix and that account's public records;
@@ -338,6 +338,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   acknowledgement requires private scope and child-process exit before exact
   temporary-task cleanup; unavailable or lost replies preserve that task and any
   native hold. This protocol does not remove application files or clear the hold.
+  The all-account removal coordinator validates the full active inventory and
+  prepares every owner before publishing the common reservation. Only then may
+  it release public-record custody and ask each owner to retire. The accepted
+  peer's wait-only process handle must report exit as well as exact temporary-task
+  settlement. After every owner confirms, the installer releases its participant
+  image readers, freezes a fresh empty inventory and claims exclusive native
+  application custody. Any unready owner postpones before reservation; uncertainty
+  after reservation retains the hold. Closing this scope deletes no application,
+  database or physical file and cannot clear that hold.
   The read-only Windows owner inspection entry derives the application from its
   own native image and the account from the current ordinary OS identity. Only
   an administrator-owned, verified local channel supplies the bounded public

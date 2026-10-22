@@ -6,8 +6,13 @@ import sqlite3
 import subprocess
 from contextlib import closing
 
-from branespace.app.runtime.desktop import windows
-from branespace.app.runtime.desktop.files import DesktopServiceError, is_locked, read_json
+from branespace.app.runtime.desktop import runner, windows
+from branespace.app.runtime.desktop.files import (
+    DesktopServiceError,
+    is_locked,
+    read_json,
+    write_bytes,
+)
 
 
 def exercise(paths, application, selection, shared, command):
@@ -25,17 +30,27 @@ def exercise(paths, application, selection, shared, command):
     }
     before = paths.selection.read_bytes()
     scenario, identity = command["scenario"], command["id"]
-    result = subprocess.run(
-        [str(application / "bin/Branespace.exe"), "--branespace-package-retire", identity],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=60,
-    )
-    assert result.returncode == (75 if scenario == "unreserved" else 0), (
-        scenario,
-        result.returncode,
-    )
-    assert not result.stdout and not result.stderr
+    state = paths.state.read_bytes() if paths.state.exists() else None
+    if scenario == "group-busy":
+        runner.record(paths, "starting", attempts=[])
+    try:
+        result = subprocess.run(
+            [str(application / "bin/Branespace.exe"), "--branespace-package-retire", identity],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=90,
+        )
+        assert result.returncode == (75 if scenario in {"unreserved", "group-busy"} else 0), (
+            scenario,
+            result.returncode,
+        )
+        assert not result.stdout and not result.stderr
+    finally:
+        if scenario == "group-busy":
+            if state is None:
+                windows.remove_file(paths.state)
+            else:
+                write_bytes(paths.state, state, replace=True)
     print("native-removal-command-returned", flush=True)
     assert json.loads(input()) == {"operation": "owner-scope-released", "id": identity}
     for path, digest in hashes.items():
@@ -44,7 +59,7 @@ def exercise(paths, application, selection, shared, command):
         assert connection.execute("SELECT value FROM retained").fetchall() == [(41,)]
     attempt = paths.directory.parent.parent / "package-removals" / identity
     assert not is_locked(paths.directory / "runner.lock")
-    if scenario == "retire":
+    if scenario in {"retire", "group-retire"}:
         assert read_json(attempt / "state.json")["phase"] == "completed"
         assert not paths.selection.exists() and not paths.state.exists()
         assert paths.label not in windows.task_names(paths)
@@ -60,4 +75,4 @@ def exercise(paths, application, selection, shared, command):
         windows.WindowsUserTask(paths).require_definition(selection)
         shared.require_active()
     print("native-removal-" + scenario + "-private-data-preserved", flush=True)
-    return scenario == "retire"
+    return scenario in {"retire", "group-retire"}

@@ -280,7 +280,42 @@ done:
     return code;
 }
 
+static int removal_group(const wchar_t *app, const wchar_t *operation, const wchar_t *scenario) {
+    char id[37];
+    BwConsumerSnapshot *snapshot = NULL;
+    BwRemovalGroup *group = NULL;
+    int code = 4, stage = 0;
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, operation, -1, id, sizeof(id), NULL, NULL) ||
+        (wcscmp(scenario, L"cancel") && wcscmp(scenario, L"busy") && wcscmp(scenario, L"retire"))) return 2;
+    if (bw_consumers_freeze(app, 0, &snapshot) != BW_CONSUMERS_OK) goto done;
+    stage = 1; puts("ready"); fflush(stdout);
+    group = bw_removal_group_open(snapshot, id);
+    if (!group) goto done;
+    stage = 2;
+    int prepared = bw_removal_group_prepare(group);
+    if (!wcscmp(scenario, L"busy")) {
+        if (prepared || bw_removal_group_cancel(group) || bw_removal_group_retire(group) ||
+            !bw_consumers_current(snapshot)) goto done;
+    } else {
+        if (!prepared || bw_removal_group_prepare(group)) goto done;
+        stage = 3;
+        if (!wcscmp(scenario, L"cancel")) {
+            if (!bw_removal_group_cancel(group) || bw_removal_group_cancel(group) ||
+                bw_removal_group_retire(group) || !bw_consumers_current(snapshot)) goto done;
+        } else if (!bw_removal_group_retire(group) || bw_removal_group_retire(group) ||
+            bw_removal_group_cancel(group) || !bw_consumers_thawed(snapshot)) goto done;
+    }
+    stage = 4; code = 0;
+done:
+    bw_removal_group_release(group);
+    bw_consumers_release(snapshot);
+    fprintf(stderr, "native-removal-group-stage=%d result=%d\n", stage, code);
+    if (!code) puts("native-removal-group-settled");
+    return code;
+}
+
 int wmain(int argc,wchar_t **argv) {
+    if (argc==5 && !wcscmp(argv[1],L"remove-group")) return removal_group(argv[2],argv[3],argv[4]);
     if (argc==6 && !wcscmp(argv[1],L"remove")) return removal(argv[2],argv[3],argv[4],argv[5]);
     if (argc == 3 && !wcscmp(argv[1], L"lease")) {
         HANDLE lease = INVALID_HANDLE_VALUE;

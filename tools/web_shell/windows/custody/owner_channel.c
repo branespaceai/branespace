@@ -313,3 +313,16 @@ int bw_owner_receive(BwOwnerChannel *c, void *body, size_t capacity, size_t *len
 fail:
     poison(c); return 0;
 }
+
+HANDLE bw_owner_peer_exit_handle(BwOwnerChannel *c) {
+    ULONG before = 0, after = 0;
+    if (!c || !c->server || !c->ready || c->failed ||
+        !GetNamedPipeClientProcessId(c->pipe, &before) || !before) return NULL;
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, before);
+    if (!process) return NULL;
+    if (!GetNamedPipeClientProcessId(c->pipe, &after) || before != after ||
+        WaitForSingleObject(process, 0) != WAIT_TIMEOUT) {
+        CloseHandle(process); return NULL;
+    }
+    return process;
+}

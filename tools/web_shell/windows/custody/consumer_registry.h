@@ -52,8 +52,9 @@ const char *bw_consumers_digest(const BwConsumerSnapshot *snapshot);
 /* Borrowed canonical application from this exact held inventory. */
 const wchar_t *bw_consumers_application(const BwConsumerSnapshot *snapshot);
 int bw_consumers_current(const BwConsumerSnapshot *snapshot);
-/* Release frozen public records only after file completion. Original facts stay
- * inert for participant bindings; a thawed snapshot is never current custody. */
+/* Release frozen public records after update file completion, or under the exact
+ * removal reservation after all accounts prepare. Original facts stay inert for
+ * participant bindings; a thawed snapshot is never current custody. */
 int bw_consumers_thaw(BwConsumerSnapshot *snapshot);
 int bw_consumers_thawed(const BwConsumerSnapshot *snapshot);
 #endif
