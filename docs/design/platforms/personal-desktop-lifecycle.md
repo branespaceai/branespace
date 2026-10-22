@@ -18,7 +18,7 @@ They do not qualify a distributable release.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Complete installation/update/recovery composition and final supported-host checks |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature and protected-payload checks | Complete Windows installation orchestration and application-release automation |
 | Package managers | Disposable native APT/DNF install, upgrade, reinstall and removal rehearsals, including multiple users | Supported Homebrew upgrade/removal integration and complete Chocolatey path |
-| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update reaches protected file completion, public/private registration completion and participant cleanup | Windows previous-running-instance restart and explicit interrupted repair; combined final rehearsals |
+| Updates, backup and recovery | Selected-provider native backup/recovery checks; macOS/Linux update rehearsals; Windows stopped-instance update reaches protected file completion, public/private registration completion and participant cleanup | Running-instance Windows package update through its original Task Scheduler entry, cold first-registration timeout investigation, and explicit interrupted repair; combined final rehearsals |
 
 The database-ownership correction has selected-adapter implementations and focused
 provider evidence. This does not substitute for the combined fresh-environment
@@ -18941,3 +18941,24 @@ ordinary disposable account, avoiding native compilation, signing and startup-ta
 publication that those tests do not consume. Their existing explicit Scheduler
 and release-admission substitutions, real private custody/Core/Shell behavior,
 and test deadlines remain unchanged. Native verification is pending.
+
+
+Run `39705272261` at `3efa79c2827c10e2f522641adcfcc10af28c1486` passed
+Windows continuation job `119583737218`. Both resource/lost-acknowledgement
+checks passed (5.445 seconds), and the real Core/Shell continuation passed
+(17.917 seconds): readiness preceded private completion, HTTP remained at the
+retained origin after updater-listener closure, maintenance stayed excluded,
+and native shutdown settled the child with unchanged storage binding. The
+original log is `/private/tmp/brane-windows-real-continuation-119583737218.log`.
+This closes the real-child handoff slice, with the explicitly substituted
+Scheduler dispatch and release admission still in scope. A combined running
+package update using the real original task, interrupted repair, and the
+observed cold first-registration timeout remain open. No release qualification
+or production change follows.
+
+The private-directory correction passed Ruff check/format, 11 focused protocol
+and authority tests, and whitespace checks. The touched Windows task and package
+test directories satisfy the structure checker without exceptions (12 and 14
+files respectively; largest source files 781 and 619 physical lines). PowerShell
+execution and the same three continuation tests were verified by the passing
+Windows job rather than inferred from a local parser.
