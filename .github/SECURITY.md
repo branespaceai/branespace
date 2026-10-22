@@ -515,7 +515,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   destination, store and history; the administrator never opens the private database.
   Exact non-secret intents and an admission-attempt phase precede effects. Unknown
   or partial admission retains journals and startup holds without automatic replay
-  or cancellation. Current admission supports code-only compatible updates;
+  or cancellation. The private Windows preparation v2 record retains the original
+  release digest, storage artifact/revision delta and migration digest alongside
+  registration evidence before disruption. Its shared reconstruction code admits
+  only the recorded before/after selection and binding, preserving paths, database
+  destination and identity. This supplies recovery coordinates, not native receipt,
+  resource custody, permission to replay, or an implemented Windows repair command.
+  Current admission supports code-only compatible updates;
   backup-dependent schema work remains closed at preflight. A successful admission
   reply grants no registration change, restart or native completion. Only after
   every account confirms admission may the coordinator request private release

@@ -4,10 +4,13 @@ Only Windows reservation/retirement and packaged-release verification are
 substituted here; the separate native rehearsal exercises those OS boundaries.
 """
 
+import json
+import subprocess
 import sys
 import unittest
 from contextlib import nullcontext
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -101,6 +104,7 @@ class PackageAdmissionTests(unittest.TestCase):
         self.assertEqual(self.paths.selection.read_bytes(), selected)
         self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
         intent = read_json(owner.attempt / "intent.json")
+        self.assertEqual(intent["schema"], "branespace.windows_package_preparation.v2")
         self.assertEqual(len(intent["storage_intents"]), 1)
         self.assertEqual(intent["storage_intents"][0]["before"]["artifact_digest"], "0" * 64)
         self.release.assert_called_once()
@@ -109,6 +113,53 @@ class PackageAdmissionTests(unittest.TestCase):
         owner.close()
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "storage_admitted")
+
+    def test_fresh_process_reconstructs_original_plan_after_selection_is_replaced(self):
+        owner = self.stopped()
+        owner.admit()
+        # Reproduce the lost old coordinates at the real private file boundary.
+        # Windows native selection publication is exercised separately.
+        write_bytes(self.paths.selection, json_bytes(self.plan.after.payload()), replace=True)
+        owner.close()
+        source = Path(__file__).resolve().parents[5]
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from branespace.app.runtime.custody.registration_update import RegistrationUpdatePlan
+from branespace.app.runtime.desktop.files import read_json
+from branespace.app.runtime.desktop.selection import parse
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
+intent = read_json(Path(sys.argv[2]))
+selected = parse(read_json(Path(sys.argv[3])))
+entry = intent["registrations"][0]
+plan = RegistrationUpdatePlan.from_recovery(
+    entry, selected=selected, replacement=selected,
+    binding=capture_settled_binding(selected.spec.app_home), update_id=intent["update_id"],
+)
+print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"])))
+""",
+                str(source),
+                str(owner.attempt / "intent.json"),
+                str(self.paths.selection),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            self.plan.recovery_record(migration_digest=self.scope.intent.migration_digest),
+        )
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "storage_admitted")
+        self.assertEqual(capture_settled_binding(self.paths.home), self.after)
 
     def test_selection_requires_admission_and_retains_private_custody_after_reply(self):
         owner = self.stopped()

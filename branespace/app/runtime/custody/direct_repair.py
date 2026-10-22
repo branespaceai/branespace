@@ -13,7 +13,7 @@ import re
 import sys
 import threading
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -191,13 +191,7 @@ def _plans(
         elif update._running(consumer.paths):
             raise DesktopServiceError("update_postponed")
         selected = consumer.selection
-        before = replace(
-            selected,
-            spec=replace(
-                selected.spec, expected_compatibility_record_sha256=entry["before_release"]
-            ),
-        )
-        after = update._replacement(before, spec, intent.application)
+        after = update._replacement(selected, spec, intent.application)
         # Read only the closed boot binding while the native holder retains EX.
         # Database scope is reinspected after a new exact recovery grant in Apply.
         with (
@@ -206,22 +200,14 @@ def _plans(
             else personal_storage_runtime(consumer.paths.home, require_existing=True)
         ):
             binding, publication = _storage_state(consumer.paths.home)
-            prior = replace(
-                binding,
-                artifact_digest=entry["before_artifact"],
-                selection_revision=entry["before_revision"],
+            plan = RegistrationUpdatePlan.from_recovery(
+                entry,
+                selected=selected,
+                replacement=after,
+                binding=binding,
+                update_id=intent.update_id,
             )
-            admitted = replace(
-                prior,
-                artifact_digest=entry["after_artifact"],
-                selection_revision=prior.selection_revision
-                + (entry["before_artifact"] != entry["after_artifact"]),
-            )
-            plan = RegistrationUpdatePlan(
-                intent.update_id, before, after, prior, admitted, was_running
-            )
-            if plan.evidence() != evidence or binding not in (prior, admitted):
-                raise DesktopServiceError("update_registration_changed")
+            prior, admitted = plan.storage_before, plan.storage_after
             if publication is not None and (
                 not exchanged
                 or prior == admitted

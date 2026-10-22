@@ -338,6 +338,21 @@ try:
                             ApplicationCustodyError,
                             windows_update_completion,
                         )
+                        from branespace.app.runtime.custody.registration_update import (
+                            RegistrationUpdatePlan,
+                        )
+
+                        recovered = RegistrationUpdatePlan.from_recovery(
+                            intent["registrations"][0],
+                            selected=load(paths),
+                            replacement=replacement,
+                            binding=read_bindings(home)[1],
+                            update_id=command["id"],
+                        )
+                        assert recovered.before == selected and recovered.after == replacement
+                        assert recovered.storage_before == before_bindings[1]
+                        assert recovered.storage_after == read_bindings(home)[1]
+                        assert not recovered.was_running
 
                         for identity, selection_digest in (
                             (str(uuid4()), intent["selection_sha256"]),

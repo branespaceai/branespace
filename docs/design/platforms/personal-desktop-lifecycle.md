@@ -19726,3 +19726,31 @@ automatic retry, release qualification or main-checkout integration followed.
 The next running-update check remains the separately prepared administrator/
 CodexBuddy VM rehearsal. A final affected-tree check reports nine directories,
 78 source files, no structural violations and a maximum of 988 source lines.
+
+
+### Reconstructable Windows update records — R&D, 2026-10-22
+
+The Windows private preparation record previously retained registration hashes
+without the old release digest needed after selection replacement. Its new v2
+record now uses the same bounded recovery coordinates as POSIX: original release,
+storage artifact/revision delta and migration digest beside the exact registration
+evidence. Request and native reservation formats are unchanged. No legacy journal
+conversion or inferred old selection is introduced.
+
+Reconstruction lives with `RegistrationUpdatePlan` and is also consumed by the
+existing POSIX repair path. It rejects unrelated current selections, database or
+history identities, destinations, home/interpreter changes and mismatched request
+or candidate coordinates. It does not acquire custody, admit storage, replace
+files, clear a startup hold or start a service. Full Windows repair before owner
+settlement and the running-instance workflow remain unfinished.
+
+Focused local verification: eight coordinate cases and 19 Windows participant
+admission cases pass (27 tests, 24.598 seconds), including a fresh child process
+reconstructing the original plan after actual SQLite admission and replacement
+of the private selection file. Native Windows publication is not simulated as
+proof by that test. Five existing native macOS direct-update repair cases pass
+(33.649 seconds): unexchanged interruption, partial publication, admitted storage,
+lost storage-publication acknowledgement and refusal to finish a previously
+running consumer as stopped. Package/release authentication remains synthetic in
+those disposable native fixtures. No qualification, repin, main integration or
+public publication occurred.

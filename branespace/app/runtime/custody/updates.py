@@ -178,11 +178,18 @@ class _WindowsPackagePreparation:
             self.attempt / "intent.json",
             json_bytes(
                 {
-                    "schema": "branespace.windows_package_preparation.v1",
+                    "schema": "branespace.windows_package_preparation.v2",
                     "update_id": update_id,
                     "selection_sha256": selection_digest,
                     "private_registrations_sha256": snapshot.sha256,
-                    "registrations": [plan.evidence() for plan in plans],
+                    "registrations": [
+                        plan.recovery_record(
+                            migration_digest=None
+                            if scope is None
+                            else scope.intent.migration_digest
+                        )
+                        for plan, scope in zip(plans, scopes, strict=True)
+                    ],
                     "storage_intents": [
                         None if scope is None else json.loads(scope.intent.to_bytes())
                         for scope in scopes

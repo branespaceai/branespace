@@ -112,6 +112,94 @@ class RegistrationUpdatePlan:
             "was_running": self.was_running,
         }
 
+    def recovery_record(self, *, migration_digest=None):
+        """Retain the non-secret delta needed after the current selection changes.
+
+        Paths, identity and database destination remain in their original owners.
+        These coordinates reconstruct a plan, never file/storage/start authority.
+        """
+        if migration_digest is not None and (
+            type(migration_digest) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", migration_digest) is None
+        ):
+            raise DesktopServiceError("invalid_update_registration")
+        return {
+            "evidence": self.evidence(),
+            "before_release": self.before.spec.expected_compatibility_record_sha256,
+            "before_artifact": self.storage_before.artifact_digest,
+            "after_artifact": self.storage_after.artifact_digest,
+            "before_revision": self.storage_before.selection_revision,
+            "migration_digest": migration_digest,
+        }
+
+    @classmethod
+    def from_recovery(cls, entry, *, selected, replacement, binding, update_id):
+        """Reconcile retained coordinates with either side of a live selection.
+
+        The caller independently verifies the request, native receipt, inventory,
+        release and custody. Reading a plan authorizes no replay or completion.
+        """
+        keys = {
+            "evidence",
+            "before_release",
+            "before_artifact",
+            "after_artifact",
+            "before_revision",
+            "migration_digest",
+        }
+        if (
+            type(entry) is not dict
+            or set(entry) != keys
+            or type(entry["evidence"]) is not dict
+            or type(entry["evidence"].get("was_running")) is not bool
+            or type(selected) is not DesktopSelection
+            or type(replacement) is not DesktopSelection
+            or type(binding) is not CoreStorageBinding
+            or type(entry["before_release"]) is not str
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", entry["before_release"]) is None
+            or type(entry["before_revision"]) is not int
+            or not 1 <= entry["before_revision"] < 2**63
+            or any(
+                type(entry[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", entry[key]) is None
+                for key in ("before_artifact", "after_artifact")
+            )
+            or (
+                entry["migration_digest"] is not None
+                and (
+                    type(entry["migration_digest"]) is not str
+                    or re.fullmatch(r"[0-9a-f]{64}", entry["migration_digest"]) is None
+                )
+            )
+        ):
+            raise DesktopServiceError("invalid_update_registration")
+        before = replace(
+            selected,
+            spec=replace(
+                selected.spec, expected_compatibility_record_sha256=entry["before_release"]
+            ),
+        )
+        prior = replace(
+            binding,
+            artifact_digest=entry["before_artifact"],
+            selection_revision=entry["before_revision"],
+        )
+        admitted = replace(
+            prior,
+            artifact_digest=entry["after_artifact"],
+            selection_revision=prior.selection_revision
+            + (entry["before_artifact"] != entry["after_artifact"]),
+        )
+        plan = cls(
+            update_id, before, replacement, prior, admitted, entry["evidence"]["was_running"]
+        )
+        if (
+            plan.evidence() != entry["evidence"]
+            or selected not in (plan.before, plan.after)
+            or binding not in (plan.storage_before, plan.storage_after)
+        ):
+            raise DesktopServiceError("update_registration_changed")
+        return plan
+
 
 def _read(paths: ServicePaths):
     try:

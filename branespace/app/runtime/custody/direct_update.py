@@ -778,14 +778,9 @@ def _stage(anchor, inspected):
 
 def _registration_evidence(inspected):
     return [
-        {
-            "evidence": plan.evidence(),
-            "before_release": plan.before.spec.expected_compatibility_record_sha256,
-            "before_artifact": plan.storage_before.artifact_digest,
-            "after_artifact": plan.storage_after.artifact_digest,
-            "before_revision": plan.storage_before.selection_revision,
-            "migration_digest": None if scope is None else scope.intent.migration_digest,
-        }
+        plan.recovery_record(
+            migration_digest=None if scope is None else scope.intent.migration_digest
+        )
         for plan, scope in zip(inspected.plans, inspected.scopes, strict=True)
     ]
 

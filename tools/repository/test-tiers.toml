@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 22183
-test_id_sha256 = "5a2c01cf34e16df1864310e8e58d39c338c253fe74f4f265fbf675ac6646416f"
+test_count = 22192
+test_id_sha256 = "964b014f49b7c68c49bd849ed8882f12d7f8a3424216c5fb6bb3d6e2734d4fd2"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 4040
-test_id_sha256 = "88572bb1206212ac9f3ea089b5144b066b65069d76b6a88e98eea3b6a132cacc"
+test_count = 4049
+test_id_sha256 = "4519737b40f7f85383b41f4445da3d1f3ee0c759cad6c56d4307736be163ec8b"
 
 [lanes.contract]
 test_count = 1013
@@ -16,8 +16,8 @@ test_count = 666
 test_id_sha256 = "4be32c9b6cd2c30f90ed6c6cc6ff8e425a452a179bbb4e55c94025bf5e779f6a"
 
 [lanes.fast]
-test_count = 5719
-test_id_sha256 = "e0b928e945b06fb58ec0dc598ff035ce15c08e9278b1fddcdd3140adead8fc19"
+test_count = 5728
+test_id_sha256 = "67bb3550921c5487601aed38e35ad0404e2749d6268bb8dc57d0a9dab3ec48b3"
 
 [lanes.integration]
 test_count = 15381
@@ -1789,6 +1789,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_chocolatey" = "unit"
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_render" = "unit"
 "tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection" = "unit"
+"tests.unit.release.web_shell_delivery.windows_registration.test_recovery_coordinates" = "unit"
 "tests.unit.release.web_shell_delivery.windows_removal.test_native_running" = "unit"
 "tests.unit.release.web_shell_delivery.windows_removal.test_owner_protocol" = "unit"
 "tests.unit.release.web_shell_delivery.windows_removal.test_reserved_client" = "unit"
