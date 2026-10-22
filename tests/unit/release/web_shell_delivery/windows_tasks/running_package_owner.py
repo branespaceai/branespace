@@ -16,6 +16,7 @@ from branespace.app.runtime.desktop.selection import ServicePaths, load
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell import control
 from branespace.app.runtime.web_shell.installed_endpoints import _reserve_loopback_listener
+from branespace.app.runtime.web_shell.processes import CORE_UPDATE_STOP_EXIT_CODE
 from branespace.bootstrap.home.installed_runtime import (
     InstalledRuntimeMetadata,
     load_installed_runtime_metadata,
@@ -107,7 +108,11 @@ def verify(home, paths):
     new = next(item for item in observations if item["generation"] == "new")
     assert old["pid"] != new["pid"]
     assert all(not item["console_attached"] and item["in_job"] for item in observations)
-    assert old["state"] == "settled" and old["result"] == 0 and old["child_exits"] == [0, 0]
+    assert (
+        old["state"] == "settled"
+        and old["result"] == 0
+        and old["child_exits"] == [CORE_UPDATE_STOP_EXIT_CODE, 0]
+    )
     assert new["state"] == "running"
     assert {child["role"] for child in new["children"]} == {"Core", "Shell"}
     management.remove(paths)

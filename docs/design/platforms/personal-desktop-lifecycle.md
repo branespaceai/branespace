@@ -20003,7 +20003,12 @@ verification, one-shot duplication and reservation checks remain unchanged.
 Focused local listener/retirement checks passed 19 tests with three native-only
 skips. The new native regression checks actual inherited-child acceptance,
 parent verification after child exit, duplicate validation and subsequent socket
-acceptance for initial and reused listeners. Native CI and a fresh full running
-update remain required; this is not release qualification. The failed fixture's
+acceptance for initial and reused listeners. Native Windows CI at `435999d990`
+passed all four focused checks without skips in 0.135 seconds
+([run 39780965671](https://github.com/branespaceai/branespace/actions/runs/39780965671)).
+A fresh full running update remains required; this is not release qualification.
+The rehearsal now expects the old Core's explicit update exit code (77), while
+ordinary shutdown of the replacement still requires zero for both children.
+The failed fixture's
 private records, old application, candidate and test signing identity are retained
 pending explicit disposable cleanup.
