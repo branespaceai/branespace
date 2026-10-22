@@ -1,0 +1,109 @@
+"""Render an explicit-release PowerShell bootstrap; publish and execute nothing."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+_VERSION = r"(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})(?:(?:a|b|rc)[1-9][0-9]{0,3})?"
+_HEX = r"[0-9a-f]{64}"
+
+
+def render_installer(
+    *,
+    channel: str,
+    base_url: str,
+    version: str,
+    architecture: str,
+    compatibility_sha256: str,
+    archive_sha256: str,
+    archive_bytes: int,
+    signer_sha256: list[str],
+) -> str:
+    """Owner-supplied coordinates and pins are inputs, never discovered from a feed."""
+    if channel not in {"staging", "production"} or architecture != "x86_64":
+        raise ValueError("Select an explicit Windows x64 distribution channel.")
+    if not re.fullmatch(_VERSION, version):
+        raise ValueError("Select an exact supported release version.")
+    parts = urlsplit(base_url)
+    try:
+        port = parts.port
+    except ValueError as error:
+        raise ValueError("Invalid release-server port.") from error
+    if (
+        parts.scheme != "https"
+        or base_url != parts.geturl()
+        or not parts.hostname
+        or not re.fullmatch(r"[a-z0-9.-]+(?::[0-9]{1,5})?", parts.netloc)
+        or parts.username is not None
+        or parts.password is not None
+        or (port is not None and not 1 <= port <= 65535)
+        or parts.query
+        or parts.fragment
+        or not re.fullmatch(r"(?:/[A-Za-z0-9._-]+)*", parts.path)
+        or any(part in {".", ".."} for part in parts.path.split("/"))
+    ):
+        raise ValueError(
+            "Select a canonical HTTPS release directory without credentials or traversal."
+        )
+    if (
+        not re.fullmatch(_HEX, compatibility_sha256)
+        or not re.fullmatch(_HEX, archive_sha256)
+        or type(archive_bytes) is not int
+        or not 0 < archive_bytes <= 2**63 - 1
+        or not 1 <= len(signer_sha256) <= 8
+        or len(set(signer_sha256)) != len(signer_sha256)
+        or any(not re.fullmatch(_HEX, value) for value in signer_sha256)
+    ):
+        raise ValueError("Complete immutable coordinates and unique certificate pins are required.")
+    values = {
+        "Channel": channel,
+        "BaseUrl": base_url,
+        "ExpectedVersion": version,
+        "ExpectedArchitecture": architecture,
+        "ExpectedCompatibilitySha256": compatibility_sha256,
+        "ExpectedArchiveSha256": archive_sha256,
+    }
+    pins = "\n".join(f"${name}='{value}'" for name, value in values.items())
+    pins += f"\n[long]$ExpectedArchiveBytes={archive_bytes}\n$AllowedSignerSha256=@("
+    pins += ",".join(f"'{value}'" for value in signer_sha256) + ")"
+    directory = Path(__file__).parent
+    replacements = {
+        "# RELEASE_PINS": pins,
+        "# EMBEDDED_VERIFIER": (directory.parents[1] / "delivery/verify_windows.ps1").read_text(),
+        "# EMBEDDED_STAGING": (directory / "staging.cs").read_text(),
+    }
+    script = (directory / "install.ps1").read_text()
+    for marker, source in replacements.items():
+        if script.count(marker) != 1:
+            raise ValueError("The installer template has an ambiguous insertion point.")
+        script = script.replace(marker, source)
+    return script
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in (
+        "channel",
+        "base-url",
+        "version",
+        "architecture",
+        "compatibility-sha256",
+        "archive-sha256",
+    ):
+        parser.add_argument("--" + option, required=True)
+    parser.add_argument("--archive-bytes", type=int, required=True)
+    parser.add_argument("--signer-sha256", action="append", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    arguments = vars(parser.parse_args())
+    output = arguments.pop("output")
+    script = render_installer(**arguments)
+    with output.open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write(script)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

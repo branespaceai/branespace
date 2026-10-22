@@ -275,6 +275,7 @@ try {
     $heldBytes=[IO.File]::ReadAllText($heldMarker,$utf8)
     Installer 'interrupted-first-installation-not-retried' (@('install',$heldInitial,$initialId)+$coordinates) 75 'phase=initial-installation'
     if ([IO.Directory]::Exists($heldInitial) -or [IO.File]::ReadAllText($heldMarker,$utf8) -cne $heldBytes) {throw 'Command replayed or cleared interrupted installation.'}
+    & (Join-Path $PSScriptRoot '../windows_bootstrap/bootstrap_probe.ps1') -Directory $stage -Selection $chosen
     Extract 'update-staging-cannot-use-initial-completion' 0 (Join-Path $stage 'initial-wrong-operation') 'initial-stage'
     if (-not [IO.File]::Exists((Join-Path $stage '.initial-wrong-operation.branespace-update-pending')) -or
         [IO.File]::Exists((Join-Path $stage ('initial-wrong-operation.branespace-installed.'+$initialId)))) {throw 'Wrong operation cleared its hold.'}

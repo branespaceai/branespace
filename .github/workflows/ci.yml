@@ -111,6 +111,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the Windows fixture and rendering Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          architecture: x64
+
       - name: Verify signatures and exact payloads
         if: ${{ inputs.focused_check != 'windows-startup' }}
         shell: powershell
@@ -119,7 +125,8 @@ jobs:
           BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST: "1"
         # A non-exportable test key and trust exist only on this disposable
         # hosted runner. Includes strict native installer verification compilation;
-        # no production identity, payload execution or Python.
+        # no production identity or candidate runtime execution. Python renders the
+        # self-contained bootstrap; Windows installation itself does not require it.
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
@@ -133,12 +140,6 @@ jobs:
         # gate without installing an application or claiming update readiness.
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
-
-      - name: Install the native launcher test Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: "3.14.5"
-          architecture: x64
 
       - name: Check native startup custody before Python
         shell: powershell

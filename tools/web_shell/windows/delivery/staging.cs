@@ -1,0 +1,97 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace Branespace {
+// Bootstrap-owned inert download files. No executable is launched here.
+public sealed class BootstrapStaging : IDisposable {
+    [StructLayout(LayoutKind.Sequential)] struct Info {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Security {
+        public uint Length; public IntPtr Descriptor; public int Inherit;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct SystemInfo {
+        public ushort Architecture, Reserved; public uint PageSize;
+        public IntPtr Minimum, Maximum; public UIntPtr Active;
+        public uint Count, Type, Granularity; public ushort Level, Revision;
+    }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
+        IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true, EntryPoint="CreateFileW")]
+    static extern SafeFileHandle CreateOwnedFile(string path, uint access, uint share,
+        ref Security security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool CreateDirectoryW(string path, ref Security security);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("kernel32.dll")] static extern void GetNativeSystemInfo(out SystemInfo info);
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text, uint revision,
+        out IntPtr descriptor, IntPtr size);
+    readonly List<SafeFileHandle> held = new List<SafeFileHandle>();
+    public string Root { get; private set; }
+    public static bool SupportedHost() {
+        SystemInfo info; GetNativeSystemInfo(out info);
+        return Environment.Is64BitProcess && info.Architecture == 9;
+    }
+    static Security SecurityDescriptor() {
+        IntPtr descriptor;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)", 1, out descriptor, IntPtr.Zero))
+            throw new IOException("Cannot prepare installer file permissions.");
+        return new Security {Length=(uint)Marshal.SizeOf(typeof(Security)), Descriptor=descriptor};
+    }
+    void LockDirectory(string path) {
+        SafeFileHandle handle=CreateFileW(path,0x81,1,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+        if (handle.IsInvalid) {handle.Dispose();throw new IOException("Cannot retain the installation directory.");}
+        held.Add(handle);
+        Info info;
+        if (!GetFileInformationByHandle(handle,out info) || (info.Attributes & 0x410) != 0x10)
+            throw new IOException("Unexpected installation directory object.");
+    }
+    public BootstrapStaging() {
+        string parent=Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)).TrimEnd('\\');
+        if (parent.Length < 4 || parent[1] != ':' || parent[2] != '\\' ||
+            new DriveInfo(parent.Substring(0,3)).DriveFormat != "NTFS")
+            throw new IOException("Select a supported native Program Files volume.");
+        try {
+            string current=parent.Substring(0,3);
+            LockDirectory(current);
+            foreach (string component in parent.Substring(3).Split('\\')) {
+                if (component.Length == 0 || component == "." || component == "..")
+                    throw new IOException("Unexpected Program Files path.");
+                current=Path.Combine(current,component);LockDirectory(current);
+            }
+            Root=Path.Combine(parent,"BranespaceInstaller-"+Guid.NewGuid().ToString("N"));
+            Security security=SecurityDescriptor();
+            try {
+                if (!CreateDirectoryW(Root,ref security)) throw new IOException("Cannot create a fresh installer workspace.");
+            } finally {LocalFree(security.Descriptor);}
+            LockDirectory(Root);
+        } catch {Dispose();throw;}
+    }
+    public FileStream Create(string name) {
+        if (held.Count == 0 || (name != "payload.json" && name != "payload.cat" &&
+            name != "application.zip" && name != "BranespaceInstaller.exe"))
+            throw new IOException("Unsupported installer file.");
+        Security security=SecurityDescriptor();
+        SafeFileHandle handle=null;
+        try {
+            handle=CreateOwnedFile(Path.Combine(Root,name),0x40000000,0,ref security,1,0x00200080,IntPtr.Zero);
+            if (handle.IsInvalid) {handle.Dispose();throw new IOException("Cannot create a fresh installer input.");}
+            try {return new FileStream(handle,FileAccess.Write,65536,false);}
+            catch {handle.Dispose();throw;}
+        } finally {LocalFree(security.Descriptor);}
+    }
+    public void Dispose() {
+        for (int i=held.Count-1;i>=0;--i) held[i].Dispose();
+        held.Clear();
+    }
+}
+}

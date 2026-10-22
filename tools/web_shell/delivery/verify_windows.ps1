@@ -1,6 +1,8 @@
 #Requires -Version 5.1
 <#
 Read-only Windows acquisition verification. Call only from trusted bootstrap code.
+RetainInputs returns live native custody for an in-process trusted bootstrap;
+that caller must dispose it. The default result retains no handles.
 The caller supplies its selected release and signer policy; payloads cannot supply
 trust roots. This script downloads, extracts, installs and executes nothing.
 A returned observation does not authorize later use of reopened paths: the native
@@ -14,7 +16,8 @@ param(
     [Parameter(Mandatory=$true)][string]$ExpectedCompatibilitySha256,
     [Parameter(Mandatory=$true)][string]$ExpectedArchiveSha256,
     [Parameter(Mandatory=$true)][long]$ExpectedArchiveBytes,
-    [Parameter(Mandatory=$true)][string[]]$AllowedSignerSha256
+    [Parameter(Mandatory=$true)][string[]]$AllowedSignerSha256,
+    [switch]$RetainInputs
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -86,7 +89,7 @@ public sealed class WindowsDownloadInputs : IDisposable {
         } catch { Dispose(); throw; }
     }
     SafeFileHandle Lock(string path, bool directory) {
-        SafeFileHandle h = CreateFileW(path, directory ? 0x80u : 0x80000000u,
+        SafeFileHandle h = CreateFileW(path, directory ? 0x81u : 0x80000000u,
             1, IntPtr.Zero, 3, 0x00200000u | (directory ? 0x02000000u : 0u), IntPtr.Zero);
         if (h.IsInvalid) { h.Dispose(); throw new IOException("Acquisition input is unavailable."); }
         owned.Add(h);
@@ -146,6 +149,7 @@ function Assert-Signer($Signature) {
 }
 
 $inputs = New-Object Branespace.WindowsDownloadInputs($Directory)
+$retained = $false
 try {
     $catalogStream = $inputs.Open('payload.cat', 16777216)
     $archiveStream = $inputs.Open('application.zip', $ExpectedArchiveBytes)
@@ -196,7 +200,7 @@ try {
         throw 'The payload differs from the selected release.'
     }
     $installerSigner = Assert-Signer (Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $installerPath)
-    [pscustomobject]@{
+    $observation = [pscustomobject]@{
         schema = 'branespace.windows_download_observation.v1'
         qualified = $false
         verified = $true
@@ -209,4 +213,9 @@ try {
         catalog_signer_sha256 = $catalogSigner
         installer_signer_sha256 = $installerSigner
     }
-} finally { $inputs.Dispose() }
+    if ($RetainInputs) {
+        $observation | Add-Member -NotePropertyName custody -NotePropertyValue $inputs
+        $retained = $true
+    }
+    $observation
+} finally { if (-not $retained) { $inputs.Dispose() } }

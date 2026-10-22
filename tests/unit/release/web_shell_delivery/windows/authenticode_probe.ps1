@@ -166,6 +166,12 @@ try {
     } finally { $locked.Dispose() }
     $null = & $verify @selected
     Record 'successful-verification-after-rejected-inputs-and-released-custody'
+    $retained=& $verify @selected -RetainInputs
+    try {
+        Reject 'retained-installer-cannot-be-replaced-before-dispatch' { [IO.File]::Delete($installer) } 'being used by another process'
+        Reject 'retained-parent-cannot-be-renamed-before-dispatch' { [IO.Directory]::Move($inputs,$inputs+'-moved') } 'being used by another process|Access to the path'
+    } finally {$retained.custody.Dispose()}
+    Record 'explicit-retained-verification-custody-released'
     Stage 'native-installer-payload-custody'
     & (Join-Path $PSScriptRoot '../windows_package/payload_probe.ps1') -Directory $inputs -Selection $selected -Certificate $certificate
     Stage 'native-verified-payload-extraction'
