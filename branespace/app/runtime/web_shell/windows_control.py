@@ -14,11 +14,18 @@ from .windows_control_io import MAX_TRANSFER, WindowsControlApi
 _ERROR = "Windows runtime-control transport is unavailable."
 
 
-def _address(api, directory):
+def _address(api, directory, purpose="runtime"):
     volume, identifier = directory.require().identity
     # File identity, not path spelling: case/short-name aliases rendezvous at
     # the same private directory. Retained ancestors prevent replacement.
-    identity = b"branespace-installed-control-v1\0" + api.security.user.encode("ascii")
+    if purpose not in {"runtime", "update-resume"}:
+        raise OSError(_ERROR)
+    prefix = (
+        b"branespace-installed-control-v1\0"
+        if purpose == "runtime"
+        else b"branespace-service-resume-v1\0"
+    )
+    identity = prefix + api.security.user.encode("ascii")
     identity += b"\0" + volume.to_bytes(8, "big") + identifier
     return "\\\\.\\pipe\\branespace-control-" + hashlib.sha256(identity).hexdigest()
 
@@ -109,7 +116,7 @@ class WindowsControlChannel:
 
 
 class WindowsControlListener:
-    def __init__(self, home):
+    def __init__(self, home, *, purpose="runtime"):
         self.stack = ExitStack()
         self.closed = threading.Event()
         self.active = threading.Event()
@@ -117,7 +124,7 @@ class WindowsControlListener:
         try:
             api = WindowsControlApi()
             directory = self.stack.enter_context(private_directory(home / "config"))
-            self.pipe = api.server(_address(api, directory))
+            self.pipe = api.server(_address(api, directory, purpose))
             self.stack.callback(self.pipe.close)
         except BaseException:
             self.stack.close()
@@ -163,10 +170,10 @@ class WindowsControlListener:
 
 
 @contextmanager
-def connect_windows_control(home, timeout):
+def connect_windows_control(home, timeout, *, purpose="runtime"):
     deadline = time.monotonic() + timeout
     api = WindowsControlApi()
     with private_directory(home / "config") as directory:
-        pipe = api.client(_address(api, directory))
+        pipe = api.client(_address(api, directory, purpose))
         with WindowsControlChannel(pipe, deadline=deadline) as channel:
             yield channel

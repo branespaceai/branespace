@@ -31,5 +31,9 @@ int bw_publication_place(BwCandidatePublication *publication, BwVerifiedCandidat
  * This releases no private journal and does not complete/restart an instance. */
 int bw_publication_complete(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
     BranespaceWindowsUpdateGuard *installed);
+/* Release completed application image gates before ordinary-account restart.
+ * No pending/private record is removed; each close is attempted only once. */
+int bw_publication_allow_runtime(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard **installed);
 void bw_publication_release(BwCandidatePublication *publication);
 #endif

@@ -124,10 +124,79 @@ class WindowsStorageTransferLogicTests(unittest.TestCase):
             proof = transfer.claim()
             runtime.require_storage_maintenance(proof, self.home)
 
+    def test_restart_receiver_reserves_admission_before_updater_yields_storage(self):
+        with runtime.personal_storage_runtime(self.home):
+            pass
+        with runtime.windows_storage_transfer(self.home) as sender:
+            proof = sender.claim()
+            sender.offer_runtime()
+            with self.assertRaisesRegex(CoreStorageUnavailable, "not reserved"):
+                sender.yield_runtime()
+            runtime.require_storage_maintenance(proof, self.home)
+            with runtime.windows_storage_transfer(self.home) as receiver:
+                sender.yield_runtime()
+                with self.assertRaises(CoreStorageUnavailable):
+                    runtime.require_storage_maintenance(proof, self.home)
+                with (
+                    self.assertRaises(CoreStorageUnavailable),
+                    runtime.personal_storage_runtime(self.home),
+                ):
+                    self.fail("handoff released admission before receiver acquisition")
+                receiver.resume_runtime()
+                receiver.require_runtime(self.home)
+                with (
+                    self.assertRaises(CoreStorageUnavailable),
+                    runtime.personal_storage_maintenance(self.home),
+                ):
+                    self.fail("runtime admitted maintenance")
+                with runtime.personal_storage_runtime(self.home):
+                    pass
+                for operation in (
+                    sender.yield_runtime,
+                    sender.offer_runtime,
+                    receiver.resume_runtime,
+                ):
+                    with self.assertRaises(CoreStorageUnavailable):
+                        operation()
+            with self.assertRaises(CoreStorageUnavailable):
+                receiver.require_runtime(self.home)
+        with runtime.personal_storage_maintenance(self.home):
+            pass
+
+    def test_failed_receiver_acquisition_never_replays_or_drops_admission(self):
+        with runtime.personal_storage_runtime(self.home):
+            pass
+        with runtime.windows_storage_transfer(self.home) as sender:
+            sender.claim()
+            sender.offer_runtime()
+            with runtime.windows_storage_transfer(self.home) as receiver:
+                with self.assertRaises(CoreStorageUnavailable):
+                    receiver.resume_runtime()
+                sender.yield_runtime()
+                with self.assertRaises(CoreStorageUnavailable):
+                    receiver.resume_runtime()
+                with (
+                    self.assertRaises(CoreStorageUnavailable),
+                    runtime.personal_storage_maintenance(self.home),
+                ):
+                    self.fail("uncertain receiver released admission")
+
 
 def native_child(home, operation):
     """Cooperative lock holder/probe, never Core or a selected database."""
     home = Path(home)
+    if operation == "resume":
+        with runtime.windows_storage_transfer(home) as receiver:
+            print("reserved", flush=True)
+            if input() != "resume":
+                raise AssertionError("Unexpected runtime handoff instruction")
+            receiver.resume_runtime()
+            receiver.require_runtime(home)
+            print("resumed", flush=True)
+            if input() != "release":
+                raise AssertionError("Unexpected runtime release instruction")
+        print("released", flush=True)
+        return
     enter = (
         runtime.personal_storage_maintenance
         if operation == "maintenance"
@@ -237,6 +306,54 @@ class WindowsStorageTransferNativeTests(unittest.TestCase):
             self.probe("runtime", "held")
             self.probe("maintenance", "held")
 
+    def test_real_restart_handoff_keeps_maintenance_excluded_until_runtime_exit(self):
+        with runtime.windows_storage_transfer(self.home) as sender:
+            proof = sender.claim()
+            sender.offer_runtime()
+            self.probe("runtime", "busy")
+            self.probe("maintenance", "busy")
+            process = subprocess.Popen(
+                self.command("resume"),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                lines = queue.Queue()
+                thread = threading.Thread(
+                    target=lambda: lines.put(process.stdout.readline()), daemon=True
+                )
+                thread.start()
+                self.assertEqual(lines.get(timeout=15).strip(), "reserved")
+                thread.join(1)
+                sender.yield_runtime()
+                with self.assertRaises(CoreStorageUnavailable):
+                    runtime.require_storage_maintenance(proof, self.home)
+                self.probe("runtime", "busy")
+                self.probe("maintenance", "busy")
+                process.stdin.write("resume\n")
+                process.stdin.flush()
+                thread = threading.Thread(
+                    target=lambda: lines.put(process.stdout.readline()), daemon=True
+                )
+                thread.start()
+                self.assertEqual(lines.get(timeout=15).strip(), "resumed")
+                thread.join(1)
+                self.probe("runtime", "held")
+                self.probe("maintenance", "busy")
+                output, error = process.communicate("release\n", timeout=15)
+                self.assertEqual((process.returncode, output.strip(), error), (0, "released", ""))
+            finally:
+                if process.poll() is None:
+                    # Only the inert test lock holder, never a Core or database.
+                    process.kill()
+                    process.wait(5)
+                for stream in (process.stdin, process.stdout, process.stderr):
+                    stream.close()
+        self.probe("maintenance", "held")
+        self.assertFalse((self.home / "data/branespace.sqlite3").exists())
+
     def test_missing_gate_is_not_created_and_foreign_home_proof_is_refused(self):
         from branespace.bootstrap.home.paths import ensure_home
 
@@ -255,7 +372,7 @@ class WindowsStorageTransferNativeTests(unittest.TestCase):
 def exercise_native_transfers():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(WindowsStorageTransferNativeTests)
     result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
-    if result.testsRun != 3 or result.skipped or not result.wasSuccessful():
+    if result.testsRun != 4 or result.skipped or not result.wasSuccessful():
         raise AssertionError("Native Windows storage transfer checks did not pass")
 
 

@@ -131,7 +131,7 @@ int bw_candidate_selection_digests(BwVerifiedCandidate *c, char archive[65], cha
     return bw_candidate_current(c) && bw_payload_selection_digests(c->payload, archive, compatibility);
 }
 
-enum publication_phase { PREPARED, PLACING, PLACED, COMPLETING, COMPLETED };
+enum publication_phase { PREPARED, PLACING, PLACED, COMPLETING, COMPLETED, RELEASING_IMAGES, RUNTIME_ALLOWED };
 struct bw_candidate_publication {
     BwVerifiedCandidate *worker;
     BranespaceWindowsUpdateGuard *stage;
@@ -196,5 +196,23 @@ int bw_publication_complete(BwCandidatePublication *p, BwVerifiedCandidate *work
     if (branespace_windows_update_guard_complete(installed, p->stage) != BRANESPACE_GUARD_OK ||
         !bw_candidate_current(worker)) return 0;
     p->phase = COMPLETED;
+    return 1;
+}
+
+int bw_publication_allow_runtime(BwCandidatePublication *p, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard **installed) {
+    if (!p || p->thread != GetCurrentThreadId() || p->phase != COMPLETED || p->worker != worker ||
+        !installed || !*installed || !p->stage || !bw_candidate_current(worker)) return 0;
+    p->phase = RELEASING_IMAGES;
+    /* Verified file completion is durable. Private selected journals and their
+     * ordinary owners still exclude instance starts until continuation succeeds.
+     * Consume each native handle once, including an uncertain close result. */
+    BranespaceWindowsUpdateGuard *old = *installed, *stage = p->stage;
+    *installed = NULL; p->stage = NULL;
+    int old_result = branespace_windows_update_guard_close(old);
+    int stage_result = branespace_windows_update_guard_close(stage);
+    if (old_result != BRANESPACE_GUARD_OK || stage_result != BRANESPACE_GUARD_OK ||
+        !bw_candidate_current(worker)) return 0;
+    p->phase = RUNTIME_ALLOWED;
     return 1;
 }

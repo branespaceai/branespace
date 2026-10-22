@@ -348,6 +348,9 @@ try {
         Send $client @{operation='storage-transfer'}
         Line $client 'ordinary-process-storage-transfer-checks-passed' 90000
         Record 'ordinary-windows-storage-admission-transfer-between-processes'
+        Send $client @{operation='service-resume'}
+        Line $client 'ordinary-process-service-resume-checks-passed' 90000
+        Record 'ordinary-windows-service-resume-preserves-listeners-and-private-custody'
         Send $client @{operation='listener-transfer'}
         Line $client 'ordinary-process-listener-transfer-checks-passed' 90000
         Record 'ordinary-windows-supervisor-listener-transfer-between-processes'

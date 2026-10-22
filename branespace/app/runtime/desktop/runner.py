@@ -87,6 +87,10 @@ def run(paths: ServicePaths) -> int:
 
     previous = signal.signal(signal.SIGTERM, _terminate)
     try:
+        if paths.platform == "win32" and registration_update_pending(paths):
+            from branespace.app.runtime.custody.native_resume import resume_windows_service
+
+            return resume_windows_service(paths)
         with locked(paths.directory / "runner.lock"):
             if registration_update_pending(paths):
                 return 0

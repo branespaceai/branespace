@@ -480,9 +480,22 @@ Branespace is currently a local-first, same-user, trusted-host system:
   selected-storage custody and exact protected completion receipt before its own
   public-record compare-and-swap. Foreign/missing receipts, changed records and
   uncertain replies cannot authorize retry or another participant's publication.
-  A published reply still retains private startup exclusion. Private completion,
-  restart and explicit repair remain
-  integration work. Full simultaneous multi-account private execution remains unproven.
+  A published reply still retains private startup exclusion. Stopped-instance
+  completion requires the exact active public record, selected storage binding,
+  unchanged idle startup task and live private custody before completing its
+  journal. After every public publication, the coordinator may release the old
+  and replacement entry-image gates once; uncertain release never repeats.
+  The running-instance continuation starts only the original exact Scheduler task,
+  once, using a separate private named-pipe endpoint with the same verified-peer
+  boundary. It binds the original request, selected journal and protected file
+  completion. The updater retains exclusive storage while the receiver reserves
+  admission, then yields storage and its private runtime/runner locks. The receiver
+  acquires its own locks before reopening admission and adopts copies of the exact
+  retained listeners. Only supervisor readiness completes its private journal.
+  Losing the observer after durable completion cannot stop or replay the new service;
+  earlier uncertainty retains the incomplete journal. This implementation still
+  needs its integrated running-instance rehearsal and explicit interrupted repair.
+  Full simultaneous multi-account private execution remains unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates
   to the exact signed catalog, closed manifest, release selection and complete

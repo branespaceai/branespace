@@ -9,9 +9,9 @@ import unittest
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from branespace.app.runtime.custody import registration_update, storage, updates
+from branespace.app.runtime.custody import native_resume, registration_update, storage, updates
 from branespace.app.runtime.desktop import windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
@@ -257,6 +257,42 @@ class PackageAdmissionTests(unittest.TestCase):
                 owner.complete()
             finish.assert_not_called()
         self.assertEqual(owner.state, "published")
+
+    def test_running_completion_uses_original_service_and_never_the_stopped_path(self):
+        owner = self.published()
+        plan = replace(self.plan, was_running=True)
+        owner.preparation.plans = (plan,)
+        receipt = owner.received[self.paths.home] = Mock()
+        with (
+            patch.object(native_resume, "restart_windows_registered_consumer") as resume,
+            patch.object(
+                registration_update, "complete_windows_stopped_registration_update"
+            ) as stopped,
+        ):
+            self.assertEqual(owner.complete(), "completed")
+            resume.assert_called_once()
+            self.assertEqual(
+                resume.call_args.args, (owner.preparation, plan, receipt, owner.request)
+            )
+            self.assertGreater(resume.call_args.kwargs["deadline"], 0)
+            stopped.assert_not_called()
+            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                owner.complete()
+            self.assertEqual(resume.call_count, 1)
+
+    def test_lost_running_completion_preserves_attempt_and_cannot_restart_again(self):
+        owner = self.published()
+        owner.preparation.plans = (replace(self.plan, was_running=True),)
+        owner.received[self.paths.home] = Mock()
+        with patch.object(
+            native_resume, "restart_windows_registered_consumer", side_effect=OSError("lost reply")
+        ) as resume:
+            with self.assertRaises(OSError):
+                owner.complete()
+            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                owner.complete()
+            resume.assert_called_once()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "completing")
 
     def completion_fixture(self):
         owner = self.published()

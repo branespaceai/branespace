@@ -8,22 +8,26 @@ pairing, acquisition, storage maintenance, update retry or effect replay occurs.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import select
 import signal
+import socket
 import stat
 import sys
-from contextlib import suppress
+import time
+from contextlib import ExitStack, suppress
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from branespace.app.runtime.desktop import launchd, runner, systemd
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     json_bytes,
     locked,
+    read_bytes,
     write_bytes,
 )
 from branespace.app.runtime.desktop.selection import load, paths_for
@@ -229,6 +233,250 @@ def main() -> int:
         # Known failure exits quietly. Pending registration still prevents an
         # OS-manager retry from clearing the update or issuing initial pairing.
         return 0
+
+
+_WINDOWS_RESUME_SCHEMA = "branespace.windows_service_resume.v1"
+
+
+def _windows_selected(paths, *, request=None):
+    """Read exact update authority; ordinary login alone cannot resume a hold."""
+    from branespace.app.runtime.desktop.windows import WindowsUserTask
+
+    from .application import windows_update_completion
+    from .application_guard import windows_package_request
+
+    selection, evidence = load(paths), _read(paths)
+    if (
+        paths.platform != "win32"
+        or evidence is None
+        or evidence["phase"] != "selected"
+        or not evidence["was_running"]
+        or evidence["installation_id"] != selection.installation_id
+        or evidence["after_sha256"] != _sha256(json_bytes(selection.payload()))
+        or evidence["storage_after_sha256"]
+        != _sha256(capture_settled_binding(paths.home).to_bytes())
+    ):
+        raise DesktopServiceError("update_registration_changed")
+    attempt = paths.directory.parent.parent / "package-updates" / evidence["update_id"]
+    raw = read_bytes(attempt / "request")
+    if request is not None and raw != request:
+        raise DesktopServiceError("update_registration_changed")
+    _, application, records, compatibility, digest = windows_package_request(
+        raw, evidence["update_id"]
+    )
+    shared = SharedPackageRegistration.for_selection(paths, selection)
+    if (
+        shared is None
+        or shared._command != application / "bin/Branespace.exe"
+        or selection.spec.expected_compatibility_record_sha256 != "sha256:" + compatibility
+    ):
+        raise DesktopServiceError("update_registration_changed")
+    before = shared._record("active").splitlines()
+    before[4] = evidence["before_sha256"].encode("ascii")
+    if b"\n".join(before) + b"\n" not in records:
+        raise DesktopServiceError("update_registration_changed")
+    with windows_update_completion(application, evidence["update_id"], digest):
+        shared.require_active()
+        WindowsUserTask(paths).require_definition(selection)
+    return selection, evidence, application, digest
+
+
+def _resume_message(channel, request, phase, *, deadline):
+    from branespace.app.runtime.web_shell.control import receive_control_payload
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise DesktopServiceError("update_incomplete")
+    channel.settimeout(min(30, remaining))
+    value = receive_control_payload(channel)
+    if value != request | {"phase": phase}:
+        raise DesktopServiceError("update_incomplete")
+
+
+def resume_windows_service(paths):
+    """Continue only a live verified update, inside the existing Scheduler task."""
+    from branespace.app.runtime.web_shell.control import (
+        WebShellControlError,
+        receive_control_payload,
+        send_control_payload,
+    )
+    from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
+    from branespace.app.runtime.web_shell.windows_control import connect_windows_control
+    from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+    from branespace.bootstrap.storage.runtime import windows_storage_transfer
+
+    from .adoption import WindowsServiceCustody
+    from .application import windows_update_completion
+    from .handoff import WindowsListenerCustody
+
+    selection, evidence, application, digest = _windows_selected(paths)
+    metadata = load_installed_runtime_metadata(paths.home)
+    if metadata is None or not metadata.initial_pairing_issued:
+        raise DesktopServiceError("update_registration_changed")
+    request = {
+        "schema": _WINDOWS_RESUME_SCHEMA,
+        "request_id": str(uuid4()),
+        "update_id": evidence["update_id"],
+        "installation_id": selection.installation_id,
+        "selection_sha256": evidence["after_sha256"],
+    }
+    deadline = time.monotonic() + 90
+    with (
+        connect_windows_control(paths.home, 30, purpose="update-resume") as channel,
+        ExitStack() as scope,
+        ExitStack() as pending,
+    ):
+        send_control_payload(channel, request)
+        value = receive_control_payload(channel)
+        if (
+            type(value) is not dict
+            or set(value) != set(request) | {"phase", "core", "shell"}
+            or any(value[name] != item for name, item in request.items())
+            or value["phase"] != "listeners"
+        ):
+            raise DesktopServiceError("update_incomplete")
+        listeners = []
+        for name in ("core", "shell"):
+            encoded = value[name]
+            if type(encoded) is not str or not 0 < len(encoded) <= 2732:
+                raise DesktopServiceError("update_incomplete")
+            raw = base64.b64decode(encoded, validate=True)
+            if not 0 < len(raw) <= 2048:
+                raise DesktopServiceError("update_incomplete")
+            listener = socket.fromshare(raw)
+            pending.callback(listener.close)
+            listener.set_inheritable(False)
+            listeners.append(listener)
+        received = WindowsListenerCustody(paths.home, listeners, metadata)
+        received.require(paths.home)
+        send_control_payload(channel, request | {"phase": "received"})
+        _resume_message(channel, request, "reserve", deadline=deadline)
+        storage_gate = ExitStack()
+        pending.callback(storage_gate.close)
+        transfer = storage_gate.enter_context(windows_storage_transfer(paths.home))
+        send_control_payload(channel, request | {"phase": "reserved"})
+        _resume_message(channel, request, "released", deadline=deadline)
+        # Admission stays exclusive until both per-instance locks are held.
+        runtime = _acquire_installed_runtime_lock(paths.home)
+        pending.callback(runtime.close)
+        scope.enter_context(locked(paths.directory / "runner.lock"))
+        transfer.resume_runtime()
+        if (
+            _windows_selected(paths) != (selection, evidence, application, digest)
+            or _sha256(select_core_storage(paths.home).binding.to_bytes())
+            != evidence["storage_after_sha256"]
+        ):
+            raise DesktopServiceError("update_registration_changed")
+        custody = WindowsServiceCustody(paths.home, received, storage_gate, transfer, runtime)
+        scope.callback(custody.close)
+        pending.pop_all()  # The one-use continuation now owns these resources.
+        send_control_payload(channel, request | {"phase": "held"})
+
+        def ready():
+            if _windows_selected(paths) != (selection, evidence, application, digest):
+                raise DesktopServiceError("update_registration_changed")
+            runtime.require_windows(paths.home)
+            transfer.require_runtime(paths.home)
+            with windows_update_completion(application, evidence["update_id"], digest):
+                completed = {**evidence, "phase": "completed"}
+                write_bytes(paths.directory / _FILENAME, json_bytes(completed), replace=True)
+                if _read(paths) != completed:
+                    raise DesktopServiceError("update_registration_changed")
+            # Durable success survives loss of its observer. Never stop/replay
+            # the newly ready service just because the installer disconnected.
+            with suppress(OSError, WebShellControlError):
+                send_control_payload(channel, request | {"phase": "running"})
+            channel.close()
+
+        return runner._run_owned(
+            paths, native_custody=custody, expected_selection=selection, on_running=ready
+        )
+
+
+def restart_windows_registered_consumer(preparation, plan, receipt, request, *, deadline):
+    """Restart exactly one previously running Scheduler service, without replay."""
+    from branespace.app.runtime.desktop.windows import WindowsUserTask
+    from branespace.app.runtime.web_shell.control import (
+        receive_control_payload,
+        send_control_payload,
+    )
+    from branespace.app.runtime.web_shell.windows_control import WindowsControlListener
+    from branespace.bootstrap.storage.runtime import require_storage_maintenance
+
+    from .registration_update import _windows_registration_completion
+
+    home = plan.after.spec.app_home
+    consumer = next(
+        item for item in preparation.snapshot._current_consumers if item.paths.home == home
+    )
+    if not plan.was_running or receipt.state != "retired" or consumer.selection != plan.after:
+        raise DesktopServiceError("update_registration_changed")
+    transfer = preparation.transfers[home]
+    require_storage_maintenance(preparation.storage[home], home)
+    preparation.runtimes[home].require_windows(home)
+    listeners = receipt.listeners.require(home)
+    selection, evidence, _, _ = _windows_selected(consumer.paths, request=request)
+    if selection != plan.after or evidence != {**plan.evidence(), "phase": "selected"}:
+        raise DesktopServiceError("update_registration_changed")
+    agent = WindowsUserTask(consumer.paths)
+    agent.require_retirement_ready(selection)
+    with (
+        _windows_registration_completion(preparation.snapshot, plan, request) as require_completed,
+        ExitStack() as scope,
+    ):
+        listener = WindowsControlListener(home, purpose="update-resume")
+        scope.callback(listener.close)
+        if time.monotonic() >= deadline:
+            raise DesktopServiceError("update_incomplete")
+        agent.start()  # Single dispatch; an uncertain result never repeats it.
+        while True:
+            if time.monotonic() >= deadline:
+                raise DesktopServiceError("update_incomplete")
+            try:
+                channel, _ = listener.accept()
+                break
+            except TimeoutError:
+                continue
+        with channel:
+            channel.settimeout(min(30, max(0.001, deadline - time.monotonic())))
+            message = receive_control_payload(channel)
+            if (
+                type(message) is not dict
+                or set(message)
+                != {"schema", "request_id", "update_id", "installation_id", "selection_sha256"}
+                or message["schema"] != _WINDOWS_RESUME_SCHEMA
+                or str(UUID(message["request_id"])) != message["request_id"]
+                or message["update_id"] != plan.update_id
+                or message["installation_id"] != selection.installation_id
+                or message["selection_sha256"] != evidence["after_sha256"]
+            ):
+                raise DesktopServiceError("update_incomplete")
+            exported = channel.share_listeners(listeners)
+            send_control_payload(
+                channel,
+                message
+                | {
+                    "phase": "listeners",
+                    "core": base64.b64encode(exported[0]).decode("ascii"),
+                    "shell": base64.b64encode(exported[1]).decode("ascii"),
+                },
+            )
+            _resume_message(channel, message, "received", deadline=deadline)
+            require_completed()
+            transfer.offer_runtime()
+            send_control_payload(channel, message | {"phase": "reserve"})
+            _resume_message(channel, message, "reserved", deadline=deadline)
+            transfer.yield_runtime()
+            preparation.runtimes[home].close()
+            preparation.runner_gates[home].close()
+            send_control_payload(channel, message | {"phase": "released"})
+            _resume_message(channel, message, "held", deadline=deadline)
+            _resume_message(channel, message, "running", deadline=deadline)
+            require_completed()
+            preparation.snapshot.require_current()
+            if _read(consumer.paths) != {**plan.evidence(), "phase": "completed"}:
+                raise DesktopServiceError("update_incomplete")
+        return "completed"
 
 
 if __name__ == "__main__":

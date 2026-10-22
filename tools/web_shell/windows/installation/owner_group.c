@@ -197,6 +197,7 @@ int bw_owner_group_complete(BwOwnerGroup *g) {
     if (!g || g->thread != GetCurrentThreadId() || g->phase != REGISTRATIONS_PUBLISHED ||
         !bw_consumers_thawed(g->inventory) || !bw_candidate_current(g->candidate)) return 0;
     g->phase = COMPLETING_PRIVATE;
+    if (!bw_publication_allow_runtime(g->publication, g->candidate, &g->guard)) return 0;
     ULONGLONG until = GetTickCount64() + 120000;
     for (size_t i = 0; i < g->count; ++i)
         if (!bw_owner_preparation_complete(g->owners[i], remaining(until))) return 0;

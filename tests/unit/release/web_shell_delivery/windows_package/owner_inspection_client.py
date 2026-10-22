@@ -83,6 +83,14 @@ try:
             exercise_native_retirement(app)
             print("ordinary-process-retirement-checks-passed", flush=True)
             continue
+        if command["operation"] == "service-resume":
+            from tests.unit.release.web_shell_delivery.windows_tasks.test_service_resume import (
+                exercise_native_resume,
+            )
+
+            exercise_native_resume()
+            print("ordinary-process-service-resume-checks-passed", flush=True)
+            continue
         if command["operation"] == "storage-transfer":
             from tests.unit.release.web_shell_delivery.windows_tasks.test_storage_transfer import (
                 exercise_native_transfers,

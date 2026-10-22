@@ -303,10 +303,11 @@ class WindowsStorageTransfer:
     mutation or application replacement; those belong to the caller's bound plan.
     """
 
-    def __init__(self, home, admission, *, _key):
+    def __init__(self, home, admission, *, _key, admission_gate=None):
         if _key is not _MAINTENANCE_KEY:
             raise CoreStorageUnavailable("Windows storage transfer is unavailable.")
         self._home, self._admission = home, admission
+        self._admission_gate, self._runtime = admission_gate, None
         self._owner = (os.getpid(), threading.get_ident())
         self._stack = ExitStack()
         self._state, self._maintenance = "reserved", None
@@ -338,6 +339,70 @@ class WindowsStorageTransfer:
         self._state = "claimed"
         return self._maintenance
 
+    def offer_runtime(self):
+        """Let a replacement reserve admission while retaining exclusive storage.
+
+        The app coordinator separately verifies the receiving service and its
+        exact update. This method grants no startup, release or database action.
+        """
+        self._require("claimed")
+        if self._admission_gate is None:
+            raise CoreStorageUnavailable("Windows runtime handoff is unavailable.")
+        self._maintenance.require(self._home)
+        self._state = "offering"
+        self._admission_gate.close()
+        self._state = "offered"
+
+    def yield_runtime(self):
+        """Release storage once the verified receiver has reserved admission."""
+        from branespace.bootstrap.windows.custody import (
+            WindowsBootstrapBusyError,
+            locked_directory,
+        )
+
+        if self._state != "offered" or self._owner != (os.getpid(), threading.get_ident()):
+            raise CoreStorageUnavailable("Windows runtime handoff is unavailable.")
+        self._maintenance.require(self._home)
+        # The caller's authenticated handshake identifies the receiver; this
+        # native check additionally prevents release through an unguarded gap.
+        try:
+            with locked_directory(
+                self._home / "config", filename=RUNTIME_ADMISSION_FILENAME, exclusive=False
+            ):
+                raise CoreStorageUnavailable("Windows runtime admission is not reserved.")
+        except WindowsBootstrapBusyError:
+            pass
+        self._state = "yielding"
+        self._maintenance._active = False
+        self._stack.close()
+        self._state = "yielded"
+
+    def resume_runtime(self):
+        """Acquire shared runtime under this receiver's exclusive admission gate."""
+        from branespace.bootstrap.windows.custody import locked_directory
+
+        self._require("reserved")
+        if self._admission_gate is None:
+            raise CoreStorageUnavailable("Windows runtime handoff is unavailable.")
+        self._state = "resuming"
+        self._runtime = self._stack.enter_context(
+            locked_directory(self._home / "config", filename=RUNTIME_LOCK_FILENAME, exclusive=False)
+        )
+        self._admission.require()
+        self._runtime.require()
+        self._admission_gate.close()
+        self._state = "runtime"
+
+    def require_runtime(self, home):
+        if (
+            home != self._home
+            or self._state != "runtime"
+            or self._owner != (os.getpid(), threading.get_ident())
+            or self._runtime is None
+        ):
+            raise CoreStorageUnavailable("Windows runtime handoff is unavailable.")
+        self._runtime.require()
+
     def close(self):
         if self._state == "closed":
             return
@@ -347,6 +412,8 @@ class WindowsStorageTransfer:
         if self._maintenance is not None:
             self._maintenance._active = False
         self._stack.close()
+        if self._admission_gate is not None:
+            self._admission_gate.close()
 
 
 @contextmanager
@@ -361,10 +428,13 @@ def windows_storage_transfer(home: Path):
         raise CoreStorageUnavailable("Windows storage transfer requires a Windows host.")
     from branespace.bootstrap.windows.custody import locked_directory
 
-    with locked_directory(
-        home / "config", filename=RUNTIME_ADMISSION_FILENAME, exclusive=True
-    ) as admission:
-        transfer = WindowsStorageTransfer(home, admission, _key=_MAINTENANCE_KEY)
+    with ExitStack() as admission_gate:
+        admission = admission_gate.enter_context(
+            locked_directory(home / "config", filename=RUNTIME_ADMISSION_FILENAME, exclusive=True)
+        )
+        transfer = WindowsStorageTransfer(
+            home, admission, _key=_MAINTENANCE_KEY, admission_gate=admission_gate
+        )
         try:
             yield transfer
         finally:

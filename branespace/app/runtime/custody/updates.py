@@ -385,17 +385,27 @@ class _WindowsPackagePreparation:
         return "published"
 
     def complete(self):
-        """Finish stopped registrations; running plans retain their restart hold."""
+        """Finish stopped registrations and resume only previously running ones."""
+        from .native_resume import restart_windows_registered_consumer
         from .registration_update import complete_windows_stopped_registration_update
 
         self._require("published")
         preparation = self.preparation
         preparation.snapshot.require_current()
-        if any(plan.was_running for plan in preparation.plans):
+        if any(
+            plan.was_running and plan.after.spec.app_home not in self.received
+            for plan in preparation.plans
+        ):
             raise DesktopServiceError("update_incomplete")
         self._phase("completing")
+        deadline = time.monotonic() + 100
         for plan in preparation.plans:
             home = plan.after.spec.app_home
+            if plan.was_running:
+                restart_windows_registered_consumer(
+                    preparation, plan, self.received[home], self.request, deadline=deadline
+                )
+                continue
             complete_windows_stopped_registration_update(
                 preparation.snapshot,
                 plan,

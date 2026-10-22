@@ -18775,3 +18775,33 @@ plan as stopped, releasing locks before terminal acknowledgement, and repeating
 an uncertain completion; focused/native tests cover those transitions. No source
 repin, final release artifact, exhaustive qualification or public deployment was
 performed.
+
+
+### Windows original-service continuation — R&D, 2026-10-22
+
+The current continuation uses the original unchanged Scheduler registration after
+all public package records and protected application completion are confirmed.
+Native image gates are released once before dispatch so the installed service can
+load its authenticated entry. A separate same-user verified pipe binds that one
+service to its exact selected update. The receiver owns new native storage,
+runtime and runner locks; it does not borrow Windows process-owned file locks.
+The updater keeps exclusive storage until the receiver reserves admission, and
+the receiver acquires its other locks before reopening admission. Both original
+loopback listeners are duplicated to the OS-identified peer, preserving the origin.
+Only supervisor readiness completes the selected private journal. A lost final
+acknowledgement cannot stop or automatically restart that now-ready service.
+
+Focused local checks so far: 37 storage/listener/preparation/protocol tests and
+70 runner/native-control/registration/architecture tests passed. Five additional
+selected-update authority checks passed, together with the six protocol checks.
+Strict MinGW compilation/linking passed in the isolated mount-free unprivileged
+compiler container, which is stopped afterward. Scoped structure, Ruff and diff
+checks passed. These are R&D checks, not release qualification.
+
+A disposable native Windows continuation test is prepared: package/release
+admission and Scheduler dispatch are explicitly substituted, while the private
+pipes, peer identity, independent processes, socket duplication, all three lock
+owners, registration journal and service runner remain real. Its inert session
+opens no database and starts no Core/Shell. The Windows result is still pending;
+complete running-Core/Shell package composition and interrupted repair remain
+separate work.

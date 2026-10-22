@@ -15,6 +15,8 @@ from pathlib import Path
 
 from branespace.app.runtime.web_shell.control import (
     InstalledRuntimeControlListener,
+    RuntimeControlListener,
+    bind_installed_runtime_control,
     installed_runtime_control_path,
 )
 from branespace.app.runtime.web_shell.core_child import (
@@ -33,6 +35,7 @@ from branespace.bootstrap.home.installed_runtime import (
 )
 from branespace.bootstrap.storage.runtime import (
     StorageRuntimeCustody,
+    WindowsStorageTransfer,
     resume_native_storage_runtime,
 )
 
@@ -70,15 +73,65 @@ class InheritedServiceCustody:
         return descriptors
 
 
-NativeRuntimeCustody = NativeUpdateCustody | InheritedServiceCustody
+class WindowsServiceCustody:
+    """One verified continuation's own locks and copied retained listeners."""
+
+    def __init__(self, home, listeners, storage_gate, transfer, runtime):
+        from .handoff import WindowsListenerCustody
+
+        if (
+            os.name != "nt"
+            or type(listeners) is not WindowsListenerCustody
+            or type(storage_gate) is not ExitStack
+            or type(transfer) is not WindowsStorageTransfer
+            or type(runtime) is not InstalledRuntimeCustody
+        ):
+            raise WebShellLaunchError("Windows service custody is invalid.")
+        self.home, self.listeners = home, listeners
+        self.storage_gate, self.transfer, self.runtime = storage_gate, transfer, runtime
+        self.owner, self.used = (os.getpid(), threading.get_ident()), False
+        self.stack = ExitStack()
+        self.stack.callback(listeners.close)
+        self.stack.callback(storage_gate.close)
+        self.stack.callback(runtime.close)
+
+    def close(self):
+        self.used = True
+        self.stack.close()
+
+    def adopt(self, home):
+        if (
+            self.used
+            or home != self.home
+            or self.owner != (os.getpid(), threading.get_ident())
+            or threading.current_thread() is not threading.main_thread()
+        ):
+            raise WebShellLaunchError("Windows service custody is unavailable.")
+        self.used = True
+        self.transfer.require_runtime(home)
+        self.runtime.require_windows(home)
+        core, shell = self.listeners.require(home)
+        metadata = load_installed_runtime_metadata(home)
+        if metadata != self.listeners.metadata or not metadata.initial_pairing_issued:
+            raise WebShellLaunchError("Windows service origin changed.")
+        control = bind_installed_runtime_control(home)
+        self.stack.callback(control.close)
+        result = AdoptedRuntime(
+            self.storage_gate, None, self.runtime, control, core, shell, metadata
+        )
+        self.stack.pop_all()  # The supervisor now owns these idempotent resource closers.
+        return result
+
+
+NativeRuntimeCustody = NativeUpdateCustody | InheritedServiceCustody | WindowsServiceCustody
 
 
 @dataclass(frozen=True, slots=True)
 class AdoptedRuntime:
     storage_gate: AbstractContextManager
-    storage: StorageRuntimeCustody
+    storage: StorageRuntimeCustody | None
     runtime_lock: InstalledRuntimeCustody
-    control: InstalledRuntimeControlListener
+    control: RuntimeControlListener
     core: socket.socket
     shell: socket.socket
     metadata: InstalledRuntimeMetadata
@@ -86,6 +139,8 @@ class AdoptedRuntime:
 
 def adopt_native_runtime(home: Path, custody: NativeRuntimeCustody) -> AdoptedRuntime:
     """Consume completed takeover, retaining the exact home and bound listeners."""
+    if type(custody) is WindowsServiceCustody:
+        return custody.adopt(home)
     if type(custody) not in (NativeUpdateCustody, InheritedServiceCustody):
         raise WebShellLaunchError("Native runtime custody is invalid.")
     metadata = load_installed_runtime_metadata(home)

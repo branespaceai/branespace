@@ -32,7 +32,8 @@ static int bad_admit, bad_select;
 static unsigned selections, completions;
 static int bad_completion, thawed, bad_thaw, bad_record;
 static unsigned thaws, record_publications, private_completions;
-static int bad_private_completion;
+static int bad_private_completion, bad_allow_runtime;
+static unsigned runtime_allowed;
 static DWORD prepare_delay, budgets[2];
 static const char *scenario;
 
@@ -48,7 +49,7 @@ static void reset(const char *name) {
     stages = publications = stage_releases = admissions = selections = completions = 0;
     bad_admit = bad_select = bad_completion = thawed = bad_thaw = bad_record = 0;
     thaws = record_publications = private_completions = 0;
-    bad_private_completion = 0;
+    bad_private_completion = bad_allow_runtime = 0; runtime_allowed = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
         struct bw_consumer *r = &snapshot.records[i];
@@ -87,7 +88,7 @@ int bw_owner_preparation_publish(BwOwnerPreparation *o, DWORD timeout) {
 }
 int bw_owner_preparation_complete(BwOwnerPreparation *o, DWORD timeout) {
     check(thawed && o->state == 8 && record_publications == opens && !bad_record &&
-        timeout && timeout <= 120000 && guarded && !marker,
+        timeout && timeout <= 120000 && !guarded && runtime_allowed == 1 && !marker,
         "private completion before every public publication or outside custody");
     ++private_completions; o->state = 2;
     if (bad_private_completion == o->number) return 0;
@@ -118,6 +119,16 @@ int bw_publication_complete(BwCandidatePublication *p, BwVerifiedCandidate *c,
     if (bad_completion) return 0;
     marker = 0;
     return 1;
+}
+int bw_publication_allow_runtime(BwCandidatePublication *p, BwVerifiedCandidate *c,
+    BranespaceWindowsUpdateGuard **held) {
+    check(p == &publication && c == &candidate && *held == &guard && !marker && guarded &&
+        !runtime_allowed && record_publications == opens && !bad_record,
+        "runtime enabled before completion/publication or repeated");
+    ++runtime_allowed;
+    BranespaceWindowsUpdateGuard *owned = *held; *held = NULL;
+    check(branespace_windows_update_guard_close(owned) == BRANESPACE_GUARD_OK, "guard close");
+    return !bad_allow_runtime;
 }
 void bw_publication_release(BwCandidatePublication *p) {
     if (!p) return;
@@ -318,6 +329,14 @@ int main(void) {
             !bw_owner_group_publish_registrations(g), "completed/uncertain phase replayed");
         bw_owner_group_release(g); check(releases == 2 && !marker, "completion release");
     }
+    reset("runtime-image-release-uncertain"); g = prepared();
+    check(bw_owner_group_stop(g) && bw_owner_group_publish(g) && bw_owner_group_admit(g) &&
+        bw_owner_group_select(g) && bw_owner_group_complete_files(g) &&
+        bw_owner_group_publish_registrations(g), "runtime release setup");
+    bad_allow_runtime = 1;
+    check(!bw_owner_group_complete(g) && !bw_owner_group_complete(g) && runtime_allowed == 1 &&
+        !private_completions, "uncertain image release repeated or private completion dispatched");
+    bw_owner_group_release(g); check(closes == 1, "closed image gate repeated on cleanup");
     puts("private-completion-follows-all-public-records-and-never-replays-uncertainty");
     reset("publication-uncertain"); g = prepared(); check(bw_owner_group_stop(g), "stop failed");
     bad_publish = 1;
