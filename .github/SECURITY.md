@@ -438,6 +438,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   its own exclusive lock. The reservation grants no shutdown, database changes
   or application replacement. Cancellation releases admission before reopening
   Core intake; a failed claim retains admission until its owning scope closes.
+  Windows child launch activates the retained exclusive loopback listener in the
+  supervisor before inheritance; child-local listening metadata alone is not
+  accepted as parent custody evidence after child exit.
   The installed Windows supervisor offers its Core/Shell listener copies only
   for the exact stopped generation/update/selection, once per attempt. Socket
   duplication targets the control pipe's OS-identified peer while retaining and

@@ -418,3 +418,131 @@ def exercise_native_listeners():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowsListenerActivationTests(unittest.TestCase):
+    def test_windows_owner_activates_before_initial_start_or_reuse(self):
+        from branespace.app.runtime.web_shell import processes
+
+        for active in (False, True):
+            with (
+                self.subTest(active=active),
+                patch.object(processes, "os", SimpleNamespace(name="nt")),
+            ):
+                listener = Mock()
+                self.assertTrue(processes._listener_for_child(listener, active))
+                listener.listen.assert_called_once_with(socket.SOMAXCONN)
+
+    def test_posix_keeps_existing_child_activation_policy(self):
+        from branespace.app.runtime.web_shell import processes
+
+        with patch.object(processes, "os", SimpleNamespace(name="posix")):
+            for active in (False, True):
+                listener = Mock()
+                self.assertEqual(processes._listener_for_child(listener, active), active)
+                listener.listen.assert_not_called()
+
+    def test_core_and_shell_receive_the_parent_activation_flag(self):
+        from branespace.app.runtime.web_shell import processes
+
+        for role in ("Core", "Shell"):
+            with self.subTest(role=role), ExitStack() as cleanup:
+                listener = Mock()
+                listener.fileno.return_value = 42
+                activate = cleanup.enter_context(
+                    patch.object(processes, "_listener_for_child", return_value=True)
+                )
+                popen = cleanup.enter_context(patch.object(processes, "_popen"))
+
+                def child(_role, _process, death, **options):
+                    cleanup.callback(os.close, death)
+                    if options.get("control") is not None:
+                        cleanup.callback(options["control"].close)
+                    return object()
+
+                cleanup.enter_context(patch.object(processes, "_child", side_effect=child))
+                if role == "Core":
+                    _, ready = processes._spawn_core(
+                        spec=SimpleNamespace(app_home=Path.cwd(), plugin_source_roots=()),
+                        listener=listener,
+                        shell_port=40000,
+                        installation_id=str(uuid4()),
+                        supervisor_lifetime_id=str(uuid4()),
+                        issue_initial_pairing=False,
+                    )
+                else:
+                    _, ready = processes._spawn_shell(
+                        release=object(),
+                        materialized=SimpleNamespace(root=Path.cwd()),
+                        listener=listener,
+                        core_origin="http://127.0.0.1:40001",
+                    )
+                cleanup.callback(os.close, ready)
+                activate.assert_called_once_with(listener, False)
+                self.assertIn("--listener-already-active", popen.call_args.args[0])
+
+
+@unittest.skipUnless(os.name == "nt", "Native inherited Winsock metadata is required")
+class WindowsInheritedListenerTests(unittest.TestCase):
+    def test_child_exit_preserves_parent_verification_acceptance_and_duplication(self):
+        from branespace.app.runtime.web_shell import processes
+
+        child_code = """
+import json, socket, sys
+listener = socket.socket(fileno=int(sys.argv[1]))
+listener.set_inheritable(False)
+before = listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+listener.listen(8)
+peer, _ = listener.accept()
+with peer:
+    assert peer.recv(16) == b'fixture'
+    peer.sendall(b'accepted')
+print(json.dumps({'before': before, 'after': listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)}), flush=True)
+sys.stdin.readline()
+listener.close()
+"""
+        for active in (False, True):
+            with self.subTest(reused=active), _reserve_loopback_listener() as listener:
+                if active:
+                    listener.listen(8)
+                self.assertTrue(processes._listener_for_child(listener, active))
+                address = handoff._windows_listener(listener)
+                handle = listener.fileno()
+                os.set_handle_inheritable(handle, True)
+                try:
+                    child = subprocess.Popen(
+                        [sys.executable, "-I", "-S", "-B", "-c", child_code, str(handle)],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        close_fds=True,
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                        startupinfo=subprocess.STARTUPINFO(
+                            lpAttributeList={"handle_list": [handle]}
+                        ),
+                    )
+                finally:
+                    os.set_handle_inheritable(handle, False)
+                try:
+                    with socket.create_connection(address, timeout=5) as client:
+                        client.sendall(b"fixture")
+                        self.assertEqual(client.recv(16), b"accepted")
+                    output, errors = child.communicate(b"close\n", timeout=5)
+                    self.assertEqual(child.returncode, 0, errors.decode(errors="replace"))
+                    self.assertEqual(json.loads(output), {"before": 1, "after": 1})
+                finally:
+                    if child.poll() is None:
+                        child.kill()  # Only this inert, bounded test child.
+                        child.communicate(timeout=5)
+                    for stream in (child.stdin, child.stdout, child.stderr):
+                        stream.close()
+                self.assertEqual(handoff._windows_listener(listener), address)
+                with socket.fromshare(listener.share(os.getpid())) as copied:
+                    self.assertEqual(handoff._windows_listener(copied), address)
+                    with socket.create_connection(address, timeout=5) as client:
+                        copied.settimeout(5)
+                        peer, _ = copied.accept()
+                        with peer:
+                            client.sendall(b"still-held")
+                            self.assertEqual(peer.recv(16), b"still-held")
+                self.assertEqual(handoff._windows_listener(listener), address)

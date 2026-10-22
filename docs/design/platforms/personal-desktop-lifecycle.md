@@ -19977,3 +19977,33 @@ release qualification, public publication or development-home mutation is claime
 The independently approved forward-recovery amendment is recorded in ADR-175,
 its register, ADR-162, security guidance and focused governance checks. That
 approval has not yet implemented forward recovery or automatic update backup.
+
+
+## Windows inherited listener metadata — R&D correction, 2026-10-22
+
+The corrected resource candidate contained 9,029 files (the authenticated original
+had 9,028) and passed inspection/preparation. Attempt
+`e08c4da1-20c6-403b-8cd5-6ba73c7d412f` then stopped Core/Shell but could not
+transfer their listeners. No application publication or storage admission ran.
+Read-only owner inspection confirmed the exact stopped generation, a live
+supervisor task, the protected application reservation, private phase `stopping`,
+and no registration-update journal. The attempt remains retained and is not
+replayed. A saved runner observation saying `running` was not treated as proof
+that Core/Shell remained live.
+
+The owner's separate, inert inherited-socket experiment isolated the difference:
+the child reported SO_ACCEPTCONN=1, while the retained parent reported 0 after
+child exit; both retained SO_EXCLUSIVEADDRUSE=1. The supervisor's exact listener
+check therefore refused retirement before offering a duplicate. The correction
+activates the listener in the retaining Windows parent before each child spawn
+and passes the existing already-active argument to both Core and Shell. POSIX
+keeps its existing activation policy. Loopback/exclusive ownership, exact peer
+verification, one-shot duplication and reservation checks remain unchanged.
+
+Focused local listener/retirement checks passed 19 tests with three native-only
+skips. The new native regression checks actual inherited-child acceptance,
+parent verification after child exit, duplicate validation and subsequent socket
+acceptance for initial and reused listeners. Native CI and a fresh full running
+update remain required; this is not release qualification. The failed fixture's
+private records, old application, candidate and test signing identity are retained
+pending explicit disposable cleanup.

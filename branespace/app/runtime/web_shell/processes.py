@@ -470,6 +470,18 @@ class PreparedUpdateShutdown:
         return "stopped"
 
 
+def _listener_for_child(listener: socket.socket, already_active: bool) -> bool:
+    if os.name == "nt":
+        # Winsock may retain per-process listening metadata for inherited
+        # handles. If only the child calls listen(), the parent's SO_ACCEPTCONN
+        # remains zero even after that child exits. Activate in the retaining
+        # process before inheritance so retirement and later duplication inspect
+        # the same listening state. Existing loopback/exclusive custody remains.
+        listener.listen(socket.SOMAXCONN)
+        return True
+    return already_active
+
+
 def _spawn_core(
     *,
     spec: CoreLaunchSpec,
@@ -481,6 +493,7 @@ def _spawn_core(
     listener_already_active: bool = False,
     development_mode: bool = False,
 ) -> tuple[_Child, int]:
+    listener_already_active = _listener_for_child(listener, listener_already_active)
     ready_read, ready_write = _private_pipe()
     parent_death_read, parent_death_write = _private_pipe()
     control_parent, control_child = socket.socketpair()
@@ -551,6 +564,7 @@ def _spawn_shell(
     core_origin: str,
     listener_already_active: bool = False,
 ) -> tuple[_Child, int]:
+    listener_already_active = _listener_for_child(listener, listener_already_active)
     ready_read, ready_write = _private_pipe()
     parent_death_read, parent_death_write = _private_pipe()
     command = [
