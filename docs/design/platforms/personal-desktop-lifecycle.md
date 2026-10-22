@@ -20065,3 +20065,27 @@ exclusions (20.760s). The disposable transport wrapper used the product's strict
 not relax product verification. Ruff and diff checks pass. Schema-changing recovery,
 remaining adapter paths and automatic pre-update backup composition remain open.
 No database benchmark, exhaustive suite or release qualification ran.
+
+
+### MySQL unchanged-schema recovery — focused R&D, 2026-10-22
+
+The MySQL personal adapter now validates the exact original backup revision while
+retaining the selected current revision at canonical publication. Its existing native
+SQL export/import and session-level writer exclusion remain unchanged. A fixed intent
+permits source-revision inspection only for confirmation/reconciliation; publication
+checks the target revision within the same database transaction.
+
+Two new real-native cases passed (42.237s): restoration after a code-only update and
+lost replacement acknowledgement without replay. Three existing cases also passed
+(58.906s): native database/files with fresh writes, writer exclusion across replacement,
+and retained permanent deletion. These used fresh loopback-only TLS MySQL 8.4 containers
+and real `mysqldump`/`mysql`; the containers and their test data were removed afterward.
+Ruff and diff checks pass. Oracle/SQL Server forward recovery, schema transformation
+routes and automatic pre-update backup composition remain open; no qualification or
+performance benchmark ran.
+
+The owner confirmed the previous Windows test task removed, database binding unchanged,
+and all failed-attempt evidence retained; Administrator Finish removed that fixture's
+temporary signing identity. Fresh fixture `d2db4693-9cf5-467f-ad9a-d8faa93265f0` prepared
+successfully from the separately fixed Windows source. Its owner startup and complete
+running-update rehearsal remain pending; no old attempt was retried.
