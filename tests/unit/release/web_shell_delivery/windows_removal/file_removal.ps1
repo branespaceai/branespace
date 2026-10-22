@@ -34,7 +34,7 @@ function RequireRemoved([string]$app,[string]$operation,[string]$helper) {
 }
 
 # Ordinary native installer command, read-only files and an application file over
-# the old 1 MiB boundary. File removal reads metadata, never these content bytes.
+# 1 MiB. File removal reads metadata, never these content bytes.
 $app=EmptyApplication
 $id=[guid]::NewGuid().ToString()
 $helper=RecoveryPath $app $id
@@ -102,12 +102,14 @@ foreach ($kind in @('hardlink','junction','stream')) {
     $bad=Join-Path $app 'unexpected'
     if ($kind -ceq 'hardlink') {$null=New-Item -ItemType HardLink -Path $bad -Target $sentinel}
     elseif ($kind -ceq 'junction') {$null=New-Item -ItemType Junction -Path $bad -Target $outside}
-    else {[IO.File]::WriteAllText((Join-Path $app 'retained.txt:extra'),'named stream');$bad=Join-Path $app 'retained.txt:extra'}
+    else {$bad=Join-Path $app 'retained.txt';Set-Content -LiteralPath $bad -Stream extra -Value 'named stream' -Encoding UTF8 -NoNewline}
     InvokeRemoval $installer @('remove',$app,$id) 75
     foreach ($name in @('bin\Branespace.exe','bin\BranespaceService.exe','retained.txt')) {
         if (-not [IO.File]::Exists((Join-Path $app $name))) {throw 'Rejected preflight removed an application file.'}
     }
-    if ($kind -ceq 'junction') {[IO.Directory]::Delete($bad)} else {[IO.File]::Delete($bad)}
+    if ($kind -ceq 'junction') {[IO.Directory]::Delete($bad)}
+    elseif ($kind -ceq 'stream') {Remove-Item -LiteralPath $bad -Stream extra}
+    else {[IO.File]::Delete($bad)}
     InvokeRemoval $helper @('finish-remove') 0
     RequireRemoved $app $id $helper
     if ((Get-FileHash -LiteralPath $sentinel).Hash -cne $before) {throw 'Application removal changed an outside physical file.'}
