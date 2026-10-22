@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 21970
-test_id_sha256 = "3c6ec2e91410aff8624f2cfe030f7d58f529d3590d45c7661c1146bc053cb16d"
+test_count = 22183
+test_id_sha256 = "5a2c01cf34e16df1864310e8e58d39c338c253fe74f4f265fbf675ac6646416f"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 3830
-test_id_sha256 = "4c55b54abf5a6ffbff9ae27aa11ce516e08b0ce96128715884e5636d4516b4e2"
+test_count = 4040
+test_id_sha256 = "88572bb1206212ac9f3ea089b5144b066b65069d76b6a88e98eea3b6a132cacc"
 
 [lanes.contract]
 test_count = 1013
 test_id_sha256 = "6ee2dc9b5cf6138fd5e6d266d81d84690f6cdeaf80ca57448b68c16be853531c"
 
 [lanes.architecture]
-test_count = 664
-test_id_sha256 = "5f60a12ac0de0853990d7139bee9b98e890ab801a90c543c06d0b0b6e301ce00"
+test_count = 666
+test_id_sha256 = "4be32c9b6cd2c30f90ed6c6cc6ff8e425a452a179bbb4e55c94025bf5e779f6a"
 
 [lanes.fast]
-test_count = 5507
-test_id_sha256 = "5c8e820ad13d2313da21b065cb8370016a86a604aa1316bb4a6b8f144e89da81"
+test_count = 5719
+test_id_sha256 = "e0b928e945b06fb58ec0dc598ff035ce15c08e9278b1fddcdd3140adead8fc19"
 
 [lanes.integration]
 test_count = 15381
 test_id_sha256 = "50e1b7c26bb2bfb426d24e0d6f11c835dccf9ba9b1c36d13e54b77a51cb2986d"
 
 [lanes.system]
-test_count = 1081
-test_id_sha256 = "ed99ecde3dbef3fd815c2d6f42eb366babc1c55dd441becd556f30cb6f13250b"
+test_count = 1082
+test_id_sha256 = "272d6260cdcb3b2812e998bed81710a359b786021452e11a3ba8d56a29f97325"
 
 [lanes.extended]
-test_count = 16462
-test_id_sha256 = "e7091e18525c7f5b4ccb1e41450c5a3d07dc56c08b3aa293352a5bb4775b6814"
+test_count = 16463
+test_id_sha256 = "8035545d169bcd5d0e3c1ea6b08cf434e70075fe2579a85eaa7a192703a29b8a"
 
 [lanes.live]
 test_count = 1
@@ -1552,6 +1552,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.development.test_operator_restart_process" = "unit"
 "tests.unit.app.development.test_stop_dev_services" = "unit"
 "tests.unit.app.development.test_storage_runtime_admission" = "unit"
+"tests.unit.app.inspection.test_application_updates" = "unit"
 "tests.unit.app.runtime.test_agent_run_worker_context" = "unit"
 "tests.unit.app.runtime.test_declared_contract_catalog" = "unit"
 "tests.unit.app.runtime.test_plugin_registry_http" = "unit"
@@ -1776,13 +1777,28 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_delivery.linux.test_repository" = "unit"
 "tests.unit.release.web_shell_delivery.posix.test_macos_delivery" = "unit"
 "tests.unit.release.web_shell_delivery.posix.test_macos_package" = "unit"
+"tests.unit.release.web_shell_delivery.posix.test_macos_updates" = "unit"
 "tests.unit.release.web_shell_delivery.posix.test_native_application_guard" = "unit"
 "tests.unit.release.web_shell_delivery.posix.test_native_custody_receiver" = "unit"
 "tests.unit.release.web_shell_delivery.posix.test_native_custody_restart" = "unit"
+"tests.unit.release.web_shell_delivery.windows.test_windows_application_lease" = "unit"
 "tests.unit.release.web_shell_delivery.windows.test_windows_commands" = "unit"
 "tests.unit.release.web_shell_delivery.windows.test_windows_desktop" = "unit"
 "tests.unit.release.web_shell_delivery.windows.test_windows_launcher_build" = "unit"
 "tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher" = "unit"
+"tests.unit.release.web_shell_delivery.windows_bootstrap.test_chocolatey" = "unit"
+"tests.unit.release.web_shell_delivery.windows_bootstrap.test_render" = "unit"
+"tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection" = "unit"
+"tests.unit.release.web_shell_delivery.windows_removal.test_native_running" = "unit"
+"tests.unit.release.web_shell_delivery.windows_removal.test_owner_protocol" = "unit"
+"tests.unit.release.web_shell_delivery.windows_removal.test_reserved_client" = "unit"
+"tests.unit.release.web_shell_delivery.windows_removal.test_running_retirement" = "unit"
+"tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer" = "unit"
+"tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission" = "unit"
+"tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation" = "unit"
+"tests.unit.release.web_shell_delivery.windows_tasks.test_service_resume" = "unit"
+"tests.unit.release.web_shell_delivery.windows_tasks.test_storage_transfer" = "unit"
+"tests.unit.release.web_shell_delivery.windows_tasks.test_update_retirement" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_app" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_dependencies" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_runtime" = "unit"

@@ -63,7 +63,13 @@ try {
     $hash=[Security.Cryptography.SHA256]::Create()
     try {$pin=[BitConverter]::ToString($hash.ComputeHash($certificate.RawData)).Replace('-','').ToLowerInvariant()} finally {$hash.Dispose()}
     $build=Join-Path $work 'native'
-    $null=& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory $build
+    $priorCompilerOptions=$env:CL
+    try {
+        # Existing native trace macros expose only source lines and OS errors.
+        # They are confined to this disposable diagnostic build.
+        $env:CL='/DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_LEASE_TEST_TRACE'
+        $null=& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory $build
+    } finally {$env:CL=$priorCompilerOptions}
     $installer=Join-Path $build 'BranespaceInstaller.exe'
     $signature=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $installer -Certificate $certificate -HashAlgorithm SHA256
     if ($signature.Status -ne 'Valid') {throw 'Disposable installer signature failed.'}
