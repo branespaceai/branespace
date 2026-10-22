@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -362,7 +362,7 @@ jobs:
           }
 
   windows-storage:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'windows-resources' || inputs.focused_check == 'windows-listeners' || inputs.focused_check == 'application-updates' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'windows-media' || inputs.focused_check == 'windows-resources' || inputs.focused_check == 'windows-listeners' || inputs.focused_check == 'application-updates' }}
     name: Windows / native storage and lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 10
@@ -407,14 +407,14 @@ jobs:
           python -m pip check
 
       - name: Check manual update discovery without an instance
-        if: ${{ inputs.focused_check != 'windows-resources' && inputs.focused_check != 'windows-listeners' }}
+        if: ${{ inputs.focused_check != 'windows-media' && inputs.focused_check != 'windows-resources' && inputs.focused_check != 'windows-listeners' }}
         run: >-
           python -B -m unittest -v
           tests.unit.app.inspection.test_application_updates
           tests.unit.release.web_shell_delivery.windows.test_windows_desktop
 
       - name: Check deep package resources for every database provider
-        if: ${{ inputs.focused_check != 'windows-listeners' }}
+        if: ${{ inputs.focused_check != 'windows-media' && inputs.focused_check != 'windows-listeners' }}
         run: python -B -m unittest -v tests.unit.substrate.storage.test_package_resources
 
       - name: Check Windows listener ownership after inherited child exit
@@ -425,7 +425,7 @@ jobs:
           tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer.WindowsInheritedListenerTests
 
       - name: Run disposable native file, recovery and update regressions
-        if: ${{ inputs.focused_check != 'application-updates' && inputs.focused_check != 'windows-resources' && inputs.focused_check != 'windows-listeners' }}
+        if: ${{ inputs.focused_check != 'application-updates' && inputs.focused_check != 'windows-media' && inputs.focused_check != 'windows-resources' && inputs.focused_check != 'windows-listeners' }}
         env:
           BRANESPACE_DISPOSABLE_SHARED_APPLICATION_TEST: "1"
         # Hosted Windows uses an administrator account. This does not qualify
@@ -436,11 +436,17 @@ jobs:
           tests.unit.app.desktop.test_inputs
           tests.integration.extensions.runtime_core.test_plugin_windows_security
           tests.integration.extensions.runtime_core.test_plugin_windows_artifacts
-          tests.integration.substrate.restore.windows.test_archive
           tests.integration.substrate.restore.windows.test_objects
-          tests.integration.substrate.restore.windows.test_database_files
           tests.integration.substrate.restore.windows.test_anchor
           tests.integration.substrate.restore.windows.test_update_inspection
+
+      - name: Check SQL Server shared media against native Windows file sharing
+        if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'windows-media' }}
+        run: >-
+          python -B -m unittest -v
+          tests.integration.substrate.restore.windows.test_sqlserver_media
+          tests.integration.substrate.restore.windows.test_database_files
+          tests.integration.substrate.restore.windows.test_archive
 
   linux-packages:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'linux-dnf' }}

@@ -225,7 +225,8 @@ class WindowsDatabaseSecurity:
             raise _failure()
         return _OwnedDescriptor(pointer, self._kernel.LocalFree)
 
-    def inspect(self, handle: int) -> str:
+    def facts(self, handle: int):
+        """Read a bounded ordinary DACL; the caller validates its admitted profile."""
         owner, dacl, descriptor = _POINTER(), _POINTER(), _POINTER()
         code = self._api.GetSecurityInfo(
             handle,
@@ -251,17 +252,17 @@ class WindowsDatabaseSecurity:
             ):
                 raise _failure()
             acl = _Acl.from_address(dacl.value)
-            if acl.revision != 2 or acl.count != 2 or not 40 <= acl.size <= 65535:
+            if acl.revision != 2 or not 1 <= acl.count <= 16 or not 40 <= acl.size <= 65535:
                 raise _failure()
             entries = []
-            for index in range(2):
+            for index in range(acl.count):
                 pointer = _POINTER()
                 if not self._api.GetAce(dacl, index, c.byref(pointer)) or not pointer.value:
                     raise _failure()
                 if not dacl.value + 8 <= pointer.value <= dacl.value + acl.size - 16:
                     raise _failure()
                 ace = _AllowAce.from_address(pointer.value)
-                if ace.kind != 0 or ace.flags != 0 or ace.size < 16:
+                if ace.kind != 0 or ace.size < 16:
                     raise _failure()
                 if pointer.value + ace.size > dacl.value + acl.size:
                     raise _failure()
@@ -269,12 +270,11 @@ class WindowsDatabaseSecurity:
                 if ace.size != c.sizeof(_AllowAce) + self._sid_size(sid_pointer):
                     raise _failure()
                 entries.append((self._sid_text(sid_pointer), ace.mask, ace.kind, ace.flags))
-            return _validated_access(
-                owner=self._sid_text(owner),
-                user=self._user,
-                control=control.value,
-                entries=tuple(entries),
-            )
+            return self._sid_text(owner), control.value, tuple(entries)
         finally:
             if descriptor.value and self._kernel.LocalFree(descriptor):
                 raise _failure()
+
+    def inspect(self, handle: int) -> str:
+        owner, control, entries = self.facts(handle)
+        return _validated_access(owner=owner, user=self._user, control=control, entries=entries)
