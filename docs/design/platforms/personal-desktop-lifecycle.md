@@ -23197,3 +23197,40 @@ gap, not the complete installed verifier or combined application rehearsal.
 There was no compatibility-lock repin, final application build, canonical receipt,
 hosted CI or public release. The Windows interrupted-repair fixture remains
 untouched pending SSH.
+
+
+### Relevance unit fixtures after selected-storage integration — R&D, 2026-10-23
+
+The current relevance unit group contains 146 cases in 12 modules. Two stale
+fixtures were corrected: the query-binding test now supplies activated-source
+facts through the current selected-session lookup, and the source-catalog test
+uses the combined configuration snapshot instead of two removed readers. The
+query-binding case checks the exact session and semantic facets, preserves its
+permission/revalidation assertions, and refuses an unavailable source before
+execution binding. The production-composition fixture now obtains its adapter
+through `select_core_storage` and commits source-revision changes through the
+session ports; its direct SQLite store construction and redundant initialization
+were removed. No product code, storage contract or authorization rule changed.
+
+The initial production group ran 17 cases in 5.467 seconds, with one stale-source
+fixture failure. Both corrected binding/revision cases then passed in 1.092
+seconds, and the unchanged preparation group passed all eight cases in 5.456
+seconds. The complete 146-case unit group ran in 33.281 seconds: 145 passed and
+the removed-reader test stub failed before execution. After its correction,
+all 19 route cases passed in 0.009 seconds. Thus every case in the current group
+has passed on its final affected source; the entire group was not repeated after
+the final test-only correction. Ruff, formatting, diff checks and the default
+structure check passed (15 entries; largest source 983 physical lines).
+
+Focused commands used `python -B -m unittest -v` with the
+`tests.unit.app.services.relevance.test_production`, `.test_preparation` and
+`.test_routes` modules. The complete group explicitly loaded each `test_*.py`
+module with `unittest.TestLoader.loadTestsFromNames`; path discovery cannot import
+this namespace-only directory. Failure and final logs remain at
+`/private/tmp/brane-relevance-production-before-20261023.log`,
+`/private/tmp/brane-relevance-binding-diagnostic-20261023.log`,
+`/private/tmp/brane-relevance-production-focused-20261023.log`,
+`/private/tmp/brane-relevance-preparation-before-20261023.log`,
+`/private/tmp/brane-relevance-unit-contracts-modules-20261023.log` and
+`/private/tmp/brane-relevance-routes-fixed-20261023.log`. This is focused source
+conformance, not installed-application or release qualification.

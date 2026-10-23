@@ -9,7 +9,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsSnapshotResult,
@@ -24,6 +24,9 @@ from branespace.app.services.relevance.maintenance.contracts import (
 )
 from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
+)
+from branespace.app.services.relevance.query.local_execution import (
+    RelevanceHostLocalExecutionUnavailable,
 )
 from branespace.app.services.relevance.query.settlement_recovery import QuerySettlementRecovery
 from branespace.app.services.relevance.runtime.embedding_authority import require_embedding_grant
@@ -40,18 +43,6 @@ from branespace.app.services.relevance.sources.coordinates import (
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
     RelevanceHostLocalSourceCoordinate,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-    initialize_database_with_result,
-)
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
-    SQLiteDomainRecordProjectionStore,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordDisplayDeclaration,
     DomainRecordTypeDeclaration,
@@ -70,7 +61,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionFacetSet,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
-from tests.support.substrate.home import sqlite_storage_provider
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 from tests.unit.app.services.relevance._route_fixtures import (
     facets,
     mounted_runtime,
@@ -121,7 +112,6 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             composition = self.lifecycle_composition()
         query = composition.query_service
         receipt = query._settlement_recovery
-        initialize_database_with_result(query._app_home)
         recover_prior_runtime = query._recover_prior_runtime_once
         retry_entered = Event()
         release_retry = Event()
@@ -254,7 +244,9 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             app_home=home,
             plugin_source_roots=(home,),
             mounted_runtime=mounted_runtime(
-                app_home=home, source_roots=(home,), storage_provider=sqlite_storage_provider(home)
+                app_home=home,
+                source_roots=(home,),
+                storage_provider=select_core_storage(home).conversation_storage(),
             ),
         )
 
@@ -530,7 +522,9 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             home = Path(temporary)
             initialize_selected_core(home)
             runtime = mounted_runtime(
-                app_home=home, source_roots=(home,), storage_provider=sqlite_storage_provider(home)
+                app_home=home,
+                source_roots=(home,),
+                storage_provider=select_core_storage(home).conversation_storage(),
             )
 
             composition = create_production_relevance_composition(
@@ -698,7 +692,6 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
     def test_source_mutation_between_coordinate_and_count_is_safe_replanning(self):
         composition = self.lifecycle_composition()
         resolver = composition.maintenance_runtime.service._planner._complete_provider_plan.__self__
-        initialize_database_with_result(resolver._app_home)
         activated_source = source(
             semantic_facets=(
                 replace(
@@ -717,16 +710,15 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         sealed_route.dataset.source_plugin_id = activated_source.source_plugin_id
         # Another source transaction commits after coordinate capture, before the
         # production resolver opens its independent, revision-fenced count read.
-        with SQLiteDatabaseSessionFactory(
-            database_path(resolver._app_home)
-        ).existing() as connection:
-            event = SQLiteEventStore(connection).append(
+        provider = select_core_storage(resolver._app_home).conversation_storage()
+        with provider.session() as session, session.transaction():
+            event = session.events.append(
                 event_type="example.record.changed",
                 actor_id="test",
                 source="kernel.domain_records",
                 payload={"schema_version": 1},
             )
-            SQLiteDomainRecordProjectionStore(connection).advance_corpus_revision(
+            session.domain_records.advance_corpus_revision(
                 source_event_sequence=event.sequence,
             )
         with self.assertRaisesRegex(
@@ -814,8 +806,15 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         scope.digest = _digest("3")
         scope.payload = {"scope": "exact"}
         binding = MagicMock()
+        activated_source = source()
+        sealed_route = MagicMock()
 
         with (
+            patch(
+                "branespace.app.services.relevance.runtime.query_binding."
+                "resolve_current_activated_relevance_source",
+                return_value=activated_source,
+            ) as current_source,
             patch.object(resolver, "_embedding_preplan", return_value=MagicMock()),
             patch(
                 "branespace.app.services.relevance.runtime.query_binding._PresealedModelEmbeddingChild",
@@ -842,11 +841,24 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             ),
         ):
             result = resolver.resolve_query_binding(
-                sealed_route=MagicMock(),
+                sealed_route=sealed_route,
                 source_coordinate=_coordinate(source()),
                 promoted_record=promoted,
             )
             self.assertIs(result, binding)
+            current_source.assert_called_once_with(
+                app_home=resolver._app_home,
+                plugin_source_roots=resolver._plugin_source_roots,
+                source_plugin_id=sealed_route.dataset.source_plugin_id,
+                source_plugin_version=sealed_route.source_plugin_version,
+                source_manifest_digest=sealed_route.source_manifest_digest,
+                source_runtime_artifact_revision=sealed_route.source_runtime_artifact_revision,
+                storage_session=resolver._storage.open.return_value.__enter__.return_value.source.session,
+            )
+            self.assertEqual(
+                prepare_binding.call_args.kwargs["semantic_facets"],
+                activated_source.semantic_facets,
+            )
             self.assertIs(
                 prepare_binding.call_args.kwargs["_mounted_runtime"], resolver._mounted_runtime
             )
@@ -891,6 +903,16 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
                 revalidate_release_currentness()
             self.assertEqual(resolver._invoke_planner.call_count, 6)
+            require_authorization.side_effect = None
+            current_source.side_effect = ValueError("source unavailable")
+            prepare_binding.reset_mock()
+            with self.assertRaises(RelevanceHostLocalExecutionUnavailable):
+                resolver.resolve_query_binding(
+                    sealed_route=sealed_route,
+                    source_coordinate=_coordinate(activated_source),
+                    promoted_record=promoted,
+                )
+            prepare_binding.assert_not_called()
 
         resolver._revalidate_ranking.assert_called()
 

@@ -796,13 +796,9 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                 return_value=(),
             ),
             patch(
-                "branespace.app.services.relevance.sources.catalog.lifecycle_records_for_home",
-                return_value=((), None),
-            ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog.activation_statuses_for_home",
-                return_value=({"example.records": status}, None),
-            ),
+                "branespace.app.services.relevance.sources.catalog.configuration_facts_for_home",
+                return_value=(((), None), ({"example.records": status}, None)),
+            ) as configuration,
             patch(
                 "branespace.app.services.relevance.sources.catalog.currently_activated_plugin_manifests",
                 return_value=(plugin,),
@@ -813,6 +809,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                 plugin_source_roots=(Path("/fixture/plugins"),),
             )
 
+        configuration.assert_called_once_with(Path("/fixture/home"))
         self.assertEqual(len(sources), 1)
         source = sources[0]
         self.assertEqual(source.activation_lifecycle_revision, 23)
