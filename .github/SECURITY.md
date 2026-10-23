@@ -658,7 +658,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   embed these same pinned inputs and invoke
   the bootstrap for each lifecycle action; application files remain outside the
   package recipe directory. No before-modify script deletes the installed app.
-  Full running-instance bootstrap/Chocolatey repair remains integration work.
+  Generated-script checks pass against a real interrupted native publication with
+  no consumers, including refusal of a different original request without changing
+  its hold or application. Full running-instance bootstrap/Chocolatey repair remains
+  integration work.
   Native certificate validation may use OS network retrieval and has no application
   hard deadline. A separate installer-only materializer consumes that held archive
   through a fixed embedded worker and the Windows framework ZIP reader. It creates

@@ -22,9 +22,9 @@ No signing secrets or identity documents are needed in the repository or chat.
 | --- | --- | --- |
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass | Clean Windows schema-update acknowledgement; integrated installer interruption recovery; complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance Windows repair now completes original-attempt file/SQLite/registration recovery | Clean Windows schema-update acknowledgement; running-instance installer interruption recovery; complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -59,8 +59,10 @@ The remaining completion checklist, in dependency order, is:
    required backups. Direct and POSIX package repair recover a completed capture's
    lost acknowledgement or begin an untouched capture. Explicit repair also has a
    focused native SQLite pass for preserving incomplete captures and creating a
-   separate recovery point under renewed custody. Windows file-publication recovery now
-   passes native interruption checks; its multi-account installer composition remains open.
+   separate recovery point under renewed custody. Windows file-publication recovery
+   and original-attempt stopped-instance repair now pass native checks, including
+   real SQLite admission and generated PowerShell Repair. Full running-instance and
+   multi-account installer recovery composition remain open.
 2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
    Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
@@ -22015,6 +22017,20 @@ the original request. Earlier worker and application trees remain. Seven portabl
 rendering/Chocolatey checks pass in 0.009 seconds. The changed native fixture
 compiles and links with MinGW warnings treated as errors. Logs are
 `/private/tmp/brane-windows-bootstrap-repair-portable-20261023.log` and
-`/private/tmp/brane-bootstrap-repair-native-build-20261023.log`. Real Windows
-execution is pending; the fixture opens no instance or database. Full running
-repair, qualification and public delivery remain separate.
+`/private/tmp/brane-bootstrap-repair-native-build-20261023.log`.
+
+Focused Windows run
+[39898712248](https://github.com/branespaceai/branespace/actions/runs/39898712248)
+passed on `364a6b4c720e2199263a64754e1a8d3f90966b58` with
+`focused_check=windows-download`. All ten generated-script scenarios passed:
+missing ID, malformed ID, repair ID on Install, HTTPS first install, local normal
+update, wrong original request, completed original-request repair, uninstall
+without archive download, rejected redirect and rejected truncated archive.
+The refusal checks verify no acquisition for invalid arguments and unchanged
+original hold/journal/application for a different request. Successful repair
+verifies the original completion receipt and retained worker/previous tree.
+The same run passed the existing signature, extraction, native consumer and
+startup checks. Log: `/private/tmp/brane-windows-bootstrap-repair-native-pass-20261023.log`.
+This bootstrap fixture opens no instance or database and uses inert application
+entries and disposable trust. Full running repair, qualification and public
+delivery remain separate.

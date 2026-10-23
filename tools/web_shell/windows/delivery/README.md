@@ -79,4 +79,7 @@ are not removed by this bootstrap.
 This remains R&D. Automatic elevation, desktop entry integration, the complete
 Chocolatey running-instance workflow, full running-instance installer repair and
 production release assembly/signing remain separate work. Focused Windows checks
-use disposable certificates and inert application entries; they are not a qualified distribution.
+use disposable certificates and inert application entries. The generated script
+passes explicit repair after interrupted native publication with no registered
+consumers, including refusal of a different original request. These checks are
+not a qualified distribution or a running-instance recovery rehearsal.
