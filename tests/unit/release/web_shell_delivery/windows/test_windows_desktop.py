@@ -1,8 +1,10 @@
 """Windows desktop adaptation: closed actions, private preferences and shutdown."""
 
+import contextlib
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import queue
 import subprocess
@@ -270,6 +272,30 @@ class WindowsDesktopTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(writes[2][1]), result)
         self.assertEqual(set(result["interpreters"]), {"python.exe", "pythonw.exe"})
+
+    def test_explicit_invalid_distribution_does_not_silently_disable_updates(self):
+        for raw in (b"null", b"false", b"[]", b'"not configuration"'):
+            with (
+                self.subTest(raw=raw),
+                patch.object(
+                    entry.sys,
+                    "argv",
+                    [
+                        "prepare",
+                        "--application",
+                        str(self.app),
+                        "--distribution",
+                        str(self.root / "config.json"),
+                    ],
+                ),
+                patch.object(entry, "read_regular_input", return_value=raw),
+                patch.object(entry, "prepare_desktop") as prepare,
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                entry.main()
+            self.assertEqual(stopped.exception.code, 1)
+            prepare.assert_not_called()
 
     def test_preparation_refuses_existing_output_and_bad_interpreter_before_writes(self):
         self.app.mkdir()

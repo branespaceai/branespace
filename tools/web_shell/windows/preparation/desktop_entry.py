@@ -72,6 +72,8 @@ def main() -> int:
             if len(raw) > 8192:
                 raise ReleaseValidationError("Windows update configuration exceeds its bound")
             configuration = json.loads(raw)
+            if type(configuration) is not dict:
+                raise ReleaseValidationError("Explicit Windows distribution must be an object")
         report = prepare_desktop(args.application, distribution=configuration)
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Desktop preparation failed: {error}\n")

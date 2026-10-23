@@ -22,7 +22,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | --- | --- | --- |
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website preparation and local S3/R2 delivery | Complete Windows desktop/setup composition, production signing and signed application-release automation |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Windows native Update acquisition/elevation/handoff and complete desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
 | Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance Windows repair now completes original-attempt file/SQLite/registration recovery | Clean Windows schema-update acknowledgement; running-instance installer interruption recovery; complete install/update/remove rehearsals |
 
@@ -22138,3 +22138,42 @@ publication, production signing and integrated desktop setup remain open.
 The clean schema-update VM fixture remains immutable and pending. The later
 running-repair fixture was neither substituted nor requested again. This work
 does not close either integrated Windows rehearsal or the full five-part goal.
+
+
+## Windows advisory offers and protected publisher policy — R&D, 2026-10-23
+
+Core source `e83ec934602cefa83f0591e03f1e0da601259e1f` and Web source
+`db3966473d0e907f49440425510754cc466712ac` add the installed Windows update
+configuration and direct Windows advisory preparation. Both remain private.
+The Windows preparation routine derives release coordinates from its exact
+release records and retains explicit owner-selected origin, track, installation
+owner and certificate SHA-256 pins. Missing or invalid pins stop checks before
+network access. Changing them invalidates an earlier proposal. Advisory data
+cannot nominate replacement pins. No instance/database state is involved.
+
+The Site producer selects the exact bounded payload manifest, checks its
+compatibility against the release records, and checks its archive/installer
+hashes and lengths against the immutable download map. All five payload inputs
+must be mapped under one version/revision and channel. The Worker checks every
+input's availability for GET and HEAD before serving an offer; archives remain
+streamed. The actual Node CLI output passed Core's actual Windows selector,
+including refusal of the other Windows host kind and architecture. That
+composition is retained at
+`/private/tmp/brane-windows-update-composition-g2bno_9u/result.json`.
+
+[Private Windows run 39905917926](https://github.com/branespaceai/branespace/actions/runs/39905917926)
+passed at the exact Core source above: 41 discovery/desktop checks and four
+package-resource checks, under Windows 2025 and CPython 3.14.5. Its log is
+`/private/tmp/brane-windows-update-policy-native-pass-20261023.log`. The Site's
+18 focused index checks, full 115-test delivery gate and typecheck passed.
+The Core source/directory guard passed with pre-existing warning-threshold
+reports; no structural exception was added. The final local preparation check
+also refuses an explicitly supplied null/non-object configuration before any
+output, instead of silently treating it as omitted.
+
+This is not an integrated desktop Update. Native acquisition, elevation and
+window handoff remain open, and no Windows offer should be published until that
+path passes. No Worker, release map, R2 object, public trust or compatibility lock
+changed. The pending clean schema-update fixture remains byte-for-byte unchanged;
+the separate running-repair fixture has not replaced its request. These checks
+do not close either VM rehearsal or the five-part goal.
