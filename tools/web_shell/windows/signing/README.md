@@ -1,11 +1,11 @@
 # Windows signing connectivity rehearsal
 
 This manual R&D check uses the private `windows-signing` GitHub environment on
-`codex/macos-package-coordinator-rnd`. It signs one inert executable and one
-file catalog, verifies both with Windows against the owner-pinned certificate,
-then exercises the existing complete-payload verifier and changed-payload refusal.
-`signing_access_only` defaults to true and stops after certificate loading.
-Set it to false explicitly to request the two inert signatures.
+`codex/macos-package-coordinator-rnd`. Its default `signing_access_only=true`
+checks certificate loading without requesting a signature. With that input
+explicitly false, it signs one inert executable and one file catalog, verifies
+both with Windows against the owner-pinned certificate, then exercises the
+existing complete-payload verifier and changed-payload refusal.
 It neither builds nor publishes a release. Successful authentication alone is
 not a successful signature or release qualification.
 
@@ -26,7 +26,14 @@ Only the sanitized phase/check report is retained. Vendor output and credential
 configuration are not uploaded; the adapter is unloaded and its local files
 removed. The hosted runner is discarded afterward. No step automatically retries
 a signing request. A timeout or failed response requires inspection before
-another manual run. This is a two-signature use of the enrolled signing account.
+another manual run. Choosing the full rehearsal requests two signatures from
+the enrolled signing account; the default access check requests none.
 
 References: [SSL.com automation](https://www.ssl.com/how-to/automate-esigner-ev-code-signing/)
 and [CKA integration](https://www.ssl.com/how-to/how-to-integrate-esigner-cka-with-ci-cd-tools-for-automated-code-signing/).
+
+The first issued-identity access check reported authentication failure during
+configuration despite the vendor process returning zero. The probe now treats
+that reported failure as a failure at configuration, before certificate loading.
+Use the SSL.com account username shown in the profile; it can differ from the
+website login email. Do not reset the signing PIN or TOTP merely for this check.

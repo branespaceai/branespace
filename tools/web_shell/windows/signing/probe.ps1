@@ -40,12 +40,14 @@ function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
         }
         $diagnostic=$output.GetAwaiter().GetResult()+$errors.GetAwaiter().GetResult()
         # Closed booleans/status codes only; never emit vendor text or account data.
+        $authenticationFailed=($diagnostic -match '(?i)(invalid_grant|invalid.credentials|unauthorized|authentication.failed|login.failed)')
         $script:report.vendor_exit_codes+=@{stage=$script:stage;exit_code=$process.ExitCode
             reported_error=($diagnostic -match '(?i)\b(error|failed|exception|invalid|denied)\b')
-            reported_authentication_failure=($diagnostic -match '(?i)(invalid_grant|invalid.credentials|unauthorized|authentication.failed|login.failed)')
+            reported_authentication_failure=$authenticationFailed
             reported_no_certificates=($diagnostic -match '(?i)no (available )?(credentials|certificates)')
             http_errors=@([regex]::Matches($diagnostic,'(?i)(?:http|status(?: code)?)\D{0,10}([45]\d\d)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)}
         $diagnostic=$null
+        if($authenticationFailed){throw 'The signing adapter reported an authentication failure.'}
         if($process.ExitCode -ne 0){throw 'The signing tool did not confirm this step.'}
     } finally {$process.Dispose()}
 }
@@ -132,6 +134,7 @@ try {
     $report.stage=$stage
     foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){[Environment]::SetEnvironmentVariable($name,$null)}
     if($installed) {
+        $stage='unload-signing-certificate'
         try {RunQuiet $cka @('unload') 30;$report.certificate_unloaded=$true} catch {$failure=$true}
     }
     foreach($path in @((Join-Path $work 'cka'),(Join-Path $env:APPDATA 'eSignerCKA'))) {
