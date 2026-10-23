@@ -22613,3 +22613,45 @@ was captured and included in the unchanged fixture timeout. Workflow YAML,
 embedded Python and the 11/4/1 case selections were validated locally; Ruff and
 diff checks passed before dispatch. Native execution of the focused case remains
 separate from those checks.
+
+
+### Focused cancellation and isolated GUI preparation — R&D, 2026-10-23
+
+Private run `39938205272` at `a292fca25` passed the previously failing Intel
+cancellation case in 92.188 seconds, including fixture setup. The preceding
+86 workflow checks also passed. The prior timeout did not recur; its cause is
+still unproven. The retained log is
+`/private/tmp/brane-ci-39938205272-owner-cancel.log`. This focused pass does not
+claim that the earlier complete Intel install/update group passed.
+
+Two data-free macOS GUI handoff fixtures were prepared from that same source at
+`/private/tmp/brane-shared-macos-gui-20261023-yizhoxo8`. Apple accepted both signed
+images with no issues; stapling, Gatekeeper and native ordinary-account candidate
+capture passed. The test substitutes one isolated `/private/tmp` application
+location, synthetic release metadata and a minimal window entry. The actual
+shared dispatcher, native application lease, OS authorization and native package
+replacement remain in use. Initial privileged setup and the user cancellation/
+approval gestures are pending; no application was installed by preparation and
+this is not release qualification.
+
+The Windows running-repair fixture `8f84f6d8-2dbc-4b14-971d-6bfb0aa8575e` reached
+its deliberate post-publication interruption. Owner inspection confirmed the
+original storage binding, idle original task and required backup. Repair of
+update `7d2bf0a6-c20c-4bc5-826a-5c0ba051bf58` then refused at owner inspection
+with exit 75. Transport attempt `a1d4ee02-c71b-4504-90a2-b1872577699d` and all
+files remain. The saved Python diagnostic records the earlier deliberate EOF,
+not the new refusal; a separate read-only candidate inspection is pending. No
+retry, successful recovery or cleanup is claimed.
+
+
+The owner completed the isolated macOS initial install: native exit zero,
+root-owned application and an empty consumer registry. The cancellation driver
+then exited before OS authorization. A local native probe traced this to the
+fixture's use of Foundation URL canonicalization, which rewrites `/private/tmp`
+as `/tmp`; native custody requires `realpath` spelling. Production DesktopApp
+already uses `realpath` for this reason. The same native probe passes with that
+existing entry logic. The isolated path comparison in the test copy must also
+use Foundation's standardized spelling. These are fixture corrections, not
+product permission relaxations. The first installed fixture remains intact.
+The owner is preparing SSH access for Windows; further manual Windows requests
+are deferred while its interrupted update and backup remain retained.
