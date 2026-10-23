@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Disposable installer/ordinary-owner integration, including retained application replacement.
-param([ValidateSet('all','files','inspection','completion','continuation','removal','registration','recovery','pending')][string]$Scope='all')
+param([ValidateSet('all','files','inspection','preparation','completion','continuation','removal','registration','recovery','pending')][string]$Scope='all')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -339,7 +339,7 @@ try {
     Seal $bin $true; Seal $runtime $true; Seal $shared $true; Seal $candidate $true
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
-    if ($Scope -notin @('completion','pending','continuation','removal')) { ProbeCurrentInteractiveOwner }
+    if ($Scope -notin @('preparation','completion','pending','continuation','removal')) { ProbeCurrentInteractiveOwner }
     CreateOrdinaryAccount
     $arguments = '-I -S -B "{0}" "{1}" "{2}"' -f (Join-Path $bin 'client.py'),(Get-Location).Path,$shared
     $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-owner'
@@ -351,7 +351,7 @@ try {
         return
     }
     . (Join-Path $fixtures '..\windows_tasks\task_controls.ps1')
-    if ($Scope -notin @('completion','pending')) {
+    if ($Scope -notin @('preparation','completion','pending')) {
         ProbeInteractiveInspection
         ProbeLaunchControls
         & (Join-Path $work 'OwnerTaskEnumeration.exe')
@@ -441,7 +441,7 @@ try {
             else { Record $expected }
         }
     }
-    if ($Scope -in @('completion','pending')) {
+    if ($Scope -in @('preparation','completion','pending')) {
         Send $client @{operation='prepare-storage'}
         Line $client 'ordinary-owner-stopped-storage-prepared' 90000
         Record 'ordinary-owner-stopped-storage-prepared'
@@ -496,7 +496,7 @@ try {
     finally { $sha.Dispose() }
     foreach ($file in Get-ChildItem -LiteralPath $payload -File) { Seal $file.FullName $false }
     Seal $payload $true
-    $preflights = if ($Scope -in @('completion','pending')) {@()} else {@('valid','busy','changed')}
+    $preflights = if ($Scope -in @('preparation','completion','pending')) {@()} else {@('valid','busy','changed')}
     foreach ($scenario in $preflights) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-'+$scenario
         $materializations.Add($destination)
@@ -518,7 +518,8 @@ try {
     $preparations = switch ($Scope) {
         'completion' {@('complete')}
         'pending' {@('retain-published','complete')}
-        'inspection' {@('valid','disconnect','unreserved','stop')}
+        'inspection' {@()}
+        'preparation' {@('valid','disconnect','unreserved','stop')}
         default {@('valid','disconnect','unreserved','stop','complete')}
     }
     $retainedUpdate=$null; $retainedTask=$null; $retainedTaskXml=$null

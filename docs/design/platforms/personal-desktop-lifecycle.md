@@ -22518,3 +22518,15 @@ unchanged. A local subprocess probe compiled the actual generated driver,
 captured its real timed stack and verified that the timeout reports it. Ruff,
 formatting, diff and both affected directory/source checks passed. No product
 suite or release qualification was run for this diagnostic change.
+
+
+The complete log of hosted run `39930402470` also showed a separate cumulative
+fixture-budget issue: its inspection group reached authenticated preparation
+before the six-minute step deadline ended it. Private storage initialization and
+individual native checks completed; there was no evidence that the revised
+private-state assertion had run. The existing `windows-inspection` selector now
+runs independent `inspection` and `preparation` jobs. Together they retain every
+prior case. The preparation job initializes its own real private database through
+the same helper used by the completion job. Six-minute step limits, nine-minute
+job limits and all product deadlines remain unchanged. Windows native validation
+of the split is pending.

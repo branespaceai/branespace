@@ -205,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON(inputs.focused_check == 'windows-registration' && '["registration"]' || inputs.focused_check == 'windows-inspection' && '["inspection"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-recovery' && '["recovery"]' || inputs.focused_check == 'windows-pending-recovery' && '["pending"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || inputs.focused_check == 'windows-removal' && '["removal"]' || '["inspection", "recovery", "pending", "completion", "continuation", "removal"]') }}
+        scope: ${{ fromJSON(inputs.focused_check == 'windows-registration' && '["registration"]' || inputs.focused_check == 'windows-inspection' && '["inspection", "preparation"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-recovery' && '["recovery"]' || inputs.focused_check == 'windows-pending-recovery' && '["pending"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || inputs.focused_check == 'windows-removal' && '["removal"]' || '["inspection", "preparation", "recovery", "pending", "completion", "continuation", "removal"]') }}
     # Includes cold MSVC setup and disposable Windows account/profile creation.
     # Per-channel and process deadlines remain bounded by the fixture itself.
     timeout-minutes: 9
@@ -256,7 +256,7 @@ jobs:
 
       - name: Verify native inspection and lifecycle custody
         shell: powershell
-        # Independent inspection and completion fixtures keep diagnostics within six minutes.
+        # Separate inspection, preparation and completion keep each fixture within six minutes.
         timeout-minutes: 6
         env:
           BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST: "1"
