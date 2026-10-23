@@ -400,9 +400,12 @@ static int publication_write(HANDLE journal, const void *bytes, DWORD length) {
     return WriteFile(journal, bytes, length, &written, NULL) && written == length && FlushFileBuffers(journal);
 }
 
+#ifdef BRANESPACE_PUBLICATION_TEST_FAULTS
+int bw_test_publication_step(const char *, int);
+#endif
+
 int bw_publication_step(HANDLE journal, const char *phase) {
 #ifdef BRANESPACE_PUBLICATION_TEST_FAULTS
-    extern int bw_test_publication_step(const char *, int);
     if (!bw_test_publication_step(phase, 0)) return 0;
 #endif
     int written = publication_write(journal, phase, (DWORD)strlen(phase));
