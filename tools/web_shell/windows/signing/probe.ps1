@@ -52,6 +52,7 @@ function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
             reported_error=($diagnostic -match '(?i)\b(error|failed|exception|invalid|denied)\b')
             reported_authentication_failure=$authenticationFailed
             oauth_error_codes=@(OAuthErrorCodes $diagnostic)
+            certificate_filters=@([regex]::Matches($diagnostic,'(?im)^After (EKU|expiry|Hash|Private Key) filter, ([0-9]{1,5}) certs? were left\.')|ForEach-Object {@{filter=$_.Groups[1].Value.ToLowerInvariant();remaining=[int]$_.Groups[2].Value}})
             reported_no_certificates=($diagnostic -match '(?i)no (available )?(credentials|certificates)')
             http_errors=@([regex]::Matches($diagnostic,'(?i)(?:http|status(?: code)?)\D{0,10}([45]\d\d)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)}
         $diagnostic=$null
@@ -105,11 +106,13 @@ try {
     [IO.File]::WriteAllText((Join-Path $content 'fixture.txt'),'Data-only signing connectivity test. No installation, instance or release.')
     $archive=Join-Path $inputs 'application.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($content,$archive)
-    $tools=@(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -File|Sort-Object FullName -Descending)
+    $tools=@(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x86\signtool.exe" -File|Sort-Object FullName -Descending)
     if($tools.Count -eq 0){throw 'The native signing tool is unavailable.'}
+    # SSL.com documents x86 SignTool for CKA's native provider compatibility.
     $signtool=$tools[0].FullName
+    $report.signtool_architecture='x86'
     $stage='sign-inert-executable'
-    RunQuiet $signtool @('sign','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$installer)
+    RunQuiet $signtool @('sign','/debug','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$installer)
     VerifySigned $installer
     $report.checks+='inert-executable-signature-and-timestamp-verified'
     $manifest=Join-Path $inputs 'payload.json';$catalog=Join-Path $inputs 'payload.cat'
@@ -117,7 +120,7 @@ try {
     [IO.File]::WriteAllText($manifest,($document|ConvertTo-Json -Compress)+"`n",[Text.UTF8Encoding]::new($false))
     $null=New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
     $stage='sign-inert-catalog'
-    RunQuiet $signtool @('sign','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$catalog)
+    RunQuiet $signtool @('sign','/debug','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$catalog)
     VerifySigned $catalog
     $report.checks+='catalog-signature-and-timestamp-verified'
     $stage='verify-complete-authenticated-payload'

@@ -23785,3 +23785,50 @@ assembly remains at `C:\Users\CodexBuddy\brane-assembly-rd-1023\build` on the VM
 A fresh disposable application containing this correction still needs complete
 assembly and launch checks; no signing, installation, service registration or
 instance creation occurred in this checkpoint.
+
+
+### 2026-10-23 — complete native Windows application assembly R&D
+
+The corrected Core `2b9b35b046e47dea80046e7e5d3892374d0d7bda` passed fresh native
+runtime preparation and complete application assembly with the actual Shell
+built from the same revision. Its v2 compatibility record is
+`sha256:10f9a48f131ebb2494f07f2d33e430c07e3698dd2311de7c998c82e5b50a8c03`.
+The new assembler verifies the prepared runtime/launcher/desktop/plugin byte
+bindings before executing its interpreter, attaches the selected release tuple,
+then invokes the bundled installed verifier before and after relocation.
+Both passes succeeded with unchanged application bytes and no instance created.
+Unselected files, mixed inputs and substituted runtime bindings are refused.
+
+The source candidate and seven focused tests are now integrated. The combined
+assembly, runtime-input and credential-diagnostic command passed all 16 tests
+in 0.010 seconds. Native results remain under
+`/private/tmp/brane-desktop-inputs-fixed-20261023`; the completed application is
+`C:\Users\CodexBuddy\brane-assembly-fixed-1023\complete application`.
+This R&D output is neither signed delivery nor qualification. Native window,
+first-run setup and service handoff against this complete app remain outstanding.
+
+### 2026-10-23 — corrected signing credentials and provider selection R&D
+
+The local official CodeSignTool check passed. After the owner corrected only the
+saved GitHub password, hosted run `40023416688` passed `credential_info` with no
+OAuth errors and zero signatures requested. Run `40024124416` then passed CKA
+configuration and loading of the exact issued certificate, including its private
+key association, followed by unloading. No account/backend workaround was needed.
+
+Full rehearsal `40024350125` stopped at its first x64 SignTool invocation with
+exit 1 and a closed no-certificates report. No signed input was verified and no
+catalog-signing call ran. The account configuration and certificate-loading
+phases had passed. SSL.com's primary CKA integration guide explicitly recommends
+x86 SignTool when x64 cannot use the provider; the candidate follows that native
+route and adds only bounded, closed certificate-filter diagnostics. The prior
+sanitized report remains in
+`/private/tmp/brane-windows-signing-20261023/first-signature-result.json`.
+The corrected signing scenario remains to be run; no release was published.
+
+The Windows native parser accepted the corrected signing script, and three
+synthetic diagnostic cases verified its closed names, count bounds and refusal
+to copy arbitrary account text. Ruff lint/format and diff checks pass. The
+architecture guard passes; discovery-only inventory validates 22,548 tests in
+1,834 modules. Review covered runtime binding before execution, unexpected-file
+refusal, retained failures, exact signer selection and redacted diagnostics.
+No exhaustive verifier or canonical release gate ran.

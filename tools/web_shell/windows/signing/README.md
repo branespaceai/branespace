@@ -51,3 +51,13 @@ only closed error codes and whether certificate details were returned. That
 result alone does not verify a signature or the certificate fingerprint.
 
 Reference: [CodeSignTool commands](https://www.ssl.com/guide/esigner-codesigntool-command-guide/).
+
+
+The corrected saved password passed both hosted `credential_info` and native CKA
+certificate-loading checks on 2026-10-23. The first actual signing rehearsal
+then stopped at x64 SignTool certificate selection. SSL.com's integration guide
+explicitly recommends x86 SignTool for that adapter compatibility problem; the
+probe now selects the x86 tool without changing the exact certificate pin.
+Its debug output remains private. Only closed filter names and bounded remaining
+certificate counts join the existing sanitized report. A signing failure is
+inspected before another manual run; no fallback or automatic retry is added.

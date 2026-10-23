@@ -514,3 +514,24 @@ including `complete.stdout` and the successful packaged CLI entry check in
 `cli_check.stdout`. The prepared runtime remains on the test VM at
 `C:\Users\CodexBuddy\brane-app-rd-1023b\prepared app`. Complete installation,
 first-run setup and authenticated distribution remain separate integration work.
+
+
+## Complete Windows application assembly
+
+After runtime preparation, `tools.web_shell.windows.preparation.application_bundle`
+attaches the selected Core/Shell release tuple. It first verifies the prepared
+runtime, both launchers, shared desktop entry and all starter-plugin bytes against
+the exact release input record. Unexpected files and existing release inputs are
+refused. Only then does the bundled Core verify the complete application, before
+and after relocation. Verification must leave the unused instance path absent.
+An optional explicit distribution record prepares the existing updater.
+
+The 2026-10-23 native rehearsal used Core and Shell source
+`2b9b35b046e47dea80046e7e5d3892374d0d7bda`, the prepared Windows Server runtime,
+and the real compiled Shell. Both installed verification passes succeeded; the
+application bytes remained unchanged and no instance was created. The result is
+retained under `/private/tmp/brane-desktop-inputs-fixed-20261023/assembly-result.json`;
+the disposable application is at
+`C:\Users\CodexBuddy\brane-assembly-fixed-1023\complete application`.
+This verifies assembly and relocation. First-run setup, native window launch and
+authenticated delivery of this complete application remain separate rehearsals.
