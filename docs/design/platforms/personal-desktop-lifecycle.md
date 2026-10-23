@@ -23907,3 +23907,56 @@ verifier can run. This candidate has not yet completed the real signing check.
 Seven native signing-gate tests pass in 9.971 seconds without credentials or
 external calls, including the four catalog refusal cases. Test discovery
 validates 22,558 tests across 1,835 modules; these tests were not all executed.
+
+
+### 2026-10-24 — issued Windows signing identity verified in hosted R&D
+
+Private run `40030555277`, job `120677477585`, at source
+`1146b87d0` completed successfully. The inert executable is signed through
+CKA/x86 SignTool; CodeSignTool performs the catalog's scan and signing. Windows
+accepts both signatures and timestamps against the exact owner certificate.
+The ordinary complete-payload verifier accepts the signed manifest/archive
+coordinates and rejects an intentionally changed archive. The adapter was
+unloaded. There were two signing requests; no release was published.
+The sanitized report is retained at
+`/private/tmp/brane-windows-signing-20261023/catalog-signing-result.json`.
+The earlier catalog failure remains retained separately. No account reset,
+custom signing implementation, protection disablement or automatic retry was
+needed. Application-build signing integration is the next delivery dependency.
+
+
+### 2026-10-24 — Windows storage setup retains a usable Core listener
+
+The complete prepared Windows application displayed the real storage-choice
+page, accepted explicit SQLite review and creation, then failed while entering
+Core. The setup HTTP server had listened through a duplicate of the supervisor's
+bound socket. On Windows, closing that copy left the retained original unable
+to enter listening mode (`WSAEINVAL`, 10022). The created instance remained
+intact; a separate reopen paired the browser and shut down successfully.
+
+A four-case native asyncio experiment reproduced that behavior with and without
+a client connection. Listening on the retained socket before duplicating it
+keeps that endpoint usable. The setup server now uses this ordering. The focused
+regression establishes a real connection and transfers bytes after both explicit
+Continue and cancellation; the previous implementation fails the cancellation
+case with 10022. No new endpoint or storage authority is introduced.
+
+Ten setup tests pass locally in 18.531 seconds. Five native Windows setup tests
+pass in 67.168 seconds using the corrected server loaded only in the diagnostic
+process. The native storage test needed a 45-second settlement deadline rather
+than ten seconds; HTTP requests remain individually bounded at fifteen seconds.
+The final portable assertion uses a real connection because macOS rejects the
+socket's optional `SO_ACCEPTCONN` query. Ruff and the repository architecture
+guard pass. No exhaustive suite or qualification gate was run.
+
+The fresh real Edge flow at
+`C:\Users\CodexBuddy\brane-first-handoff-fixed-1024` passes database choice,
+review, creation, explicit Continue, one committed browser binding, refresh,
+live Core/Shell inspection and cooperative shutdown. It finishes prepared, with
+no background registration. The installed application files were unchanged;
+only the setup server was replaced in that diagnostic process. This does not
+claim that the normal rebuilt GUI entry or signed application delivery has
+passed. Earlier failing fixtures remain retained. Local evidence is under
+`/private/tmp/brane-windows-first-run-20261023`, including
+`run_first_run_handoff_fixed.stdout`, `run_handoff_regression_settlement.stdout`,
+`local-setup-tests-functional.log` and `listener-architecture.log`.

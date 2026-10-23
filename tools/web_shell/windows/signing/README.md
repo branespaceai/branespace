@@ -18,9 +18,10 @@ put them in source, logs or workflow inputs.
 
 The job downloads SSL.com eSigner CKA 1.1.2 using its recorded SHA-256, validates
 its native signature and exact vendor certificate, and installs it only on the
-disposable hosted runner. Microsoft SignTool requests SHA-256 signatures and
-SSL.com timestamps. The leaf certificate is selected by its exact SHA-256; the
-first certificate in the Windows store is never implicitly selected.
+disposable hosted runner. Microsoft SignTool signs and timestamps the executable;
+CodeSignTool scans, signs and timestamps the catalog. The leaf certificate is
+selected by its exact SHA-256; the first certificate in the Windows store is
+never implicitly selected.
 
 Only the sanitized phase/check report, fixed OAuth error codes and HTTP status
 codes are retained. Vendor output and credential configuration are not uploaded; the adapter is unloaded and its local files
@@ -71,9 +72,9 @@ evidence. These observations do not turn an unconfirmed remote outcome into a
 successful signature or authorize an automatic retry.
 
 The provider's subsequent diagnostic required a pre-signing malware scan. The
-full rehearsal now uses pinned CodeSignTool 1.3.2 `scan_code` for each inert input
-before calling SignTool. It supplies the explicit Credential ID, uses direct
-process arguments, and disables vendor file logging. Signing requires the
+executable rehearsal uses pinned CodeSignTool 1.3.2 `scan_code` before SignTool.
+It supplies the explicit Credential ID, uses direct process arguments, and
+disables vendor file logging. Signing requires the
 scanner's exact positive result, no reported error, and unchanged input bytes.
 The selected certificate's malware protection stays enabled. The scanner and
 its temporary files are removed with the adapter; access-only checks do not scan.
@@ -84,9 +85,15 @@ Reference: [SSL.com pre-signing scan with CKA](https://www.ssl.com/guide/how-to-
 The scanned executable passed native signature, exact certificate and timestamp
 verification in hosted run `40029069232`. The catalog scan passed too, but its
 subsequent CKA/SignTool request still required scanning of the signing hash.
-That result is retained; it does not authorize an automatic retry. The next
-bounded candidate uses CodeSignTool's own catalog signing with `-malware_block`,
+That result is retained; it does not authorize an automatic retry. The corrected
+route uses CodeSignTool's own catalog signing with `-malware_block`,
 so its scanner and signer share the catalog digest implementation. The tool
 writes a separate output; the original catalog is replaced only after unchanged
 input and native signature, exact signer and timestamp verification. The same
 explicit Credential ID is supplied. No protection setting is disabled.
+
+Hosted run `40030555277` passed on the corrected catalog route: both signatures
+and timestamps validate against the exact owner certificate, the complete
+payload verifier accepts the original inputs, and rejects a changed archive.
+Two signatures were requested; certificate unloading completed. This closes
+the issued-identity connectivity rehearsal, not application release qualification.

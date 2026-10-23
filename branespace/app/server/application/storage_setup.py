@@ -173,6 +173,10 @@ def run_storage_setup_server(
                 timeout_graceful_shutdown=5,
             )
         )
+        # Activate the retained endpoint before duplication. On Windows, listening
+        # only through the copy can leave the original unusable when that copy
+        # closes, even though the original descriptor remains open.
+        listener.listen(socket.SOMAXCONN)
         serving_socket = listener.dup()
 
         async def serve() -> None:

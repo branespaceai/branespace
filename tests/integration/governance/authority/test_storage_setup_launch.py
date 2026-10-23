@@ -31,6 +31,8 @@ class StorageSetupLaunchTests(unittest.TestCase):
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         self.home = Path(temporary).resolve() / "home"
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         self.listener.bind(("127.0.0.1", 0))
         self.addCleanup(self.listener.close)
         self.port = self.listener.getsockname()[1]
@@ -64,7 +66,7 @@ class StorageSetupLaunchTests(unittest.TestCase):
         self.assertFalse(self.thread.is_alive(), "setup owner did not stop")
 
     def post(self, operation, body, token=None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
         headers = {
             "Host": f"127.0.0.1:{self.port}",
             "Branespace-Shell-Host": urlsplit(ORIGIN).netloc,
@@ -83,7 +85,8 @@ class StorageSetupLaunchTests(unittest.TestCase):
             connection.close()
 
     def snapshot(self, token):
-        deadline = time.monotonic() + 10
+        # Fresh native storage and its private vault can take longer on Windows.
+        deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             status, snapshot = self.post("inspect", {}, token)
             self.assertEqual(status, 200)
@@ -91,6 +94,19 @@ class StorageSetupLaunchTests(unittest.TestCase):
                 return snapshot
             time.sleep(0.02)
         self.fail("setup operation did not settle")
+
+    def assert_reusable_listener(self):
+        # The following Core must be able to activate and use this same endpoint,
+        # not merely observe an open descriptor after setup closes its duplicate.
+        self.listener.listen(socket.SOMAXCONN)
+        self.listener.settimeout(2)
+        with socket.create_connection(("127.0.0.1", self.port), timeout=2) as client:
+            connection, _ = self.listener.accept()
+            with connection:
+                client.sendall(b"next-core")
+                connection.settimeout(2)
+                with connection.makefile("rb") as stream:
+                    self.assertEqual(stream.read(9), b"next-core")
 
     def test_blank_sqlite_to_explicit_continue_retains_listener_and_retires_setup(self):
         self.start()
@@ -146,6 +162,7 @@ class StorageSetupLaunchTests(unittest.TestCase):
         self.assertIs(self.results.get(timeout=1), True)
         self.assertEqual(self.listener.getsockname()[1], self.port)
         self.assertGreaterEqual(self.listener.fileno(), 0)
+        self.assert_reusable_listener()
         with personal_storage_maintenance(self.home):
             select_core_storage(self.home)
 
@@ -156,6 +173,7 @@ class StorageSetupLaunchTests(unittest.TestCase):
         self.assertIs(self.results.get(timeout=1), False)
         self.assertFalse((self.home / "data" / "branespace.sqlite3").exists())
         self.assertEqual(self.listener.getsockname()[1], self.port)
+        self.assert_reusable_listener()
 
     def test_failed_disclosure_closes_setup_without_reissuing_or_exposing_grant(self):
         calls = []
@@ -180,6 +198,9 @@ class StorageSetupRunnerFailureTests(unittest.TestCase):
         def __init__(self):
             self.closed = False
             self.copy = None
+
+        def listen(self, backlog):
+            pass
 
         def dup(self):
             self.copy = StorageSetupRunnerFailureTests.Listener()
