@@ -1,9 +1,9 @@
 # Disposable full running-update rehearsal. No existing instance or application changes.
-# Prepare/Update run as Administrator; printed owner commands run as CodexBuddy.
+# Prepare/Update/Interrupt/Repair run as Administrator; owner commands use CodexBuddy.
 # The one-day fixture signing certificate is removed by explicit Finish after verification.
 #Requires -Version 5.1
 param(
-    [ValidateSet('Prepare','Update','Finish')][string]$Mode='Prepare',
+    [ValidateSet('Prepare','Update','Interrupt','Repair','Finish')][string]$Mode='Prepare',
     [string]$Work,
     [string]$SourceRuntime='C:\Users\CodexBuddy\branespace-rnd\quiet-runner-20261020\application\runtime'
 )
@@ -89,6 +89,38 @@ function Package($content,$payload,$probe,$certificate) {
     SealTree $payload
     return $doc
 }
+function PlanUpdate($mode,$work,$selection,$ownerSid) {
+    $attempt=Join-Path $work 'update-attempt.json'
+    $app=Join-Path $work 'application';$doc=$selection.payload
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    if($mode -ceq 'Repair') {
+        $prior=Get-Content -LiteralPath $attempt -Raw | ConvertFrom-Json
+        $retained=Get-Content -LiteralPath (Join-Path $work 'interruption-result.json') -Raw | ConvertFrom-Json
+        $update=$prior.update_id
+        if($prior.mode -cne 'Interrupt' -or $update -cnotmatch '\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z' -or
+            $retained.update_id -cne $update -or $retained.native_exit -ne 0 -or
+            $retained.native_output -cnotmatch '(?m)^preparation-published-and-reservation-retained=1\r?$') {
+            throw 'Repair requires this fixture''s confirmed publication interruption.'
+        }
+        $record=Join-Path $work 'repair-attempt.json'
+        if(Test-Path -LiteralPath $record){throw 'Prior repair retained; do not replay an uncertain repair.'}
+        $start.FileName=Join-Path $work 'payload/BranespaceInstaller.exe'
+        $start.Arguments='repair "{0}" {1} {2} x86_64 {3} {4} {5} {6}' -f $app,$update,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$selection.pin
+        JsonFile $record @{update_id=$update;mode=$mode}
+        $log='repair'
+    } elseif($mode -in @('Update','Interrupt')) {
+        if(Test-Path -LiteralPath $attempt){throw 'Prior attempt retained; do not replay an uncertain update.'}
+        $update=[guid]::NewGuid().ToString()
+        $destination=Join-Path $work ('worker-'+$update)
+        $stage=if($mode -ceq 'Interrupt'){'retain-published'}else{'complete'}
+        $start.FileName=Join-Path $work 'OwnerInspection.exe'
+        $start.Arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $app,$ownerSid,$update,(Join-Path $work 'payload'),$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$selection.pin,$stage
+        JsonFile $attempt @{update_id=$update;mode=$mode}
+        $log=if($mode -ceq 'Interrupt'){'interruption'}else{'update'}
+    } else {throw 'Choose Update, Interrupt or Repair.'}
+    $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    return @{start=$start;update_id=$update;log=$log;application=$app}
+}
 if($Mode -ceq 'Prepare') {
     if($Work){throw 'Prepare chooses a new disposable directory.'}
     # Refuse old test tasks before copying a runtime or introducing test trust.
@@ -133,7 +165,7 @@ if($Mode -ceq 'Prepare') {
     $null=New-Item -ItemType Directory -Path $bin,$release
     FixtureCatalog $app
     foreach($name in @('Branespace.exe','BranespaceService.exe')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $bin $name)}
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'OwnerInspection.exe') -Destination (Join-Path $Work 'OwnerInspection.exe')
+    foreach($name in @('OwnerInspection.exe','BranespaceInstaller.exe')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $Work $name)}
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'running_package_owner.py') -Destination (Join-Path $Work 'owner.py')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'shell.tar.gz') -Destination (Join-Path $release 'shell.tar.gz')
     foreach($name in @('compatibility-lock.json','core.whl','integration-contract.md')){[IO.File]::WriteAllText((Join-Path $release $name),"Synthetic release fixture only.`n",$utf8)}
@@ -148,7 +180,7 @@ if($Mode -ceq 'Prepare') {
     # CurrentUser only; Windows may ask the operator to confirm this one-day test trust.
     $store=[Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
     try{$store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite);$store.Add($certificate)}finally{$store.Close()}
-    foreach($path in @((Join-Path $bin 'Branespace.exe'),(Join-Path $bin 'BranespaceService.exe'),(Join-Path $Work 'OwnerInspection.exe'))){SignFixture $path $certificate}
+    foreach($path in @((Join-Path $bin 'Branespace.exe'),(Join-Path $bin 'BranespaceService.exe'),(Join-Path $Work 'OwnerInspection.exe'),(Join-Path $Work 'BranespaceInstaller.exe'))){SignFixture $path $certificate}
     Copy-Item -LiteralPath $app -Destination $next -Recurse
     $configuration.generation='new';JsonFile (Join-Path $next 'fixture.json') $configuration
     JsonFile (Join-Path $next 'runtime/Lib/site-packages/branespace/fixture_revision.json') @{generation='new'}
@@ -158,7 +190,7 @@ if($Mode -ceq 'Prepare') {
     & (Join-Path $runtime 'python.exe') -I -S -B (Join-Path $PSScriptRoot 'running_package_support.py') prepare-schema (Join-Path $next 'runtime/Lib/site-packages/branespace')
     if($LASTEXITCODE -ne 0){throw 'Candidate schema preparation failed; retain this fixture.'}
     Write-Host 'PACKAGING_AUTHENTICATED_DISPOSABLE_CANDIDATE'
-    $doc=Package $next (Join-Path $Work 'payload') (Join-Path $Work 'OwnerInspection.exe') $certificate
+    $doc=Package $next (Join-Path $Work 'payload') (Join-Path $Work 'BranespaceInstaller.exe') $certificate
     $hash=[Security.Cryptography.SHA256]::Create()
     try{$pin=([BitConverter]::ToString($hash.ComputeHash($certificate.RawData))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
     JsonFile (Join-Path $Work 'selection.json') @{fixture_id=$id;owner_sid=$owner.SID.Value;signer_owner_sid=$identity.User.Value;pin=$pin;payload=$doc}
@@ -192,14 +224,8 @@ if($Mode -ceq 'Finish') {
 }
 $selection=Get-Content -LiteralPath (Join-Path $Work 'selection.json') -Raw | ConvertFrom-Json
 if($selection.fixture_id -cne $fixture.fixture_id -or $selection.signer_owner_sid -cne $identity.User.Value -or $selection.owner_sid -cne $owner.SID.Value){throw 'Prepared update identity changed.'}
-$attempt=Join-Path $Work 'update-attempt.json'
-if(Test-Path -LiteralPath $attempt){throw 'Prior attempt retained; do not replay an uncertain update.'}
-$update=[guid]::NewGuid().ToString();JsonFile $attempt @{update_id=$update}
-$app=Join-Path $Work 'application';$destination=Join-Path $Work ('worker-'+$update);$doc=$selection.payload
-$start=[Diagnostics.ProcessStartInfo]::new()
-$start.FileName=Join-Path $Work 'OwnerInspection.exe'
-$start.Arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} complete' -f $app,$owner.SID.Value,$update,(Join-Path $Work 'payload'),$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$selection.pin
-$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+$plan=PlanUpdate $Mode $Work $selection $owner.SID.Value
+$app=$plan.application;$update=$plan.update_id;$start=$plan.start;$log=$plan.log
 $process=[Diagnostics.Process]::Start($start)
 $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
 if(-not $process.WaitForExit(240000)) {
@@ -207,7 +233,10 @@ if(-not $process.WaitForExit(240000)) {
     return
 }
 if(-not $output.Wait(5000) -or -not $errors.Wait(5000)){throw 'Completed process diagnostics did not settle.'}
-[IO.File]::WriteAllText((Join-Path $Work 'update.stdout.log'),$output.Result,$utf8)
-[IO.File]::WriteAllText((Join-Path $Work 'update.stderr.log'),$errors.Result,$utf8)
-[ordered]@{qualified=$false;native_exit=$process.ExitCode;native_output=$output.Result;native_diagnostics=$errors.Result;owner_verify=('& "{0}\runtime\python.exe" -I -B "{1}\owner.py" verify' -f $app,$Work);work=$Work}|ConvertTo-Json -Depth 4
+[IO.File]::WriteAllText((Join-Path $Work ($log+'.stdout.log')),$output.Result,$utf8)
+[IO.File]::WriteAllText((Join-Path $Work ($log+'.stderr.log')),$errors.Result,$utf8)
+$result=[ordered]@{qualified=$false;mode=$Mode;update_id=$update;native_exit=$process.ExitCode;native_output=$output.Result;native_diagnostics=$errors.Result;owner_verify=('& "{0}\runtime\python.exe" -I -B "{1}\owner.py" verify' -f $app,$Work);work=$Work}
+if($Mode -ceq 'Interrupt'){$result.owner_inspect=('& "{0}\runtime\python.exe" -I -B "{1}\owner.py" interrupted {2}' -f $app,$Work,$update)}
+JsonFile (Join-Path $Work ($log+'-result.json')) $result
+$result|ConvertTo-Json -Depth 4
 $process.Dispose()

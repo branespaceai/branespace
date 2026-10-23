@@ -101,6 +101,29 @@ def verify_schema_backup(home, paths, prior_binding, installation_id, update_id)
     }
 
 
+def interruption_evidence(paths, installation_id, update_id):
+    """Fingerprint the exact saved request and backup, without changing either."""
+    from branespace.app.runtime.desktop.files import read_bytes, read_json
+
+    if str(UUID(update_id)) != update_id:
+        raise AssertionError("Expected the original canonical update ID")
+    attempt = paths.directory.parent.parent / "package-updates" / update_id
+    record_path = attempt / ("backup-" + installation_id + ".json")
+    record = read_json(record_path)
+    assert record["backup_required"] and record["manifest_digest"]
+    assert len(record["capture_ids"]) == 1
+    archive = attempt / ("backup-capture-" + record["capture_ids"][0])
+    with (archive / "core.dump").open("rb") as stream:
+        database_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {
+        "update_id": update_id,
+        "request_sha256": hashlib.sha256(read_bytes(attempt / "request")).hexdigest(),
+        "intent_sha256": hashlib.sha256(read_bytes(attempt / "intent.json")).hexdigest(),
+        "backup_record_sha256": hashlib.sha256(read_bytes(record_path)).hexdigest(),
+        "backup_database_sha256": database_digest,
+    }
+
+
 def coordinates():
     from branespace.app.runtime.desktop import windows
 
@@ -248,11 +271,11 @@ def _update_failure_diagnostic(home, stage, error):
         write_bytes(home / "logs" / ("fixture-update-" + uuid4().hex + ".json"), json_bytes(record))
 
 
-def _owner_preflight_diagnostics(home, owner):
+def _owner_preflight_diagnostics(home, owner, method="inspect_package_update"):
     """Retain bounded failure locations before the native protocol closes them."""
     from branespace.app.runtime.desktop.tls import bundled_tls_environment
 
-    inspect = owner.inspect_package_update
+    inspect = getattr(owner, method)
 
     @contextmanager
     def observed(*args, **options):
@@ -267,7 +290,7 @@ def _owner_preflight_diagnostics(home, owner):
             _update_failure_diagnostic(home, stage, error)
             raise
 
-    owner.inspect_package_update = observed
+    setattr(owner, method, observed)
 
 
 def _runner_completion_diagnostics(home, owner):
@@ -352,6 +375,7 @@ def install():
     from branespace.app.runtime.desktop import application as desktop_application
     from branespace.app.runtime.desktop import runner, selection, windows
     from branespace.app.runtime.desktop.files import write_bytes
+    from branespace.app.runtime.inspection import windows_update
     from branespace.app.runtime.web_shell import release_custody, supervisor
 
     # The archive and entrypoint signatures still undergo native authentication.
@@ -364,10 +388,12 @@ def install():
         selection,
         supervisor,
         release_custody,
+        windows_update,
     ):
         owner.verify_web_shell_release = release
     _task_diagnostics(home, windows)
     _owner_preflight_diagnostics(home, direct_update)
+    _owner_preflight_diagnostics(home, windows_update, "_pending_package_snapshot")
     _runner_completion_diagnostics(home, runner)
     start = supervisor.start_web_shell
 

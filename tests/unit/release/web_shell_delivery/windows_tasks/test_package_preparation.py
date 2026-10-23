@@ -652,6 +652,143 @@ class RunningPackageArtifactTests(unittest.TestCase):
         self.assertIn("ready", [frame["function"] for frame in record["frames"]])
         self.assertNotIn("private callback input", files[0].read_text())
 
+    def test_pending_recovery_diagnostics_preserve_original_failure(self):
+        @contextmanager
+        def inspect(*args):
+            yield "original inspection"
+
+        owner = SimpleNamespace(_pending_package_snapshot=inspect)
+        self.support._owner_preflight_diagnostics(self.home, owner, "_pending_package_snapshot")
+        with (
+            self.assertRaisesRegex(ValueError, "private repair input"),
+            owner._pending_package_snapshot() as value,
+        ):
+            self.assertEqual(value, "original inspection")
+            raise ValueError("private repair input")
+        records = list((self.home / "logs").glob("fixture-update-*.json"))
+        self.assertEqual(len(records), 1)
+        self.assertEqual(json.loads(records[0].read_bytes())["stage"], "participant")
+        self.assertNotIn("private repair input", records[0].read_text())
+
+    def test_repair_checkpoint_detects_backup_replacement_without_mutation(self):
+        paths = SimpleNamespace(directory=self.home / "desktop/registration")
+        identity, update, capture = (str(uuid4()) for _ in range(3))
+        attempt = self.home / "package-updates" / update
+        archive = attempt / ("backup-capture-" + capture)
+        archive.mkdir(parents=True)
+        record = attempt / ("backup-" + identity + ".json")
+        record.write_text(
+            json.dumps(
+                {"backup_required": True, "manifest_digest": "fixture", "capture_ids": [capture]}
+            )
+        )
+        (attempt / "request").write_bytes(b"original public request")
+        (attempt / "intent.json").write_text('{"fixture": "original intent"}')
+        dump = archive / "core.dump"
+        dump.write_bytes(b"original backup")
+        for path in attempt.rglob("*"):
+            if path.is_file():
+                path.chmod(0o600)
+        before = {path: path.read_bytes() for path in attempt.rglob("*") if path.is_file()}
+        first = self.support.interruption_evidence(paths, identity, update)
+        self.assertEqual(first, self.support.interruption_evidence(paths, identity, update))
+        self.assertEqual(before, {path: path.read_bytes() for path in before})
+        dump.write_bytes(b"different backup")
+        self.assertNotEqual(first, self.support.interruption_evidence(paths, identity, update))
+        record.write_text(
+            json.dumps(
+                {
+                    "backup_required": True,
+                    "manifest_digest": "fixture",
+                    "capture_ids": [capture, str(uuid4())],
+                }
+            )
+        )
+        with self.assertRaises(AssertionError):
+            self.support.interruption_evidence(paths, identity, update)
+
+    def test_explicit_fixture_repair_preserves_original_id_and_refuses_ambiguous_attempts(self):
+        powershell = shutil.which("pwsh") or shutil.which("powershell.exe")
+        if powershell is None:
+            self.skipTest("PowerShell is required for native fixture command planning")
+        script = self.root / "plan.ps1"
+        script.write_text(r"""
+param([string]$Fixture,[string]$Work)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$utf8=[Text.UTF8Encoding]::new($false)
+$tokens=$null; $errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($Fixture,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'Fixture syntax is invalid.'}
+$functions=@($ast.FindAll({param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -in @('JsonFile','PlanUpdate')
+},$false))
+if($functions.Count -ne 2){throw 'Fixture plan functions changed.'}
+. ([scriptblock]::Create(($functions|ForEach-Object {$_.Extent.Text}) -join "`n"))
+$selection=@{payload=@{version='0.1.0';compatibility_sha256=('a'*64);archive_sha256=('b'*64);archive_bytes=123};pin=('c'*64)}
+function Refused($mode) {
+    try{$null=PlanUpdate $mode $Work $selection 'S-1-5-21-1-2-3-4'}catch{return}
+    throw 'Unexpectedly admitted a duplicate or unproven attempt.'
+}
+Refused Repair
+$interrupted=PlanUpdate Interrupt $Work $selection 'S-1-5-21-1-2-3-4'
+$update=$interrupted.update_id
+if(-not $interrupted.start.Arguments.EndsWith(' retain-published')){throw 'Not an interruption.'}
+$original=[IO.File]::ReadAllBytes((Join-Path $Work 'update-attempt.json'))
+Refused Interrupt
+Refused Update
+Refused Repair
+$result=Join-Path $Work 'interruption-result.json'
+$marker="candidate-ready`r`npreparation-published-and-reservation-retained=1`r`n"
+foreach($variant in @('wrong-id','failed-native','missing-marker')) {
+    JsonFile $result @{
+        update_id=$(if($variant -ceq 'wrong-id'){[guid]::NewGuid().ToString()}else{$update})
+        native_exit=$(if($variant -ceq 'failed-native'){75}else{0})
+        native_output=$(if($variant -ceq 'missing-marker'){'candidate-ready'}else{$marker})
+    }
+    Refused Repair
+    if(Test-Path (Join-Path $Work 'repair-attempt.json')){throw 'Failed inspection wrote a repair attempt.'}
+}
+JsonFile $result @{update_id=$update;native_exit=0;native_output=$marker}
+$repair=PlanUpdate Repair $Work $selection 'S-1-5-21-1-2-3-4'
+if($repair.update_id -cne $update -or $repair.log -cne 'repair' -or
+    $repair.start.FileName -cne (Join-Path $Work 'payload/BranespaceInstaller.exe') -or
+    -not $repair.start.Arguments.StartsWith(('repair "{0}" {1} ' -f (Join-Path $Work 'application'),$update))){
+    throw 'Repair did not retain product entry and original request.'
+}
+Refused Repair
+$retained=[IO.File]::ReadAllBytes((Join-Path $Work 'update-attempt.json'))
+if([Convert]::ToBase64String($original) -cne [Convert]::ToBase64String($retained)){
+    throw 'Original evidence changed.'
+}
+[ordered]@{passed=$true;original_request_preserved=$true;unproven_repairs_refused=$true;no_process_started=$true}|ConvertTo-Json
+""")
+        result = subprocess.run(
+            [
+                powershell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(script),
+                str(Path(__file__).with_name("running_package_vm.ps1")),
+                str(self.root),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "passed": True,
+                "original_request_preserved": True,
+                "unproven_repairs_refused": True,
+                "no_process_started": True,
+            },
+        )
+
     def archive(self, *, refused=False):
         powershell = shutil.which("pwsh") or shutil.which("powershell.exe")
         if powershell is None:

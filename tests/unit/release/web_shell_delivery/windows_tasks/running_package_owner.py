@@ -11,11 +11,14 @@ import branespace_running_fixture as fixture
 
 from branespace.app.runtime.custody import registration_update
 from branespace.app.runtime.desktop import application, management, runner, windows
-from branespace.app.runtime.desktop.files import json_bytes, read_json, write_bytes
+from branespace.app.runtime.desktop.files import json_bytes, locked, read_json, write_bytes
 from branespace.app.runtime.desktop.selection import ServicePaths, load
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell import control
-from branespace.app.runtime.web_shell.installed_endpoints import _reserve_loopback_listener
+from branespace.app.runtime.web_shell.installed_endpoints import (
+    _acquire_installed_runtime_lock,
+    _reserve_loopback_listener,
+)
 from branespace.app.runtime.web_shell.processes import CORE_UPDATE_STOP_EXIT_CODE
 from branespace.bootstrap.home.installed_runtime import (
     InstalledRuntimeMetadata,
@@ -24,6 +27,7 @@ from branespace.bootstrap.home.installed_runtime import (
 )
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 
 
 def observation(home, metadata):
@@ -75,6 +79,60 @@ def prepare(app, home, paths):
     }
 
 
+def interrupted(app, home, paths, update_id):
+    """Observe the deliberately disconnected installer, then retain a checkpoint."""
+    from branespace.app.runtime.custody.application import windows_update_recovery_reservation
+
+    before = read_json(home / "logs/fixture-before.json")
+    metadata = load_installed_runtime_metadata(home)
+    assert metadata.installation_id == before["installation_id"]
+    assert metadata.shell_origin == before["origin"]
+    # fixture.json is shared, administrator-owned test data, not a private record.
+    assert json.loads((app / "fixture.json").read_bytes())["generation"] == "new"
+    selected = load(paths)
+    assert (
+        hashlib.sha256(windows.definition(paths, selected)).hexdigest()
+        == (before["task_definition_sha256"])
+    )
+    task = windows.WindowsUserTask(paths)
+    assert task._request("inspect", selected) == {
+        "registered": True,
+        "enabled": True,
+        "state": 3,
+        "instances": 0,
+    }
+    evidence = fixture.interruption_evidence(paths, metadata.installation_id, update_id)
+    attempt = paths.directory.parent.parent / "package-updates" / update_id
+    intent = read_json(attempt / "intent.json")
+    assert intent["update_id"] == update_id
+    assert read_json(attempt / "state.json")["phase"] == "backed_up"
+    assert not (paths.directory / "registration-update.json").exists()
+    with (
+        windows_update_recovery_reservation(app, update_id, intent["selection_sha256"]),
+        locked(paths.directory / "runner.lock"),
+        _acquire_installed_runtime_lock(home) as runtime,
+        personal_storage_maintenance(home, require_existing=True),
+    ):
+        runtime.require_windows(home)
+        assert capture_settled_binding(home) == CoreStorageBinding(**before["storage"])
+    observations = [read_json(path) for path in (home / "logs").glob("fixture-runtime-*.json")]
+    assert len(observations) == 1
+    old = observations[0]
+    assert old["generation"] == "old" and old["state"] == "settled"
+    assert old["result"] == 0 and old["child_exits"] == [CORE_UPDATE_STOP_EXIT_CODE, 0]
+    write_bytes(home / "logs/fixture-interruption.json", json_bytes(evidence))
+    return {
+        "qualified": False,
+        "interruption_verified": True,
+        "update_id": update_id,
+        "new_files_published": True,
+        "original_storage_binding_retained": True,
+        "original_task_idle": True,
+        "required_backup_retained": True,
+        "update_replayed": False,
+    }
+
+
 def verify(home, paths):
     before = read_json(home / "logs/fixture-before.json")
     metadata = load_installed_runtime_metadata(home)
@@ -101,6 +159,15 @@ def verify(home, paths):
     assert binding.destination == prior_binding.destination
     assert binding.artifact_digest != prior_binding.artifact_digest
     assert binding.selection_revision == prior_binding.selection_revision + 1
+    repair = {}
+    checkpoint = home / "logs/fixture-interruption.json"
+    if checkpoint.exists():
+        assert read_json(checkpoint) == fixture.interruption_evidence(
+            paths, metadata.installation_id, journal["update_id"]
+        )
+        attempt = paths.directory.parent.parent / "package-updates" / journal["update_id"]
+        assert read_json(attempt / "state.json")["phase"] == "completed"
+        repair = {"original_attempt_repaired": True, "required_backup_reused": True}
     observation(home, metadata)
     observations = [read_json(path) for path in (home / "logs").glob("fixture-runtime-*.json")]
     assert len(observations) == 2, observations
@@ -128,6 +195,7 @@ def verify(home, paths):
     )
     return {
         **backup,
+        **repair,
         "qualified": False,
         "passed": True,
         "original_task_preserved_through_update": True,
@@ -145,8 +213,12 @@ def main():
     app, _configuration, home, user, local = fixture.coordinates()
     paths = ServicePaths(home, user, "win32", local)
     operation = sys.argv[1] if len(sys.argv) == 2 else "invalid"
+    if len(sys.argv) == 3 and sys.argv[1] == "interrupted":
+        operation = "interrupted"
     if operation == "prepare":
         result = prepare(app, home, paths)
+    elif operation == "interrupted":
+        result = interrupted(app, home, paths, sys.argv[2])
     elif operation == "verify":
         result = verify(home, paths)
         write_bytes(home / "logs/fixture-result.json", json_bytes(result))
@@ -175,7 +247,9 @@ def main():
             "private_instance_retained": str(home),
         }
     else:
-        raise AssertionError("Choose prepare, verify, diagnose or explicit cleanup")
+        raise AssertionError(
+            "Choose prepare, interrupted UPDATE_ID, verify, diagnose or explicit cleanup"
+        )
     print(json.dumps(result, indent=2), flush=True)
 
 

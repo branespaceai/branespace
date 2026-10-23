@@ -22034,3 +22034,35 @@ startup checks. Log: `/private/tmp/brane-windows-bootstrap-repair-native-pass-20
 This bootstrap fixture opens no instance or database and uses inert application
 entries and disposable trust. Full running repair, qualification and public
 delivery remain separate.
+
+
+## Running-instance installer repair fixture — 2026-10-23
+
+R&D preparation, not a passed integrated recovery or release qualification.
+The real-VM fixture now separates an intentional post-publication interruption
+from explicit product-installer Repair. Its signed payload contains the actual
+`BranespaceInstaller.exe`; the diagnostic helper is used only to stop at the
+chosen interruption point. The already-transferred clean schema-update fixture
+at source `884a5bbb0aed10934d56d2e3eff1dcfd084e3b55` remains immutable and pending.
+
+The new sequence is Administrator Prepare, ordinary-owner Prepare, Administrator
+Interrupt, ordinary-owner interruption inspection, Administrator Repair,
+ordinary-owner Verify, then Administrator Finish. Interrupt retains the original
+request, backup and file-publication hold. Repair supplies that original request
+ID to the product installer, which creates fresh transport custody; the fixture
+refuses a duplicate repair or an unconfirmed interruption. The owner checkpoint
+requires the old task to be idle, the original storage binding unchanged and the
+new files published. Final verification compares the original intent, request,
+backup record and native database archive, then checks the resumed Core/Shell,
+original task/origin/storage identity and cooperative removal of the test task.
+It never repairs a running or ambiguous fixture automatically.
+
+Eight focused `RunningPackageArtifactTests` passed locally in 0.869 seconds,
+including execution of the actual PowerShell planning functions, empty-directory
+archive preservation, bounded recovery diagnostics, and unchanged backup evidence.
+The first checkpoint test correctly rejected synthetic files with public modes;
+the test now creates those private records with mode 0600. Product custody was
+not relaxed. Local log:
+`/private/tmp/brane-running-repair-fixture-tests-fixed-20261023.log`.
+Native compilation, hosted Windows fixture validation and the full real-VM
+running repair are separate checks; preparation does not close those gates.
