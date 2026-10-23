@@ -483,19 +483,21 @@ class WindowsApplicationInputsTests(unittest.TestCase):
         self.starter()
         runtime = self.make(self.root / "runtime")
         home = self.parent / "uncreated instance"
-        with (
-            patch.object(application.sys, "executable", str(runtime / "python.exe")),
-            patch.object(application.sys, "prefix", str(runtime)),
-            patch.object(application.sys, "base_prefix", str(runtime)),
-        ):
-            spec = application.app_spec(self.root, home)
-            self.assertEqual(spec.app_home, home)
-            self.assertEqual(spec.plugin_source_roots, (self.root / "plugins",))
+        for prefix in ("", "\\\\?\\"):
             with (
-                patch.object(application.sys, "base_prefix", str(self.parent)),
-                self.assertRaisesRegex(DesktopServiceError, "app_runtime_unavailable"),
+                self.subTest(prefix=prefix),
+                patch.object(application.sys, "executable", prefix + str(runtime / "python.exe")),
+                patch.object(application.sys, "prefix", prefix + str(runtime)),
+                patch.object(application.sys, "base_prefix", prefix + str(runtime)),
             ):
-                application.app_spec(self.root, home)
+                spec = application.app_spec(self.root, home)
+                self.assertEqual(spec.app_home, home)
+                self.assertEqual(spec.plugin_source_roots, (self.root / "plugins",))
+                with (
+                    patch.object(application.sys, "base_prefix", prefix + str(self.parent)),
+                    self.assertRaisesRegex(DesktopServiceError, "app_runtime_unavailable"),
+                ):
+                    application.app_spec(self.root, home)
         self.assertFalse(home.exists())
 
     def test_unprotected_metadata_and_directory_are_rejected_without_changing_acl(self):

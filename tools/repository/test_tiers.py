@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import importlib
 import re
+import stat
 import sys
 import tomllib
 import unittest
@@ -54,7 +55,7 @@ EXPECTED_TOP_LEVEL_FIELDS: Final = frozenset(
         "fast_support",
         "lanes",
         "live_test_id",
-        "modules",
+        "module_files",
         "schema_version",
         "test_count",
         "test_id_sha256",
@@ -115,13 +116,11 @@ def load_test_tier_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> TestTierManif
         )
     fast_support = raw["fast_support"]
     lanes = raw["lanes"]
-    modules = raw["modules"]
+    modules = _load_module_assignments(path.parent, raw["module_files"])
     if not isinstance(fast_support, dict):
         raise TestTierManifestError("fast_support must be a TOML table")
     if not isinstance(lanes, dict):
         raise TestTierManifestError("lanes must be a TOML table")
-    if not isinstance(modules, dict):
-        raise TestTierManifestError("modules must be a TOML table")
     lane_expectations: list[tuple[str, LaneExpectation]] = []
     for lane_name, lane_raw in lanes.items():
         if not isinstance(lane_raw, dict) or set(lane_raw) != {
@@ -151,6 +150,40 @@ def load_test_tier_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> TestTierManif
         fast_support=tuple(fast_support.items()),
         modules=tuple(modules.items()),
     )
+
+
+def _load_module_assignments(directory: Path, names: object) -> dict[str, str]:
+    if (
+        not isinstance(names, list)
+        or not names
+        or any(
+            not isinstance(name, str)
+            or re.fullmatch(r"test-modules-[a-z]+(?:-[a-z]+)*\.toml", name) is None
+            for name in names
+        )
+    ):
+        raise TestTierManifestError("module_files must list local test-modules names")
+    if names != sorted(set(names)):
+        raise TestTierManifestError("module_files must be sorted and unique")
+    assignments: dict[str, str] = {}
+    for name in names:
+        path = directory / name
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise TestTierManifestError(
+                    f"module file must be regular and not a symlink: {name}"
+                )
+            fragment = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError, UnicodeError) as exc:
+            raise TestTierManifestError(f"cannot load module file {name}: {exc}") from exc
+        if set(fragment) != {"modules"} or not isinstance(fragment["modules"], dict):
+            raise TestTierManifestError(f"module file {name} must contain only a modules table")
+        entries = _validate_assignment_entries(tuple(fragment["modules"].items()))
+        duplicates = sorted(assignments.keys() & entries.keys())
+        if duplicates:
+            raise TestTierManifestError(f"duplicate assignments across module files: {duplicates}")
+        assignments.update(entries)
+    return dict(sorted(assignments.items()))
 
 
 def validate_manifest_structure(
@@ -403,8 +436,8 @@ def run_lane(
 
 
 def _validate_scalar_fields(manifest: TestTierManifest) -> None:
-    if type(manifest.schema_version) is not int or manifest.schema_version != 2:
-        raise TestTierManifestError("schema_version must be integer 2")
+    if type(manifest.schema_version) is not int or manifest.schema_version != 3:
+        raise TestTierManifestError("schema_version must be integer 3")
     if type(manifest.test_count) is not int or manifest.test_count <= 0:
         raise TestTierManifestError("test_count must be a positive integer")
     if (

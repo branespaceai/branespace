@@ -140,7 +140,7 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             )
 
         synthetic_manifest = TestTierManifest(
-            schema_version=2,
+            schema_version=3,
             test_count=len(synthetic_ids),
             test_id_sha256=test_id_digest(synthetic_ids),
             live_test_id="tests.integration.synthetic.test_live.Case.test_live",
@@ -344,6 +344,104 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                     "plugin_api leaves",
                 ),
             ),
+        )
+
+
+class TestTierFragmentTests(unittest.TestCase):
+    def fixture(self, names: tuple[str, ...] = ("test-modules-unit.toml",)) -> Path:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        path = root / "test-tiers.toml"
+        path.write_text(
+            'schema_version = 3\ntest_count = 1\ntest_id_sha256 = "' + "a" * 64 + '"\n'
+            'live_test_id = "tests.integration.synthetic.test_live.Case.test_live"\n'
+            f"module_files = {list(names)!r}\n[lanes]\n[fast_support]\n",
+            encoding="utf-8",
+        )
+        for name in names:
+            (root / name).write_text(
+                '[modules]\n"tests.unit.synthetic.test_one" = "unit"\n', encoding="utf-8"
+            )
+        return path
+
+    def test_explicit_fragments_combine_into_sorted_assignments(self) -> None:
+        path = self.fixture(("test-modules-architecture.toml", "test-modules-unit.toml"))
+        (path.parent / "test-modules-architecture.toml").write_text(
+            '[modules]\n"tests.architecture.synthetic.test_one" = "architecture"\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            load_test_tier_manifest(path).modules,
+            (
+                ("tests.architecture.synthetic.test_one", "architecture"),
+                ("tests.unit.synthetic.test_one", "unit"),
+            ),
+        )
+
+    def test_fragment_names_are_explicit_local_sorted_and_unique(self) -> None:
+        path = self.fixture()
+        original = path.read_text(encoding="utf-8")
+        for value in (
+            "[]",
+            '"test-modules-unit.toml"',
+            "[12]",
+            '["../test-modules-unit.toml"]',
+            '["/test-modules-unit.toml"]',
+            '["test-modules-*.toml"]',
+            '["test-modules-unit.toml", "test-modules-unit.toml"]',
+            '["test-modules-unit.toml", "test-modules-architecture.toml"]',
+        ):
+            with self.subTest(value=value):
+                path.write_text(
+                    original.replace("['test-modules-unit.toml']", value), encoding="utf-8"
+                )
+                with self.assertRaises(TestTierManifestError):
+                    load_test_tier_manifest(path)
+
+    def test_missing_directory_and_symlink_fragments_are_rejected(self) -> None:
+        path = self.fixture()
+        fragment = path.parent / "test-modules-unit.toml"
+        fragment.unlink()
+        with self.assertRaises(TestTierManifestError):
+            load_test_tier_manifest(path)
+        fragment.mkdir()
+        with self.assertRaises(TestTierManifestError):
+            load_test_tier_manifest(path)
+        fragment.rmdir()
+        fragment.symlink_to(path)
+        with self.assertRaises(TestTierManifestError):
+            load_test_tier_manifest(path)
+
+    def test_fragment_shape_order_and_duplicate_keys_are_rejected(self) -> None:
+        path = self.fixture()
+        fragment = path.parent / "test-modules-unit.toml"
+        for content in (
+            "[other]\n",
+            "modules = []\n",
+            "[modules]\n",
+            '[modules]\n"tests.unit.synthetic.test_one" = "unknown"\n',
+            '[modules]\n"tests.unit.synthetic.test_one" = "unit"\n[other]\n',
+            '[modules]\n"tests.unit.synthetic.test_one" = "unit"\n'
+            '"tests.unit.synthetic.test_one" = "unit"\n',
+            '[modules]\n"tests.unit.synthetic.test_two" = "unit"\n'
+            '"tests.unit.synthetic.test_one" = "unit"\n',
+        ):
+            with self.subTest(content=content):
+                fragment.write_text(content, encoding="utf-8")
+                with self.assertRaises(TestTierManifestError):
+                    load_test_tier_manifest(path)
+
+    def test_cross_fragment_duplicate_assignments_are_rejected(self) -> None:
+        path = self.fixture(("test-modules-architecture.toml", "test-modules-unit.toml"))
+        with self.assertRaisesRegex(TestTierManifestError, "duplicate assignments"):
+            load_test_tier_manifest(path)
+
+    def test_undeclared_fragment_is_not_discovered(self) -> None:
+        path = self.fixture()
+        (path.parent / "test-modules-extra.toml").write_text("invalid TOML", encoding="utf-8")
+        self.assertEqual(
+            load_test_tier_manifest(path).modules, (("tests.unit.synthetic.test_one", "unit"),)
         )
 
 

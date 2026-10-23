@@ -145,6 +145,7 @@ static int inspect_child(const wchar_t *application, HANDLE lease,
         FAILED(StringCchPrintfW(python, COMMAND_LIMIT, L"%s\\runtime\\python.exe", application)) ||
         (image = bw_open_path(python, 0)) == INVALID_HANDLE_VALUE ||
         bw_access_profile(image, &principals, 2, 0) != 2 || !environment(env, sizeof(env)/sizeof(*env), lease)) goto done;
+    if (!extended_interpreter_path(python)) goto done;
     const wchar_t *arguments[] = {python, L"-I", L"-B", L"-m",
         L"branespace.app.runtime.custody.registrations",
         preflight ? L"--package-owner-preflight" : L"--package-owner-inspect", application};
@@ -493,6 +494,7 @@ static int preparation_child(const wchar_t *application, HANDLE lease,
         FAILED(StringCchPrintfW(python, COMMAND_LIMIT, L"%s\\runtime\\python.exe", application)) ||
         (image = bw_open_path(python, 0)) == INVALID_HANDLE_VALUE ||
         bw_access_profile(image, &principals, 2, 0) != 2 || !environment(env, sizeof(env)/sizeof(*env), lease)) goto done;
+    if (!extended_interpreter_path(python)) goto done;
     const wchar_t *arguments[] = {python, L"-I", L"-B", L"-m",
         L"branespace.app.runtime.custody.updates",
         purpose == 1 ? L"--package-owner-retire" : purpose == 2 ? L"--package-owner-repair" :

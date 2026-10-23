@@ -47,7 +47,8 @@ static int desktop_command(const wchar_t *module, int argc, const wchar_t *const
     }
     if (!desktop_application(module, application)) return 0;
     if (!application_file(python, application, L"\\runtime\\pythonw.exe") ||
-        !application_file(script, application, L"\\desktop\\desktop_ui.py")) return 0;
+        !application_file(script, application, L"\\desktop\\desktop_ui.py") ||
+        !extended_interpreter_path(python)) return 0;
     const wchar_t *arguments[] = {python, L"-I", L"-B", script, L"--resources", application};
     size_t used = 0;
     for (size_t i = 0; i < sizeof(arguments) / sizeof(arguments[0]); ++i)

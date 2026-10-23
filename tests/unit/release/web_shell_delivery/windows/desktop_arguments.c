@@ -20,10 +20,10 @@ int main(void) {
     const wchar_t *module = L"C:\\Application Čeněk & 尾\\bin\\Branespace.exe";
     assert(build(module, 1, plain));
     assert(wcscmp(application, L"C:\\Application Čeněk & 尾") == 0);
-    assert(wcscmp(python, L"C:\\Application Čeněk & 尾\\runtime\\pythonw.exe") == 0);
+    assert(wcscmp(python, L"\\\\?\\C:\\Application Čeněk & 尾\\runtime\\pythonw.exe") == 0);
     assert(wcscmp(script, L"C:\\Application Čeněk & 尾\\desktop\\desktop_ui.py") == 0);
     assert(wcscmp(out.command,
-        L"\"C:\\Application Čeněk & 尾\\runtime\\pythonw.exe\" \"-I\" \"-B\" "
+        L"\"\\\\?\\C:\\Application Čeněk & 尾\\runtime\\pythonw.exe\" \"-I\" \"-B\" "
         L"\"C:\\Application Čeněk & 尾\\desktop\\desktop_ui.py\" \"--resources\" "
         L"\"C:\\Application Čeněk & 尾\"") == 0);
     assert(build(module, 3, explicit_home));

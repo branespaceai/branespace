@@ -45,6 +45,20 @@ int main(void) {
     used = 0;
     assert(!append_argument(bounded.data, &used, long_value));
     assert(bounded.sentinel == L'X');
+    wcscpy(output, L"C:\\Application Čeněk & 尾\\runtime\\python.exe");
+    assert(extended_interpreter_path(output));
+    assert(!wcscmp(output, L"\\\\?\\C:\\Application Čeněk & 尾\\runtime\\python.exe"));
+    assert(!extended_interpreter_path(output)); /* Never double-prefix a path. */
+    const wchar_t *invalid_paths[] = {L"", L"relative", L"C:relative", L"\\\\server\\share"};
+    for (size_t i = 0; i < sizeof(invalid_paths)/sizeof(*invalid_paths); ++i) {
+        wcscpy(output, invalid_paths[i]);
+        assert(!extended_interpreter_path(output));
+        assert(!wcscmp(output, invalid_paths[i]));
+    }
+    wmemset(long_value, L'x', COMMAND_LIMIT - 1); long_value[COMMAND_LIMIT - 1] = L'\0';
+    long_value[0] = L'C'; long_value[1] = L':'; long_value[2] = L'\\';
+    assert(!extended_interpreter_path(long_value));
+    assert(long_value[0] == L'C' && wcslen(long_value) == COMMAND_LIMIT - 1);
     free(long_value);
     return 0;
 }

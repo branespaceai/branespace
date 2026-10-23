@@ -12,6 +12,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from branespace.app.runtime.computer.platforms import LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS
 from branespace.app.runtime.desktop.catalog import CATALOG_DIRECTORY, starter_plugin_ids
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
@@ -106,8 +107,15 @@ def _python_project(
     return None
 
 
-def capture_starter_plugins(sources: tuple[PluginSource, ...], resources: Path) -> None:
+def capture_starter_plugins(
+    sources: tuple[PluginSource, ...], resources: Path, *, computer_plugin_id: str | None = None
+) -> None:
     """Populate a new private build workspace, or fail without publishing an app."""
+    required = starter_plugin_ids()
+    if computer_plugin_id is not None:
+        if computer_plugin_id not in LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS:
+            raise ReleaseValidationError("starter target computer provider is unsupported")
+        required = (required - LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS) | {computer_plugin_id}
     if not sources or len(sources) > 32:
         raise ReleaseValidationError("starter plugin sources are required and bounded")
     pins: dict[Path, str] = {}
@@ -124,7 +132,6 @@ def capture_starter_plugins(sources: tuple[PluginSource, ...], resources: Path) 
     root.mkdir(mode=0o700)
     for group in ("stewards", "runtimes"):
         (root / group).mkdir(mode=0o700)
-    required = starter_plugin_ids()
     records: dict[str, dict[str, object]] = {}
     captured: dict[str, dict[str, object]] = {}
     total = 0

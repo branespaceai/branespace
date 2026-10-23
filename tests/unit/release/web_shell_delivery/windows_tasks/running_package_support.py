@@ -126,8 +126,9 @@ def interruption_evidence(paths, installation_id, update_id):
 
 def coordinates():
     from branespace.app.runtime.desktop import windows
+    from branespace.app.runtime.desktop.selection import runtime_path
 
-    application = Path(sys.executable).absolute().parent.parent
+    application = runtime_path(sys.executable).parent.parent
     configuration = json.loads((application / "fixture.json").read_bytes())
     identity = configuration["fixture_id"]
     if (

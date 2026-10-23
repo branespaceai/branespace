@@ -12,8 +12,12 @@ branches; the main development checkout has not received the completed integrati
 The dated checkpoints below record their source, scope and fixture substitutions.
 A focused pass is not a qualified distributable release.
 
-The owner has purchased SSL.com IV code signing and completed identity submission;
-SSL.com's manual review is pending. Chocolatey remains optional for this launch.
+SSL.com issued the owner's IV code-signing certificate on 2026-10-23. The
+public certificate and supplied chain verify. The owner saved automation credentials
+in the branch-restricted GitHub `windows-signing` environment. A manual access-only
+check reports authentication failure during vendor configuration; the exact certificate
+has not loaded and no signature has been requested. Signing remains unverified.
+Chocolatey remains optional for this launch.
 The standalone Windows PowerShell route still requires the approved Authenticode
 signer before public delivery; this scheduling change authorizes no unsigned fallback.
 No signing secrets or identity documents are needed in the repository or chat.
@@ -24,7 +28,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Windows native Update acquisition/elevation/handoff and complete desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update and a fresh schema-changing update both complete normally, including final acknowledgement and verified pre-update backup; both preserve task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance Windows repair completes original-attempt file/SQLite/registration recovery | Running-instance installer interruption recovery; shared macOS GUI authorization/handoff; complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update and a fresh schema-changing update both complete normally, including final acknowledgement and verified pre-update backup; both preserve task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance and two-account running-instance Windows repair complete original-attempt recovery and reuse the required backup; shared macOS GUI approval and cancellation both pass with a signed disposable app | Complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -36,8 +40,9 @@ SQL Server's candidate pre-update capture and forward-schema recovery now pass
 focused native checks, including plugin relationships and interrupted preparation.
 All three installation-owner paths now compose required backups. The fresh native
 Windows schema change and backup passed with normal final acknowledgement,
-automatic restart and verified cleanup. Running-instance interrupted-update
-recovery and combined lifecycle rehearsals remain open. This is not a completed
+automatic restart and verified cleanup. The two-account interrupted-update repair
+also passes after correcting long-path imports, including reuse of the original
+backup, automatic restart and verified cleanup. Combined lifecycle rehearsals remain open. This is not a completed
 adapter release. The owner will assess performance during fresh-environment
 testing; no benchmark is required here.
 
@@ -50,20 +55,18 @@ Windows public-signing route and deferred Chocolatey as optional for this goal's
 closeout. Standalone PowerShell delivery remains required. Both channels use the
 same authenticated application; deferring Chocolatey does not remove signature
 verification or authorize an unsigned public release. Certificate issuance and
-production credential setup remain external dependencies. No purchase, account
-creation or signing credential was performed or obtained by this work.
+GitHub credential setup are complete; authentication and signing verification
+remain open. The owner purchased the certificate and entered the credentials
+privately; no credential values are recorded here.
 
 The remaining completion checklist, in dependency order, is:
 
-1. Finish explicit Windows interrupted-update recovery before owner/file
-   settlement. Clean schema-update acknowledgement now passes. All installation-owner
-   paths compose required backups. Direct and POSIX package repair recover a completed capture's
-   lost acknowledgement or begin an untouched capture. Explicit repair also has a
-   focused native SQLite pass for preserving incomplete captures and creating a
-   separate recovery point under renewed custody. Windows file-publication recovery
-   and original-attempt stopped-instance repair now pass native checks, including
-   real SQLite admission and generated PowerShell Repair. Full running-instance and
-   multi-account installer recovery composition remain open.
+1. Preserve the completed Windows repair evidence while composing the full desktop
+   application. The fresh two-account running-instance repair completed the original
+   interrupted schema update, reused its required backup, preserved origin/task/storage
+   identity, restarted Core/Shell, and stopped cooperatively. Test task and signing
+   identity cleanup are verified. Individual backup, file publication, registration
+   and completion checks remain focused evidence, not release qualification.
 2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
    Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
@@ -84,13 +87,28 @@ are not silently included in R&D publication authority. The fresh Windows schema
 update returned native exit zero with every completion phase successful. Owner
 verification confirmed the pre-update backup, both schemas, task/origin/storage
 continuity, automatic restart and cooperative shutdown. Its task and temporary
-signing identity are removed; all evidence remains. A separate deliberate
-interruption preserved its backup and original storage binding, but the subsequent
-repair refused at owner inspection. That fixture remains retained without another
-repair attempt. The owner is setting up SSH; further manual Windows requests are
-deferred. The corrected shared macOS GUI fixture passed native candidate capture
-and Apple verification and awaits its isolated privileged setup. Docker with the
-agreed memory remains available for bounded disposable database checks.
+signing identity are removed; all evidence remains. The earlier failed repair
+fixture remains retained; its task and temporary key are removed. SSH access now
+works for the ordinary CodexBuddy and Administrator accounts, so subsequent
+Windows work requires no manual PowerShell relay.
+
+The corrected long-path repair rehearsal is retained under
+`/private/tmp/brane-windows-long-path-repair-20261023/`, with `repair.stdout`,
+`owner_verify.stdout` and `verify_finish.stdout`. It uses source `cc3a90a41` plus
+its reviewed long-path correction and a disposable synthetic schema change.
+The shared macOS GUI fixture completed both an owner-approved update and a
+separate authorization cancellation that reopened the old app. The cancellation
+result is retained at
+`/private/tmp/brane-shared-macos-gui-fixed-20261023-w042fdzu/cancel-confirmed-result.json`.
+Both use disposable signed fixtures and touch no real application or instance.
+Docker with the agreed memory remains available for bounded disposable database checks.
+
+The current Windows source-preparation slices also pass focused checks: complete
+Core dependencies and all five database extras on native Windows; a portable
+19-plugin starter catalog with the Windows computer provider; and long-path
+interpreter launch without changing the host's registry setting. The test inventory
+now uses explicitly named category files with duplicate and missing-entry checks;
+it no longer relies on an oversized single-file exception.
 
 ## Goal and completion checkpoints — 2026-10-15
 

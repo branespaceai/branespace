@@ -32,7 +32,7 @@ from branespace.bootstrap.home.installed_runtime import load_installed_runtime_m
 from . import inputs, management, runner
 from .catalog import catalog_roots
 from .files import DesktopServiceError, json_bytes, locked, registration_locked, write_bytes
-from .selection import DesktopSelection, ServicePaths, load, select
+from .selection import DesktopSelection, ServicePaths, load, runtime_path, select
 
 APP_SCHEMA = "branespace.desktop_app.v1"
 RELEASE_FILES = {
@@ -60,9 +60,9 @@ def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
     runtime = resources / "runtime"
     executable = runtime / ("python.exe" if sys.platform == "win32" else "bin/python3.14")
     if (
-        Path(sys.executable).absolute() != executable
-        or Path(sys.base_prefix).resolve() != runtime.resolve()
-        or Path(sys.prefix).resolve() != runtime.resolve()
+        runtime_path(sys.executable) != executable
+        or runtime_path(sys.base_prefix).resolve() != runtime.resolve()
+        or runtime_path(sys.prefix).resolve() != runtime.resolve()
     ):
         raise DesktopServiceError("app_runtime_unavailable")
     try:

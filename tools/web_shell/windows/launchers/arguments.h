@@ -33,4 +33,16 @@ static int append_argument(wchar_t *out, size_t *used, const wchar_t *value) {
 }
 
 
+/* Use the same local executable through Windows' verbatim spelling so Python
+ * can import deep package files even when LongPathsEnabled is disabled. This
+ * changes only the launch spelling; custody and saved identities stay normal. */
+static inline int extended_interpreter_path(wchar_t *path) {
+    size_t length = wcslen(path);
+    if (length < 4 || length + 4 >= COMMAND_LIMIT || path[1] != L':' || path[2] != L'\\' ||
+        !((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'))) return 0;
+    wmemmove(path + 4, path, length + 1);
+    wmemcpy(path, L"\\\\?\\", 4);
+    return 1;
+}
+
 #endif

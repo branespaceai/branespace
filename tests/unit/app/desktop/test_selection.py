@@ -28,6 +28,23 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopSelectionTests(unittest.TestCase):
+    def test_runtime_spelling_preserves_saved_identity_and_posix_virtualenv(self):
+        from pathlib import Path
+
+        from branespace.app.runtime.desktop import selection
+
+        normal = r"C:\Program Files\Branespace\runtime\python.exe"
+        with patch.object(selection.sys, "platform", "win32"):
+            self.assertEqual(selection.runtime_path("\\\\?\\" + normal), Path(normal).absolute())
+            self.assertEqual(selection.runtime_path(normal), Path(normal).absolute())
+            for nonlocal_path in (r"\\server\share\python.exe", r"\\?\UNC\host\share\python.exe"):
+                self.assertEqual(
+                    selection.runtime_path(nonlocal_path), Path(nonlocal_path).absolute()
+                )
+        path = Path("/private/tmp/venv/bin/python").absolute()
+        with patch.object(selection.sys, "platform", "darwin"):
+            self.assertEqual(selection.runtime_path(str(path)), path)
+
     def test_package_owner_uses_native_account_home_and_platform_registration_path(self):
         import pwd
         from types import SimpleNamespace

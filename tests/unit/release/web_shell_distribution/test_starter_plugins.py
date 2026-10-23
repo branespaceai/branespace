@@ -74,6 +74,52 @@ class StarterPluginPackagingTests(unittest.TestCase):
         self.assertEqual(catalog.catalog_roots(moved), (moved / "plugins",))
         self.assertFalse((moved / "home").exists())
 
+    def test_explicit_build_target_replaces_only_the_host_computer_source(self):
+        from tools.web_shell.windows.preparation.starter import (
+            WINDOWS_COMPUTER_PLUGIN,
+            capture_starter,
+            read_starter,
+        )
+
+        target = self.repo / "catalog/windows"
+        target.mkdir()
+        manifest = {
+            "id": WINDOWS_COMPUTER_PLUGIN,
+            "name": "Windows source fixture",
+            "version": "0.1.0",
+            "type": "feature",
+            "entrypoints": {},
+            "capabilities": {"provides": [], "requires": []},
+            "brane_types": [],
+            "relation_types": [],
+            "event_types": [],
+            "projections": [],
+            "streams": [],
+            "migrations": [],
+            "settings_schema": {},
+        }
+        (target / "plugin.json").write_text(json.dumps(manifest))
+        self.commit()
+        host_ids = {PLUGIN, "ai.branespace.provider.computer.local_macos"}
+        with patch.object(starter_plugins, "starter_plugin_ids", return_value=host_ids):
+            output = self.root / "windows-capture"
+            report = capture_starter((self.source,), output)
+            _files, inventory = read_starter(output / report["archive"], report["sha256"])
+            self.assertEqual(set(inventory["plugins"]), {PLUGIN, WINDOWS_COMPUTER_PLUGIN})
+            self.assertEqual(starter_plugins.starter_plugin_ids(), host_ids)
+            self.assertFalse(report["qualified"])
+        with self.assertRaises(FileExistsError):
+            capture_starter((self.source,), output)
+
+    def test_unknown_computer_target_fails_before_source_or_output_changes(self):
+        with self.assertRaisesRegex(ReleaseValidationError, "unsupported"):
+            starter_plugins.capture_starter_plugins(
+                (self.source,),
+                self.output,
+                computer_plugin_id="unregistered.target",
+            )
+        self.assertEqual(list(self.output.iterdir()), [])
+
     def test_missing_required_identity_refuses_an_incomplete_catalog(self):
         with (
             patch.object(starter_plugins, "starter_plugin_ids", return_value={PLUGIN, "missing"}),

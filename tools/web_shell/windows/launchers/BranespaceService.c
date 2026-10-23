@@ -36,6 +36,7 @@ static int interpreter_path(wchar_t *module, wchar_t *python) {
     if (wcslen(module) + wcslen(suffix) >= COMMAND_LIMIT) return 0;
     wcscpy(python, module);
     wcscat(python, suffix);
+    if (!extended_interpreter_path(python)) return 0;
     DWORD attributes = GetFileAttributesW(python);
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }

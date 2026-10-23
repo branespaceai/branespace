@@ -26,6 +26,17 @@ _PATH_FIELDS = (
 )
 
 
+def runtime_path(value: str) -> Path:
+    """Keep saved runtime identity independent of a Win32 verbatim prefix.
+
+    Do not resolve symlinks: a POSIX virtualenv must keep its own interpreter.
+    Native application readers still verify file identity and reject reparses.
+    """
+    if sys.platform == "win32" and re.match(r"^\\\\\?\\[A-Za-z]:\\", value):
+        value = value[4:]
+    return Path(value).absolute()
+
+
 def absolute(value: object) -> Path:
     if type(value) is not str or not value or len(value) > 4096 or any(ord(c) < 32 for c in value):
         raise DesktopServiceError("invalid_selection")
@@ -145,7 +156,7 @@ class DesktopSelection:
         self.require_home()
         # Keep the virtualenv path: resolving a Python symlink would select its
         # base interpreter and lose the installed environment.
-        if self.interpreter != Path(sys.executable).absolute():
+        if self.interpreter != runtime_path(sys.executable):
             raise DesktopServiceError("interpreter_changed")
 
     def verify_release(self) -> None:
@@ -164,7 +175,7 @@ def select(spec: WebShellLaunchSpec) -> DesktopSelection:
     metadata = load_installed_runtime_metadata(spec.app_home)
     if metadata is None or not metadata.initial_pairing_issued:
         raise DesktopServiceError("interactive_setup_required")
-    selection = DesktopSelection(spec, metadata.installation_id, Path(sys.executable).absolute())
+    selection = DesktopSelection(spec, metadata.installation_id, runtime_path(sys.executable))
     # Roundtrip through the same closed parser used on automatic startup.
     selection = parse(selection.payload())
     selection.verify_release()
