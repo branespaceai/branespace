@@ -28,6 +28,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  change-scope:
+    name: Select regression scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      runtime_checks: ${{ steps.scope.outputs.runtime_checks }}
+    steps:
+      - name: Check out the exact revision and comparison history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install the scope-check Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+
+      - name: Select runtime checks from the complete change
+        id: scope
+        run: python -B tools/repository/ci_scope.py
+
   source-checks:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
     name: Source policy / Python 3.14
@@ -57,13 +79,17 @@ jobs:
           python -m ruff format --check .
 
       - name: Check the repository guard's behavior
-        run: python -B -m unittest tests.architecture.repository.test_architecture_guard
+        run: >-
+          python -B -m unittest
+          tests.architecture.repository.test_architecture_guard
+          tests.unit.release.core.test_ci_scope
 
       - name: Enforce repository source and directory policy
         run: python -B tools/repository/architecture_guard.py --check
 
   shell-web:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all') }}
     name: Web Shell / Node 24 (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -101,7 +127,8 @@ jobs:
         run: npm run test:interaction -- --maxWorkers=2 --shard=${{ matrix.shard }}/4
 
   windows-download:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' || inputs.focused_check == 'windows-startup' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' || inputs.focused_check == 'windows-startup') }}
     name: Windows / native application delivery (unqualified)
     runs-on: windows-2025
     timeout-minutes: 8
@@ -174,7 +201,8 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
 
   windows-chocolatey:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-chocolatey' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-chocolatey') }}
     name: Windows / Chocolatey lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 8
@@ -199,7 +227,8 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows_bootstrap/chocolatey_probe.ps1
 
   windows-owner:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-recovery' || inputs.focused_check == 'windows-pending-recovery' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' || inputs.focused_check == 'windows-removal' || inputs.focused_check == 'windows-registration' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-recovery' || inputs.focused_check == 'windows-pending-recovery' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' || inputs.focused_check == 'windows-removal' || inputs.focused_check == 'windows-registration') }}
     name: Windows / native owner ${{ matrix.scope }} (unqualified)
     runs-on: windows-2025
     strategy:
@@ -266,7 +295,8 @@ jobs:
           -Scope $env:BRANESPACE_WINDOWS_OWNER_SCOPE
 
   windows-vm-fixture:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-vm-fixture' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-vm-fixture') }}
     name: Windows / disposable running-update fixture validation
     runs-on: windows-2025
     timeout-minutes: 3
@@ -392,7 +422,8 @@ jobs:
           }
 
   windows-storage:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'windows-media' || inputs.focused_check == 'windows-resources' || inputs.focused_check == 'windows-listeners' || inputs.focused_check == 'application-updates' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'windows-media' || inputs.focused_check == 'windows-resources' || inputs.focused_check == 'windows-listeners' || inputs.focused_check == 'application-updates') }}
     name: Windows / native storage and lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 10
@@ -479,7 +510,8 @@ jobs:
           tests.integration.substrate.restore.windows.test_archive
 
   linux-packages:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'linux-dnf' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'linux-dnf') }}
     name: Linux / ${{ matrix.manager }} service lifecycle (unqualified)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -555,7 +587,8 @@ jobs:
           PYCODE
 
   macos-packages:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'macos-packages' || inputs.focused_check == 'macos-owner-cancel' || inputs.focused_check == 'macos-install-x64' }}
+    needs: change-scope
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'macos-packages' || inputs.focused_check == 'macos-owner-cancel' || inputs.focused_check == 'macos-install-x64') }}
     name: macOS / ${{ matrix.architecture }} package ${{ matrix.scope }} (unqualified)
     runs-on: ${{ matrix.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 10

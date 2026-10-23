@@ -23271,3 +23271,50 @@ Python with `-I -B`, explicit plugin source environment variables, and
 No new wheel, compatibility lock, canonical evidence or public output was made
 for these checks. Windows interrupted repair, maintained Homebrew integration,
 full release-pipeline orchestration and qualification remain open.
+
+### Documentation-only CI scope — R&D, 2026-10-23
+
+Automatic push CI was still starting the complete disposable runtime matrix for
+progress-note commits. For example, `f782845079d7356d3ed3ed5f2bc0331ed7b5317c`
+changed only this document but ran 22 jobs. GitHub run `39970711486` completed
+successfully; the explicit extended regression remained skipped. Earlier wording
+that no hosted CI was dispatched described manual dispatch only: ordinary pushes
+also incurred hosted work and must be included when reporting CI activity.
+
+The workflow now compares the exact push before/after trees or the pull request
+base with its checked-out merge tree. Only Markdown under `docs/`, the root
+README, AGENTS and LICENSING documents, and `.github/SECURITY.md` qualify for
+skipping native/Shell rehearsals. Source-policy checks and the planner still run.
+Executable examples, schemas, locks, plugin resources and workflow changes retain
+runtime checks. Multi-commit changes are compared in full; rename detection is
+disabled so a source deletion cannot hide behind a Markdown destination. Missing
+history, unexpected events, malformed inputs and comparison failures select the
+runtime checks. Explicit manual focus/full selections are unchanged. This is
+regression scheduling, not release qualification or inherited evidence.
+
+Verification:
+
+- `python -B -m unittest -v tests.unit.release.core.test_ci_scope`: 16 real-Git
+  and CLI cases passed in 2.479 seconds. Coverage includes cumulative pushes,
+  actual PR merges with an independently advanced base, source-to-document
+  renames, newlines, deletions, missing history and unavailable comparisons.
+- The scope tests, repository-guard unit tests and existing unqualified-CI
+  boundary test passed together: 40 tests in 2.661 seconds.
+- Replaying the last actual documentation push selected no runtime matrix;
+  including the preceding source-test commit selected the runtime matrix.
+- Ruff, formatting, YAML parsing/wiring checks and `git diff --check` passed.
+  The repository architecture guard passed with its existing warning inventory.
+  Strict structure checks pass for the affected tests and workflow directory.
+  The helper is 100 lines and its directory has eight files; the same directory
+  also contains the unchanged 1,862-line test-tier TOML inventory, which exceeds
+  the generic checker's configuration-file limit. It was not excluded or changed.
+  These local checks do not establish GitHub's hosted skip result yet.
+
+Preserved failure evidence also remains open: preceding run `39969458876` failed
+macOS x64 native repair during owner startup (captured import/compilation stack)
+and Windows native continuation waiting for a control response. Both passed in
+the later run with unchanged relevant runtime source. A later pass does not
+explain those failures or justify raising their timeouts. Logs are retained at
+`/private/tmp/brane-ci-existing-failures-20261023.log` for focused investigation.
+No production job, signing credential, artifact publication or release gate was
+introduced by this scheduling change.
