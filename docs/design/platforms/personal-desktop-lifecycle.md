@@ -23746,3 +23746,42 @@ Inventory-only discovery validates 22,538 tests in 1,833 modules; no exhaustive
 suite ran. The change was reviewed for closed coordinates, exact byte binding,
 legacy behavior and package projection. Native prepared-application composition
 is the next check; no final artifact or canonical release evidence is produced.
+
+
+### 2026-10-23 — native prepared Windows release-path R&D
+
+A fresh Windows runtime from Core `f4f8f6bb585b5db698e6400fa13f56ed91ef38a1`
+passed native preparation and installed desktop-input binding: CPython 3.14.8,
+39 packages and 19 starter plugins on Windows Server build 10.0.26100 x86_64.
+The disposable desktop-input record has SHA-256
+`eef9d4bd2ce9d30ee14f62f7e6c7f744b05b83d9d22a72058011b3934ecaa401`.
+The actual Shell was built offline from the same source on macOS; its v2 record
+keeps that build host separate from the observed Windows runtime and Edge host.
+These inputs are R&D fixtures, not canonical release or qualification evidence.
+
+The first complete application assembly stopped at installed-Core verification,
+retaining its files and creating no instance. Embedded Python reports installed
+files with the local Win32 verbatim DOS prefix. The native release reader
+previously rejected that spelling before opening the directory. A process-only
+diagnostic normalized just that prefix for native ancestor traversal; exact
+file capture and complete release verification then passed without changing
+any application bytes. The production reader now applies that same narrow
+normalization. Original file paths, exact resolution, native file identity and
+no-reparse ancestor custody remain; UNC and device roots remain refused.
+
+The focused Windows command used `remote_python.py winvm-user` with
+`native_release_custody_tests.py` to load the changed source in one diagnostic
+process. All 13 tests passed with no skips, including a file beyond MAX_PATH,
+normal/verbatim identity overlap, pinned ancestors, active writers, hard links,
+alternate streams, junctions and unsupported roots. On macOS,
+`python -B -m unittest -v tests.unit.app.runtime.test_web_shell_release_custody`
+passed all 19 tests in 6.955 seconds outside the process sandbox; the first
+sandboxed attempt was unable to run the required `/bin/ps` settlement query.
+Ruff lint/format and diff checks pass. No exhaustive verifier ran.
+
+The source, hash-bound native test payload, read-only diagnostic and local test
+log are retained under `/private/tmp/brane-desktop-inputs-20261023`. The failed
+assembly remains at `C:\Users\CodexBuddy\brane-assembly-rd-1023\build` on the VM.
+A fresh disposable application containing this correction still needs complete
+assembly and launch checks; no signing, installation, service registration or
+instance creation occurred in this checkpoint.

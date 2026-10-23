@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -69,6 +70,65 @@ class WindowsReleaseCustodyTests(unittest.TestCase):
         second = self.root / "second.bin"
         second.write_bytes(b"exact bytes")
         require_distinct_roles({"a": self.captured, "b": capture_release_file(second, role="b")})
+
+    def test_verbatim_dos_path_retains_exact_file_identity_and_ancestor_custody(self):
+        extended = Path("\\\\?\\" + str(self.input))
+        captured = capture_release_file(extended, role="fixture")
+        self.assertEqual(captured.path, extended)
+        self.assertEqual(captured.contents, self.captured.contents)
+        self.assertEqual(
+            (captured.device, captured.inode), (self.captured.device, self.captured.inode)
+        )
+        with self.assertRaises(WebShellReleaseError):
+            require_distinct_roles({"normal": self.captured, "verbatim": captured})
+        moved = self.root.with_name(self.root.name + "-moved")
+        with windows_release_directory(extended.parent), self.assertRaises(OSError):
+            self.root.rename(moved)
+        with self.input.open("r+b"), self.assertRaises(WebShellReleaseError):
+            capture_release_file(extended, role="fixture")
+
+    def test_verbatim_dos_file_beyond_max_path_keeps_native_capture_checks(self):
+        extended_root = Path("\\\\?\\" + str(self.root)) / "long"
+        extended_root.mkdir()
+        self.addCleanup(shutil.rmtree, extended_root)
+        parent = extended_root
+        while len(str(parent)) < 280:
+            parent = parent / ("component-" + "x" * 65)
+        parent.mkdir(parents=True)
+        target = parent / "installed.py"
+        target.write_bytes(b"long-path package bytes")
+        self.assertGreater(len(str(target)), 260)
+        self.assertEqual(
+            capture_release_file(target, role="fixture").contents, b"long-path package bytes"
+        )
+        alias = parent / "hardlink.py"
+        os.link(target, alias)
+        with self.assertRaises(WebShellReleaseError):
+            capture_release_file(target, role="fixture")
+        alias.unlink()
+        alternate = Path(str(target) + ":hidden")
+        alternate.write_bytes(b"unexpected")
+        try:
+            with self.assertRaises(WebShellReleaseError):
+                capture_release_file(target, role="fixture")
+        finally:
+            alternate.unlink()
+
+    def test_unc_and_device_roots_are_refused_before_opening_a_directory(self):
+        for value in (
+            r"\\server\share\release",
+            r"\\?\UNC\server\share\release",
+            r"\\.\C:\release",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\release",
+        ):
+            with (
+                self.subTest(path=value),
+                patch.object(WindowsBootstrapApi, "open") as opened,
+                self.assertRaises(WebShellReleaseError),
+                windows_release_directory(Path(value)),
+            ):
+                self.fail("Unsupported root was accepted")
+            opened.assert_not_called()
 
     def test_empty_package_file_is_allowed_but_empty_release_input_is_not(self):
         self.input.write_bytes(b"")

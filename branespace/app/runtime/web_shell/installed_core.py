@@ -121,6 +121,11 @@ def windows_release_directory(path: Path):
 
     if not isinstance(path, Path) or not path.is_absolute() or path != Path(os.path.normpath(path)):
         raise WebShellReleaseError("Windows release directory must be absolute and canonical.")
+    # Embedded Python preserves this local DOS prefix in distribution paths.
+    # The native walker builds its own NT root; retain the original file path
+    # for exact resolution and identity, and keep UNC/device roots refused.
+    if re.match(r"^\\\\\?\\[A-Za-z]:\\", str(path)):
+        path = Path(str(path)[4:])
     try:
         api = WindowsBootstrapApi()
         with ExitStack() as stack:
