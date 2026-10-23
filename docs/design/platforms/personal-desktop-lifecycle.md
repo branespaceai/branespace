@@ -23960,3 +23960,64 @@ passed. Earlier failing fixtures remain retained. Local evidence is under
 `/private/tmp/brane-windows-first-run-20261023`, including
 `run_first_run_handoff_fixed.stdout`, `run_handoff_regression_settlement.stdout`,
 `local-setup-tests-functional.log` and `listener-architecture.log`.
+
+
+### 2026-10-24 — rebuilt Windows desktop and first-run composition
+
+The previously prepared full application also passed an explicit background
+lifecycle through its installed API with no source overrides: enable its login
+task, observe exactly one running task and live Core/Shell, open the same origin,
+then disable cooperatively and remove only that registration. Storage identity,
+installed metadata and the committed browser binding were unchanged. The task
+`ai.branespace.desktop.f546d8f258f86894d401fa90` is removed; its instance remains.
+This did not exercise a new sign-in. Evidence is
+`/private/tmp/brane-windows-first-run-20261023/background_probe.stdout`.
+
+A fresh disposable application from Core/Shell source
+`9962fd45074449a0644a6b11176e974a70d68823` now includes the normal desktop entry
+correction and retained-listener correction. Native preparation passed with the
+same 39 pinned packages and 19 starter plugins. Core/Shell source-coordinate
+validation correctly refused an attempted reuse of the earlier Shell artifact,
+although its static assets are byte-identical. The matching Shell was built
+once offline; type checking and legal-input verification passed. An initial
+assembly command was also refused by the local process sandbox's `/bin/ps`
+restriction before artifact creation; its empty output and failure log remain.
+No canonical lock, dependent repository pin or release output was changed.
+
+The completed application verifies before and after relocation, without creating
+an instance. Its disposable compatibility digest is
+`sha256:d87c0497e516197f88643d3a03324c5ac622ed77d6e6f33538087340f042a6e9`.
+The normal `Branespace.exe` opens the actual Tk welcome window using its bundled
+runtime and installed Core status command, then closes with exit zero. Visual
+inspection confirmed the welcome heading, setup action and exact disposable
+instance path. No product source was replaced in that process and no instance
+was created by that window-only check. Its temporary task was removed.
+
+The rebuilt application's isolated Edge flow passes explicit SQLite selection,
+review, creation, Continue, one committed browser binding, refresh, live
+Core/Shell status and cooperative shutdown. A second targeted run keeps the
+normal desktop window open for that same instance throughout the browser flow;
+both participants pass, the window exits zero and its temporary task is removed.
+These checks use no product overrides. The browser harness starts the installed
+supervisor API; it does not claim to have automated clicking the desktop setup
+button. Created instances and diagnostic files remain private on the test VM.
+
+An earlier concurrent probe reached its thirty-second page deadline before the
+database-choice page appeared, before any database creation request. Its exact
+page state was not captured. The probe's deadline was shorter than the existing
+sequential handoff and inspection request budgets (ten and thirty seconds).
+The final desktop-present probe allows forty-five seconds for that initial page
+and retains bounded diagnostics on refusal. Application timeouts are unchanged.
+The previous failure remains retained, rather than being relabelled a pass.
+
+Evidence is under `/private/tmp/brane-desktop-handoff-fixed-20261024`, including
+`assembly-result.json`, `normal-window-result.json`, `native-window.png`,
+`native-window-visual-review.json`, `installed-first-run-result.json`,
+`window-present-result.json` and `window-present-browser-result.json`.
+The completed application is
+`C:\Users\CodexBuddy\brane-assembly-handoff-fixed-1024\complete application`.
+This remains Windows Server 2025/Edge R&D. The application has no selected update
+configuration and is not signed delivery. Actual application signing/package
+orchestration, remaining package-manager integration and explicit release
+qualification are still outstanding; the successful signing connectivity
+rehearsal does not qualify this application or a Windows client release.
