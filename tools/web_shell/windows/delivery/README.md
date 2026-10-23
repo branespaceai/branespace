@@ -39,6 +39,10 @@ execution. The bootstrap sends no application credentials or cookies. It verifie
 the signed catalog, installer, complete file hashes and exact release selection,
 then retains native read handles while the native installer runs. The existing
 native command independently verifies and retains its own payload inputs.
+The verifier's observation includes the SHA-256 of its held manifest and signed
+catalog, so staging preparation can compare the final files with that exact
+observation. The JSON observation is preparation metadata, not independent proof
+of a signature or authorization to execute reopened files.
 
 An absent application selects first installation; an existing application selects
 the normal update coordinator. The native command remains responsible for the

@@ -217,6 +217,8 @@ try {
         archive_sha256 = $ExpectedArchiveSha256
         archive_bytes = $ExpectedArchiveBytes
         installer_sha256 = $fields['installer'].Value
+        manifest_sha256 = (Get-StreamDigest $manifestStream)
+        catalog_sha256 = (Get-StreamDigest $catalogStream)
         catalog_signer_sha256 = $catalogSigner
         installer_signer_sha256 = $installerSigner
     }

@@ -103,6 +103,8 @@ try {
     $observed = & $verify @selected
     if ($observed.verified -ne $true -or $observed.qualified -ne $false -or
         $observed.archive_sha256 -cne $document.archive_sha256 -or
+        $observed.manifest_sha256 -cne (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant() -or
+        $observed.catalog_sha256 -cne (Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash.ToLowerInvariant() -or
         $observed.installer_signer_sha256 -cne $pin -or $observed.catalog_signer_sha256 -cne $pin) {
         throw 'Verified observation differs from the selected fixture.'
     }
