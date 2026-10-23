@@ -975,6 +975,7 @@ if __name__ == "__main__":
     raise SystemExit(
         _windows_package_preparation_main()
         if len(sys.argv) > 1
-        and sys.argv[1] in {"--package-owner-prepare", "--package-owner-retire"}
+        and sys.argv[1]
+        in {"--package-owner-prepare", "--package-owner-retire", "--package-owner-repair"}
         else _package_owner_retirement_main()
     )

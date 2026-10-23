@@ -7,6 +7,10 @@ use the same doubles as the inspection tests; the file journal has native covera
 import hashlib
 import io
 import json
+import runpy
+import sys
+import unittest
+import warnings
 from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import patch
@@ -249,3 +253,35 @@ class PendingWindowsStorageParticipantTests(PendingWindowsParticipantFixture):
             self.finish()
         self.admit.assert_not_called()
         resume.assert_not_called()
+
+
+class WindowsPackageEntryTests(unittest.TestCase):
+    def test_module_dispatches_each_windows_owner_operation_to_its_native_receiver(self):
+        # The entry deliberately imports the canonical module to preserve class
+        # identities. Reexecute only that entry with both receivers substituted.
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="'branespace.app.runtime.custody.updates' found in sys.modules.*",
+                category=RuntimeWarning,
+            )
+            for operation in ("prepare", "retire", "repair"):
+                with self.subTest(operation=operation):
+                    with (
+                        patch.object(
+                            sys,
+                            "argv",
+                            ["updates", "--package-owner-" + operation, "candidate", "id"],
+                        ),
+                        patch.object(
+                            updates, "_windows_package_preparation_main", return_value=42
+                        ) as native,
+                        patch.object(
+                            updates, "_package_owner_retirement_main", return_value=43
+                        ) as legacy,
+                        self.assertRaises(SystemExit) as ended,
+                    ):
+                        runpy.run_module(updates.__name__, run_name="__main__")
+                    self.assertEqual(ended.exception.code, 42)
+                    native.assert_called_once_with()
+                    legacy.assert_not_called()
