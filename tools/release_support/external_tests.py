@@ -107,6 +107,7 @@ class _CoreContractSpec:
 _AGENTIC_CORE_CONTRACTS = (
     _CoreContractSpec("core.models", "ai.branespace.core.models"),
     _CoreContractSpec("core.agent_runtime", "ai.branespace.core.agent_runtime"),
+    _CoreContractSpec("core.tools", "ai.branespace.core.tools"),
 )
 _MACOS_CORE_CONTRACTS = (
     _CoreContractSpec(

@@ -91,6 +91,7 @@ from tools.release_support.smoke import artifacts_from_directory
 CORE_CATALOG_PLUGINS = (
     ("core.models", "ai.branespace.core.models"),
     ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
+    ("core.tools", "ai.branespace.core.tools"),
     ("core.memory", "ai.branespace.core.memory"),
     ("core.computer_resources", "ai.branespace.core.computer_resources"),
     ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),

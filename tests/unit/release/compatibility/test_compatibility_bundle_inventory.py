@@ -36,14 +36,19 @@ class CompatibilityLockTests(unittest.TestCase):
             (
                 ("core.models", "ai.branespace.core.models"),
                 ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
+                ("core.tools", "ai.branespace.core.tools"),
                 ("core.memory", "ai.branespace.core.memory"),
                 ("core.computer_resources", "ai.branespace.core.computer_resources"),
                 ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
             ),
         )
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        source_pins = json.loads((SCHEMA_PATH.parent / "source-pins-v1.schema.json").read_text())
         self.assertEqual(
-            schema["properties"]["source_pins"]["required"],
+            schema["properties"]["source_pins"], {"$ref": "source-pins-v1.schema.json"}
+        )
+        self.assertEqual(
+            source_pins["required"],
             [
                 "core",
                 "ollama_provider",

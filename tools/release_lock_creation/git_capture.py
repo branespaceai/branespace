@@ -46,6 +46,7 @@ MAX_PINNED_FILE_BYTES = 16 * 1024 * 1024
 CORE_PLUGIN_LAYOUT = (
     ("core.models", "ai.branespace.core.models"),
     ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
+    ("core.tools", "ai.branespace.core.tools"),
     ("core.memory", "ai.branespace.core.memory"),
     ("core.computer_resources", "ai.branespace.core.computer_resources"),
     ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),

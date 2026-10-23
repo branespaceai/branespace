@@ -345,6 +345,8 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     "core.models/plugin.json",
                     "core.agent_runtime",
                     "core.agent_runtime/plugin.json",
+                    "core.tools",
+                    "core.tools/plugin.json",
                 },
             )
             self.assertEqual(root.stat().st_mode & 0o777, 0o700)

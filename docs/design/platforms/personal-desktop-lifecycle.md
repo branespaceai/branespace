@@ -23004,3 +23004,77 @@ remains outstanding. No frozen-suite qualification, compatibility-lock repin,
 final application rebuild, canonical evidence or hosted CI was performed.
 Windows interrupted-update inspection still awaits SSH; its fixture remains
 untouched.
+
+
+### Engine shared-source composition and current contract catalog — R&D, 2026-10-23
+
+Engine verification now distinguishes the selected Engine/OpenAI/Ollama projects
+from their enclosing Git repositories. Standalone checkouts remain supported;
+the three exact direct project directories can also share one checkout. Each
+whole repository is checked once before and once after execution, while child
+processes and fixture staging use project paths. The closed Core contract catalog
+must remain outside all plugin repositories. The private plugin commit is
+`d1080bdacedae25ab519611b87960bc562414275`.
+
+A real composition check exposed additional fixture drift, preserved in the
+`/private/tmp/brane-engine-current-composition-*-20261023.log` files. The current
+OpenAI provider is a package and requires Core's inert tools contract steward.
+The fixture now copies each model provider's declared runtime files after path
+validation. Engine's identity inventory includes all seven declared runtime files.
+Its closed contract catalog now contains exactly `core.models`,
+`core.agent_runtime` and `core.tools`, each with only `plugin.json`. The matching
+Core materializer, complete bundle catalog and source-capture inventory include
+that tools steward. No additional runtime, migration or activation is admitted by
+this inert catalog. The Core test now reads the existing referenced source-pins
+schema rather than assuming it remains inline.
+
+The composition fixture and its restart probe use current Core service modules
+and the selected storage interfaces. Initialization explicitly selects SQLite
+for this disposable test; all direct connection, grant, invocation and inspection
+calls use that selection. Restart reads lifecycle/events/relations through one
+selected read snapshot. The scenario verifies CLI and HTTP inference, HTTP
+idempotency, delegated provenance, provider failure without fallback, safe failure
+diagnostics, restart inspection and non-persistence of transient test content.
+No live model endpoint is contacted: the provider transport boundary is replaced
+by the existing deterministic test router.
+
+Focused checks, using the development Python with `-B`:
+
+- From `agentic_engine`, `-m unittest -v tests.test_verify_script` passed ten
+  tests in 2.099 seconds. Discovery counted 241 source tests with no loader
+  errors; the entire source suite was not run. The declaration and instructions
+  now reflect 241, while the installed selection remains 27. The historical Core
+  baseline remains unchanged and this inventory update is not qualification.
+- `-I -B scripts/test_verify_project.py` passed ten tests in 1.521 seconds.
+  These exercise real Git custody and staging, but stub the nested verifier
+  test/lint phases. They remain outside both runtime inventories.
+- `-m unittest -v tests.test_production_provider_composition.ProductionProviderCompositionAcceptanceTests.test_real_agentic_openai_and_ollama_compose_without_fallback`
+  passed in 12.463 seconds against the current development Core.
+- Core's `tests.unit.release.core.test_release_interpreter.QualifiedReleaseCommandTests.test_contract_catalog_is_exact_private_and_rejects_physical_drift`,
+  `tests.unit.release.compatibility.test_compatibility_bundle_inventory.CompatibilityLockTests.test_provider_plugins_have_independent_source_and_catalog_roles`
+  and `tests.unit.release.compatibility.test_lock_creation.LockCatalogDerivationTests`
+  passed four checks in 0.146 seconds.
+
+All 25 distinct focused checks passed. Final logs are
+`/private/tmp/brane-engine-verifier-final-20261023.log`,
+`/private/tmp/brane-engine-project-final-20261023.log`,
+`/private/tmp/brane-engine-current-composition-complete-20261023.log` and
+`/private/tmp/brane-engine-core-catalog-final-20261023.log`.
+A fresh independent clone passed real complete-repository checks and bound eight
+Engine identity files, eleven OpenAI files and eight Ollama files, including each
+manifest: `/private/tmp/brane-engine-source-check-55c_domw/result.json`.
+
+Ruff check/format and diff whitespace checks pass. Fifteen extracted Git/file
+verification definitions are AST-identical; the manifest validator additionally
+returns its already-validated data for staging. The Engine verifier is now 746
+physical lines, with a separate 435-line source-custody module. The default
+structure check passes for Engine's scripts directory. Its existing 31-entry
+flat tests directory is unchanged in entry count and is not claimed compliant;
+no unrelated reorganization or policy exception was introduced. Every affected
+Python file is below 1,000 physical lines.
+
+The macOS computer verifier's shared-checkout integration and the full combined
+installed workflow remain outstanding. The complete source/freeze suite and
+final release gates were not run. No compatibility lock was repinned, no final
+application was rebuilt, and no hosted CI or public release was dispatched.
+Windows interrupted-update inspection still awaits SSH; its fixture is unchanged.
