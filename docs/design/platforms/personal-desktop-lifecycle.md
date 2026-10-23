@@ -23376,3 +23376,11 @@ a demonstrated import dependency; it does not prove that every intermittent
 native deadline is resolved. The Windows interrupted-repair VM remains untouched
 pending SSH. No database performance measurement, release rebuild, qualification
 or public publication was performed.
+
+The documentation-only follow-up `c666021d5715ea61b8d8fc1792eda8e3e7706cb4`
+passed hosted run `39974657644`: only `Select regression scope` and
+`Source policy / Python 3.14` ran; all runtime and extended jobs were skipped.
+Together with the full run above, this confirms both hosted scheduling paths.
+The following push includes the import correction and this note together, so
+its cumulative comparison must select runtime checks despite a documentation
+commit at the tip.
