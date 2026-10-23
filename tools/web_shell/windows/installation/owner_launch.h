@@ -21,6 +21,11 @@ BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *application,
  * The entry/protocol integration is separate from this scheduler adapter. */
 BwOwnerLaunch *bw_owner_launch_update(const wchar_t *application,
     const wchar_t *owner_sid, const wchar_t *request_id);
+/* Explicit recovery uses a fresh transport UUID, separate from the original
+ * logical update ID in its authenticated request. Unknown old tasks are retained.
+ * Recovery permits completed settlement only; it cannot cancel the old update. */
+BwOwnerLaunch *bw_owner_launch_recovery(const wchar_t *application,
+    const wchar_t *owner_sid, const wchar_t *request_id);
 /* Same non-terminating task profile, closed removal entry and distinct task
  * namespace. It cannot be cleaned up through the read-only Stop path. */
 BwOwnerLaunch *bw_owner_launch_removal(const wchar_t *application,

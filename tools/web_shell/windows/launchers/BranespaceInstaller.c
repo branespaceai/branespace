@@ -6,12 +6,13 @@
 #include "application_files.h"
 #include "application_guard.h"
 #include "../removal/files.h"
+#include <bcrypt.h>
 #include <stdio.h>
 #include <strsafe.h>
 #include <string.h>
 
 struct request {
-    int update;
+    int update, repair;
     char id[37], version[24], architecture[16], compatibility[65], archive[65];
     char pins[8][65];
     const char *signers[8];
@@ -35,8 +36,9 @@ static int hex(char value) {
 
 static int parse(int count, wchar_t **args, struct request *r) {
     if (count < 10 || count > 17 ||
-        (wcscmp(args[1], L"install") && wcscmp(args[1], L"update"))) return 0;
-    r->update = !wcscmp(args[1], L"update");
+        (wcscmp(args[1], L"install") && wcscmp(args[1], L"update") && wcscmp(args[1], L"repair"))) return 0;
+    r->repair = !wcscmp(args[1], L"repair");
+    r->update = r->repair || !wcscmp(args[1], L"update");
     if (!ascii(args[3], r->id, sizeof(r->id)) || strlen(r->id) != 36 ||
         !ascii(args[4], r->version, sizeof(r->version)) ||
         !ascii(args[5], r->architecture, sizeof(r->architecture)) ||
@@ -80,13 +82,28 @@ static int locations(const wchar_t *requested, int update, wchar_t *application,
     *name = L'\0';
     struct bw_principals identities = {0};
     struct bw_namespace space = {0};
-    ok = bw_principals(&identities) && bw_namespace_open(requested, &identities, &space, !update);
-    if (ok) ok = (update ? space.app != INVALID_HANDLE_VALUE : space.app == INVALID_HANDLE_VALUE) &&
+    ok = bw_principals(&identities) && bw_namespace_open(requested, &identities, &space, update != 1);
+    if (ok) ok = (update == 2 || (update ? space.app != INVALID_HANDLE_VALUE : space.app == INVALID_HANDLE_VALUE)) &&
         bw_disjoint_applications(space.application, payload) &&
         SUCCEEDED(StringCchCopyW(application, PATH_CAPACITY, space.application));
     if (!bw_namespace_close(&space)) ok = 0;
     bw_free_principals(&identities);
     return ok;
+}
+
+/* Fresh transport only: never overwrite the worker or task of a prior attempt. */
+static int fresh_attempt(char id[37]) {
+    BYTE bytes[16];
+    if (BCryptGenRandom(NULL, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return 0;
+    bytes[6] = (BYTE)((bytes[6] & 15) | 64); bytes[8] = (BYTE)((bytes[8] & 63) | 128);
+    const char digits[] = "0123456789abcdef";
+    unsigned at = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) id[at++] = '-';
+        id[at++] = digits[bytes[i] >> 4]; id[at++] = digits[bytes[i] & 15];
+    }
+    id[at] = '\0';
+    return at == 36;
 }
 
 static void notice(const char *text) { puts(text); fflush(stdout); }
@@ -124,11 +141,11 @@ int wmain(int count, wchar_t **args) {
 
     struct request request = {0};
     if (!parse(count, args, &request)) {
-        fputs("Usage: BranespaceInstaller.exe install|update APPLICATION REQUEST_ID VERSION ARCHITECTURE COMPATIBILITY_SHA256 ARCHIVE_SHA256 ARCHIVE_BYTES SIGNER_SHA256 [SIGNER_SHA256 ...]\n", stderr);
+        fputs("Usage: BranespaceInstaller.exe install|update|repair APPLICATION REQUEST_ID VERSION ARCHITECTURE COMPATIBILITY_SHA256 ARCHIVE_SHA256 ARCHIVE_BYTES SIGNER_SHA256 [SIGNER_SHA256 ...]\n", stderr);
         return 64;
     }
     wchar_t application[PATH_CAPACITY], payload_directory[PATH_CAPACITY], worker[PATH_CAPACITY];
-    if (!locations(args[2], request.update, application, payload_directory)) {
+    if (!locations(args[2], request.repair ? 2 : request.update, application, payload_directory)) {
         fputs("Select a protected application destination separate from the installer payload, with the expected installed/absent state.\n", stderr);
         return 65;
     }
@@ -142,6 +159,9 @@ int wmain(int count, wchar_t **args) {
     BwOwnerGroup *group = NULL;
     int result = 75;
     const char *phase = "initial-installation";
+    char transport[37];
+    memcpy(transport, request.id, sizeof(transport));
+    if (request.repair && (!fresh_attempt(transport) || !strcmp(transport, request.id))) goto done;
     if (!request.update) {
         if (bw_initial_install(payload, application, request.id, 120000) == BRANESPACE_GUARD_OK) {
             result = 0; notice("installation-complete");
@@ -149,21 +169,23 @@ int wmain(int count, wchar_t **args) {
         goto done;
     }
     phase = "inventory";
-    if (bw_consumers_freeze(application, 0, &inventory) != BW_CONSUMERS_OK) goto done;
+    if (bw_consumers_freeze(application, request.repair, &inventory) != BW_CONSUMERS_OK) goto done;
     phase = "candidate";
-    if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.branespace-worker.%hs", application, request.id)) ||
+    if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.branespace-worker.%hs", application, transport)) ||
         !bw_disjoint_applications(worker, payload_directory)) goto done;
     candidate = bw_candidate_prepare(payload, worker, 120000);
     if (!candidate) goto done;
     notice("candidate-ready");
+    if (request.repair) { printf("repair-attempt=%s\n", transport); fflush(stdout); }
     phase = "owner-inspection";
-    group = bw_owner_group_open(inventory, candidate, request.id);
+    group = request.repair ? bw_owner_group_recover(inventory, candidate, request.id, transport) :
+        bw_owner_group_open(inventory, candidate, request.id);
     if (!group) goto done;
     phase = "preparation";
     if (!bw_owner_group_prepare(group)) {
         /* Only this pre-reservation failure can request cooperative cancellation.
          * Failed cancellation remains uncertain; it is never a successful update. */
-        if (bw_owner_group_cancel(group)) notice("preparation-cancelled");
+        if (!request.repair && bw_owner_group_cancel(group)) notice("preparation-cancelled");
         goto done;
     }
     phase = "stop-and-backup";
@@ -180,7 +202,7 @@ int wmain(int count, wchar_t **args) {
     if (!bw_owner_group_publish_registrations(group)) goto done;
     phase = "restart-and-completion";
     if (!bw_owner_group_complete(group)) goto done;
-    result = 0; notice("update-complete");
+    result = 0; notice(request.repair ? "update-repair-complete" : "update-complete");
 done:
     bw_owner_group_release(group);
     bw_candidate_release(candidate);

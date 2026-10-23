@@ -21864,3 +21864,44 @@ at its earlier `884a5bbb0` source. This new check does not replace that rehearsa
 qualify the full installer. Public publication, dependent-repository repinning,
 release-artifact rebuilds, main-checkout integration and development-data reset
 remain outside this slice.
+
+
+### Windows original-attempt repair participant — R&D, 2026-10-23
+
+The pending-account reader and native file-journal recovery now have a connected
+installer consumer. `BranespaceInstaller.exe repair` uses the retained original
+request ID and selected payload coordinates. It authenticates a fresh inert worker,
+then opens fresh fixed native recovery tasks/channels for the exact frozen original
+public inventory. The new transport UUID never replaces the logical update ID;
+unconfirmed earlier tasks and output trees are preserved.
+
+The ordinary-account participant acquires new runner, installed-runtime and storage
+locks (and original-origin listeners for an instance that was previously running).
+It preserves the original request and private intent, verifies required retained
+backup archives before further file moves, and refuses changed private state,
+active instances or unavailable custody. It sends no repeated stop and captures no
+replacement backup. Pending database admission delegates to the existing selected
+adapter's recovery proof; already admitted storage is only read back. Selection,
+file receipt, public compare-and-swap and private completion retain their existing
+order. No process record recreates a handle and cancellation cannot clear an earlier
+hold. The native entry still refuses a missing or contradictory file journal; this
+slice does not invent identities for a publication that has no durable journal.
+
+Nine new local protocol/storage tests use real private files and SQLite. They cover
+complete stopped repair, disconnection followed by a separate explicit repair,
+blocked custody, changed private progress, rejected cancellation/duplicate commands,
+foreign request binding, fresh admission, interrupted uncommitted admission and
+already committed admission. Along with affected inspection/preparation/native-entry
+checks, 88 tests passed in 36.997 seconds (two native platform checks skipped).
+Thirteen desktop boundary checks passed. Strict MinGW compilation of changed native
+sources and the coordinator contract executable passed. Native coordinator contracts
+also cover multi-account proof ordering and retained failure, but cross-compilation
+is not evidence that those native cases ran.
+
+The hosted `windows-pending-recovery` fixture is prepared to interrupt a real native
+publication before storage admission, then use the product installer repair entry
+with an ordinary account and real SQLite admission. It verifies original task
+preservation and exact completion. Results are pending. The separate clean-running
+schema-update VM fixture remains immutable at `884a5bbb0`, awaiting the owner's
+Prepare output. No release qualification, public deployment, dependency repin,
+main-checkout integration or development-data reset is claimed.

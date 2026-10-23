@@ -65,7 +65,14 @@ def _retained(anchor, *, pending_id=None):
             raise DesktopServiceError("invalid_application_update") from None
         update_id = pending_id
     phases = (
-        {"backed_up", "admitting_storage", "storage_admitted", "registering", "selected"}
+        {
+            "backed_up",
+            "admitting_storage",
+            "storage_admitted",
+            "registering",
+            "selected",
+            "repairing",
+        }
         if pending_id is not None
         else {"selected", "publishing", "published", "completing", "repairing", "completed"}
     )
@@ -247,6 +254,13 @@ class WindowsPendingRecovery:
     bindings: tuple
     publications: tuple
     backups: tuple
+    installed: Path
+    selection_digest: str
+    retained: tuple
+
+    @property
+    def unfinished(self):
+        return tuple(True for _ in self.plans)
 
 
 def _pending_plan(consumer, entry, storage_intent, spec, installed, update_id, attempt):
@@ -326,13 +340,12 @@ def _pending_plan(consumer, entry, storage_intent, spec, installed, update_id, a
 
 
 @contextmanager
-def pending_package_recovery(request, update_id, candidate_spec):
-    """Inspect the original account request before native file completion.
+def _pending_package_snapshot(request, update_id, candidate_spec):
+    """Hold the exact private inventory for the native repair participant.
 
-    Called with the authenticated candidate and original native request. The
-    protected pending record permits reading a temporarily absent application;
-    it supplies no file identity, database, stop or restart authority. This
-    read-only scope cannot perform the later repair or release its startup hold.
+    The pending record is checked during inspection. It is not held through
+    file completion, whose receipt necessarily replaces that record. Every
+    mutating phase separately requires fresh native/runtime/storage custody.
     """
     from branespace.app.runtime.custody.application import windows_update_recovery_reservation
     from branespace.app.runtime.custody.registrations import _registration_facts
@@ -357,41 +370,64 @@ def pending_package_recovery(request, update_id, candidate_spec):
         **{key: getattr(candidate_spec, key) for key in application.RELEASE_FILES},
         expected_compatibility_record_sha256=candidate_spec.expected_compatibility_record_sha256,
     )
-    with (
-        windows_update_recovery_reservation(installed, update_id, digest) as proof,
-        registered_consumers(original, installed, pending_update=(update_id, digest)) as snapshot,
-    ):
-        if _retained(original, pending_id=update_id) != retained:
-            raise DesktopServiceError("update_selection_changed")
-        if len(snapshot.consumers) != len(value["registrations"]):
-            raise DesktopServiceError("registration_changed")
-        observed = tuple(
-            _pending_plan(consumer, entry, intent, candidate_spec, installed, update_id, attempt)
-            for consumer, entry, intent in zip(
-                snapshot.consumers, value["registrations"], value["storage_intents"], strict=True
+    with registered_consumers(original, installed, pending_update=(update_id, digest)) as snapshot:
+        with windows_update_recovery_reservation(installed, update_id, digest) as proof:
+            if _retained(original, pending_id=update_id) != retained:
+                raise DesktopServiceError("update_selection_changed")
+            if len(snapshot.consumers) != len(value["registrations"]):
+                raise DesktopServiceError("registration_changed")
+            observed = tuple(
+                _pending_plan(
+                    consumer, entry, intent, candidate_spec, installed, update_id, attempt
+                )
+                for consumer, entry, intent in zip(
+                    snapshot.consumers,
+                    value["registrations"],
+                    value["storage_intents"],
+                    strict=True,
+                )
             )
-        )
-        plans = tuple(item[0] for item in observed)
-        registration.reconcile_registration_origin(
-            snapshot, plans, expected_sha256=value["private_registrations_sha256"]
-        )
-        if records != tuple(
-            (
-                "\n".join((*_registration_facts(consumer.paths, plan.before, owner), "active", ""))
-            ).encode("ascii")
-            for consumer, plan in zip(snapshot.consumers, plans, strict=True)
-        ):
-            raise DesktopServiceError("registration_changed")
-        proof()
-        snapshot.require_current()
+            plans = tuple(item[0] for item in observed)
+            registration.reconcile_registration_origin(
+                snapshot, plans, expected_sha256=value["private_registrations_sha256"]
+            )
+            if records != tuple(
+                (
+                    "\n".join(
+                        (*_registration_facts(consumer.paths, plan.before, owner), "active", "")
+                    )
+                ).encode("ascii")
+                for consumer, plan in zip(snapshot.consumers, plans, strict=True)
+            ):
+                raise DesktopServiceError("registration_changed")
+            proof()
+            snapshot.require_current()
         yield WindowsPendingRecovery(
             snapshot,
             plans,
             attempt,
             request,
             *(tuple(item[index] for item in observed) for index in range(1, 5)),
+            installed,
+            digest,
+            retained,
         )
-        if _retained(original, pending_id=update_id) != retained:
-            raise DesktopServiceError("update_selection_changed")
         snapshot.require_current()
+
+
+@contextmanager
+def pending_package_recovery(request, update_id, candidate_spec):
+    """Read-only inspection; retain and recheck the pending proof throughout."""
+    from branespace.app.runtime.custody.application import windows_update_recovery_reservation
+
+    with (
+        _pending_package_snapshot(request, update_id, candidate_spec) as pending,
+        windows_update_recovery_reservation(
+            pending.installed, update_id, pending.selection_digest
+        ) as proof,
+    ):
+        yield pending
+        if _retained(pending.snapshot._anchor, pending_id=update_id) != pending.retained:
+            raise DesktopServiceError("update_selection_changed")
+        pending.snapshot.require_current()
         proof()

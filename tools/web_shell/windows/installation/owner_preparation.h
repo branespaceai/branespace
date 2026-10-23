@@ -15,6 +15,11 @@ int bw_owner_preparation_intent(const BwConsumerSnapshot *snapshot, BwVerifiedCa
 typedef struct bw_owner_preparation BwOwnerPreparation;
 BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot,
     BwVerifiedCandidate *candidate, const char *owner_sid, const char *update_id, DWORD timeout_ms);
+/* Original update request with a fresh authenticated temporary participant.
+ * The ordinary owner must prove its retained intent and acquire new custody. */
+BwOwnerPreparation *bw_owner_recovery_open(const BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *owner_sid, const char *update_id,
+    const char *attempt_id, DWORD timeout_ms);
 int bw_owner_preparation_prepare(BwOwnerPreparation *owner, DWORD timeout_ms);
 int bw_owner_preparation_reservation(BwOwnerPreparation *owner, char body[192], DWORD *length);
 int bw_owner_preparation_stop(BwOwnerPreparation *owner, DWORD timeout_ms);
@@ -50,6 +55,11 @@ void bw_owner_preparation_release(BwOwnerPreparation *owner);
 typedef struct bw_owner_group BwOwnerGroup;
 BwOwnerGroup *bw_owner_group_open(BwConsumerSnapshot *snapshot,
     BwVerifiedCandidate *candidate, const char *update_id);
+/* Explicit pre-receipt repair: keep the original update/selection, use a new
+ * transport attempt, acquire every private owner before continuing file moves.
+ * It verifies retained backups and cannot cancel the existing reservation. */
+BwOwnerGroup *bw_owner_group_recover(BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *update_id, const char *attempt_id);
 int bw_owner_group_prepare(BwOwnerGroup *group);
 int bw_owner_group_stop(BwOwnerGroup *group);
 int bw_owner_group_publish(BwOwnerGroup *group);

@@ -19,7 +19,7 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from .test_completed_repair import CompletedWindowsRepairFixture
 
 
-class PendingWindowsRecoveryTests(CompletedWindowsRepairFixture):
+class PendingWindowsRecoveryFixture(CompletedWindowsRepairFixture):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(direct_update, "sys", SimpleNamespace(platform="win32")))
@@ -42,6 +42,8 @@ class PendingWindowsRecoveryTests(CompletedWindowsRepairFixture):
             self.raw_request, self.update_id, self.after.spec
         )
 
+
+class PendingWindowsRecoveryTests(PendingWindowsRecoveryFixture):
     def test_missing_application_keeps_exact_private_inventory_without_effects(self):
         self.app.rename(self.root / "previous")
         original = (

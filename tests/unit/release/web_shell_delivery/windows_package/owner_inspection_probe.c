@@ -184,7 +184,7 @@ static int preflight(int argc, wchar_t **argv) {
         } else {
             BwOwnerGroup *group = bw_owner_group_open(snapshot, candidate, id);
             int ready = group && bw_owner_group_prepare(group);
-            if (!wcscmp(argv[12], L"stop") || !wcscmp(argv[12], L"complete")) {
+            if (!wcscmp(argv[12], L"stop") || !wcscmp(argv[12], L"complete") || !wcscmp(argv[12], L"retain-published")) {
                 int before_access = ready ? directory_move_access(argv[2]) : -2;
                 int excluded_before_stop = before_access == 0;
                 int stopped = excluded_before_stop && bw_owner_group_stop(group);
@@ -209,10 +209,14 @@ static int preflight(int argc, wchar_t **argv) {
                     verified = observed_update_phase("private-completion", verified && bw_owner_group_complete(group) &&
                         !bw_owner_group_complete(group));
                 }
+                if (!wcscmp(argv[12], L"retain-published")) {
+                    verified = verified && bw_owner_group_publish(group) && !bw_owner_group_publish(group);
+                }
                 /* Stop mode deliberately loses contact and retains private journals.
                  * Complete mode settles the account before releasing the group. */
                 bw_owner_group_release(group);
                 printf("%s=%d\n", !wcscmp(argv[12], L"complete") ? "stopped-private-update-completed-and-task-settled" :
+                    !wcscmp(argv[12], L"retain-published") ? "preparation-published-and-reservation-retained" :
                     "preparation-stopped-and-reservation-retained", verified);
                 code = verified ? 0 : 4;
             } else if (!wcscmp(argv[12], L"disconnect")) {

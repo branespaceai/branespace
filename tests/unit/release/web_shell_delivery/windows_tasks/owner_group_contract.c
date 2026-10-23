@@ -36,14 +36,14 @@ static int bad_private_completion, bad_allow_runtime;
 static unsigned runtime_allowed;
 static DWORD prepare_delay, backup_delay, budgets[2];
 static unsigned backups, holds;
-static int bad_backup, bad_hold;
+static int bad_backup, bad_hold, recovering;
 static const char *scenario;
 
 static void check(int result, const char *message) {
     if (!result) { fprintf(stderr, "owner-group-contract %s: %s\n", scenario, message); exit(1); }
 }
 static void reset(const char *name) {
-    scenario = name; clock_now = 1000;
+    scenario = name; clock_now = 1000; recovering = 0;
     backups = holds = backup_delay = 0; bad_backup = bad_hold = 0;
     memset(&snapshot, 0, sizeof(snapshot)); memset(owners, 0, sizeof(owners));
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
@@ -145,28 +145,44 @@ int bw_owner_preparation_intent(const BwConsumerSnapshot *s, BwVerifiedCandidate
 BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *s,
     BwVerifiedCandidate *c, const char *sid, const char *request_id, DWORD timeout) {
     check(s == &snapshot && c == &candidate && !strcmp(request_id, id), "wrong participant binding");
-    check(timeout && timeout <= 120000 && opens < 2 && !prepares && !marker, "open order/budget");
+    check(timeout && timeout <= 120000 && opens < 2 && !prepares && marker == recovering, "open order/budget");
     unsigned n = opens++;
     check(!strcmp(sid, snapshot.records[n ? 2 : 0].sid), "account duplicated, omitted or reordered");
     clock_now += 5;
     owners[n].number = (int)n + 1; owners[n].state = 1;
     return bad_open == (int)n + 1 ? NULL : &owners[n];
 }
+BwOwnerPreparation *bw_owner_recovery_open(const BwConsumerSnapshot *s,
+    BwVerifiedCandidate *c, const char *sid, const char *request_id, const char *attempt, DWORD timeout) {
+    check(recovering && attempt && strcmp(attempt, id), "recovery reused old transport identity");
+    return bw_owner_preparation_open(s, c, sid, request_id, timeout);
+}
+BwCandidatePublication *bw_publication_recover(BwVerifiedCandidate *c,
+    const wchar_t *application, const void *intent, DWORD length, BranespaceWindowsUpdateGuard **out) {
+    check(recovering && c == &candidate && !wcscmp(application, app) && !*out && marker &&
+        !guarded && !stages && !reservations && !claims && !publications && backups == opens &&
+        length == sizeof(body)-1 && !memcmp(intent, body, length), "recovery before every private proof");
+    for (unsigned i = 0; i < opens; ++i) check(owners[i].state == 9, "recovery before verified backup");
+    ++publications;
+    if (bad_publish) return NULL;
+    guarded = 1; *out = &guard;
+    return &publication;
+}
 int bw_owner_preparation_prepare(BwOwnerPreparation *o, DWORD timeout) {
-    check(opens == 2 && stages == 1 && o->state == 1 && !marker && timeout && timeout <= 120000, "prepare before all inspections");
+    check(opens == 2 && stages == (recovering ? 0U : 1U) && o->state == 1 && marker == recovering && timeout && timeout <= 120000, "prepare before all inspections");
     budgets[prepares++] = timeout; o->state = 2;
     clock_now += prepare_delay < timeout ? prepare_delay : timeout;
     if (bad_prepare == o->number || prepare_delay >= timeout) return 0;
     o->state = 3; return 1;
 }
 int bw_owner_preparation_reservation(BwOwnerPreparation *o, char output[192], DWORD *length) {
-    check(o->state == 3 && !marker, "reservation binding after stop or before prepare");
+    check(o->state == 3 && marker == recovering, "reservation binding after stop or before prepare");
     memcpy(output, body, sizeof(body)); *length = sizeof(body) - 1;
     if (bad_binding == o->number) output[*length - 2] = 'x';
     return 1;
 }
 int bw_owner_preparation_stop(BwOwnerPreparation *o, DWORD timeout) {
-    check(marker && guarded && prepares == 2 && o->state == 3 && timeout && timeout <= 120000,
+    check(marker && (guarded || recovering) && prepares == 2 && o->state == 3 && timeout && timeout <= 120000,
           "stop before common reservation/all readiness");
     ++stops; o->state = 2; clock_now += 5;
     if (bad_stop == o->number) return 0;
@@ -174,13 +190,13 @@ int bw_owner_preparation_stop(BwOwnerPreparation *o, DWORD timeout) {
     return 1;
 }
 int bw_owner_preparation_hold(BwOwnerPreparation *o, DWORD timeout) {
-    check((o->state == 5 || o->state == 9) && timeout && timeout <= 10000 && guarded && claims == 1,
+    check((o->state == 5 || o->state == 9) && timeout && timeout <= 10000 && (recovering || (guarded && claims == 1)),
         "keepalive outside stopped/backed-up custody or unbounded wait");
     ++holds; return bad_hold != o->number;
 }
 int bw_owner_preparation_backup(BwOwnerPreparation *o,
     int (*keep_peers)(void *, BwOwnerPreparation *), void *context) {
-    check(o->state == 5 && guarded && claims == 1 && stops == opens && !publications,
+    check(o->state == 5 && (recovering || (guarded && claims == 1)) && stops == opens && !publications,
         "backup before all owners stopped or after publication");
     ++backups; o->state = 2;
     for (unsigned i = 0; i < 3; ++i) {
@@ -439,6 +455,38 @@ int main(void) {
     reset("inventory-changed-after-stop"); stale_on_stop = 2; g = prepared();
     check(!bw_owner_group_stop(g) && !claims, "changed inventory claimed images"); retained(g);
     puts("post-reservation-failures-retain-hold-and-never-repeat-stop");
+
+    const char recovery_attempt[] = "00000000-0000-4000-8000-000000000001";
+    reset("explicit-recovery-completes-original"); recovering = marker = 1;
+    g = bw_owner_group_recover(&snapshot, &candidate, id, recovery_attempt);
+    check(g && !bw_owner_group_cancel(g) && !cancels && bw_owner_group_prepare(g) &&
+        !stages && !reservations && !bw_owner_group_publish(g) && bw_owner_group_stop(g) &&
+        !claims && !guarded && backups == 2 && bw_owner_group_publish(g) &&
+        bw_owner_group_admit(g) && bw_owner_group_select(g) && bw_owner_group_complete_files(g) &&
+        bw_owner_group_publish_registrations(g) && bw_owner_group_complete(g), "recovery workflow failed");
+    check(!bw_owner_group_complete(g) && !bw_owner_group_cancel(g) && !cancels && !reservations && !stages,
+        "recovery repeated effects or cancelled original");
+    bw_owner_group_release(g);
+    check(!marker && closes == 1 && private_completions == 2 && releases == 2, "recovery settlement");
+    for (int n = 1; n <= 2; ++n) {
+        reset("recovery-unconfirmed-backup"); recovering = marker = 1; bad_backup = n;
+        g = bw_owner_group_recover(&snapshot, &candidate, id, recovery_attempt);
+        check(g && bw_owner_group_prepare(g) && !bw_owner_group_stop(g) &&
+            !bw_owner_group_publish(g) && !publications && !bw_owner_group_cancel(g) && !cancels,
+            "recovery skipped another owner or cleared hold");
+        bw_owner_group_release(g);
+        check(marker && !closes && !stages && !reservations && !claims, "recovery proof failure changed files");
+    }
+    reset("recovery-uncertain-files"); recovering = marker = 1;
+    g = bw_owner_group_recover(&snapshot, &candidate, id, recovery_attempt);
+    check(g && bw_owner_group_prepare(g) && bw_owner_group_stop(g), "recovery setup");
+    bad_publish = 1;
+    check(!bw_owner_group_publish(g) && !bw_owner_group_publish(g) && publications == 1 &&
+        !bw_owner_group_admit(g) && !admissions && !bw_owner_group_cancel(g), "uncertain recovery replayed");
+    bw_owner_group_release(g); check(marker && !closes && releases == 2, "uncertain recovery hold lost");
+    reset("recovery-fresh-attempt-required"); recovering = marker = 1;
+    check(!bw_owner_group_recover(&snapshot, &candidate, id, id) && !opens, "old attempt reused");
+    puts("explicit-recovery-requires-all-owner-proofs-and-keeps-original-hold-on-uncertainty");
 
     reset("shared-budget"); prepare_delay = 61000; g = opened();
     check(!bw_owner_group_prepare(g) && prepares == 2 && budgets[1] < 60000 && !reservations,

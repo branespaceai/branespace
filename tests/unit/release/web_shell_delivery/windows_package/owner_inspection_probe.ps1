@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 # Disposable installer/ordinary-owner integration, including retained application replacement.
-param([ValidateSet('all','files','inspection','completion','continuation','removal','registration','recovery')][string]$Scope='all')
+param([ValidateSet('all','files','inspection','completion','continuation','removal','registration','recovery','pending')][string]$Scope='all')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:BRANESPACE_DISPOSABLE_WINDOWS_OWNER_TEST -cne '1' -or
@@ -256,7 +256,7 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{3}\owner_group.c" "{3}\..\removal\files.c" "{3}\..\removal\recovery.c" "{3}\..\removal\tree.c" "{0}\application_lease.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_OWNER_LAUNCH_TRACE /DBRANESPACE_CANDIDATE_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_EXTRACT_TRACE /I"{0}" /I"{3}" "{3}\owner_launch.c" "{3}\owner_inspection.c" "{3}\owner_preparation.c" "{3}\owner_group.c" "{3}\..\removal\files.c" "{3}\..\removal\recovery.c" "{3}\..\removal\tree.c" "{0}\application_lease.c" "{0}\application_recovery.c" "{3}\candidate.c" "{3}\payload.c" "{3}\extract.c" "{2}\extract.res" /I"{4}" "{0}\owner_channel.c" "{0}\application_files.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{1}\owner_inspection_probe.c" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerInspectionProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation,$launchers),
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{3}\owner_launch.c" "{0}\owner_channel.c" "{0}\application_files.c" "{1}\..\windows_tasks\lifecycle_probe.c" advapi32.lib bcrypt.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{2}\OwnerTaskLifecycle.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
@@ -339,7 +339,7 @@ try {
     Seal $bin $true; Seal $runtime $true; Seal $shared $true; Seal $candidate $true
     & $probe initialize $shared
     if ($LASTEXITCODE -ne 0) { throw 'Shared registration setup failed.' }
-    if ($Scope -notin @('completion','continuation','removal')) { ProbeCurrentInteractiveOwner }
+    if ($Scope -notin @('completion','pending','continuation','removal')) { ProbeCurrentInteractiveOwner }
     CreateOrdinaryAccount
     $arguments = '-I -S -B "{0}" "{1}" "{2}"' -f (Join-Path $bin 'client.py'),(Get-Location).Path,$shared
     $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-owner'
@@ -351,7 +351,7 @@ try {
         return
     }
     . (Join-Path $fixtures '..\windows_tasks\task_controls.ps1')
-    if ($Scope -cne 'completion') {
+    if ($Scope -notin @('completion','pending')) {
         ProbeInteractiveInspection
         ProbeLaunchControls
         & (Join-Path $work 'OwnerTaskEnumeration.exe')
@@ -441,7 +441,7 @@ try {
             else { Record $expected }
         }
     }
-    if ($Scope -ceq 'completion') {
+    if ($Scope -in @('completion','pending')) {
         Send $client @{operation='prepare-storage'}
         Line $client 'ordinary-owner-stopped-storage-prepared' 90000
         Record 'ordinary-owner-stopped-storage-prepared'
@@ -496,7 +496,7 @@ try {
     finally { $sha.Dispose() }
     foreach ($file in Get-ChildItem -LiteralPath $payload -File) { Seal $file.FullName $false }
     Seal $payload $true
-    $preflights = if ($Scope -ceq 'completion') {@()} else {@('valid','busy','changed')}
+    $preflights = if ($Scope -in @('completion','pending')) {@()} else {@('valid','busy','changed')}
     foreach ($scenario in $preflights) {
         $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-'+$scenario
         $materializations.Add($destination)
@@ -517,11 +517,13 @@ try {
     foreach ($file in Get-ChildItem -LiteralPath $shared -File -Recurse) { $oldInventory[$file.FullName.Substring($shared.Length+1)]=(Get-FileHash -LiteralPath $file.FullName).Hash }
     $preparations = switch ($Scope) {
         'completion' {@('complete')}
+        'pending' {@('retain-published','complete')}
         'inspection' {@('valid','disconnect','unreserved','stop')}
         default {@('valid','disconnect','unreserved','stop','complete')}
     }
+    $retainedUpdate=$null; $retainedTask=$null; $retainedTaskXml=$null
     foreach ($scenario in $preparations) {
-        $id=[guid]::NewGuid().ToString(); $destination=$shared+'-materialized-preparation-'+$scenario
+        $id=if ($Scope -ceq 'pending' -and $scenario -ceq 'complete') {$retainedUpdate} else {[guid]::NewGuid().ToString()}; $destination=$shared+'-materialized-preparation-'+$scenario
         if ($scenario -ceq 'complete') {$destination=$shared+'.branespace-worker.'+$id}
         $materializations.Add($destination)
         $materializations.Add($shared+'.branespace-next.'+$id)
@@ -531,14 +533,26 @@ try {
         }
         $arguments='prepare "{0}" {1} {2} "{3}" "{4}" {5} {6} {7} {8} {9} {10}' -f $shared,$account.Sid.Value,$id,$payload,$destination,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin,$scenario
         if ($scenario -ceq 'complete') {
-            $arguments='update "{0}" {1} {2} x86_64 {3} {4} {5} {6}' -f $shared,$id,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin
+            $operation=if ($Scope -ceq 'pending') {'repair'} else {'update'}
+            $arguments='{0} "{1}" {2} {3} x86_64 {4} {5} {6} {7}' -f $operation,$shared,$id,$doc.version,$doc.compatibility_sha256,$doc.archive_sha256,$doc.archive_bytes,$pin
             $server=StartChild $installer $arguments $false 'product-installer-command-update'
         } else {
             $server=StartChild $probe $arguments $false ('authenticated-preparation-'+$scenario)
         }
         Line $server 'candidate-ready' 45000
-        AwaitOwnerListener $server $id
-        Send $client @{operation='native-prepare';candidate=$destination;id=$id;scenario=$scenario}
+        $transport=$id
+        $ownerOperation='native-prepare'
+        if ($Scope -ceq 'pending' -and $scenario -ceq 'complete') {
+            $line=$server.Process.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(10000) -or $line.Result -cnotmatch '^repair-attempt=([0-9a-f-]{36})$') {throw 'Missing fresh repair transport.'}
+            $transport=$Matches[1]
+            if ([guid]::ParseExact($transport,'D').ToString() -cne $transport -or $transport -ceq $id) {throw 'Repair reused an earlier attempt.'}
+            $destination=$shared+'.branespace-worker.'+$transport
+            $materializations.Add($destination)
+            $ownerOperation='native-recover'
+        }
+        AwaitOwnerListener $server $transport
+        Send $client @{operation=$ownerOperation;candidate=$destination;id=$id;transport=$transport;scenario=$scenario}
         Line $client 'native-owner-command-returned' $(if ($scenario -ceq 'complete') {190000} else {60000})
         if (-not $server.Process.WaitForExit(30000)) { throw 'Native coordinator did not settle before public observation.' }
         Send $client @{operation='owner-scope-released';id=$id}
@@ -548,7 +562,7 @@ try {
             Finished $server
             Record 'authenticated-native-preparation-cancellation-private-custody-and-task-cleanup'
         } else {
-            if ($scenario -in @('stop','complete')) {
+            if ($scenario -in @('stop','complete','retain-published')) {
                 if ($scenario -ceq 'complete') {
                     # Observe each independent repair check, rather than charging
                     # five complete inspect/apply calls to one opaque wait. The
@@ -557,8 +571,8 @@ try {
                         Line $client ('native-private-repair-'+$phase) 60000
                     }
                 }
-                Line $client $(if ($scenario -ceq 'complete') {'native-stopped-private-update-completed-with-state-unchanged'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
-                Line $server $(if ($scenario -ceq 'complete') {'update-complete'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
+                Line $client $(if ($scenario -ceq 'complete') {'native-stopped-private-update-completed-with-state-unchanged'} elseif ($scenario -ceq 'retain-published') {'native-preparation-published-retained-with-private-data-unchanged'} else {'native-preparation-stop-retained-with-private-data-unchanged'}) 60000
+                Line $server $(if ($scenario -ceq 'complete') {if ($Scope -ceq 'pending') {'update-repair-complete'} else {'update-complete'}} elseif ($scenario -ceq 'retain-published') {'preparation-published-and-reservation-retained=1'} else {'preparation-stopped-and-reservation-retained=1'}) 60000
             } elseif ($scenario -ceq 'unreserved') {
                 Line $client 'native-preparation-unreserved-cancelled-with-private-data-unchanged' 60000
                 Line $server 'preparation-unreserved-stop-refused=1' 60000
@@ -571,7 +585,8 @@ try {
             # after its separate private-custody verification, retires it.
             $scheduler=New-Object -ComObject 'Schedule.Service'
             $scheduler.Connect(); $folder=$scheduler.GetFolder('\')
-            $path=UpdateTaskPath $account.Sid.Value $id
+            $path=UpdateTaskPath $account.Sid.Value $transport
+            if ($ownerOperation -ceq 'native-recover') {$path=$path.Replace('package-update.','package-repair.')}
             if ($scenario -ceq 'complete') {
                 if (@($folder.GetTasks(1) | Where-Object {$_.Path -ceq $path}).Count -ne 0) {
                     throw 'Confirmed completion did not remove its exact participant task.'
@@ -586,9 +601,11 @@ try {
                 }
                 [ordered]@{request_id=$id;state=$task.State;xml=$task.Xml;security=$task.GetSecurityDescriptor(5)} |
                     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $work ('retained-preparation-task-'+$scenario+'.json'))
-                $folder.DeleteTask($path,0)
+                if ($scenario -ceq 'retain-published') {
+                    $retainedTask=$path; $retainedTaskXml=$task.Xml; $retainedUpdate=$id
+                } else {$folder.DeleteTask($path,0)}
             }
-            if ($scenario -in @('stop','complete')) {
+            if ($scenario -in @('stop','complete','retain-published')) {
                 $marker = Join-Path $env:ProgramFiles ('.'+[IO.Path]::GetFileName($shared)+'.branespace-update-pending')
                 $retained = [IO.File]::ReadAllText($(if ($scenario -ceq 'complete') {$receipt} else {$marker}))
                 if ($retained -cnotmatch ('\Abranespace\.windows_package_reservation\.v1\n'+$id+'\n[0-9a-f]{64}\n\z')) { throw 'Native stop hold changed.' }
@@ -620,7 +637,15 @@ try {
                         $entry.Process.Dispose(); $entry.Closed=$true
                     }
                     Copy-Item -LiteralPath ($receipt+'.files') -Destination (Join-Path $work 'retained-publication-journal.txt')
-                    Record 'product-installer-command-authenticated-stopped-update-and-native-task-settlement'
+                    if ($Scope -ceq 'pending') {
+                        $oldTask=$folder.GetTask($retainedTask)
+                        if ($oldTask.Xml -cne $retainedTaskXml -or $oldTask.State -eq 4 -or
+                            @($scheduler.GetRunningTasks(1) | Where-Object {$_.Path -ceq $retainedTask}).Count -ne 0) {throw 'Repair changed the uncertain original task.'}
+                        $folder.DeleteTask($retainedTask,0)
+                        Record 'product-installer-explicit-repair-preserved-original-task-and-finished-private-admission'
+                    } else {Record 'product-installer-command-authenticated-stopped-update-and-native-task-settlement'}
+                } elseif ($scenario -ceq 'retain-published') {
+                    Record 'native-publication-retained-before-storage-admission'
                 } else {
                     # Explicit teardown of this data-free stopped fixture only.
                     Remove-Item -LiteralPath $marker -Force

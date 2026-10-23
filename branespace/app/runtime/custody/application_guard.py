@@ -430,3 +430,27 @@ def _owner_request(raw, *, repair=False):
     own = b"".join(record for record in records if record.split(b"\n", 2)[1:2] == [uid])
     anchor, _ = _package_owner_records(own)
     return anchor, intent, records
+
+
+def _windows_owner_io(source, destination):
+    def frame(limit):
+        def receive(size):
+            value = bytearray()
+            while len(value) < size:
+                chunk = source.read(size - len(value))
+                if not chunk:
+                    raise DesktopServiceError("update_incomplete")
+                value.extend(chunk)
+            return bytes(value)
+
+        length = int.from_bytes(receive(4), "big")
+        if not 0 < length <= limit:
+            raise DesktopServiceError("invalid_application_update")
+        return receive(length)
+
+    def reply(state, digest):
+        body = state.encode("ascii") + b"\n" + digest + b"\n"
+        destination.write(len(body).to_bytes(4, "big") + body)
+        destination.flush()
+
+    return frame, reply

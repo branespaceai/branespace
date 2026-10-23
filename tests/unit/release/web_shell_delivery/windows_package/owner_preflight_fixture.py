@@ -274,6 +274,7 @@ def exercise(installed, candidate, paths, selected, shared):
 _UPDATE_PHASES = frozenset(
     {
         "inspected",
+        "repairing",
         "preparing",
         "prepared",
         "stopping",
@@ -373,7 +374,11 @@ def native_candidate_substitutions():
     from branespace.app.runtime.web_shell import release_custody
     from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
-    if "--package-owner-preflight" not in sys.argv and "--package-owner-prepare" not in sys.argv:
+    if not {
+        "--package-owner-preflight",
+        "--package-owner-prepare",
+        "--package-owner-repair",
+    }.intersection(sys.argv):
         return
 
     def spec(root, home):
@@ -390,7 +395,7 @@ def native_candidate_substitutions():
             expected_compatibility_record_sha256="sha256:"
             + (
                 hashlib.sha256((root / "release/shell-compatibility.json").read_bytes()).hexdigest()
-                if "--package-owner-prepare" in sys.argv
+                if "--package-owner-preflight" not in sys.argv
                 else "b" * 64
             ),
             app_home=home,
@@ -419,6 +424,9 @@ def native_candidate_substitutions():
 
         release_custody.verify_web_shell_release = installed_release
         registration_update.verify_web_shell_release = installed_release
+        from branespace.app.runtime.inspection import windows_update
+
+        windows_update.verify_web_shell_release = installed_release
 
         from contextlib import contextmanager
 

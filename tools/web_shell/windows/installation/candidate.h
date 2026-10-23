@@ -33,6 +33,12 @@ int bw_initial_install(BwVerifiedPayload *payload, const wchar_t *application,
 typedef struct bw_candidate_publication BwCandidatePublication;
 BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *worker,
     const wchar_t *installed, const void *intent, DWORD length, DWORD timeout_ms);
+/* Recovery is allowed only after every original owner acquired fresh custody
+ * and verified retained backups. The original journal proves object identities;
+ * the freshly authenticated worker binds the original payload and selection. */
+BwCandidatePublication *bw_publication_recover(BwVerifiedCandidate *worker,
+    const wchar_t *application, const void *intent, DWORD length,
+    BranespaceWindowsUpdateGuard **installed);
 int bw_publication_place(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
     BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length);
 /* After all private selections are fenced, publish the native file receipt.

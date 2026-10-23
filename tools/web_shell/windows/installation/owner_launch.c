@@ -22,8 +22,8 @@
 
 #define TASK_XML_LIMIT 65536U
 #define INSTANCES_CHANGED (-2)
-enum purpose { INSPECTION, PREFLIGHT, UPDATE, REMOVAL };
-static int mutating(enum purpose purpose) { return purpose == UPDATE || purpose == REMOVAL; }
+enum purpose { INSPECTION, PREFLIGHT, UPDATE, REMOVAL, RECOVERY };
+static int mutating(enum purpose purpose) { return purpose == UPDATE || purpose == REMOVAL || purpose == RECOVERY; }
 static const wchar_t task_security[] = L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)";
 
 struct bw_owner_launch {
@@ -89,7 +89,7 @@ static int task_path(enum purpose purpose, const wchar_t *owner, const wchar_t *
         suffix[i*2] = digits[digest[i] >> 4]; suffix[i*2+1] = digits[digest[i] & 15];
     }
     suffix[64] = L'\0';
-    ok = SUCCEEDED(StringCchPrintfW(path, 160, L"\\ai.branespace.package-%s.%s.%s", purpose == REMOVAL ? L"remove" : L"update", id, suffix));
+    ok = SUCCEEDED(StringCchPrintfW(path, 160, L"\\ai.branespace.package-%s.%s.%s", purpose == REMOVAL ? L"remove" : purpose == RECOVERY ? L"repair" : L"update", id, suffix));
 done:
     if (hash) BCryptDestroyHash(hash);
     if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
@@ -180,10 +180,11 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     IExecAction *exec = NULL;
     BSTR author = SysAllocString(L"Branespace installation owner");
     BSTR description = SysAllocString(l->purpose == REMOVAL ? L"Temporary Branespace removal participant" :
+        l->purpose == RECOVERY ? L"Temporary Branespace recovery participant" :
         l->purpose == UPDATE ? L"Temporary Branespace update participant" :
         l->purpose == PREFLIGHT ? L"Temporary read-only Branespace candidate preflight" :
         L"Temporary read-only Branespace registration inspection");
-    BSTR context = SysAllocString(l->purpose == REMOVAL ? L"RemovalOwner" : l->purpose == UPDATE ? L"UpdateOwner" : L"InspectionOwner");
+    BSTR context = SysAllocString(l->purpose == REMOVAL ? L"RemovalOwner" : l->purpose == RECOVERY ? L"RecoveryOwner" : l->purpose == UPDATE ? L"UpdateOwner" : L"InspectionOwner");
     BSTR duration = SysAllocString(mutating(l->purpose) ? L"PT0S" : L"PT2M");
     BSTR image = SysAllocString(executable);
     BSTR directory = SysAllocString(l->space.application);
@@ -193,6 +194,7 @@ static int definition_for(BwOwnerLaunch *l, const wchar_t *executable, const wch
     VARIANT sddl; VariantInit(&sddl); V_VT(&sddl) = VT_BSTR; V_BSTR(&sddl) = security;
     REQUIRE(author && description && context && duration && image && directory && security &&
         SUCCEEDED(StringCchPrintfW(command, 128, L"%s %s", l->purpose == REMOVAL ? L"--branespace-package-retire" :
+            l->purpose == RECOVERY ? L"--branespace-package-repair" :
             l->purpose == UPDATE ? L"--branespace-package-update" :
             l->purpose == PREFLIGHT ? L"--branespace-package-preflight" : L"--branespace-package-inspect", id)) &&
         (arguments = SysAllocString(command)));
@@ -282,6 +284,10 @@ BwOwnerLaunch *bw_owner_launch_preflight(const wchar_t *application, const wchar
 }
 BwOwnerLaunch *bw_owner_launch_update(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
     return prepare(application, owner_sid, id, UPDATE);
+}
+
+BwOwnerLaunch *bw_owner_launch_recovery(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
+    return prepare(application, owner_sid, id, RECOVERY);
 }
 
 BwOwnerLaunch *bw_owner_launch_removal(const wchar_t *application, const wchar_t *owner_sid, const wchar_t *id) {
@@ -384,7 +390,8 @@ int bw_owner_launch_finish(BwOwnerLaunch *l, DWORD timeout_ms) {
 int bw_owner_launch_complete_update(BwOwnerLaunch *l, enum bw_owner_update_terminal terminal, DWORD timeout_ms) {
     /* The trusted coordinator supplies this only after the exact authenticated
      * owner-channel terminal reply. Scheduler state alone is not completion. */
-    if (!l || l->purpose != UPDATE || !l->attempted ||
+    if (!l || (l->purpose != UPDATE && l->purpose != RECOVERY) || !l->attempted ||
+        (l->purpose == RECOVERY && terminal != BW_OWNER_UPDATE_COMPLETED) ||
         (terminal != BW_OWNER_UPDATE_CANCELLED && terminal != BW_OWNER_UPDATE_COMPLETED)) return 0;
     return settle(l, timeout_ms, 0);
 }

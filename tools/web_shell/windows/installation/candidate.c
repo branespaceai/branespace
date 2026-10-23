@@ -220,6 +220,26 @@ done:
     return NULL;
 }
 
+BwCandidatePublication *bw_publication_recover(BwVerifiedCandidate *worker,
+    const wchar_t *application, const void *intent, DWORD length,
+    BranespaceWindowsUpdateGuard **installed) {
+    if (!installed || *installed || !bw_candidate_current(worker) ||
+        !intent || !length || length > 192) return NULL;
+    BwCandidatePublication *p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*p));
+    if (!p) return NULL;
+    p->worker = worker; p->thread = GetCurrentThreadId(); p->length = length;
+    memcpy(p->intent, intent, length);
+    if (branespace_windows_update_recover_files(application, intent, length, installed, &p->stage)
+        == BRANESPACE_GUARD_OK && bw_candidate_current(worker)) {
+        p->phase = PLACED;
+        return p;
+    }
+    if (*installed) branespace_windows_update_guard_close(*installed);
+    *installed = NULL;
+    bw_publication_release(p);
+    return NULL;
+}
+
 int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *worker,
     BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length) {
     if (!p || p->thread != GetCurrentThreadId() || p->phase != PREPARED || p->worker != worker ||

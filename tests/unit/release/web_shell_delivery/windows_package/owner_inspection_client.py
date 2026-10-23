@@ -149,7 +149,7 @@ try:
                 faulthandler.cancel_dump_traceback_later()
             print("preflight-checked", flush=True)
             continue
-        if command["operation"] in {"native-preflight", "native-prepare"}:
+        if command["operation"] in {"native-preflight", "native-prepare", "native-recover"}:
             from branespace.app.runtime.desktop import runner
             from branespace.bootstrap.storage.files import read_bindings
             from branespace.bootstrap.storage.maintenance import read_maintenance
@@ -185,10 +185,12 @@ try:
                 result = observe_native_command(
                     [
                         str(Path(command["candidate"]) / "bin/Branespace.exe"),
-                        "--branespace-package-update"
+                        "--branespace-package-repair"
+                        if command["operation"] == "native-recover"
+                        else "--branespace-package-update"
                         if command["operation"] == "native-prepare"
                         else "--branespace-package-preflight",
-                        command["id"],
+                        command.get("transport", command["id"]),
                     ],
                     paths=paths,
                     update_id=command["id"],
@@ -280,7 +282,7 @@ try:
                     replacement_shared._record("active"),
                 )
                 client = replacement_shared
-            elif scenario == "stop":
+            elif scenario in {"stop", "retain-published"}:
                 # A retained package reservation intentionally excludes ordinary
                 # application readers, including this registration command.
                 try:
@@ -291,7 +293,7 @@ try:
                     raise AssertionError("Interrupted update admitted ordinary public inspection")
             else:
                 assert client._request("observe", client._registration) == (1, before_public)
-            if command["operation"] == "native-prepare":
+            if command["operation"] in {"native-prepare", "native-recover"}:
                 from branespace.app.runtime.desktop.files import locked, read_json
                 from branespace.app.runtime.web_shell.installed_endpoints import (
                     _acquire_installed_runtime_lock,
@@ -302,8 +304,8 @@ try:
                 assert read_json(attempt / "state.json")["phase"] == (
                     "completed"
                     if scenario == "complete"
-                    else "stopped"
-                    if scenario == "stop"
+                    else "backed_up"
+                    if scenario in {"stop", "retain-published"}
                     else "cancelled"
                 )
                 assert read_json(attempt / "intent.json")["update_id"] == command["id"]
@@ -330,7 +332,7 @@ try:
                     raise AssertionError("Closed Windows runtime custody was accepted")
                 except WebShellLaunchError:
                     pass
-                if scenario in {"stop", "complete"}:
+                if scenario in {"stop", "complete", "retain-published"}:
                     intent = read_json(attempt / "intent.json")
                     marker = app.parent / ("." + app.name + ".branespace-update-pending")
                     receipt = app.parent / (app.name + ".branespace-completed." + command["id"])
@@ -388,6 +390,8 @@ try:
                     print(
                         "native-stopped-private-update-completed-with-state-unchanged"
                         if scenario == "complete"
+                        else "native-preparation-published-retained-with-private-data-unchanged"
+                        if scenario == "retain-published"
                         else "native-preparation-stop-retained-with-private-data-unchanged",
                         flush=True,
                     )

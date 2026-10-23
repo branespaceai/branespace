@@ -1,9 +1,8 @@
-"""Private same-PID continuation from the verified replacement native launcher.
+"""Private continuation and explicit recovery of registered update participants.
 
-The native entry has checked application completion and retained its image lease.
-This entry verifies the exact private registration/database before consuming the
-inherited listeners. Only a ready supervisor retires the registration hold. No
-pairing, acquisition, storage maintenance, update retry or effect replay occurs.
+Ready supervisors retire registration holds only after exact application, storage
+and listener checks. Fresh repair custody verifies the original private intent and
+backup before adapter-owned admission recovery; it never recreates lost handles.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ import signal
 import socket
 import stat
 import sys
+import threading
 import time
 from contextlib import ExitStack, suppress
 from pathlib import Path
@@ -40,6 +40,7 @@ from .adoption import InheritedServiceCustody
 from .application import application_child
 from .registration_update import _FILENAME, _read, _sha256
 from .registrations import SharedPackageRegistration
+from .updates import _WindowsPackagePreparation
 
 _ROLES = ("directory_fd", "runtime_fd", "storage_fd", "control_fd", "core_fd", "shell_fd")
 
@@ -512,9 +513,9 @@ class WindowsPackageRecoveryCustody:
         self.pending, self.stack, self.snapshot = pending, stack, pending.snapshot
         self.runner_gates, self.runtimes, self.storage = {}, {}, {}
         self.transfers, self.listeners = {}, {}
+        self.plans = pending.plans
 
     def acquire(self):
-        from branespace.app.runtime.desktop.windows import WindowsUserTask
         from branespace.app.runtime.web_shell.installed_endpoints import (
             _acquire_installed_runtime_lock,
         )
@@ -541,11 +542,16 @@ class WindowsPackageRecoveryCustody:
                 self.storage[home] = self.stack.enter_context(
                     personal_storage_maintenance(home, require_existing=True)
                 )
-            WindowsUserTask(consumer.paths).require_retirement_ready(plan.after)
-            if capture_settled_binding(home, wait=True) != plan.storage_after:
-                raise DesktopServiceError("storage_selection_changed")
+            self.require_selection(consumer, plan)
             if plan.was_running:
                 self.listeners[home] = self._reserve_origin(plan)
+
+    def require_selection(self, consumer, plan):
+        from branespace.app.runtime.desktop.windows import WindowsUserTask
+
+        WindowsUserTask(consumer.paths).require_retirement_ready(plan.after)
+        if capture_settled_binding(consumer.paths.home, wait=True) != plan.storage_after:
+            raise DesktopServiceError("storage_selection_changed")
 
     def _reserve_origin(self, plan):
         from branespace.app.runtime.web_shell.installed_endpoints import _reserve_loopback_listener
@@ -589,6 +595,219 @@ class WindowsPackageRecoveryCustody:
             runtime_custody=self.runtimes[home],
             request=self.pending.request,
         )
+
+
+class _WindowsPendingRecoveryCustody(WindowsPackageRecoveryCustody):
+    """Fresh locks at either recorded binding; never infer stopped state from files."""
+
+    def require_selection(self, consumer, plan):
+        from branespace.app.runtime.desktop.windows import WindowsUserTask
+        from branespace.bootstrap.storage.maintenance import capture_maintenance_state
+
+        current = next(
+            item for item in self.snapshot._current_consumers if item.paths == consumer.paths
+        )
+        WindowsUserTask(consumer.paths).require_retirement_ready(current.selection)
+        index = self.plans.index(plan)
+        if capture_maintenance_state(consumer.paths.home) != (
+            self.pending.bindings[index],
+            self.pending.publications[index],
+        ):
+            raise DesktopServiceError("storage_selection_changed")
+
+
+class WindowsPackageRepair(_WindowsPackagePreparation):
+    """One explicit native recovery, with the original private intent preserved.
+
+    Only an authenticated installer participant may use this object. Inspection
+    supplies coordinates, not live custody. No stop request, backup capture or
+    uncertain database operation is replayed by choosing this path.
+    """
+
+    def __init__(self, pending):
+        from branespace.bootstrap.storage.maintenance import CoreStorageMaintenance
+
+        self.pending, self.attempt = pending, pending.attempt
+        self.owner = os.getpid(), threading.get_ident()
+        self.active, self.state = True, "inspected"
+        self.custody = ExitStack()
+        self.installed, self.request = pending.installed, pending.request
+        self.preparation = _WindowsPendingRecoveryCustody(pending, self.custody)
+        self.preparation.update_id = pending.plans[0].update_id
+        self.preparation.selection_digest = pending.selection_digest
+        self.scopes = pending.scopes
+        self._persisted_phase = pending.retained[2]["phase"]
+        self.intents = tuple(
+            None if value is None else CoreStorageMaintenance.from_bytes(json_bytes(value))
+            for value in pending.retained[1]["storage_intents"]
+        )
+
+    def _require(self, *states):
+        from branespace.app.runtime.desktop.files import read_json
+
+        super()._require(*states)
+        if (
+            read_bytes(self.attempt / "request") != self.request
+            or read_json(self.attempt / "intent.json") != self.pending.retained[1]
+            or read_json(self.attempt / "state.json")
+            != {
+                "schema": "branespace.package_owner_update_state.v1",
+                "phase": self._persisted_phase,
+            }
+        ):
+            raise DesktopServiceError("update_selection_changed")
+
+    def _phase(self, phase):
+        super()._phase(phase)
+        self._persisted_phase = phase
+
+    def _pending_record(self):
+        from .application import windows_update_recovery_reservation
+
+        return windows_update_recovery_reservation(
+            self.installed, self.preparation.update_id, self.pending.selection_digest
+        )
+
+    def _unchanged(self):
+        self.pending.snapshot.require_current()
+        for consumer, plan in zip(self.pending.snapshot.consumers, self.pending.plans, strict=True):
+            self.preparation.require_selection(consumer, plan)
+
+    def prepare(self):
+        from .storage import inspect_selected_core_update_under_maintenance
+
+        self._require("inspected")
+        self.state = "preparing"  # One attempt; failed custody is never retried here.
+        with self._pending_record():
+            self.preparation.acquire()
+            self._unchanged()
+            for plan, scope in zip(self.pending.plans, self.scopes, strict=True):
+                if (
+                    scope is not None
+                    and inspect_selected_core_update_under_maintenance(
+                        plan.before.spec.app_home,
+                        before=plan.storage_before,
+                        after=plan.storage_after,
+                        custody=self.preparation.storage[plan.before.spec.app_home],
+                    )
+                    != scope
+                ):
+                    raise DesktopServiceError("storage_selection_changed")
+            self._phase("repairing")
+        self.state = "prepared"
+        return "ready"
+
+    def stop(self):
+        self._require("prepared")
+        # Inspection and fresh OS locks prove all instances already idle. Never
+        # send another stop request or recreate an old process handle from records.
+        with self._pending_record():
+            self._unchanged()
+        self.state = "stopped"
+        return "stopped"
+
+    def backup(self):
+        from .personal_backup import inspect_update_backup, update_backup_arguments
+        from .storage import verify_selected_core_update_backup
+
+        self._require("stopped")
+        with self._pending_record():
+            self._unchanged()
+            for plan, scope, intent, original in zip(
+                self.pending.plans, self.scopes, self.intents, self.pending.backups, strict=True
+            ):
+                current = inspect_update_backup(self.attempt, plan, scope=scope, publication=intent)
+                if current != original:
+                    raise DesktopServiceError("update_storage_recovery_required")
+                if current["backup_required"]:
+                    arguments = update_backup_arguments(self.attempt, plan, publication=intent)
+                    manifest = verify_selected_core_update_backup(
+                        plan.before.spec.app_home,
+                        custody=self.preparation.storage[plan.before.spec.app_home],
+                        expected=intent,
+                        directory=arguments["backup_directory"],
+                        manifest_digest=arguments["backup_manifest_digest"],
+                    )
+                    if manifest.fingerprint.migration_digest != current["source_migration_digest"]:
+                        raise DesktopServiceError("update_storage_recovery_required")
+            self._unchanged()
+        self._phase("backed_up")
+        return "backed_up"
+
+    def admit(self):
+        from branespace.app.runtime.desktop.application import RELEASE_FILES
+        from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
+
+        from .application import windows_update_reservation
+        from .personal_backup import update_backup_arguments
+        from .storage import admit_selected_core_update, resume_selected_core_update
+
+        self._require("backed_up")
+        preparation = self.preparation
+        with windows_update_reservation(
+            self.installed, preparation.update_id, self.pending.selection_digest
+        ):
+            self._unchanged()
+            spec = self.pending.plans[0].after.spec
+            verify_web_shell_release(
+                **{key: getattr(spec, key) for key in RELEASE_FILES},
+                expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+            )
+            self._phase("admitting_storage")
+            for plan, scope, binding, publication, intent in zip(
+                self.pending.plans,
+                self.scopes,
+                self.pending.bindings,
+                self.pending.publications,
+                self.intents,
+                strict=True,
+            ):
+                home = plan.after.spec.app_home
+                if binding != plan.storage_after:
+                    arguments = update_backup_arguments(self.attempt, plan, publication=intent)
+                    if publication is not None:
+                        # The selected adapter must prove untouched prior state
+                        # or committed completion before continuing an admission.
+                        resume_selected_core_update(
+                            home,
+                            custody=preparation.storage[home],
+                            expected=publication,
+                            **arguments,
+                        )
+                    elif scope is not None:
+                        admit_selected_core_update(
+                            home, custody=preparation.storage[home], expected=scope, **arguments
+                        )
+                    else:
+                        raise DesktopServiceError("storage_selection_changed")
+                if (
+                    capture_settled_binding(home) != plan.storage_after
+                    or select_core_storage(home).binding != plan.storage_after
+                ):
+                    raise DesktopServiceError("storage_selection_changed")
+            preparation.snapshot.require_current()
+        self._phase("storage_admitted")
+        return "admitted"
+
+    def complete(self):
+        self._require("published")
+        self.pending.snapshot.require_current()
+        self._phase("completing")
+        deadline = time.monotonic() + 100
+        for plan in self.pending.plans:
+            self.preparation.complete(plan, deadline=deadline)
+        self._phase("completed")
+        return "completed"
+
+    def cancel(self):
+        # A repair starts with an earlier durable hold. Closing this participant
+        # can release its new handles, never cancel the original update.
+        raise DesktopServiceError("update_incomplete")
+
+    def close(self):
+        if self.active:
+            self.active = False
+            self.custody.close()
 
 
 def restart_posix_registered_consumers(received, observations, intent):

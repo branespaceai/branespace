@@ -20,6 +20,7 @@ struct bw_owner_group {
     ULONGLONG until;
     char intent[192];
     enum phase phase;
+    int recovery;
 };
 
 static DWORD remaining(ULONGLONG until) {
@@ -44,8 +45,8 @@ void bw_owner_group_release(BwOwnerGroup *g) {
     HeapFree(GetProcessHeap(), 0, g);
 }
 
-BwOwnerGroup *bw_owner_group_open(BwConsumerSnapshot *snapshot,
-    BwVerifiedCandidate *candidate, const char *id) {
+static BwOwnerGroup *open_group(BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *id, const char *attempt) {
     size_t count = 0, own = 0;
     const struct bw_consumer *records = bw_consumers_records(snapshot, &count);
     if (!records || count > BW_CONSUMER_LIMIT) return NULL;
@@ -62,6 +63,7 @@ BwOwnerGroup *bw_owner_group_open(BwConsumerSnapshot *snapshot,
     BwOwnerGroup *g = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*g));
     if (!g) return NULL;
     g->inventory = snapshot; g->candidate = candidate; g->thread = GetCurrentThreadId();
+    g->recovery = attempt != NULL;
     g->until = GetTickCount64() + 120000;
     if (!bw_owner_preparation_intent(snapshot, candidate, id, g->intent, &g->intent_size) || !current(g)) goto failed;
     if (count) {
@@ -70,7 +72,9 @@ BwOwnerGroup *bw_owner_group_open(BwConsumerSnapshot *snapshot,
     }
     for (size_t i = 0; i < count; ++i) {
         if (i && !strcmp(records[i-1].sid, records[i].sid)) continue;
-        BwOwnerPreparation *owner = bw_owner_preparation_open(snapshot, candidate, records[i].sid, id, remaining(g->until));
+        BwOwnerPreparation *owner = attempt ?
+            bw_owner_recovery_open(snapshot, candidate, records[i].sid, id, attempt, remaining(g->until)) :
+            bw_owner_preparation_open(snapshot, candidate, records[i].sid, id, remaining(g->until));
         if (!owner) goto failed;
         g->owners[g->count++] = owner;
     }
@@ -81,12 +85,24 @@ failed:
     return NULL;
 }
 
+BwOwnerGroup *bw_owner_group_open(BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *id) {
+    return open_group(snapshot, candidate, id, NULL);
+}
+
+BwOwnerGroup *bw_owner_group_recover(BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *id, const char *attempt) {
+    return attempt && id && strcmp(attempt, id) ? open_group(snapshot, candidate, id, attempt) : NULL;
+}
+
 int bw_owner_group_prepare(BwOwnerGroup *g) {
     if (!g || g->phase != INSPECTED || !remaining(g->until) || !current(g)) return 0;
     g->phase = PREPARING; /* One attempt; uncertainty cannot repeat preparation. */
-    g->publication = bw_publication_prepare(g->candidate, bw_consumers_application(g->inventory),
-        g->intent, g->intent_size, remaining(g->until));
-    if (!g->publication || !current(g)) return 0;
+    if (!g->recovery) {
+        g->publication = bw_publication_prepare(g->candidate, bw_consumers_application(g->inventory),
+            g->intent, g->intent_size, remaining(g->until));
+        if (!g->publication || !current(g)) return 0;
+    }
     for (size_t i = 0; i < g->count; ++i) {
         char intent[192]; DWORD size = 0;
         if (!bw_owner_preparation_prepare(g->owners[i], remaining(g->until)) ||
@@ -99,7 +115,7 @@ int bw_owner_group_prepare(BwOwnerGroup *g) {
 }
 
 int bw_owner_group_cancel(BwOwnerGroup *g) {
-    if (!g || g->thread != GetCurrentThreadId() ||
+    if (!g || g->thread != GetCurrentThreadId() || g->recovery ||
         (g->phase != INSPECTED && g->phase != PREPARING && g->phase != PREPARED)) return 0;
     g->phase = CANCELLING;
     int settled = 1;
@@ -133,12 +149,12 @@ int bw_owner_group_stop(BwOwnerGroup *g) {
     if (!current(g)) return 0;
     if (!remaining(g->until)) return 0;
     g->phase = RESERVING;
-    if (branespace_windows_update_guard(bw_consumers_application(g->inventory),
+    if (!g->recovery && branespace_windows_update_guard(bw_consumers_application(g->inventory),
         g->intent, g->intent_size, BRANESPACE_GUARD_RESERVE, &g->guard) != BRANESPACE_GUARD_OK) return 0;
     g->phase = STOPPING;
     for (size_t i = 0; i < g->count; ++i)
         if (!bw_owner_preparation_stop(g->owners[i], remaining(g->until))) return 0;
-    if (!current(g) || branespace_windows_update_guard_claim(g->guard) != BRANESPACE_GUARD_OK || !current(g)) return 0;
+    if (!current(g) || (!g->recovery && branespace_windows_update_guard_claim(g->guard) != BRANESPACE_GUARD_OK) || !current(g)) return 0;
     g->phase = BACKING_UP;
     for (size_t i = 0; i < g->count; ++i)
         if (!bw_owner_preparation_backup(g->owners[i], keep_backup_peers, g)) return 0;
@@ -154,8 +170,14 @@ int bw_owner_group_ready(BwOwnerGroup *g) {
 int bw_owner_group_publish(BwOwnerGroup *g) {
     if (!g || g->phase != HELD || !current(g)) return 0;
     g->phase = PUBLISHING;
-    if (!bw_publication_place(g->publication, g->candidate, g->guard, g->intent, g->intent_size) ||
-        !current(g)) return 0;
+    if (g->recovery) {
+        /* Every original owner now holds fresh private locks and verified backup
+         * evidence. The native journal separately proves any remaining moves. */
+        g->publication = bw_publication_recover(g->candidate, bw_consumers_application(g->inventory),
+            g->intent, g->intent_size, &g->guard);
+        if (!g->publication) return 0;
+    } else if (!bw_publication_place(g->publication, g->candidate, g->guard, g->intent, g->intent_size)) return 0;
+    if (!current(g)) return 0;
     g->phase = PUBLISHED;
     return 1;
 }

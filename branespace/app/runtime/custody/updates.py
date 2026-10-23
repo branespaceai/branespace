@@ -22,6 +22,7 @@ from branespace.app.runtime.web_shell.control import (
     WebShellUpdateRequest,
 )
 
+from .application_guard import _windows_owner_io
 from .handoff import InstanceUpdateGroup
 
 
@@ -497,31 +498,7 @@ class _WindowsPackagePreparation:
             self.custody.close()
 
 
-def _windows_owner_io(source, destination):
-    def frame(limit):
-        def receive(size):
-            value = bytearray()
-            while len(value) < size:
-                chunk = source.read(size - len(value))
-                if not chunk:
-                    raise DesktopServiceError("update_incomplete")
-                value.extend(chunk)
-            return bytes(value)
-
-        length = int.from_bytes(receive(4), "big")
-        if not 0 < length <= limit:
-            raise DesktopServiceError("invalid_application_update")
-        return receive(length)
-
-    def reply(state, digest):
-        body = state.encode("ascii") + b"\n" + digest + b"\n"
-        destination.write(len(body).to_bytes(4, "big") + body)
-        destination.flush()
-
-    return frame, reply
-
-
-def _windows_preparation_session(source, destination, candidate, update_id):
+def _windows_preparation_session(source, destination, candidate, update_id, *, repair=False):
     """Closed framed protocol behind the native installer/account peer checks.
 
     The native entry owns deadlines and EOF. It never kills this mutating child;
@@ -551,13 +528,23 @@ def _windows_preparation_session(source, destination, candidate, update_id):
         spec = application.app_spec(candidate, anchor.home)
         if spec.expected_compatibility_record_sha256 != "sha256:" + compatibility:
             raise DesktopServiceError("update_selection_changed")
-        with inspect_package_update(anchor, installed, spec, records, update_id=update_id) as (
-            snapshot,
-            inspected,
-        ):
-            participant = _WindowsPackagePreparation(
-                anchor, snapshot, inspected, raw, update_id, selection, installed
-            )
+        with ExitStack() as inspection:
+            if repair:
+                from branespace.app.runtime.inspection.windows_update import (
+                    _pending_package_snapshot,
+                )
+
+                from .native_resume import WindowsPackageRepair
+
+                pending = inspection.enter_context(_pending_package_snapshot(raw, update_id, spec))
+                participant = WindowsPackageRepair(pending)
+            else:
+                snapshot, inspected = inspection.enter_context(
+                    inspect_package_update(anchor, installed, spec, records, update_id=update_id)
+                )
+                participant = _WindowsPackagePreparation(
+                    anchor, snapshot, inspected, raw, update_id, selection, installed
+                )
             try:
                 reply("inspected", digest)
                 while True:
@@ -609,15 +596,20 @@ def _windows_package_preparation_main():
         if (
             sys.platform != "win32"
             or len(sys.argv) != 4
-            or sys.argv[1] not in {"--package-owner-prepare", "--package-owner-retire"}
+            or sys.argv[1]
+            not in {"--package-owner-prepare", "--package-owner-retire", "--package-owner-repair"}
         ):
             return 1
         retiring = sys.argv[1] == "--package-owner-retire"
+        repairing = sys.argv[1] == "--package-owner-repair"
         with _owner_preflight_temporary(
             purpose="package-removal" if retiring else "package-update"
         ):
             operation = _windows_retirement_session if retiring else _windows_preparation_session
-            return operation(sys.stdin.buffer, sys.stdout.buffer, Path(sys.argv[2]), sys.argv[3])
+            options = {"repair": True} if repairing else {}
+            return operation(
+                sys.stdin.buffer, sys.stdout.buffer, Path(sys.argv[2]), sys.argv[3], **options
+            )
     except Exception:
         return 1
 

@@ -127,8 +127,8 @@ static int current(BwOwnerPreparation *owner) {
         bw_consumers_current(owner->inventory) && bw_candidate_current(owner->candidate);
 }
 
-BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot,
-    BwVerifiedCandidate *candidate, const char *sid, const char *id, DWORD timeout) {
+static BwOwnerPreparation *open_owner(const BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *sid, const char *id, const char *recovery, DWORD timeout) {
     const wchar_t *installed = bw_consumers_application(snapshot);
     const wchar_t *application = bw_candidate_application(candidate);
     wchar_t account[184], identity[37];
@@ -137,7 +137,8 @@ BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot
     if (!timeout || timeout > 120000 || !installed || !application || !sid || !id || strlen(id) != 36 ||
         !bw_disjoint_applications(installed, application) ||
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sid, -1, account, 184) ||
-        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, id, -1, identity, 37)) return NULL;
+        !identifier(id) || (recovery && (!identifier(recovery) || !strcmp(recovery, id))) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, recovery ? recovery : id, -1, identity, 37)) return NULL;
     ULONGLONG until = GetTickCount64() + timeout;
     owner = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*owner));
     body = HeapAlloc(GetProcessHeap(), 0, BW_OWNER_PREPARATION_LIMIT);
@@ -145,8 +146,9 @@ BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot
     owner->inventory = snapshot; owner->candidate = candidate; owner->thread = GetCurrentThreadId();
     memcpy(owner->update_id, id, 37);
     if (!current(owner) || !request(snapshot, candidate, sid, id, body, &length, owner->digest, owner->selection) ||
-        !(owner->launch = bw_owner_launch_update(application, account, identity)) ||
-        !(owner->channel = bw_owner_listen(sid, id)) || !bw_owner_launch_start(owner->launch) ||
+        !(owner->launch = recovery ? bw_owner_launch_recovery(application, account, identity) :
+            bw_owner_launch_update(application, account, identity)) ||
+        !(owner->channel = bw_owner_listen(sid, recovery ? recovery : id)) || !bw_owner_launch_start(owner->launch) ||
         !bw_owner_accept(owner->channel, remaining(until, 10000)) || !bw_owner_send(owner->channel, body, length, remaining(until, 10000)) ||
         !received(owner, "inspected", until) || !current(owner)) goto done;
     owner->state = 1; ok = 1;
@@ -154,6 +156,16 @@ done:
     if (body) HeapFree(GetProcessHeap(), 0, body);
     if (!ok) { bw_owner_preparation_release(owner); return NULL; }
     return owner;
+}
+
+BwOwnerPreparation *bw_owner_preparation_open(const BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *sid, const char *id, DWORD timeout) {
+    return open_owner(snapshot, candidate, sid, id, NULL, timeout);
+}
+
+BwOwnerPreparation *bw_owner_recovery_open(const BwConsumerSnapshot *snapshot,
+    BwVerifiedCandidate *candidate, const char *sid, const char *id, const char *attempt, DWORD timeout) {
+    return attempt ? open_owner(snapshot, candidate, sid, id, attempt, timeout) : NULL;
 }
 
 int bw_owner_preparation_prepare(BwOwnerPreparation *owner, DWORD timeout) {

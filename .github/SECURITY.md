@@ -548,9 +548,20 @@ Branespace is currently a local-first, same-user, trusted-host system:
   existing unsafe application never counts as absence. Parent identity and access
   checks remain stable across legitimate child moves. Normal startup/completion
   readers still require the application. This read-only inspection proves no
-  exclusive runtime/storage custody or archive validity. Connecting it and the
-  file helper to the multi-account repair protocol and installer entry remains
-  unfinished work; neither helper supplies those missing authorities.
+  exclusive runtime/storage custody or archive validity. The explicit installer
+  `repair` entry now binds the original request and authenticated payload while
+  using a fresh worker, native channel and temporary task. Every original account
+  must acquire fresh runtime/storage custody and verify its retained required
+  backup before the native file journal may continue. Repair cannot cancel the
+  original hold, replay stop or recapture backup. Storage continuation remains
+  adapter-owned: an already admitted binding is read back; a pending admission
+  requires canonical proof of an untouched prior state or committed completion.
+  Only then do private selection, native file completion, public registration
+  and previously-running service continuation use their existing ordered phases.
+  Old uncertain tasks and retained outputs are not overwritten or removed by
+  repair. Missing/contradictory file journals still refuse; a post-file-completion
+  repair uses the separate private recovery route. This connected entry is R&D
+  and still needs its full disposable native rehearsal.
   Post-completion recovery passes native custody and real Core/Shell checks with
   substituted release admission and task dispatch; a full installer repair remains
   unproven. The Windows desktop exposes the existing inspected, confirmed repair
