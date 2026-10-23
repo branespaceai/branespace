@@ -1,8 +1,9 @@
 #Requires -Version 5.1
-<# Build the unsigned x64 native installer with the installed Visual C toolchain.
+<# Build one unsigned x64 native entrypoint with the installed Visual C toolchain.
 No network, signing, installation or release qualification is performed. #>
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$OutputDirectory)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [ValidateSet('installer','desktop','service')][string]$EntryPoint='installer')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:OS -cne 'Windows_NT') {throw 'The native Windows compiler is required.'}
@@ -31,19 +32,43 @@ $inputs=$sources+@('launchers/BranespaceInstaller.rc','launchers/BranespaceInsta
     'custody/owner_channel.h','custody/owner_command.h','custody/application_files.h','custody/application_lease.h',
     'custody/application_guard.h','custody/consumer_registry.h','preparation/installer.ps1',
     'removal/files.h','removal/recovery.h','removal/tree.h')
+$stem='BranespaceInstaller';$subsystem='CONSOLE'
+if($EntryPoint -ne 'installer') {
+    $stem=if($EntryPoint -eq 'desktop'){'Branespace'}else{'BranespaceService'}
+    $subsystem='WINDOWS'
+    $sources=@(('launchers/'+$stem+'.c'),'custody/application_lease.c','custody/application_files.c')
+    $inputs=@(('launchers/'+$stem+'.rc'),('launchers/'+$stem+'.manifest'),'launchers/arguments.h',
+        'custody/application_lease.h','custody/application_files.h','custody/application_guard.h','preparation/installer.ps1')
+    if($EntryPoint -eq 'desktop') {
+        $sources+=@('custody/consumer_command.c','custody/consumer_registry.c','custody/consumer_record.c',
+            'custody/owner_channel.c','custody/owner_command.c')
+        $inputs+=@('launchers/desktop_arguments.h','custody/consumer_command.h','custody/consumer_registry.h',
+            'custody/owner_channel.h','custody/owner_command.h')
+    }
+    $inputs+=$sources
+}
 $hashes=[ordered]@{}
 foreach ($name in $inputs) {$hashes[$name]=(Get-FileHash -LiteralPath (Join-Path $root $name) -Algorithm SHA256).Hash.ToLowerInvariant()}
 $null=New-Item -ItemType Directory -Path $directory
 $launchers=Join-Path $root 'launchers';$installation=Join-Path $root 'installation';$custody=Join-Path $root 'custody'
-$executable=Join-Path $directory 'BranespaceInstaller.exe'
+$executable=Join-Path $directory ($stem+'.exe')
 $sourceArgs=($sources | ForEach-Object {'"'+(Join-Path $root $_)+'"'}) -join ' '
 $build=Join-Path $directory 'build.cmd'
 $commands=@('@echo off',
     ('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
-    ('rc /nologo /I"{0}" /fo"{1}\installer.res" "{0}\BranespaceInstaller.rc"' -f $launchers,$directory),'if errorlevel 1 exit /b %errorlevel%',
-    ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$directory),'if errorlevel 1 exit /b %errorlevel%',
-    ('cl /nologo /std:c11 /W4 /WX /O2 /MT /GS /guard:cf /Brepro /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{1}" /I"{2}" {3} "{4}\installer.res" "{4}\extract.res" /Fe:"{5}" /Fo:"{4}\\" /link /INCREMENTAL:NO /MANIFEST:NO /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /GUARD:CF /SUBSYSTEM:CONSOLE advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib' -f $custody,$installation,$launchers,$sourceArgs,$directory,$executable),
-    'exit /b %errorlevel%') -join "`r`n"
+    ('rc /nologo /I"{0}" /fo"{1}\entry.res" "{0}\{2}.rc"' -f $launchers,$directory,$stem),'if errorlevel 1 exit /b %errorlevel%')
+$resources='"'+$directory+'\entry.res"'
+$defines='/wd4996';$libraries='advapi32.lib shell32.lib user32.lib bcrypt.lib'
+if($EntryPoint -eq 'installer') {
+    $commands+=@(('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$directory),'if errorlevel 1 exit /b %errorlevel%')
+    $resources+=' "'+$directory+'\extract.res"'
+    $defines='/DBRANESPACE_WINDOWS_INSTALLER'
+    $libraries='advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib'
+}
+$commands+=@(
+    ('cl /nologo /std:c11 /W4 /WX /O2 /MT /GS /guard:cf /Brepro /DUNICODE /D_UNICODE {6} /I"{0}" /I"{1}" /I"{2}" {3} {7} /Fe:"{5}" /Fo:"{4}\\" /link /INCREMENTAL:NO /MANIFEST:NO /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /GUARD:CF /SUBSYSTEM:{8} {9}' -f $custody,$installation,$launchers,$sourceArgs,$directory,$executable,$defines,$resources,$subsystem,$libraries),
+    'exit /b %errorlevel%')
+$commands=$commands -join "`r`n"
 [IO.File]::WriteAllText($build,$commands,[Text.UTF8Encoding]::new($false))
 & $env:ComSpec /d /c $build | Out-Host
 if ($LASTEXITCODE -ne 0) {throw 'Native installer compilation failed; build output is retained.'}
@@ -57,10 +82,10 @@ if ($image.Length -lt 256 -or $image.Length -gt 67108864 -or [BitConverter]::ToU
 $pe=[BitConverter]::ToInt32($image,60)
 if ($pe -lt 64 -or $pe -gt ($image.Length-264) -or [BitConverter]::ToUInt32($image,$pe) -ne 0x4550 -or
     [BitConverter]::ToUInt16($image,$pe+4) -ne 0x8664 -or [BitConverter]::ToUInt16($image,$pe+24) -ne 0x20b -or
-    [BitConverter]::ToUInt16($image,$pe+92) -ne 3 -or ([BitConverter]::ToUInt16($image,$pe+94) -band 0x4160) -ne 0x4160) {
-    throw 'The installer lacks its x64 console image protections.'
+    [BitConverter]::ToUInt16($image,$pe+92) -ne $(if($EntryPoint -eq 'installer'){3}else{2}) -or ([BitConverter]::ToUInt16($image,$pe+94) -band 0x4160) -ne 0x4160) {
+    throw 'The native entry lacks its expected x64 image protections.'
 }
-$report=[ordered]@{qualified=$false;architecture='x86_64';signing_performed=$false;installation_performed=$false
+$report=[ordered]@{qualified=$false;architecture='x86_64';entrypoint=$EntryPoint;signing_performed=$false;installation_performed=$false
     executable=$executable;sha256=(Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant();sources=$hashes}
 [IO.File]::WriteAllText((Join-Path $directory 'build.json'),($report|ConvertTo-Json -Depth 4)+"`n",[Text.UTF8Encoding]::new($false))
 [pscustomobject]$report

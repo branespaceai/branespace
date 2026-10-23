@@ -97,3 +97,28 @@ and timestamps validate against the exact owner certificate, the complete
 payload verifier accepts the original inputs, and rejects a changed archive.
 Two signatures were requested; certificate unloading completed. This closes
 the issued-identity connectivity rehearsal, not application release qualification.
+
+
+The separate `windows-signing-application` focused workflow builds the desktop,
+service and installer entrypoints from the selected private source revision.
+It requires `signing_access_only=false`. Native compilation and twelve focused
+admission/failure tests run before the signing step receives credentials. Each
+entry is scanned, signed and verified with Windows against the owner certificate
+and a timestamp. The signing input directory accepts exactly those three
+unsigned x64 images; additional files, named streams and mismatched profiles
+are refused before remote calls.
+
+Only after all three signatures verify does `native-inputs.json` record their
+source revision and original/signed hashes. A partial batch retains diagnostics
+and never retries or emits that completed-set record. The private workflow
+artifact retains only those entries, build source hashes and the sanitized
+result for seven days, using the pinned
+[artifact action](https://github.com/actions/upload-artifact). It excludes vendor
+configuration and logs. Require the workflow/result to pass as well as native
+signature verification before consuming its outputs.
+
+The signed desktop and service bytes must be selected **before** runtime
+preparation records their hashes. The installer remains an acquisition input
+outside the runtime. Final application assembly, authenticated archive/catalog
+construction and qualification are subsequent steps; signed entrypoints alone
+do not constitute an installable release.

@@ -1,8 +1,9 @@
 #Requires -Version 7.0
-<# A manual, hosted-only eSigner connectivity rehearsal. Signs two inert inputs;
-never a release. Raw vendor output, credentials and generated keys are not evidence. #>
+<# Manual hosted eSigner work: access inspection, two inert inputs, or the
+three fixed native application entries. Never publication or qualification. Raw vendor output, credentials and generated keys are not evidence. #>
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$InspectAccessOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$InspectAccessOnly,
+    [string]$ApplicationInputs='')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -11,6 +12,11 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
     $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:OS -cne 'Windows_NT') {
     throw 'Use the restricted manual signing rehearsal on a disposable hosted Windows runner.'
 }
+. (Join-Path $PSScriptRoot 'application_inputs.ps1')
+if($ApplicationInputs -and ($InspectAccessOnly -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$')) {
+    throw 'Application signing requires an exact source revision and an explicit signing operation.'
+}
+$captured=if($ApplicationInputs){CaptureApplicationInputs $ApplicationInputs}else{$null}
 $pin=$env:WINDOWS_SIGNER_SHA256
 if ($pin -cne 'c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af') {throw 'The owner-pinned signing certificate differs.'}
 $work=[IO.Path]::GetFullPath($OutputDirectory)
@@ -22,6 +28,8 @@ $null=New-Item -ItemType Directory -Path $work
 $report=[ordered]@{qualified=$false;access_inspection_only=[bool]$InspectAccessOnly;passed=$false;stage='starting';signer_sha256=$pin;checks=@();vendor_exit_codes=@();certificate_unloaded=$false;release_published=$false}
 $cka=Join-Path $work 'cka\eSignerCKATool.exe'
 $stage='starting';$installed=$false;$failure=$false
+$report.application_entries=[bool]$ApplicationInputs
+$report.source_revision=$env:GITHUB_SHA
 $report.signature_requests=0
 $report.scan_requests=0
 $report.signing_outcome='not_attempted'
@@ -173,7 +181,15 @@ try {
     if($certificates.Count -ne 1 -or -not $certificates[0].HasPrivateKey){throw 'The exact issued certificate and signing provider were not loaded.'}
     $certificate=$certificates[0]
     $report.checks+='exact-issued-certificate-loaded'
-    if($InspectAccessOnly){$report.passed=$true;$stage='access-inspection-complete'} else {
+    if($InspectAccessOnly){$report.passed=$true;$stage='access-inspection-complete'} elseif($ApplicationInputs) {
+        $stage='prepare-vendor-scanner'
+        $scanner=PrepareScanner
+        $tools=@(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x86\signtool.exe" -File|Sort-Object FullName -Descending)
+        if($tools.Count -eq 0){throw 'The native signing tool is unavailable.'}
+        $report.signtool_architecture='x86'
+        SignApplicationEntries $captured $scanner $tools[0].FullName $certificate
+        $report.passed=$true;$stage='complete'
+    } else {
     $stage='build-inert-inputs'
     $inputs=Join-Path $work 'inputs';$content=Join-Path $work 'content'
     $null=New-Item -ItemType Directory -Path $inputs,$content
@@ -232,7 +248,8 @@ try {
     # Inspect fixed inert output paths even when SignTool exits unsuccessfully.
     # A remote request can have happened without a complete local signature.
     $report.signature_observations=@()
-    foreach($name in @('inputs/BranespaceInstaller.exe','inputs/payload.cat','catalog-output/payload.cat')) {
+    foreach($name in @('inputs/BranespaceInstaller.exe','inputs/payload.cat','catalog-output/payload.cat',
+        'signed-native/Branespace.exe','signed-native/BranespaceService.exe','signed-native/BranespaceInstaller.exe')) {
         $path=Join-Path $work $name
         if(Test-Path -LiteralPath $path -PathType Leaf) {
             try {
