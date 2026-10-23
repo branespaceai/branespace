@@ -23424,3 +23424,97 @@ setup. Maintained Homebrew upgrade behavior, complete hosted signing/build/uploa
 orchestration, the combined installed-application rehearsal and explicit release
 qualification remain open. The staged-map command is one completed handoff, not
 a claim that the whole release pipeline or high-level goal is complete.
+
+
+### Official Windows Python base preparation — R&D, 2026-10-23
+
+The previous turn made progress in the staging publication handoff. The subsequent
+build-path inspection found that Windows still relied on the interpreter copied
+by the disposable VM fixtures. The committed Windows helpers did not yet compose
+an offline Python-base preparer. The macOS runtime preparer already exists;
+Linux's base supports both architectures, but its complete application preparer
+still admits only native aarch64/glibc. Those build responsibilities remain open;
+none is a qualified platform claim.
+
+`tools/web_shell/windows/preparation/python_input.py` and `python_runtime.py`
+now prepare the official CPython 3.14.8 x64 ZIP from an explicit local input.
+The pin comes from Python.org's public Windows index:
+
+- [Official runtime ZIP](https://www.python.org/ftp/python/3.14.8/python-3.14.8-amd64.zip)
+- SHA-256 `4873947a8afc037846b180312b83c744a4146a851cfd316a75c3125a4d8299da`
+- 32,879,974 compressed bytes; 2,203 files, 162 implied directories and
+  117,742,377 expanded bytes. The input retains 26 legitimate empty files and
+  all bundled notices. Its 45 PE resources include pip's exact cross-platform
+  launcher templates; other runtime images must be x64.
+
+Python documents direct extraction of its offline runtime ZIPs without system
+registration in [Windows offline installs](https://docs.python.org/3.14/using/windows.html#offline-installs).
+The preparer performs no downloading, host installation, service registration,
+signing or application publication. It checks the complete captured archive
+before extraction, rejects Windows aliases/escapes/startup overrides and uses
+existing protected NTFS handles for exclusive materialization and readback.
+It then executes the exact interpreter in the existing bounded native command
+runner, relocates the tree into a path with spaces, and repeats the probe and
+complete file inventory. Existing outputs are never adopted; failures retain
+files and a stopped record. This follows ADR-162's existing trusted build and
+application boundaries; it adds no authority, credential or runtime fallback.
+
+The real Windows probe checks isolated module origins, Tcl/Tk window creation,
+SQLite, TLS context verification settings and compression. It does not verify an
+external TLS exchange or prepare the application's pinned CA roots. The original
+upstream pip is still present; the application stage must replace it with the
+chosen locked dependency closure. `python-base.json` explicitly reports
+`qualified: false`, `publication_eligible: false`,
+`dependency_closure_prepared: false` and `application_tls_prepared: false`.
+
+The first focused hosted run, [39982773800](https://github.com/branespaceai/branespace/actions/runs/39982773800),
+passed actual extraction, private/empty-file checks, failure retention, runtime
+execution and relocation. One adversarial fixture failed because Python's ZIP
+writer normalized its deliberately invalid backslash path on Windows. The fix
+changes only the fixture's serialized headers; input validation is unchanged.
+The same fixture now preserves NUL bytes too, and its seven tests pass locally
+with both the native and simulated Windows ZIP separator behavior. The failed
+run is retained in `/private/tmp/brane-windows-python-builder-20261023/native-first.log`.
+
+The corrected focused hosted run,
+[39983554974](https://github.com/branespaceai/branespace/actions/runs/39983554974),
+passed 15 of 16 cases in 23.609 seconds; the non-Windows-host refusal case was
+correctly skipped on Windows. Product code is `3a9d00bcc6034d351cc7852e89658f9042b158aa`,
+with the backslash fixture correction at `42b91568a4c5764ea4d943ab215e8d7c71bb5e12`.
+The subsequent NUL-header fixture strengthening passed its seven cases locally
+in 0.053 seconds, and with simulated Windows separator behavior in 0.056 seconds;
+it was not part of that hosted run. No product implementation changed after the
+successful native check. The retained runtime inventory SHA-256 is
+`5604ffd392a59123313eb73e74ccf65bab9bd4a06e96f39b79e05d760d42b4a1`.
+Both native probes observed Python 3.14.8, SQLite 3.50.4, OpenSSL 3.5.9 and
+Tcl/Tk 9.0.4. The corrected run log is retained in
+`/private/tmp/brane-windows-python-builder-20261023/native-corrected.log`.
+
+Local verification commands:
+
+```text
+python -B -m unittest -q tests.unit.release.web_shell_delivery.windows_runtime.test_python_input tests.unit.release.web_shell_delivery.windows_runtime.test_python_runtime tests.unit.release.web_shell_delivery.windows.test_windows_commands tests.unit.release.core.test_ci_scope
+# 45 discovered, 37 passed, 8 Windows-only cases skipped on macOS; 2.481 seconds.
+python -B tools/repository/test_tiers.py validate
+# 22,487 tests across 1,828 modules discovered; no product suite execution.
+python -B tools/repository/architecture_guard.py --check
+# Passed; existing 491 size warnings remain.
+```
+
+Ruff lint/formatting, workflow YAML/embedded-Python parsing, diff checks and
+strict structure checks on the affected Windows source/test directories pass.
+Inventory refresh also registered six earlier omitted test modules and updated
+four already-added system cases. The pre-existing oversized test-tier TOML is
+now 1,870 lines; it remains a known structural violation needing remediation,
+not a newly asserted full-repository compliance pass. No policy was relaxed.
+
+The native check uses the existing workflow's explicit `windows-runtime` focus.
+Private commits suppress the full push matrix, then dispatch this bounded Windows
+job, avoiding another all-platform regression run for the build investigation.
+
+The five-part goal remains active. Complete Windows application assembly,
+Linux x64 application preparation, hosted build/sign/upload orchestration,
+maintained Homebrew upgrade behavior, the combined installed-application workflow
+and explicit qualification remain open. The Windows interrupted-repair fixture
+is untouched pending SSH. No final release pin/lock, canonical release artifact,
+production endpoint, public repository or package-manager publication changed.

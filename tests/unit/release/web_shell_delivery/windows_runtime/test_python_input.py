@@ -119,16 +119,16 @@ class PythonInputTests(unittest.TestCase):
             "Lib/trailing.",
             "Lib/trailing ",
             "Lib/tab\t.py",
-            "Lib/nul\0.py",
+            "Lib/null-byte\0.py",
             "lib/another.py",
             "Lib/OS.py",
             "python.exe/child",
         )
         for name in names:
-            # On Windows ZipInfo normalizes backslashes while writing. Patch both
+            # ZipInfo normalizes backslashes on Windows and truncates NULs. Patch both
             # equal-length header names afterward so this is a malformed archive
             # on every host, not a test of the writer's normalization.
-            stored = name.replace("\\", "/")
+            stored = name.replace("\\", "/").replace("\0", "X")
             raw = archive_bytes(extra=((stored, b"fixture"),))
             if stored != name:
                 self.assertEqual(raw.count(stored.encode()), 2)
