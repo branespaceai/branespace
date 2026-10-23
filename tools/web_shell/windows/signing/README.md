@@ -134,3 +134,20 @@ passed the actual three-entry build/sign/verify path. Their downloaded hashes
 and build inputs were checked, and all three signatures and timestamps also
 verified on the separate Windows VM. This is native-entry R&D evidence; the
 complete application and its final payload catalog remain separate work.
+
+The `windows-signing-payload` focused check signs one application catalog.
+`signing_access_only` must be false. Its inputs are the exact closed
+`windows_payload_manifest` text and independently selected
+`windows_payload_manifest_sha256` from
+`tools.web_shell.windows.delivery.payload`. They contain public release
+coordinates and file hashes, never credentials. The job validates the selection
+before receiving signing secrets, constructs the native SHA-256 catalog, and
+uses the existing single-attempt CodeSignTool route. This route installs no key
+provider and loads no certificate into the Windows store. Native signature,
+exact signer, timestamp and exact manifest membership must all pass.
+
+Only the catalog, unchanged manifest and sanitized report are retained in a
+seven-day private artifact. An incomplete artifact is diagnostic data; callers
+must check the successful report and reverify the complete payload on Windows
+before using it. This small signing step does not rebuild or resign the three
+native entries and does not publish an application.

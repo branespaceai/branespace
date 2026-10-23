@@ -488,6 +488,84 @@ class WindowsDistributionTests(unittest.TestCase):
             }
         )
 
+    def desktop_input_record(self):
+        return {
+            "schema_id": "branespace.desktop_release_inputs.v1",
+            "schema_version": 1,
+            "release": {"product": "branespace", "version": "1.0.0"},
+            "source_pins": {"core": {"repository_id": "branespace", "commit": "a" * 40}},
+            "artifacts": {
+                role: {"sha256": "sha256:" + "b" * 64}
+                for role in (
+                    "core_wheel",
+                    "runtime_preparation",
+                    "dependency_lock",
+                    "starter_inventory",
+                )
+            },
+            "observed_host": {
+                "architecture": "x86_64",
+                "operating_system": "windows",
+                "operating_system_version": "10.0.26100",
+                "windows_kind": "server",
+                "python_implementation": "CPython",
+                "python_version": "3.14.8",
+                "libc_family": "",
+                "libc_version": "",
+                "systemd_version": 0,
+            },
+        }
+
+    def select_desktop_inputs(self, value):
+        files.remove_file(self.root / "distribution.json")
+        self.lock = self.encode(value)
+        record = json.loads(self.record)
+        record["core"]["compatibility_lock_sha256"] = self.digest(self.lock)
+        self.record = self.encode(record)
+        files.write_bytes(self.root / "release/compatibility-lock.json", self.lock, replace=True)
+        files.write_bytes(self.root / "release/shell-compatibility.json", self.record, replace=True)
+        files.write_bytes(
+            self.root / "desktop.json",
+            self.encode(
+                {
+                    "schema": "branespace.desktop_app.v1",
+                    "compatibility_sha256": self.digest(self.record),
+                }
+            ),
+            replace=True,
+        )
+
+    def test_update_configuration_accepts_exact_prepared_desktop_inputs(self):
+        self.select_desktop_inputs(self.desktop_input_record())
+        write_distribution(self.root, self.configuration)
+        selected = updates.read_distribution(self.root)
+        self.assertEqual(selected.version, "1.0.0")
+        self.assertEqual(selected.compatibility_sha256, self.digest(self.record))
+        self.assertEqual(selected.signer_sha256, tuple(self.configuration["signer_sha256"]))
+
+    def test_malformed_desktop_inputs_remain_ineligible_for_update_configuration(self):
+        for change in ("schema", "version", "artifact", "source"):
+            with self.subTest(change=change):
+                value = self.desktop_input_record()
+                if change == "schema":
+                    value["schema_id"] = "other.desktop_inputs.v1"
+                elif change == "version":
+                    value["schema_version"] = True
+                elif change == "artifact":
+                    del value["artifacts"]["runtime_preparation"]
+                else:
+                    value["source_pins"]["core"]["commit"] = "not-a-commit"
+                self.select_desktop_inputs(value)
+                with self.assertRaises(ReleaseValidationError):
+                    write_distribution(self.root, self.configuration)
+
+    def test_desktop_input_host_must_match_the_distribution(self):
+        value = self.desktop_input_record()
+        value["observed_host"]["architecture"] = "arm64"
+        self.select_desktop_inputs(value)
+        with self.assertRaises(ReleaseValidationError):
+            write_distribution(self.root, self.configuration)
+
     def test_owner_policy_is_bound_to_the_exact_prepared_windows_release(self):
         write_distribution(self.root, self.configuration)
         selected = updates.read_distribution(self.root)

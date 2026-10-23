@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from branespace.app.runtime.desktop import inputs
 from branespace.app.runtime.desktop.files import DesktopServiceError
-from branespace.app.runtime.web_shell import runtime_support
+from branespace.app.runtime.web_shell import installed_core, runtime_support
 
 MAX_INDEX_BYTES = 65_536
 MAX_RELEASES = 64
@@ -196,6 +196,13 @@ def read_distribution(resources: Path) -> Distribution | None:
         record_raw = inputs.read_bytes(resources / "release/shell-compatibility.json")
         lock_raw = inputs.read_bytes(resources / "release/compatibility-lock.json")
         record, lock = _document(record_raw), _document(lock_raw)
+        if lock.get("schema_id") == installed_core.DESKTOP_RELEASE_INPUTS_SCHEMA_ID:
+            host = installed_core.validate_desktop_release_inputs(lock)["observed_host"]
+            if (
+                host["operating_system"] != value["platform"]
+                or host["architecture"] != value["architecture"]
+            ):
+                raise UpdateCheckError("update_configuration_invalid")
         if (
             desktop
             != {
@@ -208,7 +215,11 @@ def read_distribution(resources: Path) -> Distribution | None:
             or (record.get("schema_id"), record.get("schema_version"))
             != ("branespace.web_shell_compatibility.v2", 2)
             or type(record.get("schema_version")) is not int
-            or lock.get("schema_id") != "branespace.release_compatibility_lock.v1"
+            or lock.get("schema_id")
+            not in (
+                "branespace.release_compatibility_lock.v1",
+                installed_core.DESKTOP_RELEASE_INPUTS_SCHEMA_ID,
+            )
             or type(lock.get("schema_version")) is not int
             or lock["schema_version"] != 1
             or lock["release"]["version"] != value["version"]
@@ -230,7 +241,7 @@ def read_distribution(resources: Path) -> Distribution | None:
             hashlib.sha256(raw).hexdigest(),
             tuple(signers),
         )
-    except KeyError, TypeError, ValueError:
+    except KeyError, TypeError, ValueError, installed_core.WebShellReleaseError:
         raise UpdateCheckError("update_configuration_invalid") from None
 
 

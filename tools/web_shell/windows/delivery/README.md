@@ -133,3 +133,17 @@ use disposable certificates and inert application entries. The generated script
 passes explicit repair after interrupted native publication with no registered
 consumers, including refusal of a different original request. These checks are
 not a qualified distribution or a running-instance recovery rehearsal.
+
+`python -B -m tools.web_shell.windows.delivery.payload --help` describes the
+native offline package-preparation step. It accepts a freshly assembled
+application, its explicit compatibility digest, and the selected signed
+installer's exact SHA-256. The bundled Core verifies the application first;
+preparation then captures and validates the runtime/release binding, preserves
+all ZIP directories, and reads back every archived file. The manifest is
+written only after the archive and installer are complete. Existing output paths
+are refused, and partial files remain available after failure.
+
+The output still needs a signed `payload.cat`. Use the restricted
+[catalog signing job](../signing/README.md), then reverify all four payload files
+with the native verifier before installation. Package preparation creates no
+instance, performs no signing request and supplies no release qualification.

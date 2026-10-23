@@ -1,9 +1,9 @@
 #Requires -Version 7.0
 <# Manual hosted eSigner work: access inspection, two inert inputs, or the
-three fixed native application entries. Never publication or qualification. Raw vendor output, credentials and generated keys are not evidence. #>
+three fixed native application entries, or one exact payload catalog. Never publication or qualification. Raw vendor output, credentials and generated keys are not evidence. #>
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$InspectAccessOnly,
-    [string]$ApplicationInputs='')
+    [string]$ApplicationInputs='',[string]$PayloadManifest='',[string]$PayloadManifestSha256='')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -13,7 +13,13 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
     throw 'Use the restricted manual signing rehearsal on a disposable hosted Windows runner.'
 }
 . (Join-Path $PSScriptRoot 'application_inputs.ps1')
-if($ApplicationInputs -and ($InspectAccessOnly -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$')) {
+. (Join-Path $PSScriptRoot 'payload_catalog.ps1')
+if(($PayloadManifest -and ($ApplicationInputs -or $InspectAccessOnly)) -or
+    ([bool]$PayloadManifest -ne [bool]$PayloadManifestSha256)) {
+    throw 'Select exactly one explicit signing operation.'
+}
+$manifest=if($PayloadManifest){CapturePayloadManifest $PayloadManifest $PayloadManifestSha256}else{$null}
+if(($ApplicationInputs -or $PayloadManifest) -and ($InspectAccessOnly -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$')) {
     throw 'Application signing requires an exact source revision and an explicit signing operation.'
 }
 $captured=if($ApplicationInputs){CaptureApplicationInputs $ApplicationInputs}else{$null}
@@ -29,6 +35,7 @@ $report=[ordered]@{qualified=$false;access_inspection_only=[bool]$InspectAccessO
 $cka=Join-Path $work 'cka\eSignerCKATool.exe'
 $stage='starting';$installed=$false;$failure=$false
 $report.application_entries=[bool]$ApplicationInputs
+$report.application_catalog=[bool]$PayloadManifest
 $report.source_revision=$env:GITHUB_SHA
 $report.signature_requests=0
 $report.scan_requests=0
@@ -155,6 +162,12 @@ function VerifySigned([string]$file) {
     }
 }
 try {
+    if($PayloadManifest) {
+        $stage='prepare-vendor-scanner'
+        $scanner=PrepareScanner
+        SignPayloadCatalog $manifest $scanner
+        $report.passed=$true;$stage='complete'
+    } else {
     $stage='verify-vendor-installer'
     $setup=Join-Path $work 'eSignerCKA.exe'
     Invoke-WebRequest -Uri 'https://github.com/SSLcom/eSignerCKA/releases/download/v1.1.2/SSL.COM.eSigner.CKA_1.1.2_build_202600624.exe' -OutFile $setup -TimeoutSec 60
@@ -240,6 +253,7 @@ try {
     $report.passed=$true
     $stage='complete'
     }
+    }
 } catch {
     # Vendor errors can contain account details. Keep only the fixed phase and exit code.
     $failure=$true
@@ -249,7 +263,7 @@ try {
     # A remote request can have happened without a complete local signature.
     $report.signature_observations=@()
     foreach($name in @('inputs/BranespaceInstaller.exe','inputs/payload.cat','catalog-output/payload.cat',
-        'signed-native/Branespace.exe','signed-native/BranespaceService.exe','signed-native/BranespaceInstaller.exe')) {
+        'payload/payload.cat','signed-native/Branespace.exe','signed-native/BranespaceService.exe','signed-native/BranespaceInstaller.exe')) {
         $path=Join-Path $work $name
         if(Test-Path -LiteralPath $path -PathType Leaf) {
             try {
