@@ -213,7 +213,8 @@ def read_distribution(resources: Path) -> Distribution | None:
             or lock["schema_version"] != 1
             or lock["release"]["version"] != value["version"]
             or record["envelope"]["operating_system"]["name"] != value["platform"]
-            or record["envelope"]["operating_system"]["architecture"] != value["architecture"]
+            or runtime_support.architecture(record["envelope"]["operating_system"]["architecture"])
+            != value["architecture"]
         ):
             raise UpdateCheckError("update_configuration_invalid")
         return Distribution(

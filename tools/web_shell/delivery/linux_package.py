@@ -29,6 +29,7 @@ from tools.web_shell.delivery.linux_coordinates import (
     PackageCoordinates,
     package_identity,
 )
+from tools.web_shell.delivery.linux_distribution import require_selection, write_distribution
 from tools.web_shell.delivery.linux_package_payload import copy_payload, inventory, inventory_digest
 from tools.web_shell.linux.desktop_entry import entry_contents
 from tools.web_shell.linux.native import file_facts, inspect_elf
@@ -122,6 +123,7 @@ def coordinates(
             lock["release"]["version"] if package_name == "branespace" else None,
             package_revision,
         )
+        require_selection(app, identity)
         return {
             "package_coordinates": identity.record(),
             "architecture": profile["architecture"],
@@ -496,6 +498,7 @@ def prepare(
         raise ReleaseValidationError("Application differs from the explicitly inspected digest")
     facts = coordinates(app, package_name=package_name, package_revision=package_revision)
     identity = package_identity(facts)
+    require_selection(app, identity, package_format)
     workspace.mkdir(mode=0o700)
     try:
         _write(
@@ -576,6 +579,13 @@ def main() -> int:
     build.add_argument("--workspace", required=True, type=Path)
     build.add_argument("--expected-application-sha256", required=True)
     build.add_argument("--format", choices=("deb", "rpm"), required=True)
+    configure = commands.add_parser("configure-updates")
+    configure.add_argument("--application", required=True, type=Path)
+    configure.add_argument("--format", choices=("deb", "rpm"), required=True)
+    configure.add_argument("--origin", required=True)
+    configure.add_argument("--channel", choices=("staging", "production"), required=True)
+    configure.add_argument("--track", choices=("stable", "preview"), required=True)
+    configure.add_argument("--package-revision", type=int, required=True)
     for command in (inspect, build):
         command.add_argument(
             "--package-name", choices=("branespace-rd", "branespace"), default="branespace-rd"
@@ -583,7 +593,17 @@ def main() -> int:
         command.add_argument("--package-revision", type=int)
     args = parser.parse_args()
     try:
-        if args.action == "inspect":
+        if args.action == "configure-updates":
+            facts = coordinates(
+                args.application, package_name="branespace", package_revision=args.package_revision
+            )
+            result = write_distribution(
+                args.application,
+                {"origin": args.origin, "channel": args.channel, "track": args.track},
+                identity=package_identity(facts),
+                package_format=args.format,
+            )
+        elif args.action == "inspect":
             captured = inventory(args.application)
             result = {
                 "application_sha256": inventory_digest(captured),

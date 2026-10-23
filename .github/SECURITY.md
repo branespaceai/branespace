@@ -689,7 +689,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   supplies no commands, alternate origin, signer policy or installation ownership.
   Staging/production and private distributions remain separate; checking transmits
   no private instance/account/database information and grants no installation
-  authority. Windows protected distribution inputs additionally contain the
+  authority. Linux package preparation and archive inspection require any
+  configured distribution to match the native APT/DEB or DNF/RPM owner,
+  application release and package revision. Configuration is explicit and
+  cannot replace different policy; it performs no acquisition or installation.
+  Windows protected distribution inputs additionally contain the
   owner's bounded certificate SHA-256 allowlist; the same configuration digest
   binds these pins to each proposal. Missing pins fail before network access,
   and changing them invalidates a previously observed proposal. Advisory data

@@ -22231,3 +22231,51 @@ its SHA-256 is
 No Worker, R2 object, release map, compatibility lock, main checkout or production
 trust changed. This evidence is focused R&D, not release qualification or closure
 of the five-part goal.
+
+
+## Linux package update configuration — R&D, 2026-10-23
+
+The existing Linux package preparer now has an explicit `configure-updates`
+command. It takes the owner-selected HTTPS origin, staging/production channel,
+stable/preview track, package format and revision. It derives version,
+architecture and compatibility digest from the prepared application, and maps
+DEB to APT and RPM to DNF. It writes the existing protected distribution record
+without replacing a different configuration. This implements ADR-162's accepted
+manual discovery boundary; it introduces no signing trust or installation action.
+
+For example, on a disposable, separately prepared DEB input tree:
+
+```sh
+python -B -m tools.web_shell.delivery.linux_package configure-updates --application /private/tmp/linux-deb-application --format deb --origin https://private.example.test --channel staging --track preview --package-revision 3
+```
+
+Configuration precedes the final application inventory and package preparation.
+Use separate input trees for DEB and RPM. Package preparation and independent
+archive inspection reject mismatched owners, release versions or revisions before
+building or capturing a package. Unconfigured R&D inputs remain supported; this
+does not make an unconfigured application update-capable. The shared reader now
+normalizes the existing native `aarch64`/`arm64` architecture aliases consistently
+with the runtime-support profile.
+
+The focused command below completed 50 tests in 4.910 seconds, with three
+native-Linux-only skips on macOS:
+
+```sh
+python -B -m unittest -v tests.unit.app.inspection.test_application_updates tests.unit.release.web_shell_delivery.linux.test_package.LinuxPackagePreparationTests
+```
+
+The two skipped native archive methods then passed separately in existing,
+network-disabled Debian and Fedora containers as an ordinary UID. They prepared
+both inert R&D packages and normally named packages, preserved the exact update
+record in each normal archive, checked native hooks and dependencies, signed and
+verified disposable repository metadata, and refused altered coordinates and
+hook bytes. No package was installed. DEB took 15.544 seconds; RPM took 14.042
+seconds. Logs and retained files are under
+`/private/tmp/brane-linux-updates-deb-q9b_uxts` and
+`/private/tmp/brane-linux-updates-rpm-pktzypk1`. The common source snapshot digest
+is `133598f56fa77e4d8ca13a1f4e91591fc55f1ddcfccf1340eaf054fadeb72448`.
+
+The publisher's Linux advisory offers and the native desktop's package-manager
+Update action still require implementation and integrated testing. This is
+focused R&D only. The pending Windows rehearsal, compatibility inputs, installed
+instances, public services and publication state are unchanged.

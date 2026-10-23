@@ -27,6 +27,7 @@ from tools.web_shell.delivery.linux_coordinates import (
     PackageCoordinates,
     package_identity,
 )
+from tools.web_shell.delivery.linux_distribution import require_selection
 from tools.web_shell.delivery.linux_package_payload import MAX_BYTES, inventory, inventory_digest
 from tools.web_shell.linux.native import inspect_elf
 from tools.web_shell.native.commands import run_step
@@ -545,6 +546,7 @@ def inspect_package(
         _reject("Application differs from the selected inventory")
     facts = package.coordinates(app, package_name=package_name, package_revision=package_revision)
     identity = package_identity(facts)
+    require_selection(app, identity, package_format)
     workspace.mkdir(mode=0o700)
     captured = workspace / ("application." + package_format)
     try:
