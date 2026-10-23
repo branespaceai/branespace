@@ -22790,3 +22790,24 @@ pending update hold all passed. Result:
 Together with `approved-update-result.json`, this closes the focused shared-GUI
 authorization follow-up. Its minimal-window/local-selection seams remain as
 described above; it is not whole-product or release qualification.
+
+### Current starter catalog after plugin integration — R&D, 2026-10-23
+
+The current native app assembler already accepts explicit monorepo catalog roots;
+that path is separate from the historical seven-repository qualification tools.
+A disposable capture from clean standalone clones of Core `9380145e` and plugins
+`27c480a` passed `capture_starter_plugins` and the ordinary runtime `catalog_roots`
+validation. It produced exactly the current macOS onboarding set: 19 plugins,
+93 declared files and 1,577,503 bytes, with source paths, commits, static Python
+requirements and license provenance. No plugin code was imported, activated or
+executed, and no instance or database was opened. This is catalog assembly, not
+a runtime rebuild, final artifact, compatibility repin or release qualification.
+
+Command and outputs remain at
+`/private/tmp/brane-starter-integration-20261023-xb_j9764/capture.py`,
+`capture-inspected.log` and `result.json`. The first sandboxed attempt could not
+inspect its Git child's process group and failed before catalog materialization;
+its original `capture.log` remains. The same check passed with permitted process
+inspection and a fresh output directory. Historical source archive/qualification
+inputs still need explicit monorepo commit-plus-subpath integration before the
+next canonical qualification; this successful assembler check does not close it.
