@@ -22489,12 +22489,32 @@ after desktop update fixed that harness conflict. No product check was relaxed.
 
 The existing hosted two-user APT/DNF job now exercises this desktop route and
 retains desktop diagnostics. Ten rehearsal-driver isolation/cleanup tests passed;
-Ruff, formatting, diff and affected structure checks passed. Hosted x64 coverage
-for this new route is still pending. The prior hosted run `39927788119` passed
-APT, macOS ARM64 and the Windows storage/completion checks. Separate Windows
-owner-inspection and macOS Intel repair failures still need diagnosis; no blanket
-CI success is claimed. Fedora could not fetch the now-absent upstream R&D image
+Ruff, formatting, diff and affected structure checks passed. Hosted run
+`39930402470` at `e7de3e8cac71f678c444d633c8093157d352940f` subsequently passed
+both two-user x64 desktop/package-manager rehearsals and both macOS architecture
+jobs. Its Windows owner-inspection job was cancelled; no blanket CI success is
+claimed. Fedora in the prior run could not fetch the now-absent upstream R&D image
 digest. Its replacement is the currently published Fedora 44 OCI index
 `sha256:6ad1739ac6fb30f72ecc7b62a7ca94871d1cab215e4f5174113941047e0b4ed4`,
 whose registry metadata includes Linux AMD64 and ARM64. This updates only the
 disposable test environment; no application compatibility input was repinned.
+
+
+### Bounded native-fixture follow-up — R&D, 2026-10-23
+
+The Windows owner-inspection fixture still expected `stopped` after the
+coordinator had completed its backup stage. The same fixture already asserted
+`backed_up` earlier in that scenario. Its final check now preserves and compares
+the complete parsed private state before and after the fixture administrator
+removes the test hold. The product transition and retained-state rules are
+unchanged. Native Windows validation of this fixture correction remains pending.
+
+The prior macOS Intel repair job exceeded the fixture's 15-second observation
+window; the next unchanged-source job passed. This does not establish the earlier
+cause. Disposable macOS repair children now capture a Python stack after ten
+seconds, and a fixture timeout includes that bounded diagnostic and the native
+child's exit status. Product deadlines and the 15-second fixture wait are
+unchanged. A local subprocess probe compiled the actual generated driver,
+captured its real timed stack and verified that the timeout reports it. Ruff,
+formatting, diff and both affected directory/source checks passed. No product
+suite or release qualification was run for this diagnostic change.

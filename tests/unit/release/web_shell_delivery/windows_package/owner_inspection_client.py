@@ -396,6 +396,8 @@ try:
                         flush=True,
                     )
                     if scenario == "stop":
+                        retained_state = read_json(attempt / "state.json")
+                        assert retained_state["phase"] == "backed_up"
                         # Only the disposable fixture's administrator removes
                         # the retained hold after independently recording it.
                         if json.loads(input()) != {
@@ -407,7 +409,7 @@ try:
                             1,
                             before_public,
                         )
-                        assert read_json(attempt / "state.json")["phase"] == "stopped"
+                        assert read_json(attempt / "state.json") == retained_state
                         print("native-stop-public-registration-unchanged", flush=True)
                 else:
                     print(

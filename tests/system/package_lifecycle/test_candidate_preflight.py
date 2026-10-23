@@ -344,9 +344,20 @@ class PackageCandidateFixture(NativePackageFixture):
             self.assertEqual(pwd.getpwuid(self.owner_uid).pw_dir, str(self.user))
             self.assertEqual(self.user.stat().st_uid, self.owner_uid)
         self.home = self.user / ("candidate-instance-" + self.root.name)
+        repair_trace = ""
+        if sys.platform == "darwin":
+            # Preserve only a Python stack for the exact disposable repair child.
+            # Native timeout and protocol behavior are unchanged.
+            repair_trace = (
+                "import faulthandler,os;"
+                f"repair_path=Path({str(self.user)!r})/('candidate-repair-'+str(os.getpid())+'.stack');"
+                "repair_trace=open(repair_path,'x') if sys.argv[2]=='--package-owner-repair' else None;"
+                "faulthandler.dump_traceback_later(10,file=repair_trace) if repair_trace else None;"
+            )
         self.fixture_driver = (
             f"import sys;from pathlib import Path;sys.path.insert(0,{str(source)!r});"
-            "from tests.system.package_lifecycle.test_candidate_preflight import candidate_fixture;"
+            + repair_trace
+            + "from tests.system.package_lifecycle.test_candidate_preflight import candidate_fixture;"
             "raise SystemExit(candidate_fixture(Path(sys.argv[1]),sys.argv[2],"
             + (f"Path({str(self.user)!r})" if sys.platform == "darwin" else "None")
             + "))"
@@ -698,7 +709,16 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
         process.communicate(timeout=5)
 
     def line(self, process):
-        self.assertTrue(select.select([process.stdout], [], [], 15)[0], "Fixture deadline")
+        if not select.select([process.stdout], [], [], 15)[0]:
+            traces = sorted(self.user.glob("candidate-repair-*.stack"))[-4:]
+            diagnostic = "\n".join(
+                path.name + ":\n" + path.read_text(errors="backslashreplace")[-8000:]
+                for path in traces
+            )
+            self.fail(
+                f"Fixture deadline; native exit={process.poll()}.\n"
+                + (diagnostic or "No disposable repair child stack was captured")
+            )
         return process.stdout.readline().decode().strip()
 
     def phase(self, process, command):
