@@ -1,5 +1,9 @@
 """Owner-selected Windows bootstrap coordinates, without executing a payload."""
 
+import os
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +36,61 @@ class WindowsBootstrapRenderingTests(unittest.TestCase):
         self.assertEqual(manifest["installer_bytes"], len(raw))
         self.assertEqual((root / "old/content/bin/Branespace.exe").read_bytes(), raw)
         self.assertLess((root / "old/content/desktop/update.ps1").stat().st_size, 64 * 1024)
+
+    def test_named_verifier_arguments_survive_a_typed_update_selection_parameter(self):
+        powershell = (
+            os.environ.get("BRANESPACE_TEST_POWERSHELL")
+            or shutil.which("powershell.exe")
+            or shutil.which("pwsh")
+        )
+        if not powershell:
+            self.skipTest("PowerShell argument binder required")
+        script = render_installer(**self.selection)
+        verification = re.search(
+            r"(\$\w+=@\{Directory=\$workspace;.*?)(?=\s+\$scope=)", script, re.S
+        ).group(1)
+        probe = (
+            """param([string]$Selection='closed-inert-update-selection')
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$workspace='inert';$ExpectedVersion='0.1.0rc1';$ExpectedArchitecture='x86_64'
+$ExpectedCompatibilitySha256='a'*64;$ExpectedArchiveSha256='b'*64
+[long]$ExpectedArchiveBytes=3221225472;$AllowedSignerSha256=@('c'*64);$uninstall=$false
+function Get-BranespaceVerifiedPayload {
+    param([string]$Directory,[string]$ExpectedVersion,[ValidateSet('x86_64')][string]$ExpectedArchitecture,
+        [string]$ExpectedCompatibilitySha256,[string]$ExpectedArchiveSha256,[long]$ExpectedArchiveBytes,
+        [string[]]$AllowedSignerSha256,[bool]$RetainInputs,[bool]$InstallerOnly)
+    if ($Directory -cne 'inert' -or $ExpectedVersion -cne '0.1.0rc1' -or
+        $ExpectedCompatibilitySha256 -cne ('a'*64) -or $ExpectedArchiveSha256 -cne ('b'*64) -or
+        $ExpectedArchiveBytes -ne 3221225472 -or $AllowedSignerSha256.Count -ne 1 -or
+        $AllowedSignerSha256[0] -cne ('c'*64) -or -not $RetainInputs -or $InstallerOnly) {
+        throw 'Verifier inputs changed.'
+    }
+    return 'VERIFIER_INPUTS_BOUND'
+}
+"""
+            + verification
+            + "\nif ($verified -cne 'VERIFIER_INPUTS_BOUND') {exit 1}\n$verified\n"
+        )
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "binder.ps1"
+        path.write_text(probe)
+        result = subprocess.run(
+            [
+                powershell,
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "VERIFIER_INPUTS_BOUND")
 
     def test_output_is_self_contained_and_preserves_large_exact_coordinates(self):
         script = render_installer(**self.selection)

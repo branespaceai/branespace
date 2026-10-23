@@ -653,7 +653,7 @@ class WindowsDistributionTests(unittest.TestCase):
         self.assertIn("public sealed class WindowsDownloadInputs", script)
         self.assertIn("public sealed class BootstrapStaging", script)
         self.assertNotIn("# EMBEDDED_", script)
-        self.assertIn("Get-BranespaceVerifiedPayload @selection", script)
+        self.assertIn("Get-BranespaceVerifiedPayload @verificationInputs", script)
         self.assertIn("The candidate changes the installed update policy", script)
         self.assertIn("WaitForExit(30000)", script)
 

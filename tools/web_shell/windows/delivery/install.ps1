@@ -87,10 +87,10 @@ try {
     Copy-BranespaceInput 'payload.cat' 16777216
     Copy-BranespaceInput 'BranespaceInstaller.exe' 67108864
     if (-not $uninstall) {Copy-BranespaceInput 'application.zip' $ExpectedArchiveBytes $ExpectedArchiveBytes}
-    $selection=@{Directory=$workspace;ExpectedVersion=$ExpectedVersion;ExpectedArchitecture=$ExpectedArchitecture
+    $verificationInputs=@{Directory=$workspace;ExpectedVersion=$ExpectedVersion;ExpectedArchitecture=$ExpectedArchitecture
         ExpectedCompatibilitySha256=$ExpectedCompatibilitySha256;ExpectedArchiveSha256=$ExpectedArchiveSha256
         ExpectedArchiveBytes=$ExpectedArchiveBytes;AllowedSignerSha256=$AllowedSignerSha256;RetainInputs=$true;InstallerOnly=$uninstall}
-    $verified=Get-BranespaceVerifiedPayload @selection
+    $verified=Get-BranespaceVerifiedPayload @verificationInputs
     $scope=if ($uninstall) {'installer'} else {'payload'}
     if (-not $verified.verified -or $verified.scope -cne $scope -or $null -eq $verified.custody) {throw 'Native verification did not retain the selected inputs.'}
 # VERIFIED_SELECTION
