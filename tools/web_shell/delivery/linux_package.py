@@ -153,7 +153,7 @@ BuildArch: {arch}
 AutoReqProv: no
 Requires: glibc >= {facts["glibc_minimum"]}, systemd >= {facts["systemd_minimum"]}
 Requires: libgcc, libstdc++, zlib, libX11, libXft, fontconfig, freetype, libXrender, xdg-utils, dbus-daemon
-Requires: /bin/sh
+Requires: /bin/sh, /usr/bin/xterm, /usr/bin/pkexec
 Requires: dnf5 >= 5.4.6.0, libdnf5 >= 5.4.6.0, rpm-libs >= 6.0.2
 {"".join(f"Requires: {row}\n" for row in native_requires)}
 
@@ -191,7 +191,7 @@ def deb_control(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
         f"Architecture: {arch}\nMaintainer: Branespace <noreply@branespace.ai>\n"
         f"Depends: libc6 (>= {facts['glibc_minimum']}), systemd (>= {facts['systemd_minimum']}), "
         "libgcc-s1, libstdc++6, zlib1g, libx11-6, libxft2, libfontconfig1, libfreetype6, "
-        "libxrender1, xdg-utils, dbus, apt (>= 3.0.3)"
+        "libxrender1, xdg-utils, dbus, xterm, pkexec, apt (>= 3.0.3)"
         + (", " + ", ".join(dependencies) if dependencies else "")
         + "\nDescription: Branespace personal AI operating space\n"
         " Qualification and publication approval are separate from package preparation.\n"

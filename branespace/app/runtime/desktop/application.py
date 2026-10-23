@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import stat
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -318,3 +320,80 @@ def stop_foreground(paths: ServicePaths) -> None:
     if result.state != "ok":
         raise DesktopServiceError("service_stop_unverified")
     wait_for_web_shell_runtime_exit(paths.home)
+
+
+def launch_application_update(resources: Path, *, expected_proposal: str | None) -> dict:
+    """Hand an exact reviewed offer to the native installation owner, without a home."""
+    if sys.platform == "win32":
+        from .windows import launch_application_update as windows_update
+
+        return windows_update(resources, expected_proposal=expected_proposal)
+    result = {"state": "update_launch", "status": "failed"}
+    if sys.platform != "linux" or os.getuid() == 0:
+        return result
+    from branespace.app.runtime.inspection.application_updates import select_update
+
+    try:
+        if resources != Path("/opt/branespace") or not os.environ.get("DISPLAY"):
+            raise DesktopServiceError("invalid_app_bundle")
+        executable = resources / "bin/branespace"
+        terminal, broker = Path("/usr/bin/xterm"), Path("/usr/bin/pkexec")
+        for path in (executable, terminal, broker):
+            inputs.directory(path.parent)
+            info = path.lstat()
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != 0
+                or info.st_mode & 0o022
+                or not info.st_mode & 0o111
+                or any(parent.lstat().st_uid != 0 for parent in path.parents)
+            ):
+                raise DesktopServiceError("invalid_app_bundle")
+        observation = select_update(resources, expected_proposal=expected_proposal)
+        if observation.get("status") != "selected":
+            return result
+        owner = observation["distribution"]["installation_owner"]
+        if observation["distribution"]["platform"] != "linux" or owner not in {"apt", "dnf"}:
+            return result
+        candidate = observation["candidate"]
+        # /proc's start tick identifies this desktop lifetime even if its PID is reused.
+        proc = Path("/proc/self/stat").read_text()
+        birth = proc[proc.rindex(")") + 2 :].split()[19]
+        if not birth.isascii() or not birth.isdecimal():
+            return result
+        arguments = [
+            str(terminal),
+            "-hold",
+            "-T",
+            "Branespace Update",
+            "-e",
+            str(broker),
+            str(executable),
+            "--branespace-reviewed-update",
+            owner,
+            candidate["package_version"],
+            candidate["delivery"]["sha256"].removeprefix("sha256:"),
+            candidate["compatibility_sha256"].removeprefix("sha256:"),
+            observation["configuration_sha256"].removeprefix("sha256:"),
+            str(os.getpid()),
+            birth,
+            "v1",
+        ]
+        # No app lease or credential reaches the terminal. The privileged program
+        # reconstructs its own closed manager environment after OS authorization.
+        import pwd
+
+        environment = {
+            key: os.environ[key]
+            for key in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
+            if key in os.environ
+        }
+        environment.update(
+            HOME=pwd.getpwuid(os.getuid()).pw_dir, PATH="/usr/bin:/bin", LANG="C.UTF-8"
+        )
+        actions = [(os.POSIX_SPAWN_OPEN, number, "/dev/null", os.O_RDWR, 0) for number in (0, 1, 2)]
+        actions.append((os.POSIX_SPAWN_CLOSEFROM, 3))
+        os.posix_spawn(str(terminal), arguments, environment, file_actions=actions, setsid=True)
+        return {"state": "update_launch", "status": "launched"}
+    except AttributeError, DesktopServiceError, OSError, ValueError, KeyError, TypeError:
+        return result

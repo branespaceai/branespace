@@ -7,6 +7,8 @@ No fixture plugin, transaction-arguments file or alternate plugin path drives DN
 import hashlib
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 from tools.web_shell.delivery.linux_coordinates import RND_COORDINATES
@@ -55,10 +57,105 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
             self.application.parent / ".branespace-rd.branespace-package-updates" / stage.name,
         )
 
+    def test_native_desktop_update_waits_then_installs_the_exact_reviewed_package(self):
+        record = self.candidate / "release/shell-compatibility.json"
+        record.parent.mkdir(exist_ok=True)
+        record.write_bytes(b'{"disposable_compatibility":"native-update"}\n')
+        configuration = self.application / "distribution.json"
+        configuration.write_bytes(b'{"disposable_distribution":"native-update"}\n')
+        configuration.chmod(0o644)
+
+        hooked, _ = self.prepare_transaction()
+        repository_url = next(
+            value.split(",", 1)[1] for value in hooked if value.startswith("--repofrompath=")
+        )
+        repository = self.workspace / "default-repositories"
+        repository.mkdir()
+        (repository / "fixture.repo").write_text(
+            "[brane-hook-fixture]\nname=Disposable native update\n"
+            f"baseurl={repository_url}\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\n"
+            f"skip_if_unavailable=0\ngpgkey={self.public_key.as_uri()}\n"
+        )
+        configuration_path = Path("/etc/dnf/dnf.conf")
+        original = configuration_path.read_bytes()
+        configuration_path.write_text(
+            f"[main]\nreposdir={repository}\ncachedir={self.workspace}/native-cache\n"
+        )
+        self.addCleanup(configuration_path.write_bytes, original)
+        package = next((self.workspace / "repository").glob("*.rpm"))
+        owner, version = "dnf", self.package_versions["2"] + "-1"
+        arguments = [
+            str(self.application / "bin/branespace"),
+            "--branespace-reviewed-update",
+            owner,
+            version,
+            hashlib.sha256(package.read_bytes()).hexdigest(),
+            hashlib.sha256(record.read_bytes()).hexdigest(),
+            hashlib.sha256(configuration.read_bytes()).hexdigest(),
+            "1",
+            "1",
+            "v1",
+        ]
+        for position, value in ((2, "shell"), (3, "2;id"), (4, "bad"), (6, "0" * 64), (9, "v2")):
+            invalid = arguments.copy()
+            invalid[position] = value
+            self.run_command(*invalid, success=False)
+            self.assertFalse(self.pending.exists())
+            self.assertEqual((self.application / "version").read_text(), "1")
+        authentication = self.workspace / "repository/repodata/repomd.xml.asc"
+        retained_authentication = authentication.with_name(authentication.name + ".retained")
+        authentication.rename(retained_authentication)
+        try:
+            self.run_command(*arguments, success=False)
+            self.assertFalse(self.pending.exists())
+            self.assertEqual((self.application / "version").read_text(), "1")
+        finally:
+            retained_authentication.rename(authentication)
+        desktop = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", "import time;time.sleep(30)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(self.close, desktop)
+        observed = Path(f"/proc/{desktop.pid}/stat").read_text()
+        birth = observed[observed.rindex(")") + 2 :].split()[19]
+        arguments[7:9] = [str(desktop.pid), birth]
+        self.request()
+        process = subprocess.Popen(
+            arguments,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={"PATH": "/usr/bin:/bin", "LD_LIBRARY_PATH": "/unused"},
+        )
+        self.addCleanup(self.close, process)
+        self.assertEqual(
+            self.line(process), "Branespace update: waiting for the desktop window to close."
+        )
+        self.assertIsNone(process.poll())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "1")
+        desktop.terminate()
+        desktop.communicate(timeout=5)
+        stdout, stderr = process.communicate(timeout=30)
+        with self.log.open("ab") as stream:
+            stream.write(stdout + stderr)
+        self.assertEqual(process.returncode, 0, (stdout + stderr).decode())
+        self.assertIn(b"The selected Branespace release is installed.", stdout)
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
+
     def test_reviewed_update_rejects_changed_offer_before_owner_preparation(self):
         record = self.candidate / "release/shell-compatibility.json"
         record.parent.mkdir(exist_ok=True)
         record.write_bytes(b'{"disposable_compatibility":"reviewed"}\n')
+        configuration = self.application / "distribution.json"
+        configuration.write_bytes(b'{"disposable_distribution":"reviewed"}\n')
+        configuration.chmod(0o644)
         hooked, after = self.prepare_transaction()
         package = next((self.workspace / "repository").glob("*.rpm"))
         selection = [
@@ -68,6 +165,7 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
             self.package_versions["2"] + "-1",
             hashlib.sha256(package.read_bytes()).hexdigest(),
             hashlib.sha256(record.read_bytes()).hexdigest(),
+            hashlib.sha256(configuration.read_bytes()).hexdigest(),
         ]
         before = {p.name: p.read_bytes() for p in self.registry.iterdir()}
         self.run_command(
@@ -88,6 +186,7 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
             (3, "3-1"),
             (4, "0" * 64),
             (5, "0" * 64),
+            (6, "0" * 64),
         ):
             changed = selection.copy()
             changed[index] = replacement

@@ -202,8 +202,8 @@ class NativeCommands:
         """Bound output and waiting; an uncertain operation is never retried."""
         process = None
         try:
-            if action == "apply-update" and self.windows:
-                from branespace.app.runtime.desktop.windows import launch_application_update
+            if action == "apply-update":
+                from branespace.app.runtime.desktop.application import launch_application_update
 
                 return launch_application_update(self.resources, expected_proposal=expected_update)
             process = self.spawn(action, home, expected_update=expected_update)
@@ -548,7 +548,7 @@ class DesktopWindow:
             return
         if self.confirm(
             "Update Branespace?",
-            message + "\nWindows will ask for administrator approval. This window then closes "
+            message + "\nYour system will ask for administrator approval. This window then closes "
             "and the installer shows progress. Active work postpones the update; idle workspaces "
             "restart automatically.",
         ):
@@ -586,7 +586,7 @@ class DesktopWindow:
                     message += "\nChecked: " + time.strftime(
                         "%c", time.localtime(reply["checked_at"])
                     )
-                if sys.platform == "win32" and reply.get("status") == "available":
+                if sys.platform in {"win32", "linux"} and reply.get("status") == "available":
                     self.offer_application_update(reply, message)
                 else:
                     self.dialogs.showinfo("Branespace updates", message, parent=self.root)

@@ -3,6 +3,7 @@
  * isolation. Package owners must retain exclusive custody during replacement. */
 #define _GNU_SOURCE
 #include "fingerprint.h"
+#include "sha256.h"
 #include "../native/application_lease.h"
 #include "../native/update_holder.h"
 #include "../package_linux/consumer_registry.h"
@@ -19,10 +20,184 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <time.h>
 
 static _Noreturn void fail(const char *message) {
     fprintf(stderr, "%s\n", message);
     exit(126);
+}
+
+/* Fixed package-manager dispatch. The OS elevation broker owns authorization;
+ * the installed hooks authenticate candidate bytes and coordinate private owners.
+ * This native image keeps running across replacement without loading app Python. */
+static void update_require(int condition, const char *message) {
+    if (!condition) fail(message);
+}
+
+static int decimal(const char *text) {
+    if (!*text || strlen(text) > 20 || (*text == '0' && text[1])) return 0;
+    for (const char *at = text; *at; ++at) if (*at < '0' || *at > '9') return 0;
+    return 1;
+}
+
+static int update_digest_text(const char *text) {
+    if (strlen(text) != 64) return 0;
+    for (const char *at = text; *at; ++at)
+        if (!(*at >= '0' && *at <= '9') && !(*at >= 'a' && *at <= 'f')) return 0;
+    return 1;
+}
+
+static void update_protected_path(const char *path, int directory) {
+    char current[PATH_MAX], canonical[PATH_MAX];
+    update_require(strlen(path) < sizeof(current) && realpath(path, canonical) &&
+        !strcmp(path, canonical), "Branespace update requires its installed native application.");
+    strcpy(current, path);
+    for (;;) {
+        struct stat value;
+        update_require(!lstat(current, &value) && value.st_uid == 0 && !(value.st_mode & 0022) &&
+            (directory ? S_ISDIR(value.st_mode) : S_ISREG(value.st_mode) && value.st_nlink == 1),
+            "Branespace update requires administrator-owned application files.");
+        if (!strcmp(current, "/")) break;
+        char *slash = strrchr(current, '/');
+        update_require(slash != NULL, "Branespace update path is invalid.");
+        if (slash == current) slash[1] = '\0'; else *slash = '\0';
+        directory = 1;
+    }
+}
+
+static void update_record_digest(const char *application, const char *name, char digest[65]) {
+    char path[PATH_MAX];
+    int length = snprintf(path, sizeof(path), "%s/%s", application, name);
+    update_require(length > 0 && (size_t)length < sizeof(path), "Branespace update path is invalid.");
+    update_protected_path(path, 0);
+    int input = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    struct stat before, after;
+    update_require(input >= 0 && !fstat(input, &before) && S_ISREG(before.st_mode) &&
+        before.st_uid == 0 && !(before.st_mode & 0022) && before.st_nlink == 1 &&
+        before.st_size > 0 && before.st_size <= 65536, "Branespace update metadata is unavailable.");
+    brane_sha256 hash;
+    brane_sha256_init(&hash);
+    char buffer[8192];
+    off_t remaining = before.st_size;
+    while (remaining > 0) {
+        size_t take = remaining < (off_t)sizeof(buffer) ? (size_t)remaining : sizeof(buffer);
+        ssize_t count = read(input, buffer, take);
+        if (count < 0 && errno == EINTR) continue;
+        update_require(count > 0, "Branespace update metadata is incomplete.");
+        brane_sha256_update(&hash, (unsigned char *)buffer, (size_t)count);
+        remaining -= count;
+    }
+    update_require(read(input, buffer, 1) == 0 && !fstat(input, &after) &&
+        before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
+        before.st_mode == after.st_mode && before.st_uid == after.st_uid &&
+        before.st_nlink == after.st_nlink && before.st_size == after.st_size &&
+        before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
+        before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec,
+        "Branespace update metadata changed.");
+    close(input);
+    brane_sha256_hex(&hash, digest);
+}
+
+/* A reused PID is already a different desktop. Never signal or stop a process. */
+static int update_desktop_present(const char *pid, const char *birth) {
+    char path[64], raw[4096];
+    int length = snprintf(path, sizeof(path), "/proc/%s/stat", pid);
+    update_require(length > 0 && (size_t)length < sizeof(path), "Desktop identity is invalid.");
+    int input = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (input < 0 && errno == ENOENT) return 0;
+    update_require(input >= 0, "Branespace could not observe desktop shutdown.");
+    ssize_t size = read(input, raw, sizeof(raw) - 1);
+    close(input);
+    update_require(size > 0 && (size_t)size < sizeof(raw) - 1, "Desktop identity is unavailable.");
+    raw[size] = '\0';
+    char *after_name = strrchr(raw, ')'), *saved = NULL;
+    update_require(after_name && after_name[1] == ' ', "Desktop identity is invalid.");
+    char *token = strtok_r(after_name + 2, " ", &saved);
+    int zombie = token && !strcmp(token, "Z");
+    for (int field = 3; field < 22 && token; ++field) token = strtok_r(NULL, " ", &saved);
+    update_require(token && decimal(token), "Desktop identity is invalid.");
+    return !zombie && !strcmp(token, birth);
+}
+
+static int update_manager(char *const arguments[], char *const environment[]) {
+    fflush(NULL);
+    pid_t child = fork();
+    update_require(child >= 0, "Branespace could not start its package manager.");
+    if (!child) {
+        execve(arguments[0], arguments, environment);
+        _exit(127);
+    }
+    int status;
+    pid_t result;
+    do { result = waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+    update_require(result == child, "Package-manager completion is unconfirmed; inspect its result before retrying.");
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) {
+        fputs("Branespace update did not complete. Inspect the package-manager result above before starting another attempt.\n", stderr);
+        return 75;
+    }
+    return 0;
+}
+
+static int reviewed_package_update(int argc, char **argv, const char *application,
+    const char *executable, int desktop) {
+    update_require(getuid() == 0 && !desktop && argc == 10 &&
+        (!strcmp(application, "/opt/branespace") || !strcmp(application, "/opt/branespace-rd")),
+        "Branespace update requires the OS administrator prompt and installed native command.");
+    const char *owner = argv[2], *version = argv[3], *package_hash = argv[4];
+    const char *compatibility_hash = argv[5], *configuration_hash = argv[6];
+    const char *pid = argv[7], *birth = argv[8], *schema = argv[9];
+    update_require((!strcmp(owner, "apt") || !strcmp(owner, "dnf")) && !strcmp(schema, "v1") &&
+        update_digest_text(package_hash) && update_digest_text(compatibility_hash) &&
+        update_digest_text(configuration_hash) && decimal(pid) && strcmp(pid, "0") &&
+        strlen(pid) <= 10 && decimal(birth) && strcmp(birth, "0") &&
+        strlen(version) > 0 && strlen(version) <= 128 && version[0] >= '0' && version[0] <= '9',
+        "Branespace update selection is invalid; check for updates again.");
+    for (const char *at = version; *at; ++at)
+        update_require((*at >= '0' && *at <= '9') || (*at >= 'a' && *at <= 'z') ||
+            (*at >= 'A' && *at <= 'Z') || strchr(".+_~-", *at), "Native package version is invalid.");
+    update_protected_path(executable, 0);
+    const char *name = strrchr(application, '/') + 1;
+    char digest[65], selection[512], package[160], hold[PATH_MAX];
+    update_record_digest(application, "distribution.json", digest);
+    update_require(!strcmp(digest, configuration_hash), "Branespace configuration changed; check for updates again.");
+    int length = snprintf(hold, sizeof(hold), "/opt/.%s.branespace-update-pending", name);
+    update_require(length > 0 && (size_t)length < sizeof(hold), "Branespace update path is invalid.");
+    struct stat pending;
+    update_require(lstat(hold, &pending) && errno == ENOENT,
+        "Branespace has an interrupted update. Inspect its recovery state before another update.");
+    puts("Branespace update: waiting for the desktop window to close.");
+    fflush(stdout);
+    struct timespec delay = {0, 100000000};
+    int wait;
+    for (wait = 0; wait < 300 && update_desktop_present(pid, birth); ++wait) nanosleep(&delay, NULL);
+    update_require(wait < 300, "Close the Branespace desktop window, then check for updates again.");
+    update_record_digest(application, "distribution.json", digest);
+    update_require(!strcmp(digest, configuration_hash), "Branespace configuration changed; check for updates again.");
+    length = snprintf(selection, sizeof(selection),
+        "BRANESPACE_REVIEWED_UPDATE=v1\n%s\n%s\n%s\n%s\n%s\n%s", owner, name, version,
+        package_hash, compatibility_hash, configuration_hash);
+    update_require(length > 0 && (size_t)length < sizeof(selection), "Branespace update selection is invalid.");
+    length = snprintf(package, sizeof(package), "%s%s%s", name, !strcmp(owner, "apt") ? "=" : "-", version);
+    update_require(length > 0 && (size_t)length < sizeof(package), "Native package selection is invalid.");
+    char *environment[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "TERM=xterm", "DEBIAN_FRONTEND=noninteractive", selection, NULL};
+    puts("Branespace update: refreshing authenticated package metadata.");
+    if (!strcmp(owner, "apt")) {
+        char *refresh[] = {"/usr/bin/apt-get", "-o", "APT::Update::Error-Mode=any", "update", NULL};
+        if (update_manager(refresh, environment)) return 75;
+        char *install[] = {"/usr/bin/apt-get", "--yes", "--only-upgrade", "--no-remove", "install", package, NULL};
+        if (update_manager(install, environment)) return 75;
+    } else {
+        char *install[] = {"/usr/bin/dnf5", "--refresh", "--assumeyes", "--setopt=*.skip_if_unavailable=False",
+            "upgrade", "--no-allow-downgrade", package, NULL};
+        if (update_manager(install, environment)) return 75;
+    }
+    update_record_digest(application, "release/shell-compatibility.json", digest);
+    update_require(!strcmp(digest, compatibility_hash) && lstat(hold, &pending) && errno == ENOENT,
+        "Branespace update completion is unconfirmed. Inspect its recovery state before another attempt.");
+    puts("The selected Branespace release is installed. Open Branespace to see workspace status.\nYou may close this window.");
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -60,6 +235,8 @@ int main(int argc, char **argv) {
         if (desktop) fail("Package registration requires the native command launcher.");
         branespace_consumer_command(argc, argv, application, executable);
     }
+    if (argc > 1 && !strcmp(argv[1], "--branespace-reviewed-update"))
+        return reviewed_package_update(argc, argv, application, executable, desktop);
     int lease = branespace_application_lease(executable, application, 1);
     if (lease < 0) fail(branespace_application_lease_error(lease));
     int length = snprintf(python, sizeof(python), "%s/runtime/bin/python3.14", application);

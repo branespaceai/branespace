@@ -13,6 +13,26 @@ from tools.web_shell.native import desktop_ui as ui
 
 
 class DesktopProtocolTests(unittest.TestCase):
+    def test_linux_apply_update_hands_off_the_reviewed_offer_without_an_instance(self):
+        from branespace.app.runtime.desktop import application
+
+        with patch.object(ui.sys, "platform", "linux"):
+            commands = ui.NativeCommands(Path("/opt/branespace"), Path("/actual-user"))
+            with (
+                patch.object(
+                    application,
+                    "launch_application_update",
+                    return_value={"state": "update_launch", "status": "launched"},
+                ) as launch,
+                patch.object(commands, "spawn") as spawn,
+            ):
+                reply = commands.request(
+                    "apply-update", Path("/private-instance"), expected_update="a" * 64
+                )
+            launch.assert_called_once_with(Path("/opt/branespace"), expected_proposal="a" * 64)
+            self.assertEqual(reply["status"], "launched")
+            spawn.assert_not_called()
+
     def recovery_window(self, phase):
         window = ui.DesktopWindow.__new__(ui.DesktopWindow)
         window.busy = window.closing = window.start_at_login = window.checking_updates = False

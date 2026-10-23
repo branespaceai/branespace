@@ -22384,3 +22384,62 @@ their existing tilde mapping. The complete focused
 4.932 seconds, including its real local HTTPS/CLI checks. Ruff and diff validation
 passed. This is a selection correction, not an additional native update rehearsal
 or release qualification.
+
+
+## Linux desktop Update dispatch — focused R&D, 2026-10-23
+
+The ordinary Linux desktop now offers Update for an available APT/DNF release.
+After confirmation it rechecks the exact proposal, launches Xterm with pkexec and
+closes only after process dispatch is accepted. The installed native command
+waits for that desktop process's PID/start-tick identity to leave before invoking
+the package manager. The terminal inherits neither the application's shared
+file lease nor private credential environment. Native DEB/RPM dependencies now
+include the terminal and authorization broker.
+
+The root command accepts only a fixed manager, native version, delivery digest,
+compatibility digest, current distribution-policy digest, desktop lifetime and
+protocol version. It loads no application Python, accepts no instance path and
+constructs fixed native package-manager commands with a clean environment. APT
+requires a successful metadata refresh; DNF refreshes with unavailable repositories
+made fatal. Native signatures and existing package hooks retain their authority.
+The hooks bind all reviewed fields, including the original distribution-policy
+digest, under the native transaction before preparing private consumers. The
+terminal retains cancellation, failure or completion output; no uncertain attempt
+is automatically repeated. Existing manual package-manager commands remain valid.
+
+Focused observations:
+
+- Real installed APT/DNF tests exercised the full native command, rejected changed
+  fields and unavailable repository signatures, waited for a disposable desktop
+  process to exit, then completed the exact package update for two ordinary-user
+  SQLite stores. APT passed in 20.113 seconds at
+  `/private/tmp/brane-dispatch-apt-hga9eps9`; DNF passed in 17.986 seconds at
+  `/private/tmp/brane-dispatch-dnf-6f_wfkz1`. Source snapshot:
+  `cdf991dbd33885b8e27a6470a18cab7ce5e69b9cd212f1c1b6b3fb3dacfbd6ca`.
+  Package authentication and hooks were real; release admission and systemd
+  readback were fixture seams.
+- A separate real Xterm/pkexec/D-Bus/polkit probe exercised ordinary-UID dispatch,
+  explicit authorization denial and approval, the closed root argument set,
+  credential-free environment and a terminal retained after completion. The
+  native destination was an observation probe in this check; the actual native
+  command was exercised above. A temporary container-local polkit rule supplied
+  each authorization outcome. This did not test password entry or a user's cancel
+  gesture. The rule and container were removed after the check. Results remain at
+  `/private/tmp/brane-terminal-zai3q4ny`; all 21 real Tk window checks passed there.
+- Actual DEB/RPM archive and signed-repository checks passed in 15.412 and 14.218
+  seconds at `/private/tmp/brane-linux-updates-deb-8hcxai4l` and
+  `/private/tmp/brane-linux-updates-rpm-agyrvmid`. The GUI and archive checks used
+  source snapshot `acf5f4efbe7018bb0f1ecd70af7a1b2aaf5bbc667719c99ab7f5490e5f107ef9`.
+- Local dispatch/protocol checks passed 22 tests. The combined Linux dispatch and
+  existing Windows desktop checks passed 28 tests with one Windows-only skip.
+  Desktop-boundary/package-coordinate checks passed 40 tests with four Linux-only
+  skips; the corresponding native archive scenarios passed separately above.
+  Ruff, changed-file formatting, diff checks and all affected source/directory
+  limits passed.
+
+Earlier probe failures remain at `/private/tmp/brane-terminal-echob1s7` and
+`/private/tmp/brane-terminal-33vulen1`. They exposed missing D-Bus setup and a
+missing required timestamp in the GUI test reply, respectively; neither required
+a product-policy relaxation. The complete desktop-to-running-Core/Shell update
+still needs a disposable integrated rehearsal. No release qualification, public
+publication, compatibility repinning or main integration occurred.

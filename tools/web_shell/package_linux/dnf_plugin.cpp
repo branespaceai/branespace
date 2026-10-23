@@ -237,7 +237,7 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             static_cast<std::uint32_t>(value)};
         staged = branespace::package_linux::stage_rpm(*selected);
         require(staged->dnf_integration, "Branespace update package is missing its DNF integration");
-        require_reviewed_candidate(staged->application, "dnf", package_name,
+        require_reviewed_candidate(application, staged->application, "dnf", package_name,
             (value ? epoch + ":" : "") + incoming->get_version() + "-" + incoming->get_release(),
             checksum.get_checksum());
         if (pending) {

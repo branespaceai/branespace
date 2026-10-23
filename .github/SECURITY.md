@@ -694,11 +694,22 @@ Branespace is currently a local-first, same-user, trusted-host system:
   application release and package revision. Configuration is explicit and
   cannot replace different policy; it performs no acquisition or installation.
   APT/DNF hooks can additionally constrain an explicit transaction to a closed
-  reviewed offer: manager, package name/version, authenticated package digest
-  and staged compatibility-record digest. A mismatch is refused before any
-  private owner preparation; this constraint cannot authorize removal or a new
-  installation. It neither supplies repository trust nor bypasses native
-  authentication. Linux desktop dispatch remains separate integration work.
+  reviewed offer: manager, package name/version, authenticated package digest,
+  staged compatibility-record digest and installed distribution-policy digest.
+  A mismatch is refused before any private owner preparation; this constraint
+  cannot authorize removal or a new installation. It neither supplies repository
+  trust nor bypasses native authentication. The Linux desktop rechecks the exact
+  proposal and launches the protected native command through Xterm and pkexec.
+  The OS broker owns administrator authorization. No instance path, inherited
+  application lease or credential environment reaches that command. Its closed
+  arguments select fixed APT/DNF operations; it waits for the exact desktop
+  process to leave, rechecks protected policy, refreshes signed metadata and
+  delegates private-owner coordination to the installed native package hooks.
+  It does not load application Python as root. The progress window retains the
+  manager result, including refusal or uncertainty, without automatic replay.
+  Dispatch confirmation is not installation completion. Real broker denial and
+  approval, native manager updates and window behavior have focused disposable
+  coverage; the combined desktop-to-running-service rehearsal remains pending.
   Windows protected distribution inputs additionally contain the
   owner's bounded certificate SHA-256 allowlist; the same configuration digest
   binds these pins to each proposal. Missing pins fail before network access,

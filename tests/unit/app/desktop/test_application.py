@@ -383,3 +383,137 @@ class DesktopApplicationTests(unittest.TestCase):
         start.assert_called_once_with(paths)
         storage.assert_not_called()
         stop.assert_not_called()
+
+
+class LinuxApplicationUpdateTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        import pwd
+        import stat
+
+        from branespace.app.runtime.inspection import application_updates
+
+        self.os = os
+        self.resources = Path("/opt/branespace")
+        self.selection = {
+            "status": "selected",
+            "configuration_sha256": "sha256:" + "c" * 64,
+            "distribution": {"platform": "linux", "installation_owner": "apt"},
+            "candidate": {
+                "package_version": "1.2.0~rc1-2",
+                "compatibility_sha256": "sha256:" + "a" * 64,
+                "delivery": {"sha256": "sha256:" + "b" * 64, "path": "/unused"},
+            },
+        }
+        self.enterContext(patch.object(application.sys, "platform", "linux"))
+        self.enterContext(patch.object(os, "getuid", return_value=1234))
+        self.enterContext(
+            patch.object(pwd, "getpwuid", return_value=SimpleNamespace(pw_dir="/actual-user"))
+        )
+        self.enterContext(patch.object(application.inputs, "directory"))
+        self.metadata = self.enterContext(
+            patch.object(
+                Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
+            )
+        )
+        self.enterContext(
+            patch.object(
+                Path,
+                "read_text",
+                return_value="7 (desktop (name)) " + " ".join(["S"] + ["0"] * 18 + ["98765"]),
+            )
+        )
+        self.select = self.enterContext(
+            patch.object(application_updates, "select_update", return_value=self.selection)
+        )
+        self.spawn = self.enterContext(patch.object(os, "posix_spawn"))
+        self.enterContext(patch.object(os, "POSIX_SPAWN_CLOSEFROM", 987, create=True))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "DISPLAY": ":42",
+                    "XAUTHORITY": "/actual-user/.Xauthority",
+                    "HOME": "/wrong",
+                    "LD_PRELOAD": "/inject.so",
+                    "OPENAI_API_KEY": "not-a-secret",
+                },
+                clear=True,
+            )
+        )
+
+    def launch(self):
+        return application.launch_application_update(self.resources, expected_proposal="d" * 64)
+
+    def test_exact_native_handoff_retains_no_application_lease_or_private_inputs(self):
+        for owner in ("apt", "dnf"):
+            with self.subTest(owner=owner):
+                self.selection["distribution"]["installation_owner"] = owner
+                self.assertEqual(self.launch(), {"state": "update_launch", "status": "launched"})
+                self.select.assert_called_with(self.resources, expected_proposal="d" * 64)
+                args, options = self.spawn.call_args
+                self.assertEqual(args[0], "/usr/bin/xterm")
+                self.assertEqual(
+                    args[1],
+                    [
+                        "/usr/bin/xterm",
+                        "-hold",
+                        "-T",
+                        "Branespace Update",
+                        "-e",
+                        "/usr/bin/pkexec",
+                        "/opt/branespace/bin/branespace",
+                        "--branespace-reviewed-update",
+                        owner,
+                        "1.2.0~rc1-2",
+                        "b" * 64,
+                        "a" * 64,
+                        "c" * 64,
+                        str(self.os.getpid()),
+                        "98765",
+                        "v1",
+                    ],
+                )
+                self.assertEqual(
+                    args[2],
+                    {
+                        "DISPLAY": ":42",
+                        "XAUTHORITY": "/actual-user/.Xauthority",
+                        "HOME": "/actual-user",
+                        "PATH": "/usr/bin:/bin",
+                        "LANG": "C.UTF-8",
+                    },
+                )
+                self.assertEqual(options["file_actions"][-1], (987, 3))
+                self.assertTrue(options["setsid"])
+
+    def test_changed_offer_or_unsupported_owner_never_launches(self):
+        for changed in (
+            {"status": "failed"},
+            {
+                **self.selection,
+                "distribution": {"platform": "linux", "installation_owner": "direct"},
+            },
+        ):
+            self.select.return_value = changed
+            self.assertEqual(self.launch()["status"], "failed")
+        self.spawn.assert_not_called()
+
+    def test_unprotected_launcher_or_noninstalled_resources_never_requests_elevation(self):
+        self.resources = Path("/home/user/branespace")
+        self.assertEqual(self.launch()["status"], "failed")
+        self.resources = Path("/opt/branespace")
+        self.metadata.return_value.st_uid = 1234
+        self.assertEqual(self.launch()["status"], "failed")
+        self.select.assert_not_called()
+        self.spawn.assert_not_called()
+
+    def test_missing_display_root_invocation_or_spawn_error_never_claims_launch(self):
+        with patch.dict(self.os.environ, {}, clear=True):
+            self.assertEqual(self.launch()["status"], "failed")
+        with patch.object(self.os, "getuid", return_value=0):
+            self.assertEqual(self.launch()["status"], "failed")
+        self.spawn.assert_not_called()
+        self.spawn.side_effect = OSError("disposable launch failure")
+        self.assertEqual(self.launch()["status"], "failed")
+        self.spawn.assert_called_once()

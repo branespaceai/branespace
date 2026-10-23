@@ -106,12 +106,7 @@ inline void capture_package(const fs::path &package, const std::string &sha256, 
 // No private instance path/data or downloaded command enters the environment.
 inline constexpr const char *reviewed_update_variable = "BRANESPACE_REVIEWED_UPDATE";
 
-inline void require_reviewed_candidate(const fs::path &application, const std::string &owner,
-    const std::string &name, const std::string &version, const std::string &package_sha256) {
-    const char *selection = std::getenv(reviewed_update_variable);
-    if (!selection) return;  // Ordinary explicit apt/dnf operations remain native.
-    require(strnlen(selection, 513) <= 512, "Branespace reviewed update selection is invalid");
-    const auto record = application / "release/shell-compatibility.json";
+inline std::string protected_record_digest(const fs::path &record) {
     ancestry(record.parent_path());
     Descriptor input(open(record.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
     struct stat before{}, after{};
@@ -135,7 +130,18 @@ inline void require_reviewed_candidate(const fs::path &application, const std::s
         "Branespace candidate compatibility record changed");
     char digest[65];
     brane_sha256_hex(&hash, digest);
-    const auto observed = "v1\n" + owner + "\n" + name + "\n" + version + "\n" + package_sha256 + "\n" + digest;
+    return digest;
+}
+
+inline void require_reviewed_candidate(const fs::path &installed, const fs::path &application,
+    const std::string &owner, const std::string &name, const std::string &version,
+    const std::string &package_sha256) {
+    const char *selection = std::getenv(reviewed_update_variable);
+    if (!selection) return;  // Ordinary explicit apt/dnf operations remain native.
+    require(strnlen(selection, 513) <= 512, "Branespace reviewed update selection is invalid");
+    const auto digest = protected_record_digest(application / "release/shell-compatibility.json");
+    const auto configuration = protected_record_digest(installed / "distribution.json");
+    const auto observed = "v1\n" + owner + "\n" + name + "\n" + version + "\n" + package_sha256 + "\n" + digest + "\n" + configuration;
     require(observed == selection,
         "Branespace package selection changed; check for updates again before installing");
 }

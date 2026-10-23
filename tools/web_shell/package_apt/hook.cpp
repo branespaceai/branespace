@@ -100,7 +100,7 @@ void prepare() {
     const auto staged = apt::stage_deb({selected.package, candidates / id, sha256,
         selected.name, selected.version, selected.architecture});
     require(staged.apt_integration, "Selected Branespace package is missing its native APT integration");
-    require_reviewed_candidate(staged.application, "apt", selected.name, selected.version, sha256);
+    require_reviewed_candidate(application, staged.application, "apt", selected.name, selected.version, sha256);
     if (initial) return;  // Initial package postinst owns registry creation only.
     if (pending) {
         apt::verify_retained_deb(pending->candidate.parent_path(), sha256);

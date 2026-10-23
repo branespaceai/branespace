@@ -109,6 +109,7 @@ class DesktopWindowTests(unittest.TestCase):
         self.assertEqual(self.requests[-1][0], "check-updates")
         self.assertTrue(self.window.buttons["check"].instate(["disabled"]))
         self.assertFalse(self.window.buttons["open"].instate(["disabled"]))
+        self.window.dialogs.askokcancel.return_value = False
         self.deliver(
             "update_check",
             kind="check-updates",
@@ -122,7 +123,7 @@ class DesktopWindowTests(unittest.TestCase):
         )
         self.assertEqual(self.window.state, "running")
         self.assertIn(
-            "1.1.0 (build 2) is available", self.window.dialogs.showinfo.call_args.args[1]
+            "1.1.0 (build 2) is available", self.window.dialogs.askokcancel.call_args.args[1]
         )
         self.window.buttons["check"].invoke()
         self.deliver("needs_attention", kind="check-updates", reason="operation_unverified")
@@ -131,6 +132,31 @@ class DesktopWindowTests(unittest.TestCase):
         self.assertFalse(self.home.exists())
         self.assertNotIn("stop", [r[0] for r in self.requests])
         self.commands.spawn.assert_not_called()
+
+    def test_linux_update_waits_for_handoff_before_closing(self):
+        self.deliver("running", start_at_login=False, background_registered=True)
+        self.window.buttons["check"].invoke()
+        self.deliver(
+            "update_check",
+            kind="check-updates",
+            status="available",
+            installed_version="1.0.0",
+            installed_revision=1,
+            available_version="1.1.0",
+            available_revision=2,
+            checked_at=1792540000,
+            proposal_sha256="a" * 64,
+        )
+        self.assertEqual(self.requests[-1][0:2], ("apply-update", "apply-update"))
+        self.assertEqual(self.update_selections[-1], "a" * 64)
+        self.assertTrue(self.window.busy)
+        self.assertFalse(self.window.closing)
+        self.deliver("update_launch", kind="apply-update", status="failed")
+        self.assertFalse(self.window.closing)
+        self.window.dialogs.showerror.assert_called_once()
+        self.deliver("update_launch", kind="apply-update", status="launched")
+        self.assertTrue(self.window.closing)
+        self.assertNotIn("stop", [r[0] for r in self.requests])
 
     def test_closing_waits_for_the_update_check_without_showing_a_late_dialog(self):
         self.deliver("running", start_at_login=False, background_registered=True)
