@@ -368,10 +368,15 @@ def _names(root: Path) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-def _capture(anchor: ServicePaths, application: Path) -> tuple[RegisteredConsumer, ...]:
+def _capture(anchor: ServicePaths, application: Path, pending_update=None):
     root = anchor.directory.parent
     directory(root, private=True)
-    application_directory(application)
+    if pending_update is None:
+        application_directory(application)
+    else:
+        from .application import require_windows_recovery_application
+
+        require_windows_recovery_application(application, pending_update)
     known, consumers = set(), []
     for name in _names(root):
         if name == ".coordination":
@@ -519,9 +524,9 @@ def read_package_records(path: Path) -> tuple[bytes, ...]:
 
 
 class RegistrationSnapshot:
-    def __init__(self, anchor, application, consumers):
+    def __init__(self, anchor, application, consumers, pending_update=None):
         self._anchor, self._application, self._consumers = anchor, application, consumers
-        self._current_consumers = consumers
+        self._current_consumers, self._pending_update = consumers, pending_update
         self._owner = (os.getpid(), threading.current_thread())
         self._active = True
         self._digest = self._fingerprint(consumers)
@@ -559,9 +564,9 @@ class RegistrationSnapshot:
     def require_current(self) -> None:
         if not self._active or (os.getpid(), threading.current_thread()) != self._owner:
             raise DesktopServiceError("registration_inventory_unavailable")
-        if self._fingerprint(_capture(self._anchor, self._application)) != self._fingerprint(
-            self._current_consumers
-        ):
+        if self._fingerprint(
+            _capture(self._anchor, self._application, self._pending_update)
+        ) != self._fingerprint(self._current_consumers):
             raise DesktopServiceError("registration_changed")
 
     def require_package_intent(self, intent, records: tuple[bytes, ...]) -> None:
@@ -668,9 +673,9 @@ class RegistrationSnapshot:
                 self._current_consumers = expected
 
     def _capture_matches(self, consumers):
-        return self._fingerprint(_capture(self._anchor, self._application)) == self._fingerprint(
-            consumers
-        )
+        return self._fingerprint(
+            _capture(self._anchor, self._application, self._pending_update)
+        ) == self._fingerprint(consumers)
 
     def retire(self, consumer: RegisteredConsumer, *, retirement_prefix=None) -> None:
         """Retire one settled consumer while retaining the private inventory lease.
@@ -698,7 +703,7 @@ class RegistrationSnapshot:
 
 
 @contextmanager
-def registered_consumers(anchor: ServicePaths, application: Path):
+def registered_consumers(anchor: ServicePaths, application: Path, *, pending_update=None):
     """Hold the current user's saved selections, including stopped instances.
 
     Call require_current immediately before the owning operation uses the digest.
@@ -719,13 +724,20 @@ def registered_consumers(anchor: ServicePaths, application: Path):
         or os.getgid() != os.getegid()
     ):
         raise DesktopServiceError("registration_inventory_unavailable")
-    if not application.is_absolute() or application.resolve(strict=True) != application:
+    if pending_update is not None and (
+        anchor.platform != "win32" or type(pending_update) is not tuple or len(pending_update) != 2
+    ):
+        raise DesktopServiceError("invalid_application_update")
+    if (
+        not application.is_absolute()
+        or application.resolve(strict=pending_update is None) != application
+    ):
         raise DesktopServiceError("invalid_app_bundle")
     with registration_locked(anchor.directory.parent), ExitStack() as custody:
-        consumers = _capture(anchor, application)
+        consumers = _capture(anchor, application, pending_update)
         for consumer in consumers:
             custody.enter_context(locked(consumer.paths.directory / "operator.lock"))
-        snapshot = RegistrationSnapshot(anchor, application, consumers)
+        snapshot = RegistrationSnapshot(anchor, application, consumers, pending_update)
         try:
             snapshot.require_current()
             yield snapshot

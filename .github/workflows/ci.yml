@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -191,13 +191,13 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows_bootstrap/chocolatey_probe.ps1
 
   windows-owner:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' || inputs.focused_check == 'windows-removal' || inputs.focused_check == 'windows-registration' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-recovery' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' || inputs.focused_check == 'windows-removal' || inputs.focused_check == 'windows-registration' }}
     name: Windows / native owner ${{ matrix.scope }} (unqualified)
     runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON(inputs.focused_check == 'windows-registration' && '["registration"]' || inputs.focused_check == 'windows-inspection' && '["inspection"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || inputs.focused_check == 'windows-removal' && '["removal"]' || '["inspection", "completion", "continuation", "removal"]') }}
+        scope: ${{ fromJSON(inputs.focused_check == 'windows-registration' && '["registration"]' || inputs.focused_check == 'windows-inspection' && '["inspection"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-recovery' && '["recovery"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || inputs.focused_check == 'windows-removal' && '["removal"]' || '["inspection", "recovery", "completion", "continuation", "removal"]') }}
     # Includes cold MSVC setup and disposable Windows account/profile creation.
     # Per-channel and process deadlines remain bounded by the fixture itself.
     timeout-minutes: 9

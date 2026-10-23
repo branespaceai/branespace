@@ -224,7 +224,7 @@ def application_child_process(environment: dict[str, str]):
 
 
 @contextmanager
-def _windows_update_record(application, update_id, selection_digest, *, completed):
+def _windows_update_record(application, update_id, selection_digest, *, completed, recovery=False):
     """Read an exact protected pending/completed record under native custody."""
     from pathlib import Path
     from uuid import UUID
@@ -243,6 +243,7 @@ def _windows_update_record(application, update_id, selection_digest, *, complete
         sys.platform != "win32"
         or not isinstance(application, Path)
         or application == application.parent
+        or (recovery and completed)
         or not canonical
         or type(selection_digest) is not str
         or re.fullmatch(r"[0-9a-f]{64}", selection_digest) is None
@@ -253,14 +254,34 @@ def _windows_update_record(application, update_id, selection_digest, *, complete
     ).encode("ascii")
     try:
         api, native = WindowsArtifactApi(), _WindowsLeaseApi()
-        with api.root_chain(application) as handles:
-            before = _inspect(api, handles[-1], profile="shared")
-            ancestors = tuple(_ancestor(api, handle) for handle in handles[:-1])
+        root = application.parent if recovery else application
+        with api.root_chain(root) as handles:
+            before = None if recovery else _inspect(api, handles[-1], profile="shared")
+            parents = handles if recovery else handles[:-1]
+
+            def ancestor_facts():
+                observed = tuple(_ancestor(api, handle) for handle in parents)
+                # Recovery keeps parent identity/security, not directory timestamps:
+                # the admitted file moves necessarily change their child inventory.
+                return (
+                    tuple(
+                        (facts.identity, facts.attributes, facts.links, facts.directory, security)
+                        for facts, security in observed
+                    )
+                    if recovery
+                    else observed
+                )
+
+            ancestors = ancestor_facts()
             name = native.c.create_unicode_buffer(32768)
             size = native.name(handles[-1], name, len(name), 0)
             if not 0 < size < len(name) or not name.value.startswith("\\\\?\\"):
                 raise ApplicationCustodyError("The native update reservation is unavailable.")
-            application_name = Path(name.value).name
+            if recovery and Path(name.value[4:]) != application.parent:
+                raise ApplicationCustodyError("The native update parent changed.")
+            application_name = application.name if recovery else Path(name.value).name
+            validate_windows_component(application_name)
+            parent = handles[-1] if recovery else handles[-2]
             marker = (
                 application_name + ".branespace-completed." + update_id
                 if completed
@@ -269,7 +290,7 @@ def _windows_update_record(application, update_id, selection_digest, *, complete
             validate_windows_component(marker)
             # Reopen the same metadata handle for bounded reading while the installer
             # retains write custody. Sharing write does not grant this reader a write.
-            with api.opened(handles[-2], marker, directory=False, metadata_only=True) as selected:
+            with api.opened(parent, marker, directory=False, metadata_only=True) as selected:
                 owned = native.reopen(selected, 0x80000000, 3, 0x00200000)
                 if owned in (None, native.c.c_void_p(-1).value):
                     raise ApplicationCustodyError("The native update reservation is unavailable.")
@@ -281,8 +302,11 @@ def _windows_update_record(application, update_id, selection_digest, *, complete
                             record[0].size != len(expected)
                             or api.read(owned, len(expected)) != expected
                             or _inspect(api, owned, profile="shared") != record
-                            or _inspect(api, handles[-1], profile="shared") != before
-                            or tuple(_ancestor(api, handle) for handle in handles[:-1]) != ancestors
+                            or (
+                                not recovery
+                                and _inspect(api, handles[-1], profile="shared") != before
+                            )
+                            or ancestor_facts() != ancestors
                         ):
                             raise ApplicationCustodyError("The native update reservation changed.")
 
@@ -309,3 +333,30 @@ def windows_update_completion(application, update_id, selection_digest):
         application, update_id, selection_digest, completed=True
     ) as require:
         yield require
+
+
+@contextmanager
+def windows_update_recovery_reservation(application, update_id, selection_digest):
+    """Hold the original pending record even between application-directory moves.
+
+    Only the protected parent and exact record are admitted here. This does not
+    authenticate an application, settle an instance, or permit replacement/startup.
+    Normal pending and completed readers continue to require the application.
+    """
+    with _windows_update_record(
+        application, update_id, selection_digest, completed=False, recovery=True
+    ) as require:
+        yield require
+
+
+def require_windows_recovery_application(application, pending_update):
+    """Admit missing application metadata only under its exact retained hold."""
+    from branespace.app.runtime.desktop.inputs import directory
+
+    try:
+        application.lstat()
+    except FileNotFoundError:
+        with windows_update_recovery_reservation(application, *pending_update):
+            return
+    # An existing unsafe, indirect or unreadable object is never absence.
+    directory(application)

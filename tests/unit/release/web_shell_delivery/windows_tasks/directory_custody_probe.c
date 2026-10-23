@@ -272,6 +272,13 @@ static int recovery_case(const wchar_t *parent, unsigned phase, int after, unsig
     if (!check(interrupted == BRANESPACE_GUARD_REVIEW && !fault_step, "real-publication-interruption")) goto done;
     branespace_windows_update_guard_close(old); old = NULL;
     branespace_windows_update_guard_close(next); next = NULL;
+    if (damage == 10) {
+        /* Keep a real publication gap for the separate ordinary-user reader. */
+        ok = phase == 7 && after && GetFileAttributesW(p->app) == INVALID_FILE_ATTRIBUTES &&
+            marker_matches(p->app) && marker_matches(p->stage);
+        if (ok) puts("publication-gap-retained-for-private-recovery-reader");
+        goto done;
+    }
     if (damage == 1 || damage == 2 || damage == 6) {
         if (FAILED(StringCchPrintfW(p->path, PATH_CAPACITY, L"%s\\new-Branespace.exe", p->work))) goto done;
         if (damage == 1) {
@@ -359,6 +366,15 @@ done:
 
 int wmain(int argc, wchar_t **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0);
+    if (argc == 3 && !wcscmp(argv[2], L"recover-gap")) {
+        wchar_t app[PATH_CAPACITY]; BranespaceWindowsUpdateGuard *old = NULL, *next = NULL;
+        if (FAILED(StringCchPrintfW(app, PATH_CAPACITY, L"%s\\recovery-7-1-10", argv[1]))) return 2;
+        int recovered = branespace_windows_update_recover_files(app, reservation, sizeof(reservation)-1, &old, &next);
+        if (old) branespace_windows_update_guard_close(old);
+        if (next) branespace_windows_update_guard_close(next);
+        if (!recovered) puts("publication-gap-recovered-with-pending-hold");
+        return recovered ? 1 : 0;
+    }
     if (argc != 2) return 2;
     wchar_t leaf[PATH_CAPACITY], moved[PATH_CAPACITY], content[PATH_CAPACITY];
     if (FAILED(StringCchPrintfW(leaf, PATH_CAPACITY, L"%s\\original", argv[1])) ||
@@ -416,6 +432,7 @@ int wmain(int argc, wchar_t **argv) {
             if (!recovery_case(argv[1], phase, after, 0)) goto done;
     for (unsigned damage = 1; damage <= 9; ++damage)
         if (!recovery_case(argv[1], damage == 8 ? 13 : 6, 1, damage)) goto done;
+    if (!recovery_case(argv[1], 7, 1, 10)) goto done;
 #endif
     result = 0;
 done:

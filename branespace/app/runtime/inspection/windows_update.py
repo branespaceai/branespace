@@ -1,6 +1,6 @@
-"""Read-only reconciliation of private Windows state after native file completion.
+"""Read-only reconciliation of pending or completed native Windows updates.
 
-The protected completion receipt supplies file authority. Private records only
+Protected pending/completion records bind the native request. Private records only
 reconstruct the exact account inventory; they cannot authorize file replacement,
 repeat database admission, or establish runtime custody from private records.
 """
@@ -14,6 +14,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from uuid import UUID
 
 from branespace.app.runtime.custody import registration_update as registration
 from branespace.app.runtime.custody.application_guard import windows_package_request
@@ -50,11 +51,24 @@ class WindowsPackageRecovery:
     require_completed: Callable[[], None]
 
 
-def _retained(anchor):
-    journal = registration._read(anchor)
-    if journal is None:
-        raise DesktopServiceError("update_incomplete")
-    update_id = journal["update_id"]
+def _retained(anchor, *, pending_id=None):
+    if pending_id is None:
+        journal = registration._read(anchor)
+        if journal is None:
+            raise DesktopServiceError("update_incomplete")
+        update_id = journal["update_id"]
+    else:
+        try:
+            if type(pending_id) is not str or str(UUID(pending_id)) != pending_id:
+                raise ValueError
+        except ValueError:
+            raise DesktopServiceError("invalid_application_update") from None
+        update_id = pending_id
+    phases = (
+        {"backed_up", "admitting_storage", "storage_admitted", "registering", "selected"}
+        if pending_id is not None
+        else {"selected", "publishing", "published", "completing", "repairing", "completed"}
+    )
     attempt = anchor.directory.parent.parent / "package-updates" / update_id
     directory(attempt.parent, private=True)
     directory(attempt, private=True)
@@ -78,15 +92,7 @@ def _retained(anchor):
         or set(state) != {"schema", "phase"}
         or state["schema"] != "branespace.package_owner_update_state.v1"
         or type(state["phase"]) is not str
-        or state["phase"]
-        not in {
-            "selected",
-            "publishing",
-            "published",
-            "completing",
-            "repairing",
-            "completed",
-        }
+        or state["phase"] not in phases
         or type(value["registrations"]) is not list
         or type(value["storage_intents"]) is not list
         or not 1 <= len(value["registrations"]) == len(value["storage_intents"]) <= 64
@@ -227,3 +233,165 @@ def completed_package_recovery(anchor, spec):
                 proof,
             )
             proof()
+
+
+@dataclass(frozen=True, slots=True)
+class WindowsPendingRecovery:
+    """Read-only private facts; file recovery still needs fresh owner custody."""
+
+    snapshot: RegistrationSnapshot
+    plans: tuple[registration.RegistrationUpdatePlan, ...]
+    attempt: Path
+    request: bytes
+    scopes: tuple
+    bindings: tuple
+    publications: tuple
+    backups: tuple
+
+
+def _pending_plan(consumer, entry, storage_intent, spec, installed, update_id, attempt):
+    from branespace.app.runtime.custody.direct_update import _replacement
+    from branespace.app.runtime.custody.personal_backup import inspect_update_backup
+    from branespace.app.runtime.custody.storage import inspect_selected_core_update
+
+    home = consumer.paths.home
+    windows.WindowsUserTask(consumer.paths).require_retirement_ready(consumer.selection)
+    with personal_storage_runtime(home, require_existing=True):
+        binding, publication = capture_maintenance_state(home)
+        plan = registration.RegistrationUpdatePlan.from_recovery(
+            entry,
+            selected=consumer.selection,
+            replacement=_replacement(
+                consumer.selection,
+                spec,
+                installed,
+            ),
+            binding=binding,
+            update_id=update_id,
+        )
+        intent = (
+            None
+            if storage_intent is None
+            else CoreStorageMaintenance.from_bytes(json_bytes(storage_intent))
+        )
+        if (
+            (
+                intent is None
+                and (
+                    plan.storage_before != plan.storage_after
+                    or entry["migration_digest"] is not None
+                )
+            )
+            or (
+                intent is not None
+                and intent
+                != CoreStorageMaintenance(
+                    plan.storage_before, plan.storage_after, entry["migration_digest"]
+                )
+            )
+            or (publication is not None and publication != intent)
+        ):
+            raise DesktopServiceError("update_storage_recovery_required")
+        scope = None
+        if publication is None and binding == plan.storage_before and intent is not None:
+            scope = inspect_selected_core_update(
+                home, before=plan.storage_before, after=plan.storage_after
+            )
+            scope.storage.require_compatible_forward()
+            if scope.intent != intent:
+                raise DesktopServiceError("storage_selection_changed")
+        elif publication is None and (
+            binding != plan.storage_after or select_core_storage(home).binding != binding
+        ):
+            raise DesktopServiceError("storage_selection_changed")
+        backup = inspect_update_backup(attempt, plan, scope=scope, publication=intent)
+        # The native file journal may already contain moves. No new backup can
+        # be invented after that point; Apply must verify the retained archive
+        # under fresh exclusive storage custody before allowing another move.
+        if backup["backup_required"] and backup["manifest_digest"] is None:
+            raise DesktopServiceError("update_storage_recovery_required")
+    if consumer.selection == plan.after and binding != plan.storage_after:
+        raise DesktopServiceError("update_registration_changed")
+    journal = registration._read(consumer.paths)
+    if (
+        journal is not None
+        and journal["update_id"] == update_id
+        and (
+            journal["phase"] == "completed"
+            or (journal["phase"] == "selected" and binding != plan.storage_after)
+        )
+    ):
+        raise DesktopServiceError("update_registration_changed")
+    return plan, scope, binding, publication, backup
+
+
+@contextmanager
+def pending_package_recovery(request, update_id, candidate_spec):
+    """Inspect the original account request before native file completion.
+
+    Called with the authenticated candidate and original native request. The
+    protected pending record permits reading a temporarily absent application;
+    it supplies no file identity, database, stop or restart authority. This
+    read-only scope cannot perform the later repair or release its startup hold.
+    """
+    from branespace.app.runtime.custody.application import windows_update_recovery_reservation
+    from branespace.app.runtime.custody.registrations import _registration_facts
+
+    if sys.platform != "win32":
+        raise DesktopServiceError("desktop_user_required")
+    owner = windows.user_sid()
+    original, installed, records, compatibility, digest = windows_package_request(
+        request, update_id
+    )
+    retained = _retained(original, pending_id=update_id)
+    attempt, value, _state, saved_request, target, saved_compatibility, anchor = retained
+    if (
+        saved_request != request
+        or anchor != original
+        or target != installed
+        or saved_compatibility != compatibility
+        or candidate_spec.expected_compatibility_record_sha256 != "sha256:" + compatibility
+    ):
+        raise DesktopServiceError("update_selection_changed")
+    verify_web_shell_release(
+        **{key: getattr(candidate_spec, key) for key in application.RELEASE_FILES},
+        expected_compatibility_record_sha256=candidate_spec.expected_compatibility_record_sha256,
+    )
+    with (
+        windows_update_recovery_reservation(installed, update_id, digest) as proof,
+        registered_consumers(original, installed, pending_update=(update_id, digest)) as snapshot,
+    ):
+        if _retained(original, pending_id=update_id) != retained:
+            raise DesktopServiceError("update_selection_changed")
+        if len(snapshot.consumers) != len(value["registrations"]):
+            raise DesktopServiceError("registration_changed")
+        observed = tuple(
+            _pending_plan(consumer, entry, intent, candidate_spec, installed, update_id, attempt)
+            for consumer, entry, intent in zip(
+                snapshot.consumers, value["registrations"], value["storage_intents"], strict=True
+            )
+        )
+        plans = tuple(item[0] for item in observed)
+        registration.reconcile_registration_origin(
+            snapshot, plans, expected_sha256=value["private_registrations_sha256"]
+        )
+        if records != tuple(
+            (
+                "\n".join((*_registration_facts(consumer.paths, plan.before, owner), "active", ""))
+            ).encode("ascii")
+            for consumer, plan in zip(snapshot.consumers, plans, strict=True)
+        ):
+            raise DesktopServiceError("registration_changed")
+        proof()
+        snapshot.require_current()
+        yield WindowsPendingRecovery(
+            snapshot,
+            plans,
+            attempt,
+            request,
+            *(tuple(item[index] for item in observed) for index in range(1, 5)),
+        )
+        if _retained(original, pending_id=update_id) != retained:
+            raise DesktopServiceError("update_selection_changed")
+        snapshot.require_current()
+        proof()
