@@ -211,6 +211,12 @@ class PendingWindowsRecoveryTests(CompletedWindowsRepairFixture):
                 self.assertEqual(pending.plans, (self.plan,))
                 self.assertEqual(pending.scopes, (scope,))
                 self.assertEqual(pending.backups[0]["manifest_digest"], "d" * 64)
+            write_bytes(self.paths.selection, json_bytes(self.after.payload()), replace=True)
+            self.journal("pending")
+            with self.assertRaises(DesktopServiceError), self.inspect():
+                self.fail("A new private selection was admitted before storage completion")
+            write_bytes(self.paths.selection, json_bytes(self.before.payload()), replace=True)
+            (self.paths.directory / "registration-update.json").unlink()
             scope.intent = replace(maintenance, migration_digest="e" * 64)
             with self.assertRaises(DesktopServiceError), self.inspect():
                 self.fail("A changed migration plan borrowed the earlier backup")

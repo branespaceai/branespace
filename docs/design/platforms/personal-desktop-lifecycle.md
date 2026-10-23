@@ -21811,3 +21811,56 @@ file routine can be used. Post-completion private recovery remains its separate
 readback path. The prepared clean schema-update VM fixture is unchanged and pending.
 No release artifact, compatibility repin, production publication, main-checkout
 integration or dev-data reset was performed.
+
+
+### Windows pending recovery across directory placement — R&D, 2026-10-23
+
+The file-recovery integration exposed a concrete intermediate state: after moving
+old files to their retained location, the installed application directory may be
+absent. Ordinary registration inspection correctly rejects a missing application,
+but an explicit repair must still inspect the original account's saved selections.
+
+The recovery-only reader now checks the exact original protected pending record
+under trusted parent custody. It accepts neither a different request/digest nor
+an existing unsafe or indirect application. Normal pending/completion readers
+retain their existing application requirement. The recovery reader compares parent
+identity, type and security while allowing the child-directory timestamps that
+necessarily change during the recorded moves. It grants no application execution,
+replacement, database admission, shutdown or restart authority.
+
+Private pending inspection reconstructs the original account inventory and before/
+after storage coordinates, retains the original candidate and native request binding,
+and rejects changed selections, live tasks, unsupported phases or missing backup
+requirements. A schema-changing update must already have its recorded backup receipt;
+subsequent Apply still has to verify that archive under exclusive storage custody.
+This read-only inspection is implemented, but the full native multi-account repair
+command and its mutating participant remain to be connected and rehearsed.
+
+Focused hosted Windows run
+[39891487117](https://github.com/branespaceai/branespace/actions/runs/39891487117)
+passed on `4a62d8b71297ecb036b1335e68ed417e9b1e1bbb` with
+`focused_check=windows-recovery`. The native writer left a real NTFS publication gap;
+a disposable ordinary account read the exact reservation, rejected ordinary and
+mismatched reads, retained its proof while the administrator completed the proven
+moves, and then read the restored application normally. This also reran the 37
+file-recovery cases, existing publication/completion checks, coordinator contracts
+and strict MSVC build. The fixture uses inert application bytes and opens no instance
+or database. Its log is `/private/tmp/brane-windows-pending-recovery-native-pass-20261023.log`.
+
+Local checks use real private registration files and SQLite with native Windows
+identity, Scheduler, release and reservation checks substituted. Ten pending-recovery
+checks and ten existing completed-recovery checks passed; the 13 affected desktop
+architecture checks also passed. The first local run exposed a fixture that still
+used macOS application paths for its Windows replacement helper; its failure is
+retained in `/private/tmp/brane-windows-pending-recovery-first-20261023.log`.
+The corrected focused logs are `/private/tmp/brane-windows-pending-recovery-focused-20261023.log`
+and `/private/tmp/brane-windows-pending-recovery-boundary-20261023.log`.
+Scoped Ruff, diff checks and repository structure checks passed; structural counts
+are 7,392 source files, 1,363 Git-owned directories, 949 legacy Python packages and
+486 existing warning observations. No new structural exception was introduced.
+
+The pending real-VM clean schema-update acknowledgement fixture remains unchanged
+at its earlier `884a5bbb0` source. This new check does not replace that rehearsal or
+qualify the full installer. Public publication, dependent-repository repinning,
+release-artifact rebuilds, main-checkout integration and development-data reset
+remain outside this slice.

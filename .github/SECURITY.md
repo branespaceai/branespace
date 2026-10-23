@@ -541,9 +541,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   proven unfinished moves without overwriting destinations or clearing the startup
   hold. A previously archived file journal is read back before finishing its pending
   receipt. Changed objects, contradictory progress and concurrent custody refuse.
-  Native fault checks cover this bounded file phase. Connecting it to the original
-  multi-account participant recovery and installer entry remains unfinished work;
-  the helper itself proves no private settlement, backup or storage admission.
+  Native fault checks cover this bounded file phase. Ordinary-account pending
+  inspection now binds the original private request, inventory, storage delta and
+  backup requirement to that exact protected reservation. During the gap between
+  directory moves it reads the parent and reservation under native custody; an
+  existing unsafe application never counts as absence. Parent identity and access
+  checks remain stable across legitimate child moves. Normal startup/completion
+  readers still require the application. This read-only inspection proves no
+  exclusive runtime/storage custody or archive validity. Connecting it and the
+  file helper to the multi-account repair protocol and installer entry remains
+  unfinished work; neither helper supplies those missing authorities.
   Post-completion recovery passes native custody and real Core/Shell checks with
   substituted release admission and task dispatch; a full installer repair remains
   unproven. The Windows desktop exposes the existing inspected, confirmed repair
