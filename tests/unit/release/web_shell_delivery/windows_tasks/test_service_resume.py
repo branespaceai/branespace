@@ -228,7 +228,9 @@ class ResumeProtocolTests(unittest.TestCase):
 
 class SelectedResumeAuthorityTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        temporary = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        root = temporary / "resume-authority"
+        directory(root, private=True, create=True)
         self.paths = SimpleNamespace(platform="win32", home=root, directory=root)
         self.selected = SimpleNamespace(
             installation_id=str(uuid4()),
@@ -290,6 +292,49 @@ class SelectedResumeAuthorityTests(unittest.TestCase):
         self.shared.require_active.assert_called_once()
         self.task.require_definition.assert_called_once_with(self.selected)
 
+    def test_final_selection_waits_for_transient_native_storage_binding_contention(self):
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+        from branespace.bootstrap.storage.files import _directory
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+
+        self.paths.home = ensure_home(self.paths.home / "contended-home")
+        initialize_selected_core(self.paths.home)
+        binding = capture_settled_binding(self.paths.home)
+        self.evidence["storage_after_sha256"] = hashlib.sha256(binding.to_bytes()).hexdigest()
+        write_bytes(
+            self.paths.directory / registration_update._FILENAME,
+            json_bytes(self.evidence),
+            replace=True,
+        )
+        entered, released = threading.Event(), threading.Event()
+
+        def hold_binding():
+            with _directory(self.paths.home):
+                entered.set()
+                released.wait(5)
+
+        def read_binding(home, **options):
+            timer = threading.Timer(0.1, released.set)
+            timer.start()
+            try:
+                return capture_settled_binding(home, **options)
+            finally:
+                timer.join()
+
+        holder = threading.Thread(target=hold_binding)
+        holder.start()
+        try:
+            self.assertTrue(entered.wait(5), "Binding lock was not acquired")
+            with patch.object(native_resume, "capture_settled_binding", side_effect=read_binding):
+                selected, evidence, _, _ = native_resume._windows_selected(self.paths)
+            self.assertIs(selected, self.selected)
+            self.assertEqual(evidence, self.evidence)
+            self.assertEqual(capture_settled_binding(self.paths.home), binding)
+        finally:
+            released.set()
+            holder.join(5)
+        self.assertFalse(holder.is_alive())
+
     def test_changed_original_request_refuses_completion_before_public_checks(self):
         with self.assertRaises(DesktopServiceError):
             native_resume._windows_selected(self.paths, request=b"other")
@@ -305,7 +350,12 @@ class SelectedResumeAuthorityTests(unittest.TestCase):
         self.completed.assert_not_called()
 
     def test_already_completed_or_previously_stopped_journal_cannot_resume(self):
-        for change in ({"phase": "completed"}, {"was_running": False}, {"after_sha256": "e" * 64}):
+        for change in (
+            {"phase": "completed"},
+            {"was_running": False},
+            {"after_sha256": "e" * 64},
+            {"storage_after_sha256": "e" * 64},
+        ):
             write_bytes(
                 self.paths.directory / registration_update._FILENAME,
                 json_bytes(self.evidence | change),

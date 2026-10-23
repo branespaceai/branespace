@@ -225,11 +225,11 @@ try {
         return
     }
     if ($Scope -ceq 'continuation') {
-        # These three resource/real-child tests explicitly substitute Scheduler
+        # Real binding contention plus resource/real-child checks substitute Scheduler
         # dispatch and package admission. They do not use the native installer
         # fixture's unrelated signed app, registry or startup-task publication.
         CreateOrdinaryAccount
-        $code = "import sys;sys.path.insert(0,sys.argv[1]);from tests.unit.release.web_shell_delivery.windows_tasks.test_service_resume import exercise_native_resume;exercise_native_resume();exercise_native_resume(running=True);print('ordinary-process-service-resume-checks-passed',flush=True)"
+        $code = "import sys,unittest;sys.path.insert(0,sys.argv[1]);from tests.unit.release.web_shell_delivery.windows_tasks import test_service_resume as fixture;result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(fixture.SelectedResumeAuthorityTests));assert result.wasSuccessful();fixture.exercise_native_resume();fixture.exercise_native_resume(running=True);print('ordinary-process-service-resume-checks-passed',flush=True)"
         $arguments = '-I -B -c "{0}" "{1}"' -f $code,(Get-Location).Path
         $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-continuation'
         Line $client 'ordinary-process-service-resume-checks-passed' 120000

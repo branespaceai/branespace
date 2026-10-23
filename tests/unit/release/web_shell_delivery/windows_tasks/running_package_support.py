@@ -231,13 +231,25 @@ def catalog_roots(resources):
     return (root,)
 
 
+def _update_failure_diagnostic(home, stage, error):
+    """Keep the failing location, excluding raw exception text and request data."""
+    from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
+
+    record = {
+        "stage": stage,
+        "exception": type(error).__name__,
+        "frames": [
+            {"file": Path(frame.filename).name, "function": frame.name, "line": frame.lineno}
+            for frame in traceback.extract_tb(error.__traceback__)[-16:]
+        ],
+    }
+    # Losing diagnostics must not replace or replay the original failure.
+    with suppress(OSError, DesktopServiceError):
+        write_bytes(home / "logs" / ("fixture-update-" + uuid4().hex + ".json"), json_bytes(record))
+
+
 def _owner_preflight_diagnostics(home, owner):
     """Retain bounded failure locations before the native protocol closes them."""
-    from branespace.app.runtime.desktop.files import (
-        DesktopServiceError,
-        json_bytes,
-        write_bytes,
-    )
     from branespace.app.runtime.desktop.tls import bundled_tls_environment
 
     inspect = owner.inspect_package_update
@@ -252,27 +264,33 @@ def _owner_preflight_diagnostics(home, owner):
                 stage = "participant"
                 yield value
         except Exception as error:
-            frames = traceback.extract_tb(error.__traceback__)[-16:]
-            record = {
-                "stage": stage,
-                "exception": type(error).__name__,
-                "frames": [
-                    {
-                        "file": Path(frame.filename).name,
-                        "function": frame.name,
-                        "line": frame.lineno,
-                    }
-                    for frame in frames
-                ],
-            }
-            # Losing diagnostics must not replace or replay the original failure.
-            with suppress(OSError, DesktopServiceError):
-                write_bytes(
-                    home / "logs" / ("fixture-update-" + uuid4().hex + ".json"), json_bytes(record)
-                )
+            _update_failure_diagnostic(home, stage, error)
             raise
 
     owner.inspect_package_update = observed
+
+
+def _runner_completion_diagnostics(home, owner):
+    """Observe the final callback before the service runner records its fixed failure."""
+    run = owner._run_owned
+
+    def observed(paths, **options):
+        if paths.home != home:
+            raise AssertionError("Completion diagnostic escaped the disposable home")
+        callback = options.get("on_running")
+        if callback is not None:
+
+            def ready():
+                try:
+                    return callback()
+                except Exception as error:
+                    _update_failure_diagnostic(home, "completion", error)
+                    raise
+
+            options = options | {"on_running": ready}
+        return run(paths, **options)
+
+    owner._run_owned = observed
 
 
 def _observe_session(home, application, generation, session, *, console_attached, in_job):
@@ -350,6 +368,7 @@ def install():
         owner.verify_web_shell_release = release
     _task_diagnostics(home, windows)
     _owner_preflight_diagnostics(home, direct_update)
+    _runner_completion_diagnostics(home, runner)
     start = supervisor.start_web_shell
 
     def observed_start(spec, **options):

@@ -255,7 +255,7 @@ def _windows_selected(paths, *, request=None):
         or evidence["installation_id"] != selection.installation_id
         or evidence["after_sha256"] != _sha256(json_bytes(selection.payload()))
         or evidence["storage_after_sha256"]
-        != _sha256(capture_settled_binding(paths.home).to_bytes())
+        != _sha256(capture_settled_binding(paths.home, wait=True).to_bytes())
     ):
         raise DesktopServiceError("update_registration_changed")
     attempt = paths.directory.parent.parent / "package-updates" / evidence["update_id"]

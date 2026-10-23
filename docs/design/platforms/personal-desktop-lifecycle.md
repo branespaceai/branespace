@@ -74,10 +74,17 @@ The remaining completion checklist, in dependency order, is:
 
 The owner has reserved fresh-environment acceptance, final public documentation
 and production/public launch for a new chat. Those steps follow this handoff and
-are not silently included in R&D publication authority. No user command is currently
-pending for this checkpoint. Docker with the agreed memory and the Windows VM
-remain useful for the remaining disposable checks; ask for manual sign-in or
-administrator actions only when an actual native check requires them.
+are not silently included in R&D publication authority. The fresh Windows
+schema-update fixture reached file completion and storage admission, but its final
+private completion failed. Read-only checks verified both the required pre-update
+backup and the new schema. The final startup callback failed without retaining its
+exception; a reproduced transient binding-lock refusal is being corrected and
+checked on Windows before another full rehearsal.
+Its tested transfer is
+`/private/tmp/brane-windows-schema-update-20261023-fixed/prepare.txt`. Docker with
+the agreed memory and the Windows VM remain useful for the remaining disposable
+checks. Manual sign-in or administrator actions are requested only for an actual
+native check.
 
 ## Goal and completion checkpoints — 2026-10-15
 
@@ -21481,10 +21488,71 @@ the database, backup, application trees and diagnostics.
 Focused local validation passed the real SQLite capture/admission/verification
 scenario, including refusal of a mismatched receipt and a damaged archive, plus
 two runtime-observation checks. Two PowerShell archive checks were skipped on
-the Mac because PowerShell is absent. The existing focused Windows fixture CI
-also exercises the helper's `-I -S -B` preparation entrypoint; its execution and
-the actual interactive Windows VM update remain pending at this checkpoint.
+the Mac because PowerShell is absent. Focused Windows fixture CI
+[39875755002](https://github.com/branespaceai/branespace/actions/runs/39875755002)
+passed on `acf58928c`, including the helper's `-I -S -B` preparation entrypoint,
+PowerShell parsing, real archive/catalog verification and interrupted Prepare
+certificate cleanup. The interactive Windows VM update remains pending.
+Administrator Prepare and ordinary-account Prepare succeeded for fixture
+`a025ac59-0e89-4126-947e-008c72201cb0`, using protected inputs
+`BranespaceRunningUpdateInputs-88c1474a-a7df-4de2-bbfe-1eacc88f5ee4`.
+The real Task Scheduler task `ai.branespace.desktop.58c9ffab0934a9adc44e9705`
+started Core/Shell at `http://127.0.0.1:51561`. Administrator Update returned exit
+4: publication, storage admission, selection, file completion and public-record
+publication each reported success; private completion did not. This is an
+unconfirmed final restart, not a successful schema-update rehearsal. The owner
+was asked for saved startup/update diagnostics without retry, Verify or Finish.
+The temporary signing identity remains enrolled until the later Finish step.
+
+Strict MinGW compilation found signed-to-unsigned conversion warnings in two
+existing removal masks. `c898706a9` makes their `DWORD` operand explicit without
+changing their bit operation. Focused Windows removal CI
+[39876170412](https://github.com/branespaceai/branespace/actions/runs/39876170412)
+passed on that commit. The complete desktop, service and inspection helper
+then compiled with `-Wall -Wextra -Werror -Wconversion -Wshadow`. The initial
+failure remains in `/private/tmp/brane-windows-schema-update-20261023/native-build.log`;
+the successful build and exact source record are under
+`/private/tmp/brane-windows-schema-update-20261023-fixed/`.
+
+The fresh transfer uses that committed source, newly compiled native helpers and
+all 3,721 Core source hashes (114 files differ from the borrowed runtime baseline).
+Its 122 transferred members and complete rendered payload were checked again after
+assembly. It introduces no live instance, production certificate or release
+qualification. Prepare/owner Prepare/Update/owner Verify/Finish remain separate
+native account steps; uncertain attempts are inspected rather than repeated.
 
 Repository structure remains within the enforced limits (7,387 source files,
 1,363 Git-owned directories; 486 existing warnings). This is fixture preparation
 and focused conformance evidence, not Windows release qualification.
+
+
+### Windows final startup binding contention — 2026-10-23 (R&D)
+
+The owner supplied read-only diagnostics for schema-update fixture
+`a025ac59-0e89-4126-947e-008c72201cb0`, update
+`ab3eae9c-429c-4281-901c-ccd22cbf9181`. The newly selected Core and Shell started,
+then exited cleanly while the service runner recorded `startup_failed`. Its
+registration journal remained `selected` and its package attempt `completing`;
+the exact task was idle, enabled and registered. Final selection validation
+succeeded while idle. The real backup verifier confirmed the required backup,
+its pre-update schema and the updated database's new schema. This confirms the
+backup/admission stages, not completed restart or release qualification.
+
+The service runner swallowed an exception from its `on_running` callback. That
+callback repeats authoritative selected-storage validation, but it used an
+optional-reporting helper which refuses binding-lock contention immediately.
+A deterministic test with the real binding lock reproduced that refusal and
+failed before the correction. The Windows final check now requests the binding
+lock's existing bounded wait. Optional reporters remain nonblocking; selection,
+maintenance and exact digest checks are unchanged. The original VM exception
+was not retained, so this remains a supported cause to verify in the full
+scenario rather than a conclusive attribution of that attempt.
+
+Disposable fixture instrumentation now retains bounded callback exception
+classes and source locations before the runner handles them, without raw
+exception messages or request data. Local focused tests ran 22 cases: 20 passed
+and two PowerShell-only archive checks skipped on macOS. The focused Windows
+continuation job now runs the real contention regression under its ordinary
+account before the existing Core/Shell continuation checks. Its execution and
+the corrected full VM rehearsal remain pending. No uncertain update was retried,
+no backup restored and no task or certificate removed by these checks.

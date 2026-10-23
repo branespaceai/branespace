@@ -623,6 +623,35 @@ class RunningPackageArtifactTests(unittest.TestCase):
         (self.runtime / "desktop-runtime.json").write_text("{}\n")
         (self.runtime / "branespace-ca.pem").write_bytes(b"synthetic CA bytes\n")
 
+    def test_completion_failure_survives_runner_handling_without_replay_or_raw_details(self):
+        paths = SimpleNamespace(home=self.home)
+        error = DesktopServiceError("private callback input")
+        callback = MagicMock(side_effect=error)
+        caught = []
+
+        def run(actual_paths, **options):
+            self.assertIs(actual_paths, paths)
+            self.assertIs(options["native_custody"], custody)
+            try:
+                options["on_running"]()
+            except DesktopServiceError as failure:
+                caught.append(failure)
+            return 0
+
+        custody = object()
+        owner = SimpleNamespace(_run_owned=run)
+        self.support._runner_completion_diagnostics(self.home, owner)
+        self.assertEqual(owner._run_owned(paths, native_custody=custody, on_running=callback), 0)
+        self.assertEqual(caught, [error])
+        callback.assert_called_once_with()
+        files = list((self.home / "logs").glob("fixture-update-*.json"))
+        self.assertEqual(len(files), 1)
+        record = json.loads(files[0].read_bytes())
+        self.assertEqual(record["stage"], "completion")
+        self.assertEqual(record["exception"], "DesktopServiceError")
+        self.assertIn("ready", [frame["function"] for frame in record["frames"]])
+        self.assertNotIn("private callback input", files[0].read_text())
+
     def archive(self, *, refused=False):
         powershell = shutil.which("pwsh") or shutil.which("powershell.exe")
         if powershell is None:
