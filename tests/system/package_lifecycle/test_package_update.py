@@ -877,7 +877,7 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         self.replace(process)
         self.end(process, successful=False)
         self.assertTrue(self.pending.exists())
-        self.probe("verify:" + self.intent.update_id + ":stopped")
+        self.probe("verify:" + self.intent.update_id + ":backed_up")
         resumed = HeldPackageRepairTests.resume(self)
         self.assertEqual(self.line(resumed), "1 3")
         self.finish(resumed)

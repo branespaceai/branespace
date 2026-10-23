@@ -113,7 +113,7 @@ try {
     $build=Join-Path $work 'build.cmd'
     [IO.File]::WriteAllText($build,(@('@echo off',('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\application_recovery.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
     $installerBuild=Join-Path $work 'installer-build'

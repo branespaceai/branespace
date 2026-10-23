@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -546,7 +546,7 @@ jobs:
           PYCODE
 
   macos-packages:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'macos-packages' }}
     name: macOS / ${{ matrix.architecture }} native package lifecycle (unqualified)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
