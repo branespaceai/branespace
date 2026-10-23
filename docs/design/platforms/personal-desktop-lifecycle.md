@@ -22938,3 +22938,69 @@ The remaining plugin-owned verifiers and the complete disposable combined
 workflow still need integration. No final artifacts, compatibility-lock repins,
 canonical release evidence or hosted CI were produced. Windows interrupted-update
 inspection still awaits the owner's SSH setup; its retained fixture is unchanged.
+
+
+### Four plugin verifier project boundaries — R&D, 2026-10-23
+
+The Ollama, OpenAI, public-text link-filter and local-lexical verifiers now keep
+project execution separate from complete-repository verification. Each accepts
+its standalone checkout or its exact direct project directory in the shared
+plugin checkout. Tests, imports, artifact bindings and Ruff still use the project
+directory. Git inspection before and after those phases covers the entire
+repository, including other plugins, and reports the project subdirectory.
+Aliases, Git redirection, dirty or ignored sibling files and changes made during
+verification remain refusals. Core source selection and the frozen runtime test
+inventories are unchanged.
+
+Existing Git and temporary-file verification moved into plugin-local tooling
+modules. AST comparisons verified all 84 moved functions/types retained their
+implementation; only the four parent entry functions changed after accounting
+for module qualification. No cross-plugin runtime dependency was added.
+The plugin changes are private R&D commits
+`663ffc0266bea69a47d8e0e4a0507e22c1f65f25` and
+`37e9fdb94fb286034675edf1b651c2041fac94df`.
+
+Focused checks used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python`
+from each affected project directory:
+
+- Ollama: `-B -m unittest -v tests.test_verify_script scripts.test_verify_project`
+  passed five tests in 2.273 seconds.
+- OpenAI: the same command passed seven tests in 2.576 seconds, including a real
+  child-process working-directory check.
+- Public text: `-B -m unittest -v tests.test_verify` passed ten checks in
+  57.486 seconds; `-I -B scripts/test_verify_project.py -v` passed four checks in
+  25.401 seconds.
+- Local lexical: those two commands passed ten checks in 4.183 seconds and four
+  checks in 25.400 seconds respectively.
+
+All 40 distinct focused cases passed. New project-entry tests retain real Git
+inspection and artifact digests but stub provider test/lint phases and installed
+Core location; they do not represent a complete installed-provider run. Four
+isolated `-I -B .../scripts/verify.py --help` checks also passed. The initial
+public-text/lexical test workspaces inherited macOS's `wheel` group from
+`/private/tmp`, which their existing source checks reject. The fixture now sets
+its own directory's group to the current effective group before creating its
+checkout. Product ownership checks were not weakened; initial failed logs remain.
+
+A fresh independent object clone of the final plugin commit passed all four
+verifiers' real complete-repository checks. Public-text and lexical artifact
+bindings also resolved from their selected project directories. Its result is
+`/private/tmp/brane-provider-catalog-check-lgt7tbja/result.json`.
+Focused logs remain under `/private/tmp/` with the prefixes
+`brane-ollama-project-verifier`, `brane-openai-project-verifier`,
+`brane-public-text-verifier-move`, `brane-lexical-verifier-move`,
+`brane-public-text-project-verifier-fixed` and
+`brane-lexical-project-verifier-fixed`, each suffixed `-20261023.log`.
+
+Ruff check/format and `git diff --check` pass. The default structure checker passes
+for the four affected `scripts` directories and the two transform-provider
+`tests` directories, with no exceptions. The largest new source module has 808
+physical lines. Other directories were not reorganized or declared compliant.
+
+Agentic Engine and the macOS computer-provider verifier still need the same
+project/repository distinction; Engine also consumes the two model-provider
+projects from the shared checkout. The complete disposable combined workflow
+remains outstanding. No frozen-suite qualification, compatibility-lock repin,
+final application rebuild, canonical evidence or hosted CI was performed.
+Windows interrupted-update inspection still awaits SSH; its fixture remains
+untouched.
