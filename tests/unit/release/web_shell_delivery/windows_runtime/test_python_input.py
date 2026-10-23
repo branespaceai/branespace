@@ -125,8 +125,16 @@ class PythonInputTests(unittest.TestCase):
             "python.exe/child",
         )
         for name in names:
+            # On Windows ZipInfo normalizes backslashes while writing. Patch both
+            # equal-length header names afterward so this is a malformed archive
+            # on every host, not a test of the writer's normalization.
+            stored = name.replace("\\", "/")
+            raw = archive_bytes(extra=((stored, b"fixture"),))
+            if stored != name:
+                self.assertEqual(raw.count(stored.encode()), 2)
+                raw = raw.replace(stored.encode(), name.encode())
             with self.subTest(name=name), self.assertRaises(ReleaseValidationError):
-                self.inspect(archive_bytes(extra=((name, b"fixture"),)))
+                self.inspect(raw)
 
     def test_duplicates_file_directory_collision_and_special_entries_are_rejected(self):
         link = zipfile.ZipInfo("Lib/link")
