@@ -254,6 +254,32 @@ class UpdateSelectionTests(unittest.TestCase):
             with self.subTest(host=incompatible):
                 self.assertIsNone(updates.select_candidate(raw, distribution, incompatible))
 
+        for owner in ("apt", "dnf"):
+            selected = updates.replace(distribution, installation_owner=owner)
+            offered = copy.deepcopy(candidate)
+            offered["installation_owner"] = owner
+            for native in ("1.0.0-1", "1.1.0-2"):
+                offered["package_version"] = native
+                with (
+                    self.subTest(owner=owner, native=native),
+                    self.assertRaises(updates.UpdateCheckError),
+                ):
+                    updates.select_candidate(index(offered, platform="linux"), selected, host)
+            selected = updates.replace(selected, track="preview")
+            for version, native in (
+                ("1.1.0a1", "1.1.0~a1-1"),
+                ("1.1.0b2", "1.1.0~b2-1"),
+                ("1.1.0rc3", "1.1.0~rc3-1"),
+            ):
+                offered.update(version=version, package_version=native)
+                with self.subTest(owner=owner, version=version):
+                    self.assertEqual(
+                        updates.select_candidate(
+                            index(offered, platform="linux", track="preview"), selected, host
+                        ),
+                        offered,
+                    )
+
     def test_windows_server_offer_does_not_match_client_or_another_architecture(self):
         distribution = updates.replace(
             self.distribution,

@@ -334,6 +334,14 @@ def _candidate(value: object, distribution: Distribution) -> dict:
         type(package) is not str or re.fullmatch(r"[0-9][0-9A-Za-z.+_~,\-]{0,127}", package) is None
     ):
         raise UpdateCheckError("update_metadata_invalid")
+    if distribution.platform == "linux":
+        # Native package labels are derived from the displayed release/revision.
+        # An advisory cannot advertise one release while selecting another.
+        native = ".".join(str(number) for number in version[:3])
+        if version[3] != 3:
+            native += "~" + ("a", "b", "rc")[version[3]] + str(version[4])
+        if package != f"{native}-{entry['revision']}":
+            raise UpdateCheckError("update_metadata_invalid")
     return entry
 
 

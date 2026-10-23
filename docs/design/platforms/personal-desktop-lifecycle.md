@@ -22372,3 +22372,15 @@ tree was integrated into main, no compatibility input was repinned, and no
 application was installed outside disposable containers. Native Linux desktop
 Update dispatch and the pending Windows completion/recovery rehearsals remain
 unfinished. This is focused R&D evidence only.
+
+
+The selector now also requires the displayed Linux release and packaging revision
+to derive the exact advertised native version. Before this correction, a 1.1.0
+offer could nominate 1.0.0-1 or revision 2 while displaying revision 1. The four
+APT/DNF negative cases reproduced that disagreement; all now refuse before any
+elevation or installation. Alpha, beta and release-candidate native labels retain
+their existing tilde mapping. The complete focused
+`tests.unit.app.inspection.test_application_updates` suite passed 24 tests in
+4.932 seconds, including its real local HTTPS/CLI checks. Ruff and diff validation
+passed. This is a selection correction, not an additional native update rehearsal
+or release qualification.
