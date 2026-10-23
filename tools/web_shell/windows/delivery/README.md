@@ -120,6 +120,12 @@ The installer console displays the result and retains failed-attempt files.
 Launching the updater is not a completion acknowledgement and never authorizes
 an automatic retry. A changed signer requires an owner-controlled trust update.
 
+The [focused Windows rehearsal](https://github.com/branespaceai/branespace/actions/runs/39911752942)
+completed the installed updater against a disposable HTTPS release and the real
+native installer. It also rejected changed settings, a changed desktop identity,
+a changed manifest, and a signed candidate that changed the update policy.
+It used an empty consumer inventory and did not exercise UAC or open an instance.
+
 This remains R&D. A full desktop/UAC handoff rehearsal, the complete
 Chocolatey running-instance workflow, full running-instance installer repair and
 production release assembly/signing remain separate work. Focused Windows checks

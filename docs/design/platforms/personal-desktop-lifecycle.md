@@ -22177,3 +22177,57 @@ path passes. No Worker, release map, R2 object, public trust or compatibility lo
 changed. The pending clean schema-update fixture remains byte-for-byte unchanged;
 the separate running-repair fixture has not replaced its request. These checks
 do not close either VM rehearsal or the five-part goal.
+
+## Windows desktop update acquisition — R&D, 2026-10-23
+
+Source `2138b977ec42d35d5338710128af7a3f1575478f` connects the explicit
+desktop Update choice to the protected application updater. The ordinary-user
+desktop rechecks the exact advisory proposal, then asks the operating system to
+elevate the already-installed script. Only closed release coordinates and the
+exact desktop process identity cross that handoff. The updater waits for that
+process to exit, verifies the reviewed manifest and the complete authenticated
+payload, and requires the candidate to preserve the installed publisher policy.
+The existing native coordinator owns backup, application replacement and restart.
+Cancellation keeps the desktop open; launch is not a completion acknowledgement.
+This implements the accepted distribution/update boundary without a new kernel,
+database or HTTP effect API.
+
+[Private Windows run 39911752942](https://github.com/branespaceai/branespace/actions/runs/39911752942)
+passed the focused `windows-download` job on that source. The new real Windows
+PowerShell 5.1 probe first installed an inert application through the native
+installer, then exercised its generated updater over a disposable HTTPS server.
+It refused changed settings and a different desktop identity before acquisition,
+refused a changed manifest, refused a validly signed candidate that changed the
+update policy, and completed the exact reviewed native update. It verified the
+final application distribution, completion receipt and removal of the update
+hold. This fixture opened no instance or database and did not exercise UAC.
+The job also passed 31 desktop/rendering tests and the existing native signature,
+image-custody and startup checks, including 34 startup tests with one platform
+skip. Full log: `/private/tmp/brane-windows-updater-native-success-20261023.log`.
+
+The native loop exposed two fixture defects and one product defect. Corrected
+PowerShell path escaping and binary fixture copying preserve actual Windows
+paths and executables larger than the private-record limit. The product defect
+was PowerShell's case-insensitive variable binding: a verifier argument table
+named `selection` overwrote the updater's typed `Selection` parameter. The table
+now has its own name, and a test executes the real argument-binding fragment.
+Earlier failed-run logs remain at
+`/private/tmp/brane-windows-updater-native-failure-20261023.log` and
+`/private/tmp/brane-windows-updater-native-failure2-20261023.log`.
+
+Locally, the desktop, renderer, update selector and shared protocol run completed
+70 tests successfully, with one platform skip, before the final binder regression.
+The final desktop/rendering run completed 31 tests with one skip using PowerShell
+7.6.7. Ruff, PowerShell parsing, workflow YAML parsing and the source/directory
+guard passed; no structural exception was added. The respective focused logs
+are `/private/tmp/brane-desktop-update-focused-final-20261023.log` and
+`/private/tmp/brane-updater-binder-regression-20261023.log`.
+
+Ordinary-user UAC and broker/job independence, the full desktop Update workflow,
+the clean schema-update acknowledgement rehearsal and full running repair remain
+open. The pending schema-update Prepare script remains byte-for-byte unchanged;
+its SHA-256 is
+`ddab97d259bfe36820dbbe0ccc458174be668757ddf7df6d1674782802a16366`.
+No Worker, R2 object, release map, compatibility lock, main checkout or production
+trust changed. This evidence is focused R&D, not release qualification or closure
+of the five-part goal.
