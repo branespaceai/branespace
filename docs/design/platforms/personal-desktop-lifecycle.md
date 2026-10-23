@@ -24021,3 +24021,39 @@ configuration and is not signed delivery. Actual application signing/package
 orchestration, remaining package-manager integration and explicit release
 qualification are still outstanding; the successful signing connectivity
 rehearsal does not qualify this application or a Windows client release.
+
+
+### 2026-10-24 — actual Windows native entrypoint signing
+
+The corrected eSigner password now supports the real native-entry pipeline.
+Private [run 40038865875](https://github.com/branespaceai/branespace/actions/runs/40038865875)
+passed from `f5e8d12c795204787e99fab5fbc04b12bc373a54`: twelve credential-free
+native tests, MSVC builds of the desktop/service/installer, three malware scans,
+three signatures, exact owner-certificate and timestamp verification, and CKA
+unloading. The downloaded outputs and 68 captured build-source hashes match
+the selected source, accounting for GitHub's Windows CRLF checkout. All three
+signatures also pass independent read-only verification on the Windows VM.
+No executable was launched by that signature check and no instance was created.
+
+Run `40037915715` was refused before jobs started because the artifact action
+was outside the repository's selected-action policy. Only the exact official
+`actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9` revision was
+added; full-SHA pinning, the existing three entries, read-only workflow token and
+no blanket action admission remain. Run `40038227810` stopped at credential-free
+tests; hosted tests passed after removing inherited PowerShell module paths
+from their Windows PowerShell child environment. Neither failed run requested
+a signature. Failure logs remain alongside the successful output.
+
+Evidence is under `/private/tmp/brane-native-signing-20261024`, especially
+`signed-native-result.json`, `native-vm-verification.json`, `signed-artifact`,
+`test_probe_fixed.stdout`, and `source-review.json`. The VM copies are under
+`C:\Users\CodexBuddy\brane-signed-native-1024`. The VM lacks the selected native
+compiler, so actual MSVC compilation was checked on the hosted Windows runner.
+Ruff, YAML parsing, diff checks and the architecture guard passed. Discovery
+validated 22,563 tests in 1,836 modules; no exhaustive suite was run.
+
+The signed entrypoints are inputs to subsequent fresh runtime preparation.
+They do not replace files in the earlier sealed application. Complete signed
+application assembly, final authenticated archive/catalog delivery, remaining
+package-manager integration and explicit qualification are still open. No
+canonical release, public artifact, production deployment or dependent pin changed.

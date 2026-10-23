@@ -128,3 +128,9 @@ starts Windows PowerShell. This follows Microsoft's documented
 [PowerShell 7 child-process behavior](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath):
 a Python intermediary otherwise carries the newer shell's modules into Windows
 PowerShell 5.1. No machine or user environment setting is changed.
+
+Private [run 40038865875](https://github.com/branespaceai/branespace/actions/runs/40038865875)
+passed the actual three-entry build/sign/verify path. Their downloaded hashes
+and build inputs were checked, and all three signatures and timestamps also
+verified on the separate Windows VM. This is native-entry R&D evidence; the
+complete application and its final payload catalog remain separate work.
