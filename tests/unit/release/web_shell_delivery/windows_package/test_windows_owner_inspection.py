@@ -361,6 +361,31 @@ class NativeObservationTests(unittest.TestCase):
             with self.subTest(value=value), patch.object(files, "read_json", return_value=value):
                 self.assertEqual(reporter(paths, "fixture"), expected)
 
+    def test_recovery_diagnostics_accept_only_bounded_code_coordinates(self):
+        from branespace.app.runtime.desktop import files
+
+        paths = SimpleNamespace(directory=Path("/disposable/account/registration"))
+        valid = {
+            "exception": "DesktopServiceError",
+            "frames": [{"file": "windows_update.py", "function": "_pending_plan", "line": 300}],
+        }
+        invalid = (
+            {**valid, "message": "DO_NOT_LOG"},
+            {**valid, "frames": [{**valid["frames"][0], "file": "/private/DO_NOT_LOG.py"}]},
+            {**valid, "frames": valid["frames"] * 17},
+            {**valid, "exception": "private error text"},
+            {**valid, "frames": [{**valid["frames"][0], "line": True}]},
+        )
+        for value in (valid, *invalid):
+            with (
+                self.subTest(value=value),
+                patch.object(files, "read_json", side_effect=[{"phases": []}, value]),
+            ):
+                self.assertEqual(
+                    self.report_original(paths, "fixture"),
+                    {"phases": [], "recovery_failure": valid} if value == valid else {"phases": []},
+                )
+
 
 class PrivateRepairObservationTests(unittest.TestCase):
     def test_failed_repair_cancels_diagnostic_without_retry_or_reporting_private_error(self):

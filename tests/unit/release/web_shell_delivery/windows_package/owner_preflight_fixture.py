@@ -318,7 +318,33 @@ def _phase_observation(paths, update_id):
         )
     ):
         return {"phases": []}
-    return {"phases": phases}
+    result = {"phases": phases}
+    try:
+        failure = read_json(attempt / "fixture-recovery-failure.json")
+    except OSError, RuntimeError:
+        return result
+    if (
+        type(failure) is dict
+        and set(failure) == {"exception", "frames"}
+        and type(failure["exception"]) is str
+        and failure["exception"].isidentifier()
+        and type(failure["frames"]) is list
+        and len(failure["frames"]) <= 16
+        and all(
+            type(frame) is dict
+            and set(frame) == {"file", "function", "line"}
+            and type(frame["file"]) is str
+            and frame["file"].endswith(".py")
+            and frame["file"][:-3].isidentifier()
+            and type(frame["function"]) is str
+            and frame["function"].isidentifier()
+            and type(frame["line"]) is int
+            and 0 < frame["line"] <= 100000
+            for frame in failure["frames"]
+        )
+    ):
+        result["recovery_failure"] = failure
+    return result
 
 
 def observe_native_command(arguments, *, paths, update_id, timeout):
@@ -465,3 +491,37 @@ def native_candidate_substitutions():
             )
 
         updates._WindowsPackagePreparation._phase = phase
+
+        original_pending = windows_update._pending_package_snapshot
+
+        @contextmanager
+        def pending(request, update_id, candidate_spec):
+            try:
+                with original_pending(request, update_id, candidate_spec) as value:
+                    yield value
+            except Exception as error:
+                # Fixture-owned facts only: no messages, locals or private paths.
+                import traceback
+
+                anchor, *_ = windows_update.windows_package_request(request, update_id)
+                attempt = anchor.directory.parent.parent / "package-updates" / update_id
+                write_bytes(
+                    attempt / "fixture-recovery-failure.json",
+                    json_bytes(
+                        {
+                            "exception": type(error).__name__,
+                            "frames": [
+                                {
+                                    "file": Path(frame.filename).name,
+                                    "function": frame.name,
+                                    "line": frame.lineno,
+                                }
+                                for frame in traceback.extract_tb(error.__traceback__)[-16:]
+                            ],
+                        }
+                    ),
+                    replace=True,
+                )
+                raise
+
+        windows_update._pending_package_snapshot = pending
