@@ -22721,3 +22721,72 @@ These are source integration checks, not installed-artifact or full plugin
 verification. The Memory monorepo verifier and older relevance fixture conversion
 remain separate follow-ups. No dependent release was repinned, no canonical
 release evidence was made, and the main Core checkout remains unchanged.
+
+
+### Memory monorepo verifier and shared Mac authorization — R&D, 2026-10-23
+
+The Memory source verifier now accepts the official plugin subdirectory and
+registered Git worktrees. Private plugin commit `27c480a` records the containing
+repository commit and `memory` subdirectory, checks the complete tracked source
+before and after execution, and validates reciprocal worktree registration and
+its shared object authority. Existing alias, hidden-index and object-substitution
+refusals remain. Cohesive source inspection moved into `verify_sources.py`; the
+largest affected source is 813 physical lines. The metadata read remains bounded
+at 8 MiB because the current Core index already exceeds the old 1 MiB ceiling.
+
+The verifier also uses the current Core manifest-loading module and structured
+inference contract, permits only exact selected namespace-package locations, and
+uses the explicitly invoked verification environment. Its installed mode retains
+the isolated, noneditable Core requirement. The source inventory contains 71
+tests; the installed-compatible inventory contains 67. No runtime plugin or data
+layer code changed in this slice.
+
+Focused checks passed:
+
+- `BRANESPACE_CORE_ROOT=/Users/ivansivak/.codex/worktrees/macos-package-coordinator/branespace /Users/ivansivak/dev/projects/branespace/.venv/bin/python -I -B scripts/verify_candidate.py`
+  from the integrated `memory` directory: 71 tests in 18.145 seconds, no skips or
+  failures, 1,582 Core module origins checked, Ruff check and format passed.
+- `python -B -m unittest discover -v -s verifier_tests`: 13 cases in 2.644 seconds,
+  covering worktree registration, sibling changes, hidden index changes,
+  metadata substitution races, the read bound and descendant timeout cleanup.
+- AST comparison confirmed unchanged moved helpers apart from the four intended
+  Git-layout/resolution definitions; `git diff --check HEAD` passed.
+
+Logs remain at `/private/tmp/brane-memory-monorepo-candidate3-20261023.log` and
+`/private/tmp/brane-memory-git-custody-final-20261023.log`. The candidate used Core
+`a6835bf8` and unpinned plugin changes now committed as `27c480a`; it is source
+conformance evidence, not installed-artifact qualification. The other plugin
+verifiers and release source-coordinate integration remain open.
+
+The owner installed the corrected Mac GUI fixture successfully under
+`/private/tmp/brane-shared-gui-install-2dcb4c85-402a-4c63-8e89-89ff2df10846`.
+The next probe requested cancellation, but the owner approved the real macOS
+administrator dialog before reading that instruction. The update completed and
+reopened the new fixture under UID/EUID 501. Native application custody,
+root-owned application files, empty consumer inventory and absence of an update
+hold all passed. This verifies the approval/update path, not cancellation. The
+original mismatched scenario result is retained unchanged as `cancel-result.json`;
+`approved-update-result.json` records the observed outcome and owner confirmation.
+No real application directory, instance or database was modified. Cancellation
+remains a separate follow-up; this is not release qualification.
+
+The separate cancellation rehearsal then passed. The first fixture-reset script
+refused before mutation because it incorrectly applied the application-directory
+mode check to the root-owned shared registration directory. That directory is
+intentionally sticky `1777`; the native registry implementation requires exactly
+that mode. The corrected script requires `755` for the isolated root/application
+and exactly `1777` for the empty registry. Its complete read-only preflight passed
+before the owner ran it. No product ownership rule was changed.
+
+The completed installation and its package records were retained at
+`/private/tmp/brane-shared-gui-install-2dcb4c85-402a-4c63-8e89-89ff2df10846-approved-update-retained`.
+The same already-notarized old image was installed at the original isolated path.
+After the owner explicitly indicated readiness, `cancel-confirmed.py` dispatched
+through the native launcher and the real macOS authorization dialog. Cancellation
+reopened exactly one old-generation fixture under UID/EUID 501 with its native
+application lease. Root ownership, empty consumer inventory and absence of a
+pending update hold all passed. Result:
+`/private/tmp/brane-shared-macos-gui-fixed-20261023-w042fdzu/cancel-confirmed-result.json`.
+Together with `approved-update-result.json`, this closes the focused shared-GUI
+authorization follow-up. Its minimal-window/local-selection seams remain as
+described above; it is not whole-product or release qualification.
