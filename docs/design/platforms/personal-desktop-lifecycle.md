@@ -23832,3 +23832,44 @@ architecture guard passes; discovery-only inventory validates 22,548 tests in
 1,834 modules. Review covered runtime binding before execution, unexpected-file
 refusal, retained failures, exact signer selection and redacted diagnostics.
 No exhaustive verifier or canonical release gate ran.
+
+
+### 2026-10-24 — graphical Windows entry and signing diagnostics R&D
+
+The complete application's first-run CLI returned `setup_required`, with no
+background registration or instance creation. A native `pythonw.exe` observation
+then demonstrated that the launcher's local verbatim DOS path fails the UI's
+plain-text executable comparison. Both new positive entry regressions failed on
+the previous source. The UI now uses the existing `runtime_path` identity helper
+for interpreter and script comparisons; it does not resolve symlinks or widen
+the native application-custody boundary. All three native regressions pass,
+including wrong interpreter, script and remote-root refusals. The local desktop
+module ran 28 tests: 24 passed and four native cases skipped. The three new
+cases were run separately on Windows and passed in 0.073 seconds.
+
+The corrected UI source was then loaded only inside a disposable diagnostic
+process, using the complete application's bundled Python/Tk and actual Core
+status command in CodexBuddy's interactive session. It displayed “Welcome to
+Branespace” and “Set up Branespace”, closed with exit zero, created no instance,
+and removed its exact temporary demand-only task. The installed application
+bytes were not changed. Evidence is retained under
+`/private/tmp/brane-desktop-inputs-fixed-20261023`, especially
+`run_window_candidate.stdout` and `window_entry_tests_fixed_once.stderr`.
+A complete application rebuilt with this corrected entry still needs the
+normal launcher and setup/service integration rehearsal.
+
+Signing run `40025539051` confirmed that x86 SignTool passes the intended
+certificate through EKU, expiry, exact fingerprint and private-key filters.
+It then returned exit 1 during the executable signing stage; the catalog call
+was not reached. That remote request's outcome remains unconfirmed, and the
+available report does not establish whether a partial local signature existed.
+The next diagnostic records only a strictly shaped SignTool HRESULT, closed
+provider-error facts, and native signature observations on the two fixed inert
+output paths. Raw vendor logs are never printed or uploaded. Log inspection is
+bounded and cannot prevent credential cleanup or certificate unloading. Six
+native PowerShell parser/diagnostic cases passed without using credentials.
+
+Ruff lint/format and diff checks pass. The architecture guard passes with
+7,427 source files and 1,366 Git-owned directories. Discovery-only inventory
+now validates 22,551 tests in 1,834 modules. No exhaustive suite, canonical
+release evidence or public publication ran.

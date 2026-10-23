@@ -22,6 +22,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from branespace.app.runtime.desktop.inputs import read_json as read_application_json
+from branespace.app.runtime.desktop.selection import runtime_path
 from branespace.app.runtime.desktop.windows import desktop_context as windows_context
 from branespace.app.runtime.desktop.windows import desktop_environment
 from branespace.app.runtime.inspection.application_updates import (
@@ -942,8 +943,8 @@ def main() -> int:
     if (
         interpreter is None
         or not args.resources.is_absolute()
-        or Path(sys.executable).absolute() != args.resources / interpreter
-        or Path(__file__).absolute() != args.resources / "desktop/desktop_ui.py"
+        or runtime_path(sys.executable) != args.resources / interpreter
+        or runtime_path(__file__) != args.resources / "desktop/desktop_ui.py"
     ):
         parser.error("Use the complete application's bundled desktop launcher.")
     if sys.platform == "win32":

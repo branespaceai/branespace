@@ -665,6 +665,56 @@ class WindowsDistributionTests(unittest.TestCase):
         self.assertIsNone(updates.read_distribution(self.root))
 
 
+@unittest.skipUnless(sys.platform == "win32", "Native Windows entry path semantics required")
+class WindowsDesktopEntryTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.application = self.root / "application with spaces"
+        self.executable = self.application / "runtime/pythonw.exe"
+        self.script = self.application / "desktop/desktop_ui.py"
+
+    def enter_window(self, executable, script):
+        class WindowReached(Exception):
+            pass
+
+        with (
+            patch.object(ui.sys, "executable", executable),
+            patch.object(ui, "__file__", script),
+            patch.object(ui.sys, "argv", ["desktop", "--resources", str(self.application)]),
+            patch.dict(ui.os.environ),
+            patch("tkinter.Tk", side_effect=WindowReached) as create_window,
+        ):
+            try:
+                ui.main()
+            except WindowReached:
+                create_window.assert_called_once_with(className="Branespace")
+                return True
+            except SystemExit as error:
+                self.assertEqual(error.code, 2)
+                create_window.assert_not_called()
+                return False
+        self.fail("Desktop entry did not reach its guarded window boundary")
+
+    def test_native_verbatim_interpreter_reaches_window_entry(self):
+        self.assertTrue(self.enter_window("\\\\?\\" + str(self.executable), str(self.script)))
+
+    def test_native_verbatim_script_reaches_window_entry(self):
+        self.assertTrue(self.enter_window(str(self.executable), "\\\\?\\" + str(self.script)))
+
+    def test_other_interpreters_scripts_and_remote_roots_fail_before_tk(self):
+        for executable, script in (
+            (str(self.executable.with_name("python.exe")), str(self.script)),
+            (str(self.root / "other/runtime/pythonw.exe"), str(self.script)),
+            (str(self.executable), str(self.script.with_name("other.py"))),
+            ("\\\\?\\UNC\\server\\share\\runtime\\pythonw.exe", str(self.script)),
+        ):
+            with (
+                self.subTest(executable=executable, script=script),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertFalse(self.enter_window(executable, script))
+
+
 @unittest.skipUnless(sys.platform == "win32", "Native Windows pipe semantics required")
 class WindowsDesktopPipeTests(unittest.TestCase):
     def test_native_pipe_deadline_and_exact_json(self):

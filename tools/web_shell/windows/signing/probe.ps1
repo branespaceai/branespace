@@ -22,6 +22,8 @@ $null=New-Item -ItemType Directory -Path $work
 $report=[ordered]@{qualified=$false;access_inspection_only=[bool]$InspectAccessOnly;passed=$false;stage='starting';signer_sha256=$pin;checks=@();vendor_exit_codes=@();certificate_unloaded=$false;release_published=$false}
 $cka=Join-Path $work 'cka\eSignerCKATool.exe'
 $stage='starting';$installed=$false;$failure=$false
+$report.signature_requests=0
+$report.signing_outcome='not_attempted'
 function CertificateHash($certificate) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate.RawData)).ToLowerInvariant()
 }
@@ -30,6 +32,12 @@ function OAuthErrorCodes([string]$diagnostic) {
     foreach($code in @('invalid_grant','invalid_client','unauthorized_client','invalid_scope',
         'access_denied','invalid_request','unsupported_grant_type','server_error','temporarily_unavailable')) {
         if($diagnostic -match ('(?i)(?<![a-z0-9_])'+[regex]::Escape($code)+'(?![a-z0-9_])')){$code}
+    }
+}
+function SignToolErrors([string]$diagnostic) {
+    return @{
+        hresult_codes=@([regex]::Matches($diagnostic,'(?im)^Error information: "Error: (?:SignerSign|SignerSignEx|SignerSignEx2)\(\) failed\."\s*\(-?[0-9]{1,11}/0x([0-9a-f]{8})\)')|ForEach-Object {$_.Groups[1].Value.ToLowerInvariant()}|Select-Object -Unique)
+        timestamp_failure=($diagnostic -match '(?i)timestamp (server|service).*(could not|failed|unavailable|invalid)')
     }
 }
 function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
@@ -52,6 +60,7 @@ function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
             reported_error=($diagnostic -match '(?i)\b(error|failed|exception|invalid|denied)\b')
             reported_authentication_failure=$authenticationFailed
             oauth_error_codes=@(OAuthErrorCodes $diagnostic)
+            native_signing_errors=(SignToolErrors $diagnostic)
             certificate_filters=@([regex]::Matches($diagnostic,'(?im)^After (EKU|expiry|Hash|Private Key) filter, ([0-9]{1,5}) certs? were left\.')|ForEach-Object {@{filter=$_.Groups[1].Value.ToLowerInvariant();remaining=[int]$_.Groups[2].Value}})
             reported_no_certificates=($diagnostic -match '(?i)no (available )?(credentials|certificates)')
             http_errors=@([regex]::Matches($diagnostic,'(?i)(?:http|status(?: code)?)\D{0,10}([45]\d\d)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)}
@@ -112,6 +121,8 @@ try {
     $signtool=$tools[0].FullName
     $report.signtool_architecture='x86'
     $stage='sign-inert-executable'
+    $report.signature_requests++
+    $report.signing_outcome='unconfirmed'
     RunQuiet $signtool @('sign','/debug','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$installer)
     VerifySigned $installer
     $report.checks+='inert-executable-signature-and-timestamp-verified'
@@ -120,6 +131,8 @@ try {
     [IO.File]::WriteAllText($manifest,($document|ConvertTo-Json -Compress)+"`n",[Text.UTF8Encoding]::new($false))
     $null=New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
     $stage='sign-inert-catalog'
+    $report.signature_requests++
+    $report.signing_outcome='unconfirmed'
     RunQuiet $signtool @('sign','/debug','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$catalog)
     VerifySigned $catalog
     $report.checks+='catalog-signature-and-timestamp-verified'
@@ -129,6 +142,7 @@ try {
     $observed=& $verify @selected
     if(-not $observed.verified -or $observed.qualified -or $observed.installer_signer_sha256 -cne $pin -or $observed.catalog_signer_sha256 -cne $pin){throw 'Payload verification differs from the issued identity.'}
     $report.checks+='native-manifest-and-complete-payload-verified'
+    $report.signing_outcome='verified'
     $stage='reject-changed-payload'
     [IO.File]::AppendAllText($archive,'changed')
     $rejected=$false
@@ -143,6 +157,37 @@ try {
     $failure=$true
 } finally {
     $report.stage=$stage
+    # Inspect fixed inert output paths even when SignTool exits unsuccessfully.
+    # A remote request can have happened without a complete local signature.
+    $report.signature_observations=@()
+    foreach($name in @('BranespaceInstaller.exe','payload.cat')) {
+        $path=Join-Path $work ('inputs\'+$name)
+        if(Test-Path -LiteralPath $path -PathType Leaf) {
+            try {
+                $observed=Get-AuthenticodeSignature -LiteralPath $path
+                $report.signature_observations+=@{input=$name;status=[string]$observed.Status
+                    sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+                    signer_matches=($null -ne $observed.SignerCertificate -and (CertificateHash $observed.SignerCertificate) -ceq $pin)
+                    timestamp_present=($null -ne $observed.TimeStamperCertificate)}
+            } catch {$report.signature_observations+=@{input=$name;inspection_failed=$true}}
+        }
+    }
+    $report.provider_diagnostics=@()
+    try {
+        $logRoot=Join-Path $env:APPDATA 'eSignerCKA\KSP'
+        if(Test-Path -LiteralPath $logRoot -PathType Container) {
+            foreach($log in @(Get-ChildItem -LiteralPath $logRoot -File -Filter '*.log' | Select-Object -First 4)) {
+                if($log.Length -gt 1048576){$report.provider_diagnostics+=@{log_exceeds_bound=$true};continue}
+                $raw=[IO.File]::ReadAllText($log.FullName)
+                $report.provider_diagnostics+=@{oauth_error_codes=@(OAuthErrorCodes $raw)
+                    otp_refused=($raw -match '(?i)(invalid[_ ]otp|otp is invalid|invalid (one.time.password|totp)|incorrect otp)')
+                    scan_required=($raw -match '(?i)hash needs to be scanned|hash.*not.*scanned')
+                    permission_refused=($raw -match '(?i)(access_denied|permission.denied|forbidden)')
+                    http_errors=@([regex]::Matches($raw,'(?i)(?:http|status(?: code)?)\D{0,10}([45]\d\d)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)}
+                $raw=$null
+            }
+        }
+    } catch {$report.provider_diagnostics+=@{inspection_failed=$true}}
     foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){[Environment]::SetEnvironmentVariable($name,$null)}
     if($installed) {
         $stage='unload-signing-certificate'

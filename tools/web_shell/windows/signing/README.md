@@ -61,3 +61,11 @@ probe now selects the x86 tool without changing the exact certificate pin.
 Its debug output remains private. Only closed filter names and bounded remaining
 certificate counts join the existing sanitized report. A signing failure is
 inspected before another manual run; no fallback or automatic retry is added.
+
+The x86 rehearsal passed certificate selection but stopped later during its
+first signing call. A failed remote request remains unconfirmed. The probe now
+also records a strictly shaped native SignTool error code and inspects the fixed
+inert output files for a signature and timestamp after failure. Bounded provider
+log inspection exposes only closed error facts; raw logs are not retained as
+evidence. These observations do not turn an unconfirmed remote outcome into a
+successful signature or authorize an automatic retry.
