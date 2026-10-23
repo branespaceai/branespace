@@ -77,6 +77,7 @@ void prepare() {
     if (!transaction) return;
     std::visit([](const auto &package) { ordinary_transaction(package.architecture); }, transaction->package);
     if (const auto removed = std::get_if<apt::RemovedPackage>(&transaction->package)) {
+        require(!std::getenv(reviewed_update_variable), "A reviewed Branespace update cannot remove the package");
         removing = true;
         apt::prepare_removal(application, *removed, identifier());
         return;
@@ -85,6 +86,7 @@ void prepare() {
     const auto marker = application.parent_path() / ("." + package_name + ".branespace-update-pending");
     bool initial = !fs::exists(fs::symlink_status(application)) && !fs::exists(fs::symlink_status(marker));
     if (initial) {
+        require(!std::getenv(reviewed_update_variable), "A reviewed Branespace update requires its installed application");
         require(transaction->previous_version == "-", "Installed Branespace files are missing; inspect package recovery state");
         for (const char *suffix : {".branespace-consumers", ".branespace-package-updates"})
             require(!fs::exists(fs::symlink_status(application.parent_path() / ("." + package_name + suffix))),
@@ -98,6 +100,7 @@ void prepare() {
     const auto staged = apt::stage_deb({selected.package, candidates / id, sha256,
         selected.name, selected.version, selected.architecture});
     require(staged.apt_integration, "Selected Branespace package is missing its native APT integration");
+    require_reviewed_candidate(staged.application, "apt", selected.name, selected.version, sha256);
     if (initial) return;  // Initial package postinst owns registry creation only.
     if (pending) {
         apt::verify_retained_deb(pending->candidate.parent_path(), sha256);

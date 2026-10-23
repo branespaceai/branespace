@@ -63,10 +63,10 @@ class DnfCandidateTests(unittest.TestCase):
             f"--setopt=cachedir={self.workspace}/cache",
         )
 
-    def run_command(self, *arguments, success=True):
+    def run_command(self, *arguments, success=True, environment=None):
         result = subprocess.run(
             arguments,
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", **(environment or {})},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=self.command_timeout_seconds,
@@ -224,6 +224,7 @@ class DnfTransactionTests(native_update.PackageTransactionFixture):
     lifecycle integration evidence, not installation or repository qualification.
     """
 
+    command_timeout_seconds = DnfCandidateTests.command_timeout_seconds
     run_command = DnfCandidateTests.run_command
     repository = DnfCandidateTests.repository
     package_name = "branespace-hook-test"
@@ -610,6 +611,7 @@ class DnfSignedTransactionTests(DnfStagedTransactionTests):
     "explicit disposable native RPM staging fixture only",
 )
 class RpmStageTests(unittest.TestCase):
+    command_timeout_seconds = DnfCandidateTests.command_timeout_seconds
     run_command = DnfCandidateTests.run_command
 
     @classmethod

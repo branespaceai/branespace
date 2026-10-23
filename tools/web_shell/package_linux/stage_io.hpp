@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <fcntl.h>
 #include <limits.h>
@@ -98,6 +99,45 @@ inline void capture_package(const fs::path &package, const std::string &sha256, 
     if (destination < 0) return;
     require(!fsync(destination) && !fchmod(destination, 0400) && lseek(destination, 0, SEEK_SET) == 0,
         "Package copy could not be retained");
+}
+
+// The native desktop may narrow an explicit manager transaction to its reviewed
+// offer. This optional constraint grants no repository or installation authority.
+// No private instance path/data or downloaded command enters the environment.
+inline constexpr const char *reviewed_update_variable = "BRANESPACE_REVIEWED_UPDATE";
+
+inline void require_reviewed_candidate(const fs::path &application, const std::string &owner,
+    const std::string &name, const std::string &version, const std::string &package_sha256) {
+    const char *selection = std::getenv(reviewed_update_variable);
+    if (!selection) return;  // Ordinary explicit apt/dnf operations remain native.
+    require(strnlen(selection, 513) <= 512, "Branespace reviewed update selection is invalid");
+    const auto record = application / "release/shell-compatibility.json";
+    ancestry(record.parent_path());
+    Descriptor input(open(record.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+    struct stat before{}, after{};
+    require(input.value >= 0 && !fstat(input.value, &before) && S_ISREG(before.st_mode) &&
+        before.st_uid == 0 && !(before.st_mode & 0022) && before.st_nlink == 1 &&
+        before.st_size > 0 && before.st_size <= 65536,
+        "Branespace candidate compatibility record is unavailable");
+    brane_sha256 hash;
+    brane_sha256_init(&hash);
+    char buffer[8192];
+    auto remaining = before.st_size;
+    while (remaining > 0) {
+        const auto take = std::min<std::uint64_t>(remaining, sizeof(buffer));
+        const ssize_t count = read(input.value, buffer, take);
+        if (count < 0 && errno == EINTR) continue;
+        require(count > 0, "Branespace candidate compatibility record is incomplete");
+        brane_sha256_update(&hash, buffer, count);
+        remaining -= count;
+    }
+    require(read(input.value, buffer, 1) == 0 && !fstat(input.value, &after) && unchanged(before, after),
+        "Branespace candidate compatibility record changed");
+    char digest[65];
+    brane_sha256_hex(&hash, digest);
+    const auto observed = "v1\n" + owner + "\n" + name + "\n" + version + "\n" + package_sha256 + "\n" + digest;
+    require(observed == selection,
+        "Branespace package selection changed; check for updates again before installing");
 }
 
 }

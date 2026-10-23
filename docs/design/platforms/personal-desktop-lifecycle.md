@@ -22315,3 +22315,60 @@ native update action, instance modification or qualification occurred.
 Linux advisory preparation is now implemented and locally tested. The native
 desktop's manager-owned Update dispatch and integrated installation workflow
 remain open, as do the pending Windows completion/recovery rehearsals.
+
+
+## Linux reviewed-offer gate — R&D, 2026-10-23
+
+The installed APT hook and DNF plugin now support an optional constraint on the
+actual authenticated package selected by the manager. Before preparing any
+private instance owner, they compare its manager, package name, native version
+(including package revision), whole-package digest and staged compatibility
+record digest with the reviewed offer. A changed selection requires another
+explicit check. A reviewed update cannot become package removal or initial
+installation. Ordinary explicit package-manager operations without the constraint
+retain their existing behavior.
+
+The internal `BRANESPACE_REVIEWED_UPDATE` value contains six newline-separated
+fields: `v1`, manager, package name, native package version, unprefixed lowercase
+package SHA-256 and unprefixed lowercase compatibility SHA-256. It carries no
+commands, local paths, private instance data or signing policy. This is only a
+narrowing condition; native repository authentication and the existing candidate,
+owner, backup and replacement checks remain mandatory. No helper, persistent
+datastore, service or architecture amendment is introduced. Wiring this condition
+through the ordinary-user desktop/elevation path remains open.
+
+Both installed-hook tests passed against real signed native repositories, each
+with two ordinary-user SQLite stores and the actual native coordinator. Each
+refused removal and six altered selection fields before creating a coordinator,
+changing public registrations or placing an update hold. The exact matching offer
+then completed the update for both accounts. Release admission and loaded systemd
+state are fixture substitutions; these checks do not prove a running GUI/service
+upgrade or qualify a release.
+
+The exact test targets were:
+
+```text
+tests.system.package_managers.test_apt_installed.AptInstalledTransactionTests.test_reviewed_update_rejects_changed_offer_before_owner_preparation
+tests.system.package_managers.test_dnf_installed.DnfInstalledTransactionTests.test_reviewed_update_rejects_changed_offer_before_owner_preparation
+```
+
+They ran with Python 3.14 in fresh network-disabled Debian/Fedora containers,
+using a tracked-source snapshot with SHA-256
+`e5dde0f953e8fda3247b8a895c08888a8f03e501adaf12a942fa187c091b4ae6`.
+APT passed in 17.347 seconds; DNF passed in 15.664 seconds. Logs/results remain at
+`/private/tmp/brane-reviewed-apt-nu8s66st` and
+`/private/tmp/brane-reviewed-dnf-b2jiubtx`.
+
+Earlier failures are retained separately. The first APT runner omitted the
+container-local `SYS_PTRACE` capability already required for native process
+identity checks; a disposable diagnostic established the exact `/proc` refusal.
+The corrected runner did not relax product checks. Fedora also needed the
+existing fixture's UID-65534 home mapping. The DNF shared command helper's timeout
+setting had not been copied to its two aliasing fixture classes; both now retain
+the existing 30-second default. No product timeout was increased.
+
+Ruff, diff validation and the affected source/directory limits passed. No source
+tree was integrated into main, no compatibility input was repinned, and no
+application was installed outside disposable containers. Native Linux desktop
+Update dispatch and the pending Windows completion/recovery rehearsals remain
+unfinished. This is focused R&D evidence only.

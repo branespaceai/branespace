@@ -693,6 +693,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   configured distribution to match the native APT/DEB or DNF/RPM owner,
   application release and package revision. Configuration is explicit and
   cannot replace different policy; it performs no acquisition or installation.
+  APT/DNF hooks can additionally constrain an explicit transaction to a closed
+  reviewed offer: manager, package name/version, authenticated package digest
+  and staged compatibility-record digest. A mismatch is refused before any
+  private owner preparation; this constraint cannot authorize removal or a new
+  installation. It neither supplies repository trust nor bypasses native
+  authentication. Linux desktop dispatch remains separate integration work.
   Windows protected distribution inputs additionally contain the
   owner's bounded certificate SHA-256 allowlist; the same configuration digest
   binds these pins to each proposal. Missing pins fail before network access,

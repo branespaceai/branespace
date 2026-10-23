@@ -147,7 +147,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         (self.application / "version").write_text("1")
         (self.candidate / "version").write_text("2")
 
-    def run_command(self, *arguments, success=True):
+    def run_command(self, *arguments, success=True, environment=None):
         result = subprocess.run(
             arguments,
             stdin=subprocess.DEVNULL,
@@ -157,6 +157,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
                 "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
                 "LC_ALL": "C",
                 "DEBIAN_FRONTEND": "noninteractive",
+                **(environment or {}),
             },
         )
         with self.log.open("ab") as stream:
@@ -278,7 +279,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
             set(self.candidates.iterdir()) if self.candidates.exists() else set()
         )
 
-    def new_attempt(self):
+    def new_attempt(self, *, prepared=True):
         paths = [
             path
             for path in self.candidates.iterdir()
@@ -287,8 +288,77 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         ]
         self.assertEqual(len(paths), 1)
         stage = paths[0]
-        self.assertTrue((stage / "control/BranespacePackageGuard").is_file())
+        self.assertEqual((stage / "control/BranespacePackageGuard").is_file(), prepared)
         return stage.name, Path("/opt/.branespace-rd.branespace-package-updates") / stage.name
+
+    def test_reviewed_update_rejects_changed_offer_before_owner_preparation(self):
+        record = self.candidate / "release/shell-compatibility.json"
+        record.parent.mkdir(exist_ok=True)
+        record.write_bytes(b'{"disposable_compatibility":"reviewed"}\n')
+        self.prepare_transaction()
+        package = next((self.workspace / "repository/pool").glob("*.deb"))
+        selection = [
+            "v1",
+            "apt",
+            self.package_coordinates.name,
+            self.package_versions["2"],
+            hashlib.sha256(package.read_bytes()).hexdigest(),
+            hashlib.sha256(record.read_bytes()).hexdigest(),
+        ]
+        before = {p.name: p.read_bytes() for p in self.registry.iterdir()}
+        self.run_command(
+            *self.apt,
+            "remove",
+            self.package_coordinates.name,
+            success=False,
+            environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(selection)},
+        )
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "1")
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.registry.iterdir()})
+        self.assertIn("cannot remove the package", self.log.read_text())
+        for index, replacement in (
+            (0, "v2"),
+            (1, "dnf"),
+            (2, "other"),
+            (3, "3"),
+            (4, "0" * 64),
+            (5, "0" * 64),
+        ):
+            changed = selection.copy()
+            changed[index] = replacement
+            with self.subTest(field=index):
+                self.request()
+                self.run_command(
+                    *self.apt,
+                    "install",
+                    "branespace-rd=2",
+                    success=False,
+                    environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(changed)},
+                )
+                update_id, journal = self.new_attempt(prepared=False)
+                staged = self.candidates / update_id / "application"
+                self.assertTrue(
+                    (staged / "release/shell-compatibility.json").is_file(),
+                    sorted(str(p.relative_to(staged)) for p in staged.rglob("*")),
+                )
+                self.assertFalse(journal.exists())
+                self.assertFalse(self.pending.exists())
+                self.assertFalse((self.workspace / "under-hold").exists())
+                self.assertEqual((self.application / "version").read_text(), "1")
+        self.assertIn("package selection changed", self.log.read_text())
+        self.request()
+        self.run_command(
+            *self.apt,
+            "install",
+            "branespace-rd=2",
+            environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(selection)},
+        )
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
 
     def test_installed_apt_hooks_complete_both_ordinary_accounts(self):
         self.prepare_transaction()

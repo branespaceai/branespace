@@ -2,6 +2,7 @@
 // in the retained native coordinator, never in this privileged plugin.
 #include "manager_session.hpp"
 #include "rpm_stage.hpp"
+#include "stage_io.hpp"
 #include "../package_retirement/guard.h"
 #include "../package_retirement/recovery_files.h"
 #include "../package_retirement/owners.h"
@@ -36,6 +37,8 @@
 namespace {
 namespace fs = std::filesystem;
 using branespace::package_linux::ManagerSession;
+using branespace::package_linux::stage_io::reviewed_update_variable;
+using branespace::package_linux::stage_io::require_reviewed_candidate;
 const std::string package_name{BRANE_PACKAGE_NAME};
 const char *const attributes[]{nullptr};
 std::exception_ptr last_exception;
@@ -167,6 +170,7 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             "Branespace updates require the current system root and an ordinary RPM transaction");
         const fs::path application = fs::path("/opt") / package_name;
         if (!incoming) {
+            require(!std::getenv(reviewed_update_variable), "A reviewed Branespace update cannot remove the package");
             require(removing, "Unsupported Branespace package removal operation");
             remember_history();
             const auto operation = identifier();
@@ -208,6 +212,7 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             "Branespace package architecture does not match this host");
         const auto marker = application.parent_path() / ("." + package_name + ".branespace-update-pending");
         if (!fs::exists(fs::symlink_status(application)) && !fs::exists(fs::symlink_status(marker))) {
+            require(!std::getenv(reviewed_update_variable), "A reviewed Branespace update requires its installed application");
             for (const char *suffix : {".branespace-consumers", ".branespace-update-pending",
                     ".branespace-package-updates"})
                 require(!fs::exists(fs::symlink_status(application.parent_path() / ("." + package_name + suffix))),
@@ -232,6 +237,9 @@ class Branespace final : public libdnf5::plugin::IPlugin {
             static_cast<std::uint32_t>(value)};
         staged = branespace::package_linux::stage_rpm(*selected);
         require(staged->dnf_integration, "Branespace update package is missing its DNF integration");
+        require_reviewed_candidate(staged->application, "dnf", package_name,
+            (value ? epoch + ":" : "") + incoming->get_version() + "-" + incoming->get_release(),
+            checksum.get_checksum());
         if (pending) {
             branespace::package_linux::verify_retained_rpm(*selected, pending->candidate.parent_path());
             require(staged->application_sha256 == pending->candidate_sha256,

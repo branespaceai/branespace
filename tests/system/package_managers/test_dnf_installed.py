@@ -4,6 +4,7 @@ Only the application release and systemd readback remain fixture substitutions.
 No fixture plugin, transaction-arguments file or alternate plugin path drives DNF.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -41,17 +42,87 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
             set(self.candidates.iterdir()) if self.candidates.exists() else set()
         )
 
-    def new_attempt(self):
+    def new_attempt(self, *, prepared=True):
         paths = set(self.candidates.iterdir()) - self.before_candidates
         self.assertEqual(len(paths), 1)
         stage = paths.pop()
         self.assertTrue((stage / "application/bin/branespace").is_file())
-        self.assertTrue((stage / "control/BranespacePackageGuard").is_file())
-        self.assertEqual((stage / "control").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((stage / "control/BranespacePackageGuard").is_file(), prepared)
+        if prepared:
+            self.assertEqual((stage / "control").stat().st_mode & 0o777, 0o700)
         return (
             stage.name,
             self.application.parent / ".branespace-rd.branespace-package-updates" / stage.name,
         )
+
+    def test_reviewed_update_rejects_changed_offer_before_owner_preparation(self):
+        record = self.candidate / "release/shell-compatibility.json"
+        record.parent.mkdir(exist_ok=True)
+        record.write_bytes(b'{"disposable_compatibility":"reviewed"}\n')
+        hooked, after = self.prepare_transaction()
+        package = next((self.workspace / "repository").glob("*.rpm"))
+        selection = [
+            "v1",
+            "dnf",
+            self.package_name,
+            self.package_versions["2"] + "-1",
+            hashlib.sha256(package.read_bytes()).hexdigest(),
+            hashlib.sha256(record.read_bytes()).hexdigest(),
+        ]
+        before = {p.name: p.read_bytes() for p in self.registry.iterdir()}
+        self.run_command(
+            *hooked,
+            "remove",
+            self.package_name,
+            success=False,
+            environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(selection)},
+        )
+        self.assertFalse(self.pending.exists())
+        self.assertEqual((self.application / "version").read_text(), "1")
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.registry.iterdir()})
+        self.assertIn("cannot remove the package", self.log.read_text())
+        for index, replacement in (
+            (0, "v2"),
+            (1, "apt"),
+            (2, "other"),
+            (3, "3-1"),
+            (4, "0" * 64),
+            (5, "0" * 64),
+        ):
+            changed = selection.copy()
+            changed[index] = replacement
+            with self.subTest(field=index):
+                self.request()
+                self.run_command(
+                    *hooked,
+                    "install",
+                    str(after),
+                    success=False,
+                    environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(changed)},
+                )
+                update_id, journal = self.new_attempt(prepared=False)
+                staged = self.candidates / update_id / "application"
+                self.assertTrue(
+                    (staged / "release/shell-compatibility.json").is_file(),
+                    sorted(str(p.relative_to(staged)) for p in staged.rglob("*")),
+                )
+                self.assertFalse(journal.exists())
+                self.assertFalse(self.pending.exists())
+                self.assertFalse((self.workspace / "pre-under-hold").exists())
+                self.assertEqual((self.application / "version").read_text(), "1")
+        self.assertIn("package selection changed", self.log.read_text())
+        self.request()
+        self.run_command(
+            *hooked,
+            "install",
+            str(after),
+            environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(selection)},
+        )
+        update_id, journal = self.new_attempt()
+        self.assertEqual((journal / "state").read_text(), "completed\n")
+        self.assertEqual((self.application / "version").read_text(), "2")
+        for uid in (10001, 65534):
+            self.probe("verify:" + update_id + ":completed", uid=uid)
 
     def test_dnf_postpones_busy_owner_then_completes_both_accounts(self):
         hooked, after = self.prepare_transaction()
