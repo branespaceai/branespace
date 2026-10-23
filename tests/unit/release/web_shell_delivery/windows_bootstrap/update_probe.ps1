@@ -18,12 +18,12 @@ $result=[ordered]@{qualified=$false;passed=$false;checks=@();instance_opened=$fa
 function Sign([string]$directory) {
     $catalog=Join-Path $directory 'payload.cat'
     if ([IO.File]::Exists($catalog)) {[IO.File]::Delete($catalog)}
-    $null=Microsoft.PowerShell.SecurityNew-FileCatalog -Path (Join-Path $directory 'payload.json') -CatalogFilePath $catalog -CatalogVersion 2
-    $null=Microsoft.PowerShell.SecuritySet-AuthenticodeSignature -FilePath $catalog -Certificate $Certificate -HashAlgorithm SHA256
+    $null=Microsoft.PowerShell.Security\New-FileCatalog -Path (Join-Path $directory 'payload.json') -CatalogFilePath $catalog -CatalogVersion 2
+    $null=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $catalog -Certificate $Certificate -HashAlgorithm SHA256
 }
 function InvokeUpdater([string]$name,[string]$selection,[bool]$success,[string]$required,[string]$extra='') {
     $start=[Diagnostics.ProcessStartInfo]::new()
-    $start.FileName=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell1.0powershell.exe'
+    $start.FileName=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $application 'desktop/update.ps1')+'" -Selection '+$selection+' '+$extra
     $start.WorkingDirectory=[Environment]::SystemDirectory
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
@@ -42,7 +42,7 @@ function InvokeUpdater([string]$name,[string]$selection,[bool]$success,[string]$
 }
 try {
     if (-not ('BranespaceTest.ReleaseServer' -as [type])) {Add-Type -Path (Join-Path $PSScriptRoot 'https_fixture.cs')}
-    $tls=New-SelfSignedCertificate -DnsName localhost -Type SSLServerAuthentication -CertStoreLocation 'Cert:CurrentUserMy' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -HashAlgorithm SHA256
+    $tls=New-SelfSignedCertificate -DnsName localhost -Type SSLServerAuthentication -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -HashAlgorithm SHA256
     $store=[Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
     $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite);$store.Add($tls)
     $server=[BranespaceTest.ReleaseServer]::new($tls,(Join-Path $work 'new'))
@@ -99,7 +99,7 @@ finally {
     if ($null -ne $server) {$server.Dispose()}
     if ($null -ne $tls) {
         $store.Remove($tls)
-        Remove-Item -LiteralPath ('Cert:CurrentUserMy'+$tls.Thumbprint) -DeleteKey -Force -Confirm:$false
+        Remove-Item -LiteralPath ('Cert:\CurrentUser\My\'+$tls.Thumbprint) -DeleteKey -Force -Confirm:$false
     }
     if ($null -ne $store) {$store.Close()}
     $result.fixture_files_retained=$parent
