@@ -17,6 +17,7 @@ public sealed class ReleaseServer : IDisposable {
     readonly string root;
     volatile bool stopped;
     public volatile string Mode="normal";
+    public string Prefix="/release/";
     public volatile bool CredentialsReceived;
     public int Requests;
     public int Port {get;private set;}
@@ -40,7 +41,7 @@ public sealed class ReleaseServer : IDisposable {
             string line=reader.ReadLine();
             if(line==null || line.Length>2048) return;
             string[] request=line.Split(' ');
-            if(request.Length!=3 || request[0]!="GET" || !request[1].StartsWith("/release/")) return;
+            if(request.Length!=3 || request[0]!="GET" || !request[1].StartsWith(Prefix,StringComparison.Ordinal)) return;
             for(int i=0;i<64;++i) {
                 line=reader.ReadLine();
                 if(line==null || line.Length>8192) return;
@@ -49,7 +50,7 @@ public sealed class ReleaseServer : IDisposable {
                     line.StartsWith("Cookie:",StringComparison.OrdinalIgnoreCase)) CredentialsReceived=true;
                 if(i==63) return;
             }
-            string name=request[1].Substring(9);
+            string name=request[1].Substring(Prefix.Length);
             if(name!="payload.json" && name!="payload.cat" && name!="BranespaceInstaller.exe" && name!="application.zip") return;
             Interlocked.Increment(ref Requests);
             string mode=Mode;

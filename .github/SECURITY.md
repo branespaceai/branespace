@@ -696,6 +696,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   cannot add or replace this policy. Failed checks cannot report up-to-date status. Explicit Update binds
   the accepted version/revision/compatibility to the native authenticated candidate
   before service disruption, retaining normal-update custody and uncertainty.
+  The Windows desktop dispatches only its protected installed updater through
+  the native elevation broker. It rechecks the proposal before dispatch, carries
+  no instance path, and clears inherited desktop startup hooks/credentials before
+  Tk or worker startup. The updater additionally binds the exact reviewed manifest
+  and candidate distribution policy before invoking the existing native installer.
+  Launch confirmation is not installation completion; cancellation or uncertainty
+  never implicitly retries. Native broker/job independence still requires its
+  complete ordinary-user desktop rehearsal; this implementation is R&D.
   A compromised index can omit releases or advertise stale signed releases; it
   provides no cryptographic freshness or rollback guarantee. Opening the app does
   not check automatically. Scheduled checks and unattended installation are outside

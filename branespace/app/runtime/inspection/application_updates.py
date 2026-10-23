@@ -494,3 +494,39 @@ def check(resources: Path) -> dict:
             "status": "failed",
             "reason": "update_configuration_invalid",
         }
+
+
+def clean_check_observation(value: dict) -> dict:
+    failure = {"state": "update_check", "status": "failed"}
+    status = value.get("status")
+    if type(status) is not str or status not in {
+        "available",
+        "none",
+        "unsupported",
+        "not_configured",
+        "failed",
+    }:
+        return failure
+    result = {"state": "update_check", "status": status}
+    if status not in {"available", "none"}:
+        return result
+    fields = ["installed_version", "installed_revision", "checked_at"]
+    if status == "available":
+        fields += ["available_version", "available_revision"]
+    for field in fields:
+        item = value.get(field)
+        valid = (
+            type(item) is str
+            and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:(?:a|b|rc)[0-9]{1,4})?", item)
+            if field.endswith("version")
+            else type(item) is int and 0 < item < (253402300800 if field == "checked_at" else 10000)
+        )
+        if not valid:
+            return failure
+        result[field] = item
+    if status == "available":
+        proposal = value.get("proposal_sha256")
+        if type(proposal) is not str or re.fullmatch(r"[0-9a-f]{64}", proposal) is None:
+            return failure
+        result["proposal_sha256"] = proposal
+    return result

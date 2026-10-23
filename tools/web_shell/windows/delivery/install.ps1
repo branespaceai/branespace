@@ -2,9 +2,7 @@
 <# Generated explicit-release Windows bootstrap. The initial script/source is a
 trust input; downloading a feed cannot select a signer or a command to execute. #>
 [CmdletBinding()]
-param([string]$ApplicationDirectory='', [string]$PayloadDirectory='',
-    [ValidateSet('Install','Uninstall','Repair')][string]$Action='Install',
-    [string]$RepairRequestId='')
+# COMMAND_PARAMETERS
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $uninstall=$Action -eq 'Uninstall'
@@ -85,6 +83,7 @@ try {
     }
     Write-Host ('Acquiring Branespace '+$ExpectedVersion+' ('+$Channel+').')
     Copy-BranespaceInput 'payload.json' 4096
+# MANIFEST_SELECTION
     Copy-BranespaceInput 'payload.cat' 16777216
     Copy-BranespaceInput 'BranespaceInstaller.exe' 67108864
     if (-not $uninstall) {Copy-BranespaceInput 'application.zip' $ExpectedArchiveBytes $ExpectedArchiveBytes}
@@ -94,6 +93,7 @@ try {
     $verified=Get-BranespaceVerifiedPayload @selection
     $scope=if ($uninstall) {'installer'} else {'payload'}
     if (-not $verified.verified -or $verified.scope -cne $scope -or $null -eq $verified.custody) {throw 'Native verification did not retain the selected inputs.'}
+# VERIFIED_SELECTION
     $operation=if ($uninstall) {'remove'} elseif ($repair) {'repair'} elseif ([IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
     $arguments=@($operation,$ApplicationDirectory,$request)
     if (-not $uninstall) {$arguments+=@($ExpectedVersion,$ExpectedArchitecture,
@@ -141,4 +141,5 @@ try {
             [IO.Directory]::Delete($workspace)
         } catch {Write-Warning ('Installation completed; temporary installer files remain at '+$workspace+'.')}
     }
+# COMMAND_FINISH
 }

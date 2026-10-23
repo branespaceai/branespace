@@ -660,3 +660,180 @@ class WindowsUserTask:
     def remove(self) -> None:
         if self._request("remove")["registered"]:
             raise DesktopServiceError("service_operation_unverified")
+
+
+def desktop_context() -> tuple[Path, Path, Path]:
+    """OS-selected ordinary-user and system paths for native desktop controls."""
+    return _native_paths()
+
+
+def desktop_environment(context: tuple[Path, Path, Path]) -> dict[str, str]:
+    """No inherited credentials, Python/Tk hooks, module paths or CLR profilers."""
+    user, local, system = context
+    return {
+        "USERPROFILE": str(user),
+        "LOCALAPPDATA": str(local),
+        "SYSTEMROOT": str(system.parent),
+        "PATH": str(system),
+        "TEMP": str(local / "Temp"),
+        "TMP": str(local / "Temp"),
+        "OS": "Windows_NT",
+    }
+
+
+def _application_update_selection(resources: Path, expected_proposal: str | None) -> str:
+    """Recheck one offer; pass only closed inert coordinates to the protected updater."""
+    import base64
+    import json
+
+    from branespace.app.runtime.inspection.application_updates import (
+        read_distribution,
+        select_update,
+    )
+
+    from .inputs_windows import read_bytes as application_bytes
+    from .inputs_windows import shared_directory
+
+    if not shared_directory(resources) or not shared_directory(resources / "desktop"):
+        raise DesktopServiceError("unsafe_application_input")
+    application_bytes(resources / "desktop/update.ps1", 64 * 1024)
+    observation = select_update(resources, expected_proposal=expected_proposal)
+    distribution = read_distribution(resources)
+    if (
+        observation.get("status") != "selected"
+        or distribution is None
+        or distribution.platform != "windows"
+        or distribution.architecture != "x86_64"
+        or distribution.installation_owner != "direct"
+        or observation["configuration_sha256"] != distribution.configuration_sha256
+    ):
+        raise DesktopServiceError("update_selection_changed")
+    candidate = observation["candidate"]
+    expected = (
+        f"/downloads/windows/{distribution.channel}/{candidate['version']}/x86_64/"
+        f"{candidate['revision']}/payload.json"
+    )
+    delivery = candidate["delivery"]
+    if delivery["path"] != expected or not 0 < delivery["bytes"] <= 4096:
+        raise DesktopServiceError("update_selection_changed")
+    coordinates = [
+        distribution.configuration_sha256,
+        candidate["version"],
+        candidate["revision"],
+        candidate["compatibility_sha256"].removeprefix("sha256:"),
+        delivery["sha256"].removeprefix("sha256:"),
+        delivery["bytes"],
+    ]
+    return base64.b64encode(json.dumps(coordinates, separators=(",", ":")).encode()).decode()
+
+
+def _elevate_application_update(resources: Path, selection: str) -> str:
+    """Ask the Windows broker to run installed code outside this desktop's job.
+
+    A process handle confirms launch only. The updater waits for this exact
+    desktop process to exit before acquiring files; a missing/dubious handle
+    leaves this window alive and that wait expires without an installation.
+    """
+    import ctypes as c
+    import os
+    import subprocess
+
+    class ExecuteInfo(c.Structure):
+        _fields_ = [
+            ("size", c.c_uint32),
+            ("mask", c.c_uint32),
+            ("window", c.c_void_p),
+            ("verb", c.c_wchar_p),
+            ("file", c.c_wchar_p),
+            ("parameters", c.c_wchar_p),
+            ("directory", c.c_wchar_p),
+            ("show", c.c_int32),
+            ("instance", c.c_void_p),
+            ("id_list", c.c_void_p),
+            ("class_name", c.c_wchar_p),
+            ("class_key", c.c_void_p),
+            ("hot_key", c.c_uint32),
+            ("icon", c.c_void_p),
+            ("process", c.c_void_p),
+        ]
+
+    _user, _local, system = desktop_context()
+    shell = c.WinDLL("shell32", use_last_error=True)
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    ole = c.WinDLL("ole32", use_last_error=True)
+    shell.ShellExecuteExW.argtypes = [c.POINTER(ExecuteInfo)]
+    shell.ShellExecuteExW.restype = c.c_int32
+    kernel.GetCurrentProcess.argtypes = []
+    kernel.GetCurrentProcess.restype = c.c_void_p
+    kernel.GetProcessTimes.argtypes = [c.c_void_p] + [c.POINTER(c.c_uint64)] * 4
+    kernel.GetProcessTimes.restype = c.c_int32
+    kernel.IsProcessInJob.argtypes = [c.c_void_p, c.c_void_p, c.POINTER(c.c_int32)]
+    kernel.IsProcessInJob.restype = c.c_int32
+    kernel.CloseHandle.argtypes = [c.c_void_p]
+    kernel.CloseHandle.restype = c.c_int32
+    ole.CoInitializeEx.argtypes = [c.c_void_p, c.c_uint32]
+    ole.CoInitializeEx.restype = c.c_int32
+    ole.CoUninitialize.argtypes = []
+    ole.CoUninitialize.restype = None
+    started, exited, kernel_time, user_time = (c.c_uint64() for _ in range(4))
+    if not kernel.GetProcessTimes(
+        kernel.GetCurrentProcess(),
+        c.byref(started),
+        c.byref(exited),
+        c.byref(kernel_time),
+        c.byref(user_time),
+    ):
+        raise OSError("Desktop process identity is unavailable")
+    arguments = [
+        "-NoLogo",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(resources / "desktop/update.ps1"),
+        "-Selection",
+        selection,
+        "-DesktopProcess",
+        str(os.getpid()),
+        "-DesktopStarted",
+        str(started.value),
+        "-Interactive",
+    ]
+    info = ExecuteInfo(
+        size=c.sizeof(ExecuteInfo),
+        mask=0x40 | 0x100 | 0x400,
+        verb="runas",
+        file=str(system / "WindowsPowerShell/v1.0/powershell.exe"),
+        parameters=subprocess.list2cmdline(arguments),
+        directory=str(system),
+        show=1,
+    )
+    if ole.CoInitializeEx(None, 2) not in (0, 1):
+        raise OSError("Windows elevation broker is unavailable")
+    try:
+        if not shell.ShellExecuteExW(c.byref(info)):
+            if c.get_last_error() == 1223:  # ERROR_CANCELLED: no installer was launched.
+                return "cancelled"
+            raise OSError("Windows did not confirm the updater launch")
+        in_job = c.c_int32()
+        if (
+            not info.process
+            or not kernel.IsProcessInJob(info.process, None, c.byref(in_job))
+            or in_job.value
+        ):
+            raise OSError("Updater independence could not be confirmed")
+        return "launched"
+    finally:
+        if info.process:
+            kernel.CloseHandle(info.process)
+        ole.CoUninitialize()
+
+
+def launch_application_update(resources: Path, *, expected_proposal: str | None) -> dict:
+    """Explicit desktop Update dispatch; never report an installation as complete."""
+    try:
+        selection = _application_update_selection(resources, expected_proposal)
+        status = _elevate_application_update(resources, selection)
+    except DesktopServiceError, OSError, ValueError, TypeError:
+        status = "failed"
+    return {"state": "update_launch", "status": status}

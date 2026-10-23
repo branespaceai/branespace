@@ -1,5 +1,6 @@
 """Windows desktop adaptation: closed actions, private preferences and shutdown."""
 
+import base64
 import contextlib
 import copy
 import hashlib
@@ -15,10 +16,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.desktop import files
+from branespace.app.runtime.desktop import files, inputs_windows, windows
 from branespace.app.runtime.inspection import application_updates as updates
 from branespace.app.runtime.web_shell.runtime_support import FEATURES, RuntimeHost
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.delivery.render import render_updater
 from tools.web_shell.windows.preparation import desktop_entry as entry
 from tools.web_shell.windows.preparation.distribution import write_distribution
 
@@ -102,6 +104,7 @@ class WindowsDesktopTests(unittest.TestCase):
                 "PATH": str(self.system),
                 "TEMP": str(self.local / "Temp"),
                 "TMP": str(self.local / "Temp"),
+                "OS": "Windows_NT",
             },
         )
         self.assertEqual(options["stdin"], subprocess.DEVNULL)
@@ -252,6 +255,76 @@ class WindowsDesktopTests(unittest.TestCase):
         window.destroy.assert_not_called()
         window.foreground.terminate.assert_not_called()
         window._request.assert_called_once_with("stop", "close")
+
+    def update_window(self):
+        window = self.window()
+        window.foreground = None
+        window.results = queue.Queue()
+        window.root = Mock()
+        window.dialogs = Mock()
+        window.destroy = Mock()
+        window.refresh = Mock()
+        window.next_refresh = time.monotonic() + 60
+        return window
+
+    def test_update_is_an_explicit_proposal_and_keeps_window_until_launch_confirmation(self):
+        window = self.update_window()
+        window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
+        self.assertTrue(window.busy)
+        window._request.assert_called_once_with(
+            "apply-update", "apply-update", expected_update="a" * 64
+        )
+        window.destroy.assert_not_called()
+        window.results.put(
+            ("apply-update", window.epoch, {"state": "update_launch", "status": "launched"})
+        )
+        window.tick()
+        window.destroy.assert_called_once()
+
+    def test_uac_cancellation_or_unconfirmed_launch_does_not_close_or_retry(self):
+        for status in ("cancelled", "failed"):
+            with self.subTest(status=status):
+                window = self.update_window()
+                window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
+                window.results.put(
+                    ("apply-update", window.epoch, {"state": "update_launch", "status": status})
+                )
+                window.tick()
+                self.assertFalse(window.busy)
+                self.assertFalse(window.closing)
+                window.destroy.assert_not_called()
+                self.assertEqual(window._request.call_count, 1)
+                self.assertEqual(window.dialogs.showerror.call_count, int(status == "failed"))
+
+    def test_foreground_workspace_or_declined_update_never_dispatches(self):
+        window = self.update_window()
+        window.confirm.return_value = False
+        window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
+        window._request.assert_not_called()
+        window.confirm.return_value = True
+        window.foreground = Mock()
+        window.foreground.poll.return_value = None
+        window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
+        window._request.assert_not_called()
+        window.foreground.terminate.assert_not_called()
+        window.dialogs.showinfo.assert_called_once()
+
+    def test_apply_update_never_sends_an_instance_home_to_the_elevated_path(self):
+        commands = self.commands()
+        with (
+            patch.object(
+                windows,
+                "launch_application_update",
+                return_value={"state": "update_launch", "status": "cancelled"},
+            ) as launch,
+            patch.object(commands, "spawn") as spawn,
+        ):
+            result = commands.request(
+                "apply-update", self.home / "private instance", expected_update="a" * 64
+            )
+        self.assertEqual(result["status"], "cancelled")
+        launch.assert_called_once_with(self.app, expected_proposal="a" * 64)
+        spawn.assert_not_called()
 
     def test_windows_preparation_copies_the_shared_source_without_executing_it(self):
         self.app.mkdir()
@@ -496,6 +569,93 @@ class WindowsDistributionTests(unittest.TestCase):
             updates.select_candidate(
                 self.index(offered), updates.read_distribution(self.root), self.host
             )
+
+    def update_context(self):
+        write_distribution(self.root, self.configuration)
+        self.enterContext(
+            patch.object(updates.runtime_support, "current_host", return_value=self.host)
+        )
+        self.enterContext(
+            patch.object(updates, "fetch_index", return_value=self.index(self.offer()))
+        )
+        self.enterContext(patch.object(inputs_windows, "shared_directory", return_value=True))
+        read = inputs_windows.read_bytes
+        self.enterContext(
+            patch.object(
+                inputs_windows,
+                "read_bytes",
+                side_effect=lambda path, maximum: (
+                    b"installed updater" if path.name == "update.ps1" else read(path, maximum)
+                ),
+            )
+        )
+        return updates.check(self.root)["proposal_sha256"]
+
+    def test_update_rechecks_the_offer_and_passes_only_inert_coordinates(self):
+        proposal = self.update_context()
+        value = windows._application_update_selection(self.root, proposal)
+        expected = [
+            updates.read_distribution(self.root).configuration_sha256,
+            "1.1.0",
+            2,
+            "c" * 64,
+            "d" * 64,
+            500,
+        ]
+        self.assertEqual(json.loads(base64.b64decode(value)), expected)
+        with patch.object(
+            windows, "_elevate_application_update", return_value="cancelled"
+        ) as elevate:
+            self.assertEqual(
+                windows.launch_application_update(self.root, expected_proposal=proposal),
+                {"state": "update_launch", "status": "cancelled"},
+            )
+        elevate.assert_called_once_with(self.root, value)
+
+    def test_changed_offer_private_application_and_arbitrary_delivery_never_elevate(self):
+        proposal = self.update_context()
+        with patch.object(windows, "_elevate_application_update") as elevate:
+            self.assertEqual(
+                windows.launch_application_update(self.root, expected_proposal="f" * 64)["status"],
+                "failed",
+            )
+            with patch.object(inputs_windows, "shared_directory", return_value=False):
+                self.assertEqual(
+                    windows.launch_application_update(self.root, expected_proposal=proposal)[
+                        "status"
+                    ],
+                    "failed",
+                )
+            for changes in ({"path": "/downloads/other/payload.json"}, {"bytes": 4097}):
+                offer = self.offer()
+                offer["delivery"].update(changes)
+                with patch.object(updates, "fetch_index", return_value=self.index(offer)):
+                    changed = updates.check(self.root)["proposal_sha256"]
+                    self.assertEqual(
+                        windows.launch_application_update(self.root, expected_proposal=changed)[
+                            "status"
+                        ],
+                        "failed",
+                    )
+            elevate.assert_not_called()
+
+    def test_installed_updater_binds_policy_and_contains_the_existing_verifier(self):
+        write_distribution(self.root, self.configuration)
+        script = render_updater(self.root)
+        self.assertLess(len(script.encode()), 64 * 1024)
+        self.assertIn("$AllowedSignerSha256=@('" + "a" * 64 + "','" + "b" * 64 + "')", script)
+        self.assertIn(
+            "$InstalledConfigurationSha256='"
+            + updates.read_distribution(self.root).configuration_sha256
+            + "'",
+            script,
+        )
+        self.assertIn("public sealed class WindowsDownloadInputs", script)
+        self.assertIn("public sealed class BootstrapStaging", script)
+        self.assertNotIn("# EMBEDDED_", script)
+        self.assertIn("Get-BranespaceVerifiedPayload @selection", script)
+        self.assertIn("The candidate changes the installed update policy", script)
+        self.assertIn("WaitForExit(30000)", script)
 
     def test_preparation_requires_an_explicit_complete_owner_configuration(self):
         invalid = dict(self.configuration, unexpected="value")

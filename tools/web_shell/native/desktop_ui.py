@@ -22,6 +22,11 @@ from contextlib import suppress
 from pathlib import Path
 
 from branespace.app.runtime.desktop.inputs import read_json as read_application_json
+from branespace.app.runtime.desktop.windows import desktop_context as windows_context
+from branespace.app.runtime.desktop.windows import desktop_environment
+from branespace.app.runtime.inspection.application_updates import (
+    clean_check_observation as clean_update_reply,
+)
 
 STATES = frozenset(
     {
@@ -89,31 +94,6 @@ def unique_object(pairs):
     return result
 
 
-def clean_update_reply(value: dict) -> dict:
-    failure = {"state": "update_check", "status": "failed"}
-    status = value.get("status")
-    if type(status) is not str or status not in _TEXT["update_checks"]:
-        return failure
-    result = {"state": "update_check", "status": status}
-    if status not in {"available", "none"}:
-        return result
-    fields = ["installed_version", "installed_revision", "checked_at"]
-    if status == "available":
-        fields += ["available_version", "available_revision"]
-    for field in fields:
-        item = value.get(field)
-        valid = (
-            type(item) is str
-            and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:(?:a|b|rc)[0-9]{1,4})?", item)
-            if field.endswith("version")
-            else type(item) is int and 0 < item < (253402300800 if field == "checked_at" else 10000)
-        )
-        if not valid:
-            return failure
-        result[field] = item
-    return result
-
-
 def clean_reply(raw: bytes) -> dict:
     """Only the closed native UI protocol crosses into presentation."""
     failure = {"state": "needs_attention", "reason": "operation_unverified"}
@@ -142,23 +122,6 @@ def clean_reply(raw: bytes) -> dict:
     if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
         result["expected_update"] = digest
     return result
-
-
-def windows_context():
-    """Use OS-selected user/system paths, never inherited environment aliases."""
-    import ctypes
-
-    from branespace.app.runtime.desktop.windows import user_paths
-
-    user, local = user_paths()
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.GetSystemDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
-    kernel.GetSystemDirectoryW.restype = ctypes.c_uint32
-    buffer = ctypes.create_unicode_buffer(32768)
-    length = kernel.GetSystemDirectoryW(buffer, len(buffer))
-    if not 0 < length < len(buffer) or not Path(buffer.value).is_absolute():
-        raise ValueError("Windows system folder is unavailable")
-    return user, local, Path(buffer.value)
 
 
 def read_response(process, deadline):
@@ -221,15 +184,7 @@ class NativeCommands:
         environment.update(HOME=str(self.user_home), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
         options = {}
         if self.windows:
-            user, local, system = self.context
-            environment = {
-                "USERPROFILE": str(user),
-                "LOCALAPPDATA": str(local),
-                "SYSTEMROOT": str(system.parent),
-                "PATH": str(system),
-                "TEMP": str(local / "Temp"),
-                "TMP": str(local / "Temp"),
-            }
+            environment = desktop_environment(self.context)
             # python.exe remains the selected Core interpreter. pythonw.exe
             # hosts only this window; CLI children have no console of their own.
             options["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -247,6 +202,10 @@ class NativeCommands:
         """Bound output and waiting; an uncertain operation is never retried."""
         process = None
         try:
+            if action == "apply-update" and self.windows:
+                from branespace.app.runtime.desktop.windows import launch_application_update
+
+                return launch_application_update(self.resources, expected_proposal=expected_update)
             process = self.spawn(action, home, expected_update=expected_update)
             deadline = time.monotonic() + timeout
             raw = read_response(process, deadline)
@@ -576,6 +535,28 @@ class DesktopWindow:
             self.render()
             self._request("check-updates", "check-updates")
 
+    def offer_application_update(self, reply, message):
+        if self.busy or self.closing:
+            return
+        if self.foreground is not None and self.foreground.poll() is None:
+            self.dialogs.showinfo(
+                "Branespace updates",
+                message + "\nStop the workspace opened by this window, or enable background "
+                "startup, before updating.",
+                parent=self.root,
+            )
+            return
+        if self.confirm(
+            "Update Branespace?",
+            message + "\nWindows will ask for administrator approval. This window then closes "
+            "and the installer shows progress. Active work postpones the update; idle workspaces "
+            "restart automatically.",
+        ):
+            self.busy = True
+            self.epoch += 1
+            self.render()
+            self._request("apply-update", "apply-update", expected_update=reply["proposal_sha256"])
+
     def refresh(self):
         if self.polling or self.busy or self.closing:
             return
@@ -605,11 +586,26 @@ class DesktopWindow:
                     message += "\nChecked: " + time.strftime(
                         "%c", time.localtime(reply["checked_at"])
                     )
-                self.dialogs.showinfo("Branespace updates", message, parent=self.root)
+                if sys.platform == "win32" and reply.get("status") == "available":
+                    self.offer_application_update(reply, message)
+                else:
+                    self.dialogs.showinfo("Branespace updates", message, parent=self.root)
                 continue
             if kind == "status":
                 self.polling = False
             if epoch != self.epoch:
+                continue
+            if kind == "apply-update":
+                self.busy = False
+                if reply.get("state") == "update_launch" and reply.get("status") == "launched":
+                    self.closing = True
+                elif reply.get("status") != "cancelled":
+                    self.dialogs.showerror(
+                        "Update could not be started",
+                        "Check for updates again. If an installer window opened, inspect its result "
+                        "before starting another attempt.",
+                        parent=self.root,
+                    )
                 continue
             if kind == "package-repair-plan":
                 self.busy = False
@@ -936,9 +932,6 @@ class DesktopWindow:
 
 
 def main() -> int:
-    import tkinter
-    from tkinter import filedialog, messagebox
-
     parser = argparse.ArgumentParser(description="Open the Branespace desktop controls.")
     parser.add_argument("--resources", type=Path, required=True)
     parser.add_argument("--home", type=Path)
@@ -953,6 +946,15 @@ def main() -> int:
         or Path(__file__).absolute() != args.resources / "desktop/desktop_ui.py"
     ):
         parser.error("Use the complete application's bundled desktop launcher.")
+    if sys.platform == "win32":
+        # Before Tk or worker threads: only OS-selected paths reach the desktop
+        # and its explicitly elevated updater. No inherited startup hooks/secrets.
+        environment = desktop_environment(windows_context())
+        os.environ.clear()
+        os.environ.update(environment)
+    import tkinter
+    from tkinter import filedialog, messagebox
+
     root = tkinter.Tk(className="Branespace")
     try:
         user_home = windows_context()[0] if sys.platform == "win32" else Path.home()

@@ -134,7 +134,7 @@ jobs:
       - name: Verify signatures and exact payloads
         if: ${{ inputs.focused_check != 'windows-startup' }}
         shell: powershell
-        timeout-minutes: 4
+        timeout-minutes: 5
         env:
           BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST: "1"
         # A non-exportable test key and trust exist only on this disposable
@@ -143,6 +143,14 @@ jobs:
         # self-contained bootstrap; Windows installation itself does not require it.
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
+
+      - name: Check desktop update selection and cancellation
+        if: ${{ inputs.focused_check != 'windows-startup' }}
+        shell: powershell
+        run: >-
+          python -B -m unittest -v
+          tests.unit.release.web_shell_delivery.windows.test_windows_desktop
+          tests.unit.release.web_shell_delivery.windows_bootstrap.test_render
 
       - name: Inspect native image custody across file relocation
         if: ${{ inputs.focused_check != 'windows-startup' }}

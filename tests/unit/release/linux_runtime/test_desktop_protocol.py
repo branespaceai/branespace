@@ -193,6 +193,7 @@ class DesktopProtocolTests(unittest.TestCase):
             "available_version": "1.0.1rc1",
             "available_revision": 2,
             "checked_at": 1792540000,
+            "proposal_sha256": "a" * 64,
         }
         self.assertEqual(ui.clean_reply(json.dumps({**reply, "url": "private"}).encode()), reply)
         for field, value in (
@@ -367,6 +368,7 @@ print(desktopUpdateCheckMessage(value))
             "available_version": "1.1.0",
             "available_revision": 2,
             "checked_at": 1792540000,
+            "proposal_sha256": "a" * 64,
             **changes,
         }
         result = subprocess.run(

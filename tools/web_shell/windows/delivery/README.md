@@ -100,10 +100,27 @@ Preparation never overwrites a different existing selection.
 The Windows advisory offer selects the exact bounded `payload.json` bytes; that
 manifest binds the complete archive and native installer. Site preparation checks
 those file hashes and requires all five immutable download routes before it can
-prepare an index. This does not replace Authenticode or implement the desktop
-Update action. Native acquisition, elevation and window handoff remain open.
+prepare an index. This does not replace Authenticode.
 
-This remains R&D. Automatic elevation, desktop entry integration, the complete
+Configured preparation also writes `desktop/update.ps1` before sealing the app.
+The Windows desktop offers an explicit Update after a successful check. It
+rechecks the proposal and requires an administrator-owned protected application
+before invoking the installed updater through Windows' elevation broker. Only
+closed release coordinates cross that handoff; the script and publisher policy
+come from the installed application. No instance path or downloaded command is
+passed to the administrator. A foreground workspace must first be stopped or
+handed over to background startup. Cancelling approval keeps the window open.
+
+The updater waits for the exact old desktop process to exit before acquisition.
+It verifies the reviewed manifest bytes, native signatures and complete payload,
+then checks that the candidate preserves the installed origin, track, owner and
+signer policy and carries the reviewed version/revision/compatibility. Only then
+does the existing native installer coordinate backup, replacement and restart.
+The installer console displays the result and retains failed-attempt files.
+Launching the updater is not a completion acknowledgement and never authorizes
+an automatic retry. A changed signer requires an owner-controlled trust update.
+
+This remains R&D. A full desktop/UAC handoff rehearsal, the complete
 Chocolatey running-instance workflow, full running-instance installer repair and
 production release assembly/signing remain separate work. Focused Windows checks
 use disposable certificates and inert application entries. The generated script

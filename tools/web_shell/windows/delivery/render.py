@@ -69,9 +69,22 @@ def render_installer(
     pins = "\n".join(f"${name}='{value}'" for name, value in values.items())
     pins += f"\n[long]$ExpectedArchiveBytes={archive_bytes}\n$AllowedSignerSha256=@("
     pins += ",".join(f"'{value}'" for value in signer_sha256) + ")"
+    parameters = (
+        "param([string]$ApplicationDirectory='', [string]$PayloadDirectory='',\n"
+        "    [ValidateSet('Install','Uninstall','Repair')][string]$Action='Install',\n"
+        "    [string]$RepairRequestId='')"
+    )
+    return _render(parameters, pins)
+
+
+def _render(parameters: str, pins: str, *, manifest="", verified="", finish="") -> str:
     directory = Path(__file__).parent
     replacements = {
+        "# COMMAND_PARAMETERS": parameters,
         "# RELEASE_PINS": pins,
+        "# MANIFEST_SELECTION": manifest,
+        "# VERIFIED_SELECTION": verified,
+        "# COMMAND_FINISH": finish,
         "# EMBEDDED_VERIFIER": (directory.parents[1] / "delivery/verify_windows.ps1").read_text(),
         "# EMBEDDED_STAGING": (directory / "staging.cs").read_text(),
     }
@@ -81,6 +94,61 @@ def render_installer(
             raise ValueError("The installer template has an ambiguous insertion point.")
         script = script.replace(marker, source)
     return script
+
+
+def render_updater(application: Path) -> str:
+    """Bundle the installed publisher policy; an index cannot supply code or pins."""
+    import base64
+    import json
+
+    from branespace.app.runtime.desktop import inputs
+    from branespace.app.runtime.inspection.application_updates import read_distribution
+
+    distribution = read_distribution(application)
+    if (
+        distribution is None
+        or distribution.platform != "windows"
+        or distribution.architecture != "x86_64"
+    ):
+        raise ValueError("The updater requires a prepared Windows distribution")
+    current = inputs.read_json(application / "distribution.json")
+    template = current | {
+        "version": "~VERSION~",
+        "revision": "~REVISION~",
+        "compatibility_sha256": "sha256:~COMPAT~",
+    }
+    raw = json.dumps(template, sort_keys=True) + "\n"
+    encoded = base64.b64encode(raw.encode()).decode()
+    values = {
+        "InstalledConfigurationSha256": distribution.configuration_sha256,
+        "UpdateOrigin": distribution.origin,
+        "Channel": distribution.channel,
+        "InstalledVersion": distribution.version,
+        "InstalledOwner": distribution.installation_owner,
+        "DistributionTemplate": encoded,
+    }
+    constants = "\n".join(f"${name}='{value}'" for name, value in values.items())
+    constants += f"\n[int]$InstalledRevision={distribution.revision}\n$AllowedSignerSha256=@("
+    constants += ",".join(f"'{pin}'" for pin in distribution.signer_sha256) + ")\n"
+    directory = Path(__file__).parent
+    parameters = (
+        "param([Parameter(Mandatory=$true)][string]$Selection, [int]$DesktopProcess=0, "
+        "[long]$DesktopStarted=0, [switch]$Interactive)\n"
+        "$Action='Install';$PayloadDirectory='';$RepairRequestId='';$ApplicationDirectory=''"
+    )
+    script = _render(
+        parameters,
+        constants + (directory / "update.ps1").read_text(),
+        manifest=(directory / "update_manifest.ps1").read_text(),
+        verified=(directory / "update_policy.ps1").read_text(),
+    )
+    script = script.replace(
+        "Set-StrictMode -Version Latest", "try {\nSet-StrictMode -Version Latest", 1
+    )
+    return script + (
+        "\n} catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }\n"
+        "finally { if ($Interactive) {[void](Read-Host 'Press Enter to close the Branespace installer')} }\n"
+    )
 
 
 def main() -> int:

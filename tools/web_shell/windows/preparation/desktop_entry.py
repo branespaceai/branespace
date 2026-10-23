@@ -16,6 +16,7 @@ from branespace.app.runtime.desktop.files import directory, write_bytes
 from branespace.app.runtime.desktop.inputs_windows import read_bytes
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.delivery.render import render_updater
 from tools.web_shell.windows.preparation.distribution import write_distribution
 
 
@@ -50,9 +51,14 @@ def prepare_desktop(application: Path, *, distribution: dict | None = None) -> d
     # or replace it. Native private writes retain the existing NTFS custody.
     write_bytes(desktop / "desktop_ui.py", contents)
     write_bytes(desktop / "desktop_text.json", text)
-    write_bytes(desktop / "preparation.json", (json.dumps(report, sort_keys=True) + "\n").encode())
     if distribution is not None:
         write_distribution(application, distribution)
+        updater = render_updater(application).encode()
+        if not 0 < len(updater) <= 64 * 1024:
+            raise ReleaseValidationError("Desktop updater exceeds its preparation bound")
+        write_bytes(desktop / "update.ps1", updater)
+        report["updater_sha256"] = hashlib.sha256(updater).hexdigest()
+    write_bytes(desktop / "preparation.json", (json.dumps(report, sort_keys=True) + "\n").encode())
     return report
 
 
