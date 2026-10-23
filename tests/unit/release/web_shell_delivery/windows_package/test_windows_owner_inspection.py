@@ -352,7 +352,7 @@ class NativeObservationTests(unittest.TestCase):
         paths = SimpleNamespace(directory=Path("/disposable/account/registration"))
         valid = {"phase": "completing", "elapsed_ms": 123}
         for value, expected in (
-            ({"phases": [valid]}, {"phases": [valid]}),
+            ({"phases": [valid]}, {"phases": [valid], "recovery_diagnostic_rejected": True}),
             ({"phases": [{**valid, "private": "DO_NOT_LOG"}]}, {"phases": []}),
             ({"phases": [{"phase": "DO_NOT_LOG", "elapsed_ms": 1}]}, {"phases": []}),
             ({"phases": [{**valid, "elapsed_ms": True}]}, {"phases": []}),
@@ -367,7 +367,7 @@ class NativeObservationTests(unittest.TestCase):
         paths = SimpleNamespace(directory=Path("/disposable/account/registration"))
         valid = {
             "exception": "DesktopServiceError",
-            "frames": [{"file": "windows_update.py", "function": "_pending_plan", "line": 300}],
+            "frames": [{"file": "windows_update.py", "function": "<genexpr>", "line": 300}],
         }
         invalid = (
             {**valid, "message": "DO_NOT_LOG"},
@@ -383,7 +383,9 @@ class NativeObservationTests(unittest.TestCase):
             ):
                 self.assertEqual(
                     self.report_original(paths, "fixture"),
-                    {"phases": [], "recovery_failure": valid} if value == valid else {"phases": []},
+                    {"phases": [], "recovery_failure": valid}
+                    if value == valid
+                    else {"phases": [], "recovery_diagnostic_rejected": True},
                 )
 
 

@@ -261,7 +261,8 @@ try {
             (Get-FileHash -LiteralPath $item.file).Hash) {throw 'Command-published bytes differ.'}
     }
     $invalid=Join-Path $commandRoot 'Invalid'
-    Installer 'invalid-command-no-effects' (@('repair',$invalid,$commandId)+$coordinates) 64 'Usage:'
+    Installer 'invalid-command-no-effects' (@('unknown',$invalid,$commandId)+$coordinates) 64 'Usage:'
+    Installer 'repair-without-reservation-refused' (@('repair',$invalid,$commandId)+$coordinates) 75 'phase=inventory'
     Installer 'invalid-id-no-effects' (@('install',$invalid,'../invalid')+$coordinates) 64 'Usage:'
     $overflow=$coordinates.Clone();$overflow[4]='9223372036854775808'
     Installer 'overflowing-size-no-effects' (@('install',$invalid,$commandId)+$overflow) 64 'Usage:'

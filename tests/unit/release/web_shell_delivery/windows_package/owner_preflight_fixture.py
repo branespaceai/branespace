@@ -337,13 +337,18 @@ def _phase_observation(paths, update_id):
             and frame["file"].endswith(".py")
             and frame["file"][:-3].isidentifier()
             and type(frame["function"]) is str
-            and frame["function"].isidentifier()
+            and (
+                frame["function"].isidentifier()
+                or frame["function"] in {"<genexpr>", "<lambda>", "<listcomp>"}
+            )
             and type(frame["line"]) is int
             and 0 < frame["line"] <= 100000
             for frame in failure["frames"]
         )
     ):
         result["recovery_failure"] = failure
+    else:
+        result["recovery_diagnostic_rejected"] = True
     return result
 
 

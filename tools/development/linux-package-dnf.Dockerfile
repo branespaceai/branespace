@@ -1,5 +1,5 @@
 # Disposable regression dependencies, never a distributed application runtime.
-FROM quay.io/fedora/fedora@sha256:12151022b0ec7cb4d70ae14e4a4d319377323265d7198b69dd53ec92713198d5
+FROM quay.io/fedora/fedora:44@sha256:b96f024cecbe9515eb049107d2856e7ad923f7aac09a3c90e7a0d52a46fa3454
 RUN dnf5 install -y gcc gcc-c++ pkgconf-pkg-config libarchive-devel libdnf5-devel \
     rpm-build rpm-sign gnupg2 createrepo_c python3 python3-pip git \
     systemd systemd-pam dbus-daemon util-linux shadow-utils findutils procps-ng && dnf5 clean all

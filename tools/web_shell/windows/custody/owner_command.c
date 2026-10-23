@@ -17,6 +17,9 @@
 #include <sddl.h>
 #include <string.h>
 #include <strsafe.h>
+#ifdef BRANESPACE_OWNER_CHANNEL_TRACE
+#include <stdio.h>
+#endif
 
 #define INSPECT_LIMIT BW_OWNER_INSPECTION_LIMIT
 #define INSPECT_TIMEOUT 120000UL
@@ -575,6 +578,7 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     BwOwnerChannel *channel = NULL;
     char *body = NULL; size_t length = 0;
     int result = 75;
+    const char *stage = "preparation-entry";
     if (argc != 3 || !argv || !argv[1] || !argv[2] || wcslen(argv[2]) != 36 ||
         (wcscmp(argv[1], L"--branespace-package-update") &&
          wcscmp(argv[1], L"--branespace-package-retire") &&
@@ -582,16 +586,19 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     int retirement = !wcscmp(argv[1], L"--branespace-package-retire");
     int recovery = !wcscmp(argv[1], L"--branespace-package-repair");
     for (unsigned i = 0; i < 36; ++i) { if (argv[2][i] > 127) goto done; id[i] = (char)argv[2][i]; }
+    stage = "preparation-custody";
     if (!bw_principals(&principals) ||
         (directory = bw_open_path(application, 1)) == INVALID_HANDLE_VALUE ||
         bw_access_profile(directory, &principals, 2, 1) != 2 ||
         branespace_windows_application_lease(application, &lease) != BRANESPACE_LEASE_OK ||
         !(channel = bw_owner_connect(id, 5000))) goto done;
+    stage = "preparation-request";
     body = HeapAlloc(GetProcessHeap(), 0, BW_OWNER_PREPARATION_LIMIT);
     if (!body || !bw_owner_receive(channel, body, BW_OWNER_PREPARATION_LIMIT, &length, 10000) ||
         !preparation_hash(body, length, digest)) goto done;
     /* The verified installer chooses the original logical ID in the bound body.
      * argv carries only this fresh transport attempt; it cannot replace that ID. */
+    stage = "preparation-binding";
     wchar_t logical[37];
     if (recovery) {
         size_t prefix = strlen(BW_OWNER_PREPARATION_SCHEMA);
@@ -607,6 +614,7 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     }
     int valid = retirement ? removal_request(body, length, id, &principals, application) :
         preparation_request(body, length, id, &principals, application, &installed, recovery);
+    stage = valid ? "preparation-private" : "preparation-validation";
     if (valid && preparation_child(application, lease, body, length, channel, recovery ? logical : argv[2], digest,
         &installed, retirement ? 1 : recovery ? 2 : 0)) result = 0;
     else {
@@ -614,6 +622,11 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
         bw_owner_send(channel, reply, size, 5000);
     }
 done:
+#ifdef BRANESPACE_OWNER_CHANNEL_TRACE
+    if (result) fprintf(stderr, "owner-channel %s native=%lu\n", stage, (unsigned long)GetLastError());
+#else
+    (void)stage;
+#endif
     if (body) HeapFree(GetProcessHeap(), 0, body);
     bw_owner_close(channel);
     bw_namespace_close(&installed);
