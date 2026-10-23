@@ -28,7 +28,7 @@ from tools.release_lock_creation.git_capture import (
     CatalogCapture,
     ExactRepository,
     capture_catalogs,
-    exact_clean_repository,
+    exact_clean_repositories,
     read_pinned_file,
 )
 from tools.release_lock_creation.ollama_capture import capture_ollama
@@ -184,7 +184,7 @@ def _capture_lock_snapshot(
         spatial_local_lexical_pin=spatial_local_lexical_pin,
     )
     validate_release_inputs(runtime_pin=runtime_pin)
-    source_roots = tuple(repository.root for repository in repositories.values())
+    source_roots = tuple(dict.fromkeys(repository.root for repository in repositories.values()))
     artifacts_root = _canonical_artifact_directory(
         artifact_directory,
         forbidden_roots=source_roots,
@@ -219,11 +219,7 @@ def _capture_lock_snapshot(
             "support_envelope": "macos_arm64_single_node_loopback.v1",
         },
         "source_pins": {
-            role: {
-                "repository_id": repository.repository_id,
-                "commit": repository.commit,
-            }
-            for role, repository in repositories.items()
+            role: repository.source_pin.as_dict() for role, repository in repositories.items()
         },
         "catalogs": catalogs.catalogs,
         "plugins": catalogs.plugins,
@@ -279,53 +275,25 @@ def _capture_repositories(
     spatial_local_lexical_repository: Path,
     spatial_local_lexical_pin: str,
 ) -> dict[str, ExactRepository]:
-    values = (
-        ("core", "branespace", REPOSITORY_ROOT, runtime_pin),
-        (
-            "ollama_provider",
-            "provider.ollama",
-            ollama_provider_repository,
-            ollama_provider_pin,
-        ),
-        (
-            "openai_provider",
-            "provider.openai",
-            openai_provider_repository,
-            openai_provider_pin,
-        ),
-        (
-            "public_text_link_filter",
-            "provider.public_text_link_filter",
-            public_text_link_filter_repository,
-            public_text_link_filter_pin,
-        ),
-        ("agentic_engine", "agentic_engine", agentic_engine_repository, agentic_engine_pin),
-        ("memory", "memory", memory_repository, memory_pin),
-        (
-            "macos_computer_resource",
-            "agentic_computer_resource_local",
-            macos_computer_repository,
-            macos_computer_pin,
-        ),
-        (
-            "spatial_local_lexical",
-            "spatial.local_lexical",
-            spatial_local_lexical_repository,
-            spatial_local_lexical_pin,
-        ),
+    repositories = exact_clean_repositories(
+        {
+            "core": (REPOSITORY_ROOT, runtime_pin),
+            "ollama_provider": (ollama_provider_repository, ollama_provider_pin),
+            "openai_provider": (openai_provider_repository, openai_provider_pin),
+            "public_text_link_filter": (
+                public_text_link_filter_repository,
+                public_text_link_filter_pin,
+            ),
+            "agentic_engine": (agentic_engine_repository, agentic_engine_pin),
+            "memory": (memory_repository, memory_pin),
+            "macos_computer_resource": (macos_computer_repository, macos_computer_pin),
+            "spatial_local_lexical": (spatial_local_lexical_repository, spatial_local_lexical_pin),
+        }
     )
-    repositories = {
-        role: exact_clean_repository(
-            role=role,
-            repository_id=repository_id,
-            root=root,
-            commit=commit,
-        )
-        for role, repository_id, root, commit in values
-    }
-    roots = tuple(repository.root for repository in repositories.values())
-    if len(set(roots)) != len(roots) or _paths_overlap(roots):
-        raise ReleaseValidationError("release source repositories must be distinct and disjoint")
+    projects = tuple(repository.project_root for repository in repositories.values())
+    roots = tuple(dict.fromkeys(repository.root for repository in repositories.values()))
+    if len(set(projects)) != len(projects) or _paths_overlap(projects) or _paths_overlap(roots):
+        raise ReleaseValidationError("release source projects must be distinct and disjoint")
     return repositories
 
 
@@ -344,7 +312,7 @@ def _verify_provider_snapshot_coordinates(
             runtime_repository=core.root,
             runtime_pin=core.commit,
             snapshot=snapshot,
-            provider_repository=provider.root,
+            provider_repository=provider.project_root,
             provider_pin=provider.commit,
         ).public_mapping()
         plugin = catalogs.plugins.get(plugin_role)

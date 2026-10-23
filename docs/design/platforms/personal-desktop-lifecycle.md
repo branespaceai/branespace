@@ -22873,3 +22873,68 @@ monorepo integration. No compatibility lock was generated or repinned, no final
 application was rebuilt, no hosted CI was dispatched, and no release qualification
 was performed. The Windows interrupted-update fixture remains retained while
 the owner prepares SSH access.
+
+
+### Monorepo lock creation, execution gates and bundle consumers — R&D, 2026-10-23
+
+Lock creation now binds each supplied plugin project directory to the official
+monorepo commit and its explicit project subpath. It verifies each complete
+checkout once per capture, reads project-prefixed Git blobs, and serializes the
+same coordinates used by the source archive. Conflicting pins for one checkout
+are rejected. Provider snapshot receipts now bind the monorepo repository ID,
+commit and exact `plugin_root`; the existing standalone receipt meaning is
+unchanged. No actual snapshot receipt or compatibility lock was repinned.
+
+Direct gates clone a common checkout once, execute from each selected project
+directory, and retain the full checkout for currentness checks before evidence
+publication. The composite Agentic Engine gate therefore shares one private
+clone among its engine, OpenAI and Ollama source projects. Changes in an
+unselected sibling still invalidate the checkout. Web Shell and final clean-pin
+checks use the same repository/project distinction. Gate outputs and input locks
+must remain outside the whole repository, including unselected siblings.
+
+Bundle construction and source verification bind project inputs from the lock
+before reading their catalogs. The bundle's source coordinate keeps the full Git
+root plus subpath; project reads prefix that subpath exactly once. Duplicate roles
+are rejected before building a role map. The existing immutable-object and
+closeout checks remain in place. The new bundle tests exercise real Git catalog
+staging and both public consumers' input wiring; their mocked artifact/evidence
+boundaries do not constitute a complete qualified-bundle rehearsal.
+
+Focused tests used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B`
+from the private Core worktree:
+
+- `-m unittest -v tests.unit.release.compatibility.test_provider_snapshot_provenance tests.unit.release.compatibility.test_lock_creation tests.unit.release.gates.test_direct_gate_runner tests.unit.release.gates.test_installed_core_gate_runner tests.unit.release.web_shell_scenarios.test_web_shell_acceptance_contract`
+  ran 68 actual tests successfully in 32.219 seconds; the misspelled installed-Core
+  module produced one loader error and was corrected below.
+- `-m unittest -v tests.unit.release.gates.test_monorepo_gates tests.unit.release.compatibility.test_monorepo_capture tests.unit.release.gates.test_installed_core_gates`
+  ran 20 tests in 12.575 seconds. All nine new monorepo tests passed. Four existing
+  installed-Core tests failed because three stale mock targets referred to a
+  helper's former module; a leaked patch then affected the fourth test. Correcting
+  the targets preserved their original assertions and cleanup checks.
+- `-m unittest -v tests.unit.release.gates.test_installed_core_gates`
+  passed all 11 tests in 0.064 seconds after that test-fixture correction.
+- `-m unittest -v tests.unit.release.compatibility.test_monorepo_bundle tests.unit.release.core.test_release_tool tests.unit.release.compatibility.test_schema_documents`
+  passed 38 of 39 tests in 6.332 seconds. The existing immutable-source test
+  deliberately refuses linked-worktree Git metadata. That exact test passed in
+  0.185 seconds with its source roots bound to a disposable independent object
+  clone of `6b05c83e1a811c15028e12814ef5f951e63ddaf3`; no source custody check was
+  disabled and the original repository was unchanged.
+- `-m unittest -v tests.unit.release.compatibility.test_monorepo_bundle.MonorepoBundleTests.test_constructor_and_verifier_pass_bound_projects_to_source_consumers tests.unit.release.core.test_release_tool.ReleaseToolTests.test_bundle_constructor_rejects_an_external_explicit_pin_mismatch`
+  passed both affected checks in 2.727 seconds after the review added duplicate-role
+  rejection. Across these runs, all 127 distinct actual test cases passed.
+
+Logs remain under `/private/tmp/` as `brane-monorepo-gates-regression-20261023.log`,
+`brane-monorepo-project-checks-20261023.log`,
+`brane-monorepo-installed-gates-fixed-20261023.log`,
+`brane-monorepo-bundle-consumers-20261023.log`,
+`brane-monorepo-source-snapshot-isolated-20261023.log` and
+`brane-monorepo-bundle-inventory-20261023.log`. Original failures are retained.
+Ruff check/format and `git diff --check` pass. The default read-only structure
+policy passes for the eight affected source/test directories, without exceptions.
+Reports are `/private/tmp/brane-monorepo-gates-structure-0.json` through `-7.json`.
+
+The remaining plugin-owned verifiers and the complete disposable combined
+workflow still need integration. No final artifacts, compatibility-lock repins,
+canonical release evidence or hosted CI were produced. Windows interrupted-update
+inspection still awaits the owner's SSH setup; its retained fixture is unchanged.

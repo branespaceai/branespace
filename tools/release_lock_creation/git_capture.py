@@ -33,6 +33,7 @@ from tools.release_foundation.repository import (
     require_git_object_authority_current,
     verify_exact_pinned_worktree,
 )
+from tools.release_foundation.source_coordinates import SourcePin, locate_project_source
 from tools.release_foundation.trusted_tools import (
     trusted_git_environment,
     trusted_git_executable,
@@ -76,6 +77,15 @@ class ExactRepository:
     repository_id: str
     root: Path
     commit: str
+    source_subpath: str = "."
+
+    @property
+    def project_root(self) -> Path:
+        return self.root / self.source_subpath
+
+    @property
+    def source_pin(self) -> SourcePin:
+        return SourcePin(self.repository_id, self.commit, self.source_subpath)
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,19 +187,28 @@ SIDECAR_SPECS = {
 }
 
 
-def exact_clean_repository(
-    *,
-    role: str,
-    repository_id: str,
-    root: Path,
-    commit: str,
-) -> ExactRepository:
-    """Bind one canonical Git root to clean HEAD, including ignored material."""
+def exact_clean_repositories(
+    projects: Mapping[str, tuple[Path, str]],
+) -> dict[str, ExactRepository]:
+    """Bind source projects, then verify every complete checkout once."""
 
-    if len(commit) != 40 or any(character not in "0123456789abcdef" for character in commit):
-        raise ReleaseValidationError(f"{role} pin must be lowercase 40-hex")
-    canonical = verify_exact_pinned_worktree(root, commit, role)
-    return ExactRepository(role, repository_id, canonical, commit)
+    repositories = {}
+    roots = {}
+    for role, (project, commit) in projects.items():
+        pin, root = locate_project_source(role, project, commit)
+        if root in roots and roots[root] != commit:
+            raise ReleaseValidationError("one source checkout has conflicting release pins")
+        roots[root] = commit
+        repositories[role] = ExactRepository(
+            role,
+            pin.repository_id,
+            root,
+            commit,
+            pin.source_subpath,
+        )
+    for root, commit in roots.items():
+        verify_exact_pinned_worktree(root, commit, "release source")
+    return repositories
 
 
 def capture_catalogs(
@@ -285,7 +304,7 @@ def capture_catalogs(
 def read_pinned_file(repository: ExactRepository, relative: PurePosixPath) -> PinnedFile:
     """Read one regular Git blob and retain its executable bit."""
 
-    safe = _safe_relative(relative)
+    safe = _safe_relative(PurePosixPath(repository.source_subpath) / _safe_relative(relative))
     listing = git_bytes(
         repository.root,
         "ls-tree",
@@ -543,6 +562,6 @@ __all__ = (
     "CatalogCapture",
     "ExactRepository",
     "capture_catalogs",
-    "exact_clean_repository",
+    "exact_clean_repositories",
     "read_pinned_file",
 )

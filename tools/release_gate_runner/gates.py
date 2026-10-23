@@ -64,7 +64,7 @@ from tools.release_gate_runner.publication import (
     validate_direct_contents,
 )
 from tools.release_gate_runner.source_custody import (
-    locked_role_commit,
+    locked_role_source,
     require_execution_repositories_current,
     require_optional_placeholder_exact,
 )
@@ -262,6 +262,7 @@ def _run_with_custody(
         raise ReleaseValidationError("direct gates require one authenticated release Python")
     _require_distinct_input_roots(
         roles=roles,
+        lock=initial.lock,
         evidence_directory=root,
         diagnostic_directory=diagnostics.root,
         dependency_wheelhouse=wheelhouse_snapshot.root,
@@ -384,17 +385,24 @@ def _run_with_custody(
         else:
             execution_role_names = (working_role,)
         materialized: dict[str, tuple[Path, str]] = {}
+        checkouts: dict[tuple[Path, str], Path] = {}
         for role_name in execution_role_names:
-            execution_pin = locked_role_commit(initial.lock, role_name)
-            execution_repository = materialize_pinned_checkout(
-                roles.for_working_role(role_name),
-                expected_commit=execution_pin,
-                role=role_name,
-                workspace=Path(environment["HOME"]),
-                environment=environment,
-            )
-            materialized[role_name] = (execution_repository, execution_pin)
-        execution_repositories = tuple(materialized.values())
+            coordinate = locked_role_source(initial.lock, role_name)
+            source = coordinate.repository_root(roles.for_working_role(role_name))
+            key = (source, coordinate.commit)
+            if key not in checkouts:
+                checkouts[key] = materialize_pinned_checkout(
+                    source,
+                    expected_commit=coordinate.commit,
+                    role=role_name,
+                    workspace=Path(environment["HOME"]),
+                    environment=environment,
+                )
+            project = checkouts[key] / coordinate.source_subpath
+            materialized[role_name] = (project, coordinate.commit)
+        execution_repositories = tuple(
+            (checkout, commit) for (_source, commit), checkout in checkouts.items()
+        )
         require_execution_repositories_current(
             execution_repositories,
             environment=environment,

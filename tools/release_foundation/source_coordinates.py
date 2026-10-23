@@ -62,8 +62,13 @@ class SourcePin:
     def repository_root(self, project: Path) -> Path:
         """Resolve an explicitly supplied project path without searching its ancestors."""
 
-        if not project.is_absolute() or project.resolve(strict=True) != project:
-            raise ReleaseValidationError("source project path must be absolute and canonical")
+        try:
+            canonical = project.is_absolute() and project.resolve(strict=True) == project
+            available = project.is_dir()
+        except OSError as exc:
+            raise ReleaseValidationError("source project is unavailable") from exc
+        if not canonical or not available:
+            raise ReleaseValidationError("source project must be an absolute canonical directory")
         if self.source_subpath == ".":
             return project
         if project.name != self.source_subpath:
@@ -77,3 +82,32 @@ class SourcePin:
             if self.source_subpath == "."
             else f"{self.commit}:{self.source_subpath}"
         )
+
+
+def locate_project_source(role: str, project: Path, commit: str) -> tuple[SourcePin, Path]:
+    """Recognize only a standalone checkout or the role's direct monorepo child.
+
+    The caller supplies the project directory. Full Git/index/worktree verification
+    is still required on the returned repository root; this does not admit source.
+    """
+
+    expected = PROJECT_BY_ROLE.get(role)
+    if expected is None:
+        raise ReleaseValidationError("source project role is unsupported")
+    try:
+        (project / ".git").lstat()
+    except FileNotFoundError:
+        standalone = role == "core"
+    else:
+        standalone = True
+    value = (
+        {"repository_id": expected, "commit": commit}
+        if standalone
+        else {
+            "repository_id": MONOREPO_ID,
+            "commit": commit,
+            "source_subpath": expected,
+        }
+    )
+    pin = SourcePin.parse(role, value)
+    return pin, pin.repository_root(project)

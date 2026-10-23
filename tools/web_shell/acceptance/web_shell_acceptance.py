@@ -40,6 +40,7 @@ from tools.release_dependency_install.artifacts import (  # noqa: E402
 )
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.repository import verify_exact_pinned_worktree  # noqa: E402
+from tools.release_foundation.source_coordinates import SourcePin  # noqa: E402
 from tools.release_support.build import run_command  # noqa: E402
 from tools.release_support.environment import qualified_dev_environment  # noqa: E402
 from tools.release_support.identity import (  # noqa: E402
@@ -502,17 +503,15 @@ def _require_repositories(
     }
     if set(repositories) != set(role_to_pin):
         raise WebShellAcceptanceError("Web Shell repository-role inventory is invalid")
+    verified = set()
     for role, pin_id in role_to_pin.items():
         coordinate = source_pins.get(pin_id)
-        commit = coordinate.get("commit") if type(coordinate) is dict else None
-        if type(commit) is not str:
-            raise WebShellAcceptanceError("Web Shell source coordinate is invalid")
         try:
-            verify_exact_pinned_worktree(
-                _canonical_directory(repositories[role], label=role),
-                commit,
-                f"Web Shell {role}",
-            )
+            pin = SourcePin.parse(pin_id, coordinate)
+            root = pin.repository_root(_canonical_directory(repositories[role], label=role))
+            if (root, pin.commit) not in verified:
+                verify_exact_pinned_worktree(root, pin.commit, f"Web Shell {role}")
+                verified.add((root, pin.commit))
         except ReleaseValidationError as exc:
             raise WebShellAcceptanceError("Web Shell source repository differs") from exc
 

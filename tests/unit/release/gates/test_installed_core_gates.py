@@ -204,7 +204,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             )
             patches.enter_context(
                 patch(
-                    "tools.release_gate_runner.gates.require_repository_pin",
+                    "tools.release_gate_runner.source_custody.require_repository_pin",
                     checkout_current,
                 )
             )
@@ -344,7 +344,9 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             )
             with (
                 patches,
-                self.assertRaisesRegex(ReleaseValidationError, "source pin is invalid"),
+                self.assertRaisesRegex(
+                    ReleaseValidationError, "source commit must be lowercase 40-hex"
+                ),
             ):
                 run_direct_acceptance_gate(**fixture.arguments)
 
@@ -401,7 +403,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             )
             patches.enter_context(
                 patch(
-                    "tools.release_gate_runner.gates.require_repository_pin",
+                    "tools.release_gate_runner.source_custody.require_repository_pin",
                     side_effect=require_checkout_current,
                 )
             )
@@ -449,7 +451,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             )
             patches.enter_context(
                 patch(
-                    "tools.release_gate_runner.gates.require_repository_pin",
+                    "tools.release_gate_runner.source_custody.require_repository_pin",
                     checkout_current,
                 )
             )

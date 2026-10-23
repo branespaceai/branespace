@@ -15,6 +15,7 @@ from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lo
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation.source_coordinates import SourcePin
 from tools.release_support.identity import REPOSITORY_ROOT, ReleaseValidationError
 from tools.release_support.inputs import validate_release_inputs
 
@@ -67,10 +68,15 @@ def verify_clean_source_pins(
     if core["commit"] != runtime_pin:
         raise ReleaseValidationError("compatibility lock Core pin differs from runtime R")
     validate_release_inputs(runtime_pin=runtime_pin)
+    verified = set()
     for label, repository, explicit_commit, role in repositories:
         coordinate = _mapping(source_pins[role], label=f"source_pins.{role}")
         expected = explicit_commit or str(coordinate["commit"])
-        _validate_exact_clean_repository(repository, expected=expected, label=label)
+        pin = SourcePin.parse(role, coordinate)
+        root = pin.repository_root(repository)
+        if (root, expected) not in verified:
+            _validate_exact_clean_repository(root, expected=expected, label=label)
+            verified.add((root, expected))
     final_bytes = read_regular_input(compatibility_lock, label="compatibility lock")
     if final_bytes != lock_bytes:
         raise ReleaseValidationError("compatibility lock changed during clean-pin verification")

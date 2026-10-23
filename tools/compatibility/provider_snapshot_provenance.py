@@ -43,6 +43,10 @@ from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.repository import (  # noqa: E402
     verify_exact_pinned_worktree,
 )
+from tools.release_foundation.source_coordinates import (  # noqa: E402
+    SourcePin,
+    locate_project_source,
+)
 from tools.release_lock_creation import git_capture  # noqa: E402
 
 SCHEMA_ID = "branespace.test_plugin_interoperability_snapshot_provenance.v1"
@@ -83,7 +87,7 @@ class ProviderSnapshotCoordinates:
 
 @dataclass(frozen=True, slots=True)
 class _SnapshotSpec:
-    repository_id: str
+    source_role: str
     plugin_id: str
     fixture_root: PurePosixPath
 
@@ -98,12 +102,12 @@ class _ReceiptFile:
 
 _SNAPSHOT_SPECS = {
     "provider.ollama": _SnapshotSpec(
-        repository_id="provider.ollama",
+        source_role="ollama_provider",
         plugin_id="ai.branespace.provider.ollama",
         fixture_root=PLUGIN_CATALOG_RELATIVE_ROOT / "provider.ollama",
     ),
     "provider.openai": _SnapshotSpec(
-        repository_id="provider.openai",
+        source_role="openai_provider",
         plugin_id="ai.branespace.provider.openai",
         fixture_root=PLUGIN_CATALOG_RELATIVE_ROOT / "provider.openai",
     ),
@@ -137,8 +141,13 @@ def verify_provider_snapshot_provenance(
         runtime_pin,
         "Core runtime",
     )
-    provider_root = verify_exact_pinned_worktree(
+    source_pin, provider_root = locate_project_source(
+        spec.source_role,
         provider_repository,
+        provider_pin,
+    )
+    provider_root = verify_exact_pinned_worktree(
+        provider_root,
         provider_pin,
         "provider snapshot origin",
     )
@@ -150,9 +159,10 @@ def verify_provider_snapshot_provenance(
     )
     provider = git_capture.ExactRepository(
         role="provider_snapshot_origin",
-        repository_id=spec.repository_id,
+        repository_id=source_pin.repository_id,
         root=provider_root,
         commit=provider_pin,
+        source_subpath=source_pin.source_subpath,
     )
 
     receipt_source = git_capture.read_pinned_file(
@@ -168,6 +178,7 @@ def verify_provider_snapshot_provenance(
         receipt,
         spec=spec,
         provider_pin=provider_pin,
+        source_pin=source_pin,
     )
 
     manifest_source = git_capture.read_pinned_file(provider, PurePosixPath("plugin.json"))
@@ -261,6 +272,7 @@ def _validate_receipt(
     *,
     spec: _SnapshotSpec,
     provider_pin: str,
+    source_pin: SourcePin,
 ) -> tuple[tuple[_ReceiptFile, ...], str]:
     _require_closed_fields(
         value,
@@ -290,11 +302,11 @@ def _validate_receipt(
     )
     if (
         type(origin["repository_id"]) is not str
-        or origin["repository_id"] != spec.repository_id
+        or origin["repository_id"] != source_pin.repository_id
         or type(origin["commit"]) is not str
         or origin["commit"] != provider_pin
         or type(origin["plugin_root"]) is not str
-        or origin["plugin_root"] != "."
+        or origin["plugin_root"] != source_pin.source_subpath
     ):
         raise ProviderSnapshotProvenanceError(
             "provider snapshot origin does not match its exact pin"

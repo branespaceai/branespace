@@ -53,7 +53,7 @@ from tools.release_foundation.bundle_io import (
     git_text as _git_text,
 )
 from tools.release_foundation.bundle_io import (
-    read_pinned_file as _read_pinned_file,
+    read_pinned_file as _read_git_file,
 )
 from tools.release_foundation.bundle_io import (
     read_regular_input as _read_regular_input,
@@ -77,6 +77,7 @@ from tools.release_foundation.publication import (
 from tools.release_foundation.repository import (
     verify_exact_pinned_worktree,
 )
+from tools.release_foundation.source_coordinates import PROJECT_BY_ROLE, SourcePin
 from tools.release_support.archives import (
     release_source_payloads_from_git,
     sha256_file,
@@ -111,6 +112,7 @@ class BundleRepository:
     role: str
     root: Path
     commit: str
+    source_subpath: str = "."
 
 
 def construct_release_bundle(
@@ -142,8 +144,13 @@ def construct_release_bundle(
         macos_computer,
         spatial_local_lexical,
     )
+    if {repository.role for repository in plugin_repositories} != PROJECT_BY_ROLE.keys() - {"core"}:
+        raise ReleaseValidationError("bundle source project inventory is invalid")
     for repository in plugin_repositories:
         _require_pin(lock, repository.role, repository.commit)
+    plugin_repositories = tuple(
+        _bind_project(repository, lock) for repository in plugin_repositories
+    )
     if closeout.role != "closeout":
         raise ReleaseValidationError("closeout repository role is invalid")
     validate_closeout_derivation(closeout, runtime_pin=runtime_pin)
@@ -193,13 +200,7 @@ def construct_release_bundle(
             repositories={
                 "core": core,
                 "closeout": closeout,
-                "ollama_provider": ollama_provider,
-                "openai_provider": openai_provider,
-                "public_text_link_filter": public_text_link_filter,
-                "agentic_engine": agentic_engine,
-                "memory": memory,
-                "macos_computer_resource": macos_computer,
-                "spatial_local_lexical": spatial_local_lexical,
+                **{repository.role: repository for repository in plugin_repositories},
             },
         )
         try:
@@ -306,6 +307,10 @@ def verify_qualified_release_bundle(
             spatial_local_lexical_root,
             _pin(lock, "spatial_local_lexical"),
         ),
+    }
+    repositories = {
+        role: repository if role in {"core", "closeout"} else _bind_project(repository, lock)
+        for role, repository in repositories.items()
     }
     for repository in repositories.values():
         _validate_repository(repository)
@@ -759,6 +764,26 @@ def _pin(lock: Mapping[str, object], role: str) -> str:
     if type(commit) is not str:
         raise ReleaseValidationError("compatibility lock contains an invalid source pin")
     return commit
+
+
+def _bind_project(repository: BundleRepository, lock: Mapping[str, object]) -> BundleRepository:
+    """Translate a caller's project path into its locked full Git coordinate."""
+
+    pins = _mapping(lock["source_pins"], label="source_pins")
+    pin = SourcePin.parse(repository.role, _mapping(pins[repository.role], label="source pin"))
+    if repository.commit != pin.commit or repository.source_subpath != ".":
+        raise ReleaseValidationError("bundle project differs from its source pin")
+    return BundleRepository(
+        repository.role,
+        pin.repository_root(repository.root),
+        pin.commit,
+        pin.source_subpath,
+    )
+
+
+def _read_pinned_file(repository: BundleRepository, relative: PurePosixPath) -> bytes:
+    project_relative = PurePosixPath(_safe_relative(relative.as_posix()))
+    return _read_git_file(repository, PurePosixPath(repository.source_subpath) / project_relative)
 
 
 def _validate_repository(repository: BundleRepository) -> None:

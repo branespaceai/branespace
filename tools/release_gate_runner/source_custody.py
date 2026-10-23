@@ -6,30 +6,23 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_gate_runner.coordinates import RolePaths, require_repository_pin
-from tools.release_support.identity import GIT_COMMIT_PATTERN
+from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_gate_runner.coordinates import (
+    LOCK_ROLE_BY_WORKING_ROLE,
+    RolePaths,
+    require_repository_pin,
+)
 
 
-def locked_role_commit(lock: Mapping[str, object], working_role: str) -> str:
+def locked_role_source(lock: Mapping[str, object], working_role: str) -> SourcePin:
     source_pins = lock.get("source_pins")
-    role_names = {
-        "core_runtime": "core",
-        "ollama_provider": "ollama_provider",
-        "openai_provider": "openai_provider",
-        "public_text_link_filter": "public_text_link_filter",
-        "spatial_local_lexical": "spatial_local_lexical",
-        "agentic_engine": "agentic_engine",
-        "memory": "memory",
-        "macos_computer": "macos_computer_resource",
-    }
-    lock_role = role_names.get(working_role)
+    lock_role = LOCK_ROLE_BY_WORKING_ROLE.get(working_role)
     if not isinstance(source_pins, Mapping) or lock_role is None:
         raise ReleaseValidationError("direct gate working role has no locked source pin")
     coordinate = source_pins.get(lock_role)
-    commit = coordinate.get("commit") if isinstance(coordinate, Mapping) else None
-    if type(commit) is not str or GIT_COMMIT_PATTERN.fullmatch(commit) is None:
+    if not isinstance(coordinate, Mapping):
         raise ReleaseValidationError("direct gate working role source pin is invalid")
-    return commit
+    return SourcePin.parse(lock_role, coordinate)
 
 
 def require_execution_repositories_current(
@@ -60,6 +53,7 @@ def require_optional_placeholder_exact(
 def require_distinct_input_roots(
     *,
     roles: RolePaths,
+    lock: Mapping[str, object],
     evidence_directory: Path,
     diagnostic_directory: Path,
     dependency_wheelhouse: Path,
@@ -69,16 +63,6 @@ def require_distinct_input_roots(
     verified_rebuild_directory: Path | None,
     additional_roots: Sequence[Path] = (),
 ) -> None:
-    repositories = (
-        roles.core_runtime,
-        roles.ollama_provider,
-        roles.openai_provider,
-        roles.public_text_link_filter,
-        roles.spatial_local_lexical,
-        roles.agentic_engine,
-        roles.memory,
-        roles.macos_computer,
-    )
     roots = [
         evidence_directory,
         diagnostic_directory,
@@ -87,13 +71,19 @@ def require_distinct_input_roots(
     ]
     roots.extend(path for path in (artifact_directory, verified_rebuild_directory) if path)
     roots.extend(additional_roots)
+    if any(compatibility_lock == root or root in compatibility_lock.parents for root in roots):
+        raise ReleaseValidationError("direct gate compatibility lock must be outside gate roots")
+    repositories = tuple(
+        dict.fromkeys(
+            locked_role_source(lock, role).repository_root(roles.for_working_role(role))
+            for role in LOCK_ROLE_BY_WORKING_ROLE
+        )
+    )
     if any(
         compatibility_lock == repository or repository in compatibility_lock.parents
         for repository in repositories
     ):
         raise ReleaseValidationError("direct gate compatibility lock must be outside source trees")
-    if any(compatibility_lock == root or root in compatibility_lock.parents for root in roots):
-        raise ReleaseValidationError("direct gate compatibility lock must be outside gate roots")
     all_roots = (*repositories, *roots)
     for index, left in enumerate(all_roots):
         for right in all_roots[index + 1 :]:
@@ -102,7 +92,7 @@ def require_distinct_input_roots(
 
 
 __all__ = (
-    "locked_role_commit",
+    "locked_role_source",
     "require_distinct_input_roots",
     "require_execution_repositories_current",
     "require_optional_placeholder_exact",

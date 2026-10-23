@@ -21,7 +21,19 @@ from tools.compatibility.compatibility_lock import (
 )
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation.source_coordinates import SourcePin
 from tools.repository.repository_paths import REPOSITORY_ROOT
+
+LOCK_ROLE_BY_WORKING_ROLE = {
+    "core_runtime": "core",
+    "ollama_provider": "ollama_provider",
+    "openai_provider": "openai_provider",
+    "public_text_link_filter": "public_text_link_filter",
+    "spatial_local_lexical": "spatial_local_lexical",
+    "agentic_engine": "agentic_engine",
+    "memory": "memory",
+    "macos_computer": "macos_computer_resource",
+}
 
 PROCEDURE_REGISTRY = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
@@ -288,31 +300,20 @@ def require_repositories_current(
     environment: Mapping[str, str],
 ) -> None:
     pins = required_mapping(lock, "source_pins")
-    lock_roles = {
-        "core_runtime": "core",
-        "ollama_provider": "ollama_provider",
-        "openai_provider": "openai_provider",
-        "public_text_link_filter": "public_text_link_filter",
-        "spatial_local_lexical": "spatial_local_lexical",
-        "agentic_engine": "agentic_engine",
-        "memory": "memory",
-        "macos_computer": "macos_computer_resource",
-    }
+    verified = set()
     for role in role_names:
-        lock_role = lock_roles.get(role)
+        lock_role = LOCK_ROLE_BY_WORKING_ROLE.get(role)
         if lock_role is None:
             raise ReleaseValidationError("direct gate repository role is invalid")
         pin = required_mapping(pins, lock_role)
-        expected = pin.get("commit")
-        if type(expected) is not str or _GIT_COMMIT_PATTERN.fullmatch(expected) is None:
-            raise ReleaseValidationError("compatibility lock source pin is invalid")
+        coordinate = SourcePin.parse(lock_role, pin)
+        expected = coordinate.commit
         if role == "core_runtime" and expected != runtime_pin:
             raise ReleaseValidationError("Core runtime pin does not match the compatibility lock")
-        require_repository_pin(
-            roles.for_working_role(role),
-            expected=expected,
-            environment=environment,
-        )
+        root = coordinate.repository_root(roles.for_working_role(role))
+        if (root, expected) not in verified:
+            require_repository_pin(root, expected=expected, environment=environment)
+            verified.add((root, expected))
 
 
 def require_repository_pin(

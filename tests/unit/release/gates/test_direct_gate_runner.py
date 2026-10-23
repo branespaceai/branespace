@@ -756,6 +756,7 @@ class DirectGateExecutionTests(unittest.TestCase):
             diagnostics = root / "diagnostics"
             with self.assertRaisesRegex(ReleaseValidationError, "outside gate roots"):
                 release_gates._require_distinct_input_roots(
+                    lock=_lock_fixture(),
                     roles=RolePaths(
                         root / "core",
                         root / "ollama",

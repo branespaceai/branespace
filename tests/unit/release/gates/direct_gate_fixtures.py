@@ -157,14 +157,23 @@ def _lock_fixture() -> dict[str, object]:
             "pip_version": "26.1.1",
         },
         "source_pins": {
-            "core": {"commit": PIN},
-            "ollama_provider": {"commit": OTHER_PINS[0]},
-            "openai_provider": {"commit": OTHER_PINS[1]},
-            "public_text_link_filter": {"commit": OTHER_PINS[2]},
-            "agentic_engine": {"commit": OTHER_PINS[3]},
-            "memory": {"commit": OTHER_PINS[4]},
-            "macos_computer_resource": {"commit": OTHER_PINS[5]},
-            "spatial_local_lexical": {"commit": OTHER_PINS[6]},
+            "core": {"repository_id": "branespace", "commit": PIN},
+            "ollama_provider": {"repository_id": "provider.ollama", "commit": OTHER_PINS[0]},
+            "openai_provider": {"repository_id": "provider.openai", "commit": OTHER_PINS[1]},
+            "public_text_link_filter": {
+                "repository_id": "provider.public_text_link_filter",
+                "commit": OTHER_PINS[2],
+            },
+            "agentic_engine": {"repository_id": "agentic_engine", "commit": OTHER_PINS[3]},
+            "memory": {"repository_id": "memory", "commit": OTHER_PINS[4]},
+            "macos_computer_resource": {
+                "repository_id": "agentic_computer_resource_local",
+                "commit": OTHER_PINS[5],
+            },
+            "spatial_local_lexical": {
+                "repository_id": "spatial.local_lexical",
+                "commit": OTHER_PINS[6],
+            },
         },
         "operator_documents": {
             "acceptance_procedure_registry": {
