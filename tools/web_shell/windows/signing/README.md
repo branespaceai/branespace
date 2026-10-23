@@ -22,8 +22,8 @@ disposable hosted runner. Microsoft SignTool requests SHA-256 signatures and
 SSL.com timestamps. The leaf certificate is selected by its exact SHA-256; the
 first certificate in the Windows store is never implicitly selected.
 
-Only the sanitized phase/check report is retained. Vendor output and credential
-configuration are not uploaded; the adapter is unloaded and its local files
+Only the sanitized phase/check report, fixed OAuth error codes and HTTP status
+codes are retained. Vendor output and credential configuration are not uploaded; the adapter is unloaded and its local files
 removed. The hosted runner is discarded afterward. No step automatically retries
 a signing request. A timeout or failed response requires inspection before
 another manual run. Choosing the full rehearsal requests two signatures from
@@ -36,4 +36,5 @@ The first issued-identity access check reported authentication failure during
 configuration despite the vendor process returning zero. The probe now treats
 that reported failure as a failure at configuration, before certificate loading.
 Use the SSL.com account username shown in the profile; it can differ from the
-website login email. Do not reset the signing PIN or TOTP merely for this check.
+website login email, or itself have email-address form. Do not reset the signing
+PIN or TOTP merely for this check.

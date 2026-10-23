@@ -25,6 +25,13 @@ $stage='starting';$installed=$false;$failure=$false
 function CertificateHash($certificate) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate.RawData)).ToLowerInvariant()
 }
+function OAuthErrorCodes([string]$diagnostic) {
+    # Return only fixed protocol tokens, never a matched vendor substring.
+    foreach($code in @('invalid_grant','invalid_client','unauthorized_client','invalid_scope',
+        'access_denied','invalid_request','unsupported_grant_type','server_error','temporarily_unavailable')) {
+        if($diagnostic -match ('(?i)(?<![a-z0-9_])'+[regex]::Escape($code)+'(?![a-z0-9_])')){$code}
+    }
+}
 function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
     $start=[Diagnostics.ProcessStartInfo]::new($file)
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true
@@ -44,6 +51,7 @@ function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
         $script:report.vendor_exit_codes+=@{stage=$script:stage;exit_code=$process.ExitCode
             reported_error=($diagnostic -match '(?i)\b(error|failed|exception|invalid|denied)\b')
             reported_authentication_failure=$authenticationFailed
+            oauth_error_codes=@(OAuthErrorCodes $diagnostic)
             reported_no_certificates=($diagnostic -match '(?i)no (available )?(credentials|certificates)')
             http_errors=@([regex]::Matches($diagnostic,'(?i)(?:http|status(?: code)?)\D{0,10}([45]\d\d)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)}
         $diagnostic=$null
