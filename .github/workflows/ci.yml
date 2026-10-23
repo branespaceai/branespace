@@ -156,7 +156,7 @@ jobs:
           constraints = Path(os.environ["RUNNER_TEMP"]) / "owner-retirement-constraints.txt"
           constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
           PYTHON
-          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-retirement-constraints.txt" cryptography
+          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-retirement-constraints.txt" cryptography setuptools
 
       - name: Verify signatures and exact payloads
         if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
@@ -201,10 +201,10 @@ jobs:
         run: |
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
 
-      - name: Prepare and relocate the pinned official Windows Python base
+      - name: Prepare Windows Python and the real Core dependency closure
         if: ${{ inputs.focused_check != 'windows-startup' }}
         shell: bash
-        timeout-minutes: 3
+        timeout-minutes: 5
         # Download an exact public input; the preparer itself is offline. No
         # signing identity, host registration, VM access or application release.
         run: |
@@ -229,9 +229,15 @@ jobs:
           if hashlib.sha256(archive.read_bytes()).hexdigest() != SOURCE_SHA256:
               raise RuntimeError("Official Python archive differs from the source pin")
           os.environ["BRANESPACE_WINDOWS_PYTHON_ARCHIVE"] = str(archive)
+          from tests.unit.release.web_shell_delivery.windows_runtime.fixture_inputs import prepare
+          dependency_inputs = root / "dependency-inputs"
+          prepare(dependency_inputs)
+          os.environ["BRANESPACE_WINDOWS_DEPENDENCY_INPUTS"] = str(dependency_inputs)
           suite = unittest.defaultTestLoader.loadTestsFromNames([
               "tests.unit.release.web_shell_delivery.windows_runtime.test_python_input",
               "tests.unit.release.web_shell_delivery.windows_runtime.test_python_runtime",
+              "tests.unit.release.web_shell_delivery.windows_runtime.test_wheels",
+              "tests.unit.release.web_shell_delivery.windows_runtime.test_dependencies",
               "tests.unit.release.web_shell_delivery.windows.test_windows_commands.WindowsCommandsNativeTests",
           ])
           result = unittest.TextTestRunner(verbosity=2).run(suite)

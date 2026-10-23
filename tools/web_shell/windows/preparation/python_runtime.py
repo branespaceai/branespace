@@ -11,17 +11,16 @@ import argparse
 import hashlib
 import io
 import json
-import os
 import platform
 import sys
 import zipfile
-from contextlib import ExitStack, suppress
-from pathlib import Path, PurePosixPath
+from contextlib import suppress
+from pathlib import Path
 
 from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 from branespace.bootstrap.windows.custody import create_private_directory, private_directory
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.windows.preparation import commands, python_input
+from tools.web_shell.windows.preparation import commands, python_input, tree
 
 _PROBE = r"""
 import bz2, compression.zstd, ctypes, json, lzma, platform, sqlite3, ssl, sys, tkinter, zlib
@@ -59,93 +58,15 @@ print(json.dumps({'python': platform.python_version(), 'machine': platform.machi
 """
 
 
-def _checked(api, handle):
-    facts = api.facts(handle)
-    api.no_named_streams(handle, facts)
-    if api.security.inspect(handle) != "mutable":
-        raise ReleaseValidationError("Windows Python preparation lost private file custody")
-    return facts
-
-
-def _write_file(api, parent, name: str, raw: bytes) -> None:
-    """Exclusive handle-relative creation also supports legitimate empty modules."""
-    with api.security.descriptor("mutable") as security:
-        handle = api.open(parent, name, directory=False, create=True, descriptor=security)
-    try:
-        api.write(handle, raw)
-        api.flush(handle)
-        facts = _checked(api, handle)
-        if facts.size != len(raw) or api.read(handle, len(raw)) != raw:
-            raise ReleaseValidationError("Windows Python preparation file readback differs")
-    finally:
-        api.close(handle)
-
-
 def extract_runtime(captured: python_input.PythonInput, runtime: Path) -> None:
     """Materialize captured bytes only; no existing directory or file is adopted."""
-    create_private_directory(runtime)
-    with private_directory(runtime) as root, ExitStack() as stack:
-        api, handles = root.api, {".": root.handle}
-        with api.security.descriptor("mutable") as security:
-            for name in captured.directories:
-                path = PurePosixPath(name)
-                handle = api.open(
-                    handles[path.parent.as_posix()],
-                    path.name,
-                    directory=True,
-                    create=True,
-                    descriptor=security,
-                )
-                stack.callback(api.close, handle)
-                _checked(api, handle)
-                handles[name] = handle
-        with zipfile.ZipFile(io.BytesIO(captured.contents)) as archive:
-            for name in captured.files:
-                path = PurePosixPath(name)
-                _write_file(api, handles[path.parent.as_posix()], path.name, archive.read(name))
-        for handle in reversed(tuple(handles.values())):
-            api.flush(handle)
+    with zipfile.ZipFile(io.BytesIO(captured.contents)) as archive:
+        contents = {name: archive.read(name) for name in captured.files}
+    tree.write_tree(runtime, {**contents, **{name: None for name in captured.directories}})
 
 
 def runtime_inventory(runtime: Path) -> dict:
-    """Inspect every retained native object, including zero-byte files and directories."""
-    records = {}
-    with private_directory(runtime) as root:
-        api = root.api
-
-        def visit(parent, prefix):
-            # Enumeration selects only the required open kind. The native open
-            # below rejects changed types, reparse objects and unsafe custody.
-            current = runtime / prefix if prefix else runtime
-            with os.scandir("\\\\?\\" + str(current)) as entries:
-                kinds = {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
-            if set(kinds) != set(api.names(parent)):
-                raise ReleaseValidationError("Windows Python runtime directory changed")
-            for name, directory in kinds.items():
-                relative = f"{prefix}/{name}" if prefix else name
-                python_input._path(relative)
-                with api.opened(parent, name, directory=directory) as handle:
-                    before = _checked(api, handle)
-                    if directory:
-                        records[relative] = {"directory": True}
-                        visit(handle, relative)
-                    else:
-                        if before.size > python_input.MAX_MEMBER_BYTES:
-                            raise ReleaseValidationError(
-                                "Windows Python runtime file exceeds bound"
-                            )
-                        raw = api.read(handle, python_input.MAX_MEMBER_BYTES)
-                        if len(raw) != before.size or _checked(api, handle) != before:
-                            raise ReleaseValidationError(
-                                "Windows Python runtime changed during read"
-                            )
-                        records[relative] = {
-                            "bytes": len(raw),
-                            "sha256": hashlib.sha256(raw).hexdigest(),
-                        }
-
-        visit(root.handle, "")
-    return records
+    return tree.inventory(tree.read_tree(runtime))
 
 
 def prepare_runtime(*, archive: Path, output: Path) -> Path:
@@ -187,7 +108,7 @@ def prepare_runtime(*, archive: Path, output: Path) -> Path:
             raise ReleaseValidationError("Windows Python runtime behavior changed after relocation")
         payload = (json.dumps(inventory, sort_keys=True, separators=(",", ":")) + "\n").encode()
         with private_directory(output) as root:
-            _write_file(root.api, root.handle, "python-files.json", payload)
+            tree.write_file(root.api, root.handle, "python-files.json", payload)
         report = {
             "schema": "branespace.windows_python_preparation.v1",
             "qualified": False,

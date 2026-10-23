@@ -226,6 +226,17 @@ def locked_wheel_scripts(wheel: LockedWheel) -> Mapping[str, bytes]:
     return MappingProxyType(dict(sorted(scripts.items())))
 
 
+def locked_wheel_payloads(
+    wheel: LockedWheel, *, distribution: str
+) -> tuple[str, Mapping[str, bytes]]:
+    """Expose the existing RECORD-verified library layout for native builders."""
+    canonical_locked_wheels({distribution: wheel}, expected={distribution: wheel.version})
+    dist_info, payloads, scripts = _locked_wheel_payloads(wheel, distribution=distribution)
+    if scripts:
+        raise ReleaseValidationError("desktop wheels must not contain standalone script payloads")
+    return dist_info, MappingProxyType(payloads)
+
+
 def validate_locked_wheel_payloads(
     root: Path,
     *,
