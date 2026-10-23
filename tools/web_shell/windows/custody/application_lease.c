@@ -724,7 +724,7 @@ int branespace_windows_removal_images(BranespaceWindowsUpdateGuard *g) {
             !GetFileInformationByHandle(image, &fact) || !same_object(&fact, &g->entries[i]) ||
             !GetFileInformationByHandleEx(image, FileBasicInfo, &basic, sizeof(basic))) goto done;
         if (basic.FileAttributes & FILE_ATTRIBUTE_READONLY) {
-            basic.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
+            basic.FileAttributes &= ~(DWORD)FILE_ATTRIBUTE_READONLY;
             if (!basic.FileAttributes) basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
             if (!SetFileInformationByHandle(image, FileBasicInfo, &basic, sizeof(basic))) goto done;
         }

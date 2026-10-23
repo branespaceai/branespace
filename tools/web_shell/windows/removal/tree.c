@@ -37,7 +37,7 @@ static int discard(struct walk *w, int directory, const BY_HANDLE_FILE_INFORMATI
     int ok = GetFileInformationByHandle(file, &after) && same(before, &after) &&
         GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic));
     if (ok && basic.FileAttributes & FILE_ATTRIBUTE_READONLY) {
-        basic.FileAttributes &= ~FILE_ATTRIBUTE_READONLY;
+        basic.FileAttributes &= ~(DWORD)FILE_ATTRIBUTE_READONLY;
         if (!basic.FileAttributes) basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
         ok = SetFileInformationByHandle(file, FileBasicInfo, &basic, sizeof(basic)) != 0;
     }
