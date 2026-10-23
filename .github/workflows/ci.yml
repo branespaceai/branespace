@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -555,15 +555,15 @@ jobs:
           PYCODE
 
   macos-packages:
-    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'macos-packages' || inputs.focused_check == 'macos-owner-cancel' }}
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'macos-packages' || inputs.focused_check == 'macos-owner-cancel' || inputs.focused_check == 'macos-install-x64' }}
     name: macOS / ${{ matrix.architecture }} package ${{ matrix.scope }} (unqualified)
     runs-on: ${{ matrix.architecture == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON(inputs.focused_check == 'macos-owner-cancel' && '["owner-cancel"]' || '["install-update", "repair"]') }}
-        architecture: ${{ fromJSON(inputs.focused_check == 'macos-owner-cancel' && '["x64"]' || '["arm64", "x64"]') }}
+        scope: ${{ fromJSON(inputs.focused_check == 'macos-owner-cancel' && '["owner-cancel"]' || inputs.focused_check == 'macos-install-x64' && '["install-update"]' || '["install-update", "repair"]') }}
+        architecture: ${{ fromJSON((inputs.focused_check == 'macos-owner-cancel' || inputs.focused_check == 'macos-install-x64') && '["x64"]' || '["arm64", "x64"]') }}
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PIP_NO_INPUT: "1"

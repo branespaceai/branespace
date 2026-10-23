@@ -24,7 +24,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Windows native Update acquisition/elevation/handoff and complete desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance Windows repair now completes original-attempt file/SQLite/registration recovery | Clean Windows schema-update acknowledgement; running-instance installer interruption recovery; complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update and a fresh schema-changing update both complete normally, including final acknowledgement and verified pre-update backup; both preserve task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance Windows repair completes original-attempt file/SQLite/registration recovery | Running-instance installer interruption recovery; shared macOS GUI authorization/handoff; complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -34,10 +34,11 @@ backup, restoration, writer-exclusion, plugin-record and lost-acknowledgment che
 Windows shared-media custody and the converted native regressions also pass.
 SQL Server's candidate pre-update capture and forward-schema recovery now pass
 focused native checks, including plugin relationships and interrupted preparation.
-All three installation-owner paths now compose required backups. The native Windows
-schema change and backup passed with explicit completion readback; clean final
-acknowledgement and combined lifecycle rehearsals remain open. This is not
-a completed adapter release. The owner will assess performance during fresh-environment
+All three installation-owner paths now compose required backups. The fresh native
+Windows schema change and backup passed with normal final acknowledgement,
+automatic restart and verified cleanup. Running-instance interrupted-update
+recovery and combined lifecycle rehearsals remain open. This is not a completed
+adapter release. The owner will assess performance during fresh-environment
 testing; no benchmark is required here.
 
 The four web apps have successful credentialed GitHub staging deployments. This
@@ -54,9 +55,9 @@ creation or signing credential was performed or obtained by this work.
 
 The remaining completion checklist, in dependency order, is:
 
-1. Finish clean Windows schema-update acknowledgement and explicit
-   recovery before owner/file settlement. All installation-owner paths compose
-   required backups. Direct and POSIX package repair recover a completed capture's
+1. Finish explicit Windows interrupted-update recovery before owner/file
+   settlement. Clean schema-update acknowledgement now passes. All installation-owner
+   paths compose required backups. Direct and POSIX package repair recover a completed capture's
    lost acknowledgement or begin an untouched capture. Explicit repair also has a
    focused native SQLite pass for preserving incomplete captures and creating a
    separate recovery point under renewed custody. Windows file-publication recovery
@@ -79,18 +80,17 @@ The remaining completion checklist, in dependency order, is:
 
 The owner has reserved fresh-environment acceptance, final public documentation
 and production/public launch for a new chat. Those steps follow this handoff and
-are not silently included in R&D publication authority. The latest Windows schema
-update started the new Core/Shell and completed its registration, but the installer
-missed the final reply. Explicit readback finished only the private owner record,
-without replay or restart. The owner then verified the backup, pre-update and new
-schemas, task/origin/storage continuity and cooperative shutdown. Its task and
-temporary signing identity are removed; all evidence remains. A reproduced expired
-reply deadline is corrected locally, and post-completion recovery now acquires fresh
-idle-instance custody at the saved origin. Eleven focused Windows checks passed,
-and the fresh clean schema-update rehearsal is prepared for the owner. Docker with
-the agreed memory and the
-Windows VM remain useful for those disposable checks. Manual sign-in or administrator
-actions are requested only for an actual native check.
+are not silently included in R&D publication authority. The fresh Windows schema
+update returned native exit zero with every completion phase successful. Owner
+verification confirmed the pre-update backup, both schemas, task/origin/storage
+continuity, automatic restart and cooperative shutdown. Its task and temporary
+signing identity are removed; all evidence remains. A separate deliberate
+interruption preserved its backup and original storage binding, but the subsequent
+repair refused at owner inspection. That fixture remains retained without another
+repair attempt. The owner is setting up SSH; further manual Windows requests are
+deferred. The corrected shared macOS GUI fixture passed native candidate capture
+and Apple verification and awaits its isolated privileged setup. Docker with the
+agreed memory remains available for bounded disposable database checks.
 
 ## Goal and completion checkpoints — 2026-10-15
 
@@ -22655,3 +22655,24 @@ use Foundation's standardized spelling. These are fixture corrections, not
 product permission relaxations. The first installed fixture remains intact.
 The owner is preparing SSH access for Windows; further manual Windows requests
 are deferred while its interrupted update and backup remain retained.
+
+
+### Corrected shared GUI fixture and targeted Intel follow-up — R&D, 2026-10-23
+
+The corrected data-free GUI fixture is retained at
+`/private/tmp/brane-shared-macos-gui-fixed-20261023-w042fdzu`, built from
+`ef2d1096ab4cf5ae4dc514982f6b58e6fd9b7368`. Both launcher generations passed
+the actual native application lease before signing. Apple accepted jobs
+`4f2e552a-eaa3-4ee6-a1e5-22c8ad15cab0` and
+`38d916ad-2ae6-4b7f-b290-d55b5632dd25`; stapling, Gatekeeper and ordinary-account
+native candidate capture passed. The fixed commands were syntax checked and
+bind a fresh isolated application location. Privileged initial setup and actual
+authorization cancellation/approval are still pending. No production app,
+instance, database or signing trust was changed by this preparation.
+
+The `macos-install-x64` selector runs only the previously incomplete Intel
+install/update group. YAML, embedded Python, all six selector cases and the
+unchanged 11/4/1 native case inventories were checked locally using
+`/private/tmp/brane-check-focused-ci-20261023.py`. Ordinary CI still selects both
+architectures and both complete groups. The ten-minute ceiling, native assertions
+and product code are unchanged; no release qualification is implied.
