@@ -1,8 +1,9 @@
 # Disposable regression dependencies, never a distributed application runtime.
-FROM quay.io/fedora/fedora:44@sha256:b96f024cecbe9515eb049107d2856e7ad923f7aac09a3c90e7a0d52a46fa3454
+FROM quay.io/fedora/fedora:44@sha256:6ad1739ac6fb30f72ecc7b62a7ca94871d1cab215e4f5174113941047e0b4ed4
 RUN dnf5 install -y gcc gcc-c++ pkgconf-pkg-config libarchive-devel libdnf5-devel \
     rpm-build rpm-sign gnupg2 createrepo_c python3 python3-pip git \
-    systemd systemd-pam dbus-daemon util-linux shadow-utils findutils procps-ng && dnf5 clean all
+    systemd systemd-pam dbus-daemon util-linux shadow-utils findutils procps-ng \
+    xterm /usr/bin/pkexec /usr/bin/Xvfb /usr/bin/xwininfo python3-tkinter && dnf5 clean all
 COPY requirements.txt constraints.txt /fixture-dependencies/
 RUN python3 -c 'import sys; assert sys.version_info[:2] == (3, 14)' && \
     python3 -m venv /opt/brane-test-python && \

@@ -40,6 +40,8 @@ REPORT_FILES = (
     "core.log",
     "service-10002.log",
     "core-10002.log",
+    "desktop.log",
+    "desktop-display.log",
 )
 
 
@@ -155,6 +157,7 @@ def rehearse(
     output: Path,
     *,
     two_users=False,
+    desktop_update=False,
     apparmor_unconfined=False,
 ) -> int:
     docker = shutil.which("docker")
@@ -164,6 +167,7 @@ def rehearse(
     name = "brane-package-rnd-" + uuid4().hex
     report = {"qualified": False, "manager": manager, "container": name, "outcome": "failed"}
     report["container_apparmor_unconfined"] = apparmor_unconfined
+    report["desktop_update"] = desktop_update
     identifier = None
     start = time.monotonic()
 
@@ -281,6 +285,7 @@ def rehearse(
                     "/core/tests/system/package_managers/rehearse_package_service.py",
                     manager,
                     *(["--two-users"] if two_users else []),
+                    *(["--desktop-update"] if desktop_update else []),
                 ],
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -351,6 +356,7 @@ def main(argv=None):
     parser.add_argument("--core-root", type=Path, default=ROOT)
     parser.add_argument("--image")
     parser.add_argument("--two-users", action="store_true")
+    parser.add_argument("--desktop-update", action="store_true")
     parser.add_argument(
         "--apparmor-unconfined",
         action="store_true",
@@ -359,7 +365,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = args.core_root.resolve(strict=True)
     if args.operation == "prepare":
-        if args.image or args.two_users or args.apparmor_unconfined:
+        if args.image or args.two_users or args.desktop_update or args.apparmor_unconfined:
             parser.error("Build preparation does not execute a rehearsal")
         prepare_context(root, args.manager, args.output)
         return 0
@@ -371,6 +377,7 @@ def main(argv=None):
         args.image,
         args.output,
         two_users=args.two_users,
+        desktop_update=args.desktop_update,
         apparmor_unconfined=args.apparmor_unconfined,
     )
 

@@ -709,7 +709,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   manager result, including refusal or uncertainty, without automatic replay.
   Dispatch confirmation is not installation completion. Real broker denial and
   approval, native manager updates and window behavior have focused disposable
-  coverage; the combined desktop-to-running-service rehearsal remains pending.
+  coverage. The combined ordinary-user desktop-to-running-Core/Shell update,
+  subsequent login and data-preserving removal passed on Debian and Fedora.
+  Advisory replies, confirmation, authorization outcome and application release
+  admission were explicit fixture inputs; this is not release qualification.
   Windows protected distribution inputs additionally contain the
   owner's bounded certificate SHA-256 allowlist; the same configuration digest
   binds these pins to each proposal. Missing pins fail before network access,

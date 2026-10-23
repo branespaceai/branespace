@@ -306,3 +306,64 @@ def core(arguments):
 
     sys.settrace(select)
     raise SystemExit(core_child._core_child_main(arguments))
+
+
+def desktop_update_window(resources):
+    """Real native-launched Tk window; only its advisory/status/confirmation are supplied."""
+    import json
+    import os
+    import tkinter
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from branespace.app.runtime.inspection import application_updates
+    from tools.web_shell.native import desktop_ui as ui
+
+    offer = json.loads(Path("/fixture/desktop-offer.json").read_text())
+    assert application_updates.clean_check_observation(offer["check"]) == offer["check"]
+    native_request = ui.NativeCommands.request
+    native_spawn = os.posix_spawn
+    terminals = []
+    confirmations = []
+
+    def request(commands, action, home, **options):
+        if action == "status":
+            return {"state": "running", "reason": "", "background_registered": True}
+        if action == "check-updates":
+            return offer["check"]
+        assert action == "apply-update", action
+        return native_request(commands, action, home, **options)
+
+    def select(resources, *, expected_proposal):
+        assert resources == Path("/opt/branespace")
+        assert expected_proposal == offer["check"]["proposal_sha256"]
+        return offer["selected"]
+
+    def spawned(*args, **options):
+        result = native_spawn(*args, **options)
+        terminals.append(result)
+        return result
+
+    def confirm(window, title, text):
+        confirmations.append(title)
+        return True
+
+    with (
+        patch.object(ui.NativeCommands, "request", request),
+        patch.object(application_updates, "select_update", select),
+        patch.object(os, "posix_spawn", spawned),
+        patch.object(ui.DesktopWindow, "confirm", confirm),
+    ):
+        display = tkinter.Tk(className="Branespace")
+        window = ui.DesktopWindow(
+            display,
+            ui.NativeCommands(resources, Path.home()),
+            Path.home() / "instance",
+            ui.Preferences(Path.home() / ".branespace-desktop"),
+        )
+        display.after(250, window.buttons["check"].invoke)
+        display.after(10000, display.quit)
+        display.mainloop()
+        assert window.closing and not window.busy, "The reviewed desktop did not close"
+    assert confirmations == ["Update Branespace?"] and len(terminals) == 1
+    print(json.dumps({"review_confirmed": True, "desktop_closed": True, "terminal": terminals[0]}))

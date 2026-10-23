@@ -514,15 +514,16 @@ jobs:
           docker build --progress=plain --tag branespace-package-ci
           "$RUNNER_TEMP/package-build"
 
-      - name: Exercise signed update, active work, next login and removal for two users
+      - name: Exercise desktop update, active work, next login and removal for two users
         # No signing/deployment secrets or host mounts enter this offline test.
-        # Real systemd, native hooks and SQLite; source/release admission are fixtures.
+        # Real desktop, broker, systemd, native hooks and SQLite; advisory, confirmation,
+        # authorization outcome and source/release admission are fixture inputs.
         # AppArmor exception affects only this container on the ephemeral hosted VM:
         # systemd needs mount propagation for its own generator/service namespaces.
         run: >-
           python -B tools/development/linux_package_rehearsal.py run
           ${{ matrix.manager }} "$RUNNER_TEMP/package-rehearsal"
-          --image branespace-package-ci --two-users --apparmor-unconfined
+          --image branespace-package-ci --two-users --desktop-update --apparmor-unconfined
 
       - name: Show the disposable result and bounded failure diagnostics
         if: always()
@@ -532,7 +533,7 @@ jobs:
           from pathlib import Path
 
           root = Path(os.environ["RUNNER_TEMP"]) / "package-rehearsal"
-          for name in ("summary.json", "package-archives.log", "command-error.log", "manager.log", "container-state.json", "container-host.json", "session.log", "rehearsal.log", "native.log", "service.log", "core.log", "service-10002.log", "core-10002.log"):
+          for name in ("summary.json", "package-archives.log", "command-error.log", "manager.log", "container-state.json", "container-host.json", "session.log", "rehearsal.log", "native.log", "service.log", "core.log", "service-10002.log", "core-10002.log", "desktop.log", "desktop-display.log"):
               path = root / name
               if path.is_file():
                   print(f"{name}:\n{path.read_text(errors='backslashreplace')[-12000:]}")

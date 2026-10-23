@@ -22443,3 +22443,58 @@ missing required timestamp in the GUI test reply, respectively; neither required
 a product-policy relaxation. The complete desktop-to-running-Core/Shell update
 still needs a disposable integrated rehearsal. No release qualification, public
 publication, compatibility repinning or main integration occurred.
+
+
+### Combined Linux desktop and running-instance rehearsal — R&D, 2026-10-23
+
+The complete disposable path passed on both native ARM64 environments. An
+ordinary user's real native desktop launcher held the normal application lease,
+opened the real Tk window, confirmed the reviewed offer and dispatched through
+Xterm/pkexec. APT/DNF then authenticated and installed the exact candidate through
+the installed hooks while preserving the running instance's origin, identity and
+storage. The prior Core/Shell children settled and their replacements served HTTP.
+Explicit restart, automatic next-login startup and running-package removal also
+passed; database events and physical files remained after removal. The progress
+terminal remained visible after the native manager child finished.
+
+The earlier active-HTTP request check remained in the same scenario and postponed
+the native update without cancelling its request. No service-manager, settlement,
+selected-database or package-hook result was substituted. The advisory/status
+reply, in-window confirmation, container-local polkit decision and release/source
+runtime admission were explicit fixture inputs. Password entry and a user's
+interactive cancellation gesture were not tested. The preceding focused broker
+probe separately exercised denial. This remains R&D, not release qualification.
+
+Exact commands, run from the private Core worktree with its Python 3.14 environment:
+
+```text
+python -B tools/development/linux_package_rehearsal.py run apt /private/tmp/brane-desktop-apt-integrated-20261023-r2 --image branespace-apt-gui-rd:20261023-ckk9vcvu --desktop-update
+python -B tools/development/linux_package_rehearsal.py run dnf /private/tmp/brane-desktop-dnf-integrated-20261023-r2 --image branespace-dnf-gui-rd:20261023-9k91ybgf --desktop-update
+```
+
+APT passed in 66.484 seconds from source snapshot
+`5626b90988de56f58b3c99e567cffdb485de38e8626b3166f9b87e9d687e5e6a`.
+DNF passed in 54.651 seconds from snapshot
+`f972e45e2b71cfd83078795a1945932205d92d3681d8202048b604ed52e53b3e`.
+The retained directories above contain source snapshots, package/archive checks,
+native/service/desktop logs and the complete result. Both offline containers and
+their temporary polkit rules were removed. The images contain test dependencies
+only; they are not application artifacts.
+
+The `r1` failures remain alongside them. Debian's first UI fixture used a fractional
+timestamp where the closed protocol requires an integer, so no update dispatched.
+The first Fedora run completed update/restart/login but its later removal saw the
+fixture repository twice; restoring the temporary default repository immediately
+after desktop update fixed that harness conflict. No product check was relaxed.
+
+The existing hosted two-user APT/DNF job now exercises this desktop route and
+retains desktop diagnostics. Ten rehearsal-driver isolation/cleanup tests passed;
+Ruff, formatting, diff and affected structure checks passed. Hosted x64 coverage
+for this new route is still pending. The prior hosted run `39927788119` passed
+APT, macOS ARM64 and the Windows storage/completion checks. Separate Windows
+owner-inspection and macOS Intel repair failures still need diagnosis; no blanket
+CI success is claimed. Fedora could not fetch the now-absent upstream R&D image
+digest. Its replacement is the currently published Fedora 44 OCI index
+`sha256:6ad1739ac6fb30f72ecc7b62a7ca94871d1cab215e4f5174113941047e0b4ed4`,
+whose registry metadata includes Linux AMD64 and ARM64. This updates only the
+disposable test environment; no application compatibility input was repinned.

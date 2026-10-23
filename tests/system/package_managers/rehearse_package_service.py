@@ -2,7 +2,10 @@
 
 Run only in a disposable Debian or Fedora container with systemd as PID 1, UID 10001's
 login/user manager, the source at /core and writable /fixture output. --two-users
-creates a second disposable account/login (UID 10002) inside that container. Requires
+creates a second disposable account/login (UID 10002) inside that container.
+--desktop-update drives the real Tk Update action through the native launcher,
+Xterm, pkexec and the package manager; only the advisory/status/confirmation and
+container-local authorization decision are supplied. Requires
 Python 3.14 with Core dependencies, native build tools, the selected package manager and Git templates.
 The container needs its own writable cgroup namespace and native proc inspection;
 it must have no host mounts, credentials or external network.
@@ -14,6 +17,7 @@ signature, native hooks, selected SQLite store and systemd are real.
 
 import base64
 import faulthandler
+import hashlib
 import http.client
 import json
 import os
@@ -65,9 +69,23 @@ class ServiceScenario:
         )
         wrapper.chmod(0o755)
         (self.application / "version").write_text("1")
+        if self.desktop_update:
+            (self.application / "distribution.json").write_text('{"fixture":"desktop-update"}\n')
+            (self.application / "release/shell-compatibility.json").write_text(
+                '{"fixture":"old"}\n'
+            )
+            desktop = self.application / "desktop"
+            desktop.mkdir()
+            (desktop / "desktop_ui.py").write_text(
+                'import sys;from pathlib import Path;sys.path.insert(0,"/core");'
+                "from tests.system.package_managers.service_probe import desktop_update_window;"
+                'desktop_update_window(Path(sys.argv[sys.argv.index("--resources")+1]))\n'
+            )
         self.candidate = self.root / "candidate"
         shutil.copytree(self.application, self.candidate)
         (self.candidate / "version").write_text("2")
+        if self.desktop_update:
+            (self.candidate / "release/shell-compatibility.json").write_text('{"fixture":"new"}\n')
         release = NativeCustodyRestartTests.prepare_release(self)
         Path("/fixture/release.json").write_text(
             json.dumps(
@@ -201,6 +219,140 @@ class ServiceScenario:
                 connection.close()
         return {"original_request_completed": True, "new_intake_restored": True, "users": current}
 
+    def update_from_desktop(self, manager, native_command):
+        """One ordinary native desktop -> OS broker -> signed manager -> running service."""
+        if manager == "apt":
+            package = next((self.workspace / "repository/pool").glob("*.deb"))
+            native_version = self.package_versions["2"]
+            config = Path("/etc/apt/apt.conf.d/99branespace-disposable-update")
+            assert not config.exists()
+            config.write_text(self.config.read_text())
+            self.addCleanup(config.unlink, missing_ok=True)
+        else:
+            package = next((self.workspace / "repository").glob("*.rpm"))
+            native_version = self.package_versions["2"] + "-1"
+            url = next(
+                v.split(",", 1)[1] for v in native_command if v.startswith("--repofrompath=")
+            )
+            repository = self.workspace / "default-repositories"
+            repository.mkdir()
+            (repository / "fixture.repo").write_text(
+                "[brane-hook-fixture]\nname=Disposable desktop update\n"
+                f"baseurl={url}\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\n"
+                f"skip_if_unavailable=0\ngpgkey={self.public_key.as_uri()}\n"
+            )
+            config = Path("/etc/dnf/dnf.conf")
+            original = config.read_bytes()
+            config.write_text(
+                f"[main]\nreposdir={repository}\ncachedir={self.workspace}/native-cache\n"
+            )
+            self.addCleanup(config.write_bytes, original)
+
+        def digest(path):
+            return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+        selection = {
+            "status": "selected",
+            "configuration_sha256": digest(self.application / "distribution.json"),
+            "distribution": {"platform": "linux", "installation_owner": manager},
+            "candidate": {
+                "package_version": native_version,
+                "compatibility_sha256": digest(self.candidate / "release/shell-compatibility.json"),
+                "delivery": {"sha256": digest(package)},
+            },
+        }
+        Path("/fixture/desktop-offer.json").write_text(
+            json.dumps(
+                {
+                    "check": {
+                        "state": "update_check",
+                        "status": "available",
+                        "checked_at": int(time.time()),
+                        "installed_version": "0.1.0rc1",
+                        "installed_revision": 1,
+                        "available_version": "0.1.0rc2",
+                        "available_revision": 1,
+                        "proposal_sha256": "d" * 64,
+                    },
+                    "selected": selection,
+                }
+            )
+        )
+        policy = Path("/etc/polkit-1/rules.d/00-branespace-disposable.rules")
+        assert not policy.exists()
+        policy.write_text(
+            'polkit.addRule(function(action, subject) { if (action.id === "org.freedesktop.policykit.exec" '
+            '&& subject.user === "brane-second-user" && action.lookup("program") === '
+            '"/opt/branespace/bin/branespace") return polkit.Result.YES; });\n'
+        )
+        self.addCleanup(policy.unlink)
+        self.run_command("systemctl", "start", "polkit.service")
+        display_log = self.enterContext(Path("/fixture/desktop-display.log").open("w"))
+        display = subprocess.Popen(
+            ["Xvfb", ":42", "-screen", "0", "1024x768x24", "-ac", "-nolisten", "tcp"],
+            stdout=display_log,
+            stderr=subprocess.STDOUT,
+        )
+        terminal = None
+        try:
+            deadline = time.monotonic() + 5
+            while not Path("/tmp/.X11-unix/X42").exists():
+                assert display.poll() is None and time.monotonic() < deadline
+                time.sleep(0.05)
+            desktop_log = self.enterContext(Path("/fixture/desktop.log").open("w"))
+            desktop = subprocess.run(
+                [str(self.application / "bin/branespace-desktop")],
+                preexec_fn=self.as_user(10001),
+                env={
+                    "HOME": pwd.getpwuid(10001).pw_dir,
+                    "PATH": "/usr/bin:/bin",
+                    "DISPLAY": ":42",
+                    "XDG_RUNTIME_DIR": "/run/user/10001",
+                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/10001/bus",
+                },
+                stdout=desktop_log,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=15,
+            )
+            desktop_log.flush()
+            output = Path("/fixture/desktop.log").read_text()
+            assert desktop.returncode == 0, (desktop.returncode, output)
+            facts = json.loads(output)
+            terminal = facts["terminal"]
+            children = Path(f"/proc/{terminal}/task/{terminal}/children")
+            deadline = time.monotonic() + 100
+            while True:
+                assert children.exists(), "The retained progress terminal exited"
+                if (
+                    not children.read_text().strip()
+                    and (self.application / "version").read_text() == "2"
+                    and not self.pending.exists()
+                ):
+                    break
+                assert time.monotonic() < deadline, "Desktop update completion is unconfirmed"
+                time.sleep(0.1)
+            window = subprocess.check_output(
+                ["xwininfo", "-root", "-tree"],
+                env={"DISPLAY": ":42", "PATH": "/usr/bin:/bin"},
+                text=True,
+                timeout=5,
+            )
+            assert "Branespace Update" in window
+            return {**facts, "retained_progress_window": True, "native_manager_child_settled": True}
+        finally:
+            # All effects are confined to this disposable container. Preserve logs
+            # before its existing outer cleanup, including uncertain failures.
+            if terminal is not None and Path(f"/proc/{terminal}").exists():
+                os.kill(terminal, 15)
+            display.terminate()
+            display.wait(timeout=5)
+            display_log.close()
+            if manager == "apt":
+                config.unlink(missing_ok=True)
+            else:
+                config.write_bytes(original)
+
     def next_login(self, before, uid):
         # End this disposable user's real PAM session and manager. The next
         # login must launch the enabled unit itself; issue no service start.
@@ -280,14 +432,20 @@ class DnfScenario(ServiceScenario, DnfInstalledTransactionTests):
     command_timeout_seconds = 90
 
 
-if sys.argv[1:] not in (["apt"], ["dnf"], ["apt", "--two-users"], ["dnf", "--two-users"]):
-    raise SystemExit("Choose apt or dnf, optionally followed by --two-users.")
+if (
+    len(sys.argv) < 2
+    or sys.argv[1] not in {"apt", "dnf"}
+    or len(set(sys.argv[2:])) != len(sys.argv[2:])
+    or set(sys.argv[2:]) - {"--two-users", "--desktop-update"}
+):
+    raise SystemExit("Choose apt or dnf, optionally with --two-users and --desktop-update.")
 manager = sys.argv[1]
 Scenario = AptScenario if manager == "apt" else DnfScenario
 
 
 os.umask(0o022)
 case = Scenario()
+case.desktop_update = "--desktop-update" in sys.argv
 case.uids = (10001, 10002) if "--two-users" in sys.argv else (10001,)
 report = {
     "qualified": False,
@@ -341,7 +499,11 @@ try:
         (*command, "install", candidate), before, version="1"
     )
     record("issued-http-request-postpones-package-update", **postponed)
-    case.run_command(*command, "install", candidate)
+    if case.desktop_update:
+        desktop_update = case.update_from_desktop(manager, command)
+        record("reviewed-native-desktop-update-dispatched", **desktop_update)
+    else:
+        case.run_command(*command, "install", candidate)
     after = {uid: case.owner("verify", uid) for uid in case.uids}
     for uid in case.uids:
         for field in ("supervisor_pid", "origin", "installation", "control"):
