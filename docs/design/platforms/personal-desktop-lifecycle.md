@@ -22543,3 +22543,60 @@ independent install/update and repair groups on each architecture. Their union i
 the unchanged full native test inventory; the ten-minute limit remains. This
 workflow grouping still needs hosted validation, and is not a product or release
 qualification change.
+
+
+### Native schema-update completion and focused CI — R&D, 2026-10-23
+
+The owner ran the fresh `0c07ce78-66cd-45ed-b88e-02c09d527559` Windows fixture
+from source `884a5bbb0aed10934d56d2e3eff1dcfd084e3b55`. Its Administrator Update
+returned exit zero with every phase complete, including private completion; no
+manual completion readback was needed. Ordinary-owner verification passed the
+pre-update backup, original schema in that backup, updated schema, preserved
+original task/origin/storage identity, automatic Core/Shell restart, cooperative
+shutdown and disposable-task removal. The preparing Administrator then confirmed
+removal of the temporary signing certificate and private key. Application files,
+private data and the verified backup remain under the fixture coordinates. This
+is a synthetic-release R&D rehearsal, not release qualification.
+
+Focused hosted Windows run `39933074494` passed both split inspection and
+preparation groups. macOS run `39933993268` initially started no test steps:
+GitHub reported an account payment/spending restriction. The owner increased the
+Actions limit, and only those four failed macOS jobs were rerun. The rerun result
+is recorded separately when complete; the original refusal is not a test failure.
+
+### Shared macOS desktop Update composition — R&D, 2026-10-23
+
+The direct-install desktop can now dispatch the existing shared native installer
+for a root-owned `/Applications/Branespace.app`. The same privileged bootstrap
+body is sealed into the application during preparation; no downloaded script
+supplies an administrator command. After ordinary-account candidate acquisition,
+the desktop binds the existing distribution and selected candidate, clears the
+child environment and inherited descriptors, asks the OS authorization broker to
+execute that bounded command, and exits so native application custody can settle.
+The bootstrap captures/verifies the candidate again, waits for the requesting
+window to leave without signalling it, and rechecks installed distribution bytes
+before native apply. A successful update reopens the installed app. Explicit
+authorization cancellation also reopens it; an uncertain result gives a closed
+notice and is never retried automatically. Personal installs keep their existing
+handoff. Homebrew ownership and ordinary-user-owned shared apps are excluded.
+
+Focused native compilation and 17 disposable tests passed. They cover actual
+Core selection, bounded HTTPS acquisition, signed-input refusal, packaged program
+retention, Bash execution through capture/apply and AppleScript success,
+cancellation and failure branches. Root identity, Apple trust, native effects and
+system application paths are explicit substitutions in the shared-program test;
+the production program has no such switches. The complete privileged GUI flow
+has not yet been exercised and is not claimed as complete or qualified.
+
+
+The final local rerun passed all 17 checks in 18.787 seconds. The added literal
+path probe first caught a Swift string escape that lost the shell apostrophe
+escape; that implementation defect was corrected before this result. Ruff,
+diff checks and all four affected directory/source structure checks passed.
+Hosted macOS rerun `39933993268` passed ARM64 install/update and repair, and Intel
+repair. Intel install/update failed its fixture's 15-second initial owner wait in
+`test_cancel_releases_preparation_without_changing_application`; native exit was
+still pending. Its log is retained at
+`/private/tmp/brane-ci-39933993268-x64-install.log`. The repair-only Python stack
+hook did not cover that ordinary update child. This leaves the Intel group open;
+no product timeout change or successful whole-run claim follows from that result.

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import plistlib
+import shlex
 import subprocess
 import sys
 import unittest
@@ -22,6 +23,7 @@ from tests.unit.app.inspection.test_application_updates import (
     release,
 )
 from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
+from tools.web_shell.delivery.macos_installer import package_root_template
 from tools.web_shell.distribution import desktop_app
 
 
@@ -99,6 +101,13 @@ import Foundation
                       "distribution": candidate.expectedDistribution]
             if let application = input["application"] as? String {
                 output["candidate_matches"] = try candidate.acceptsApplication(URL(fileURLWithPath: application))
+            }
+            if input["shared"] as? Bool == true {
+                let application = URL(fileURLWithPath: input["application"] as! String)
+                output["program"] = try candidate.sharedProgram(application: application,
+                    resources: URL(fileURLWithPath: input["resources"] as! String), desktopPID: 1234)
+                output["authorization"] = DesktopUpdateCandidate.sharedAuthorizationScript
+                output["quoted_path"] = DesktopUpdateCandidate.shellQuote(application.path)
             }
             if let arguments = input["handoff"] as? [String],
                let distribution = input["distribution"] as? [String: Any] {
@@ -280,6 +289,221 @@ class MacNativeUpdateTests(unittest.TestCase):
             changed[position] += "x"
             with self.subTest(position=position):
                 self.assertFalse(self.observe(payload | {"handoff": changed})["handoff_matches"])
+
+    def shared_candidate(self):
+        record = b"disposable compatibility record"
+        payload = copy.deepcopy(self.payload)
+        candidate = payload["selection"]["candidate"]
+        candidate["compatibility_sha256"] = "sha256:" + hashlib.sha256(record).hexdigest()
+        selected = self.observe(payload)
+        application = self.resources.parent / "Candidate ' $(not-a-command).app"
+        contents = application / "Contents"
+        (contents / "Resources/release").mkdir(parents=True)
+        (contents / "MacOS").mkdir()
+        (contents / "Resources/distribution.json").write_bytes(encoded(selected["distribution"]))
+        (contents / "Resources/release/shell-compatibility.json").write_bytes(record)
+        bounds = candidate["support_profile"]["operating_system"]["versions"]
+        (contents / "Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "ai.branespace.desktop",
+                    "BranespaceDeveloperTeamID": "TESTTEAM01",
+                    "BranespaceReleaseVersion": candidate["version"],
+                    "CFBundleVersion": str(candidate["revision"]),
+                    "BranespaceArchitecture": "arm64",
+                    "BranespaceCompatibilitySHA256": candidate["compatibility_sha256"],
+                    "BranespaceTargetOSVersion": bounds["minimum"],
+                    "LSMinimumSystemVersion": bounds["minimum"],
+                    "BranespaceOSMaximumExclusive": bounds["maximum_exclusive"],
+                    "BranespaceRuntimeAdmission": "bounded-v2",
+                }
+            )
+        )
+        (contents / "MacOS/BranespaceCLI").write_bytes(b"inert helper")
+        (self.resources / "package-bootstrap.txt").write_text(package_root_template())
+        return application, payload | {"application": str(application), "shared": True}
+
+    def test_shared_program_requires_the_exact_candidate_and_compiles_os_authorization(self):
+        application, payload = self.shared_candidate()
+        result = self.observe(payload)
+        self.assertIn("program", result)
+        self.assertNotIn("ROOT_RELEASE_PINS", result["program"])
+        quoted = subprocess.run(
+            ["/bin/bash", "-c", "printf '%s' " + result["quoted_path"]],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        self.assertEqual(quoted.returncode, 0, quoted.stderr)
+        self.assertEqual(quoted.stdout, str(application))
+        syntax = subprocess.run(
+            ["/bin/bash", "-n"], input=result["program"], text=True, capture_output=True, timeout=5
+        )
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        script = self.resources.parent / "authorize.applescript"
+        script.write_text(result["authorization"])
+        compiled = subprocess.run(
+            ["/usr/bin/osacompile", "-o", str(script.with_suffix(".scpt")), str(script)],
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(compiled.returncode, 0, compiled.stderr.decode())
+        path = application / "Contents/Resources/distribution.json"
+        original = path.read_bytes()
+        path.write_bytes(encoded(result["distribution"] | {"revision": 99}))
+        self.assertNotIn("program", self.observe(payload))
+        path.write_bytes(original)
+        template = self.resources / "package-bootstrap.txt"
+        template.write_text(package_root_template() + "\n# ROOT_RELEASE_PINS\n")
+        self.assertNotIn("program", self.observe(payload))
+        template.write_text("x" * 65537)
+        self.assertNotIn("program", self.observe(payload))
+
+    def test_shared_authorization_reopens_after_success_or_cancel_but_not_uncertain_failure(self):
+        _, payload = self.shared_candidate()
+        script = self.observe(payload)["authorization"]
+        marker = self.resources.parent / "reopened"
+        alerted = self.resources.parent / "alerted"
+        for outcome in ("updated", "cancelled", "failed", "unexpected"):
+            with self.subTest(outcome=outcome):
+                marker.unlink(missing_ok=True)
+                alerted.unlink(missing_ok=True)
+                # Execute the actual AppleScript branches, with only OS authorization,
+                # window opening and alerts substituted in this disposable copy.
+                body = script.replace(
+                    'do shell script "/usr/bin/open -n /Applications/Branespace.app"',
+                    'do shell script "' + "/usr/bin/touch " + shlex.quote(str(marker)) + '"',
+                )
+                alert = next(line for line in body.splitlines() if "display alert " in line)
+                body = body.replace(
+                    alert, 'do shell script "' + "/usr/bin/touch " + shlex.quote(str(alerted)) + '"'
+                )
+                if outcome == "cancelled":
+                    body = body.replace(
+                        "set resultText to do shell script (item 1 of argv) with administrator privileges",
+                        "error number -128",
+                    )
+                else:
+                    body = body.replace(" with administrator privileges", "")
+                command = {
+                    "updated": "/usr/bin/printf 'Branespace updated.'",
+                    "failed": "/usr/bin/false",
+                    "unexpected": "/usr/bin/printf 'unknown'",
+                    "cancelled": "/usr/bin/false",
+                }[outcome]
+                result = subprocess.run(
+                    ["/usr/bin/osascript", "-e", body, command], capture_output=True, timeout=10
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(marker.exists(), outcome in {"updated", "cancelled"})
+                self.assertEqual(alerted.exists(), outcome in {"failed", "unexpected"})
+
+    def test_shared_root_program_rechecks_selection_and_never_retries_uncertain_apply(self):
+        application, payload = self.shared_candidate()
+        root = self.resources.parent
+        installed = root / "installed.app"
+        (installed / "Contents/Resources").mkdir(parents=True)
+        selected = installed / "Contents/Resources/distribution.json"
+        original = (self.resources / "distribution.json").read_bytes()
+        commands = root / "os commands"
+        commands.mkdir()
+        assessment = root / "assessment.plist"
+        assessment.write_bytes(
+            plistlib.dumps(
+                {
+                    "assessment:verdict": True,
+                    "assessment:authority": {
+                        "assessment:authority:source": "Notarized Developer ID"
+                    },
+                }
+            )
+        )
+        fixtures = {
+            "/usr/bin/id": "printf '0\\n'\n",
+            "/usr/bin/stat": (
+                "case \"$2\" in %u) echo 0;; '%u:%l:%Lp') echo 0:1:500;; "
+                "'%u:%Lp') echo 0:755;; *) exec /usr/bin/stat \"$@\";; esac\n"
+            ),
+            "/usr/bin/codesign": "exit 0\n",
+            "/usr/sbin/spctl": "if [ \"$1\" = --status ]; then echo 'assessments enabled'; else /bin/cat "
+            + shlex.quote(str(assessment))
+            + "; fi\n",
+            "/bin/kill": "exit 1\n",
+        }
+        for name, body in fixtures.items():
+            path = commands / Path(name).name
+            path.write_text("#!/bin/bash\n" + body)
+            path.chmod(0o700)
+        journal = root / "native.calls"
+        candidate_digest = "a" * 64
+        for outcome in ("updated", "changed_before", "changed_during", "unknown"):
+            with self.subTest(outcome=outcome):
+                selected.write_bytes(original if outcome != "changed_before" else b"changed")
+                journal.unlink(missing_ok=True)
+                helper = application / "Contents/MacOS/BranespaceCLI"
+                helper.write_text(
+                    "#!/bin/bash\nset -eu\n"
+                    + "printf '%s\\n' \"$1\" >> "
+                    + shlex.quote(str(journal))
+                    + "\n"
+                    + 'case "$1" in\n'
+                    + "--branespace-macos-package-image) echo captured;;\n"
+                    + "--branespace-macos-package-prepare-image) "
+                    + (
+                        "printf changed > " + shlex.quote(str(selected)) + "; "
+                        if outcome == "changed_during"
+                        else ""
+                    )
+                    + "echo "
+                    + candidate_digest
+                    + ";;\n"
+                    + "--branespace-macos-package-apply) "
+                    + ("exit 75" if outcome == "unknown" else "echo updated")
+                    + ";;\n"
+                    + "*) exit 74;;\nesac\n"
+                )
+                helper.chmod(0o700)
+                program = self.observe(payload)["program"]
+                # Only this copy replaces root identity, Apple authentication,
+                # native effects and fixed /Applications locations. Bash, quoting,
+                # captured helper hashing, old-selection checks and flow are real.
+                program = program.replace(
+                    "'/Applications/Branespace.app'", shlex.quote(str(installed))
+                )
+                program = program.replace(
+                    "'/Applications/.branespace-package-candidates'",
+                    shlex.quote(str(root / "candidates")),
+                )
+                program = program.replace(
+                    "[ -d /Applications ] && [ ! -L /Applications ]",
+                    "[ -d " + shlex.quote(str(root)) + " ]",
+                )
+                program = program.replace(
+                    "/private/tmp/branespace-package-bootstrap.XXXXXXXX",
+                    shlex.quote(str(root / "bootstrap.XXXXXXXX")),
+                )
+                for name in fixtures:
+                    program = program.replace(name, shlex.quote(str(commands / Path(name).name)))
+                result = subprocess.run(
+                    ["/bin/bash", "-c", program, "test", str(root / "image.dmg"), str(application)],
+                    capture_output=True,
+                    timeout=15,
+                    env={"PATH": "/invalid"},
+                )
+                calls = journal.read_text().splitlines() if journal.exists() else []
+                self.assertEqual(
+                    result.returncode, 0 if outcome == "updated" else 75, result.stderr.decode()
+                )
+                self.assertEqual(
+                    calls.count("--branespace-macos-package-apply"),
+                    int(outcome in {"updated", "unknown"}),
+                )
+                if outcome == "changed_before":
+                    self.assertEqual(calls, [])
+                if outcome == "updated":
+                    self.assertEqual(result.stdout, b"Branespace updated.\n")
+                else:
+                    self.assertNotIn(b"Branespace updated.", result.stdout)
 
     def test_native_download_stream_is_bounded_and_requires_exact_bytes_and_http_success(self):
         root = self.resources.parent

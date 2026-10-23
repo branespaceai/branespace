@@ -238,6 +238,10 @@ class DesktopAppPackagingTests(unittest.TestCase):
             )
         self.assertEqual(verify.call_count, 2)
         verify_launchers(output)
+        self.assertEqual(
+            (output / "Contents/Resources/package-bootstrap.txt").read_text(),
+            desktop_app.package_root_template(),
+        )
 
 
 @unittest.skipUnless(sys.platform == "darwin", "native macOS command launcher")

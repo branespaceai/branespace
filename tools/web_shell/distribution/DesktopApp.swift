@@ -90,6 +90,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desktopApplicationIsInstalled(application: Bundle.main.bundleURL,
                                       userHome: FileManager.default.homeDirectoryForCurrentUser)
     }
+    private var updatable: Bool {
+        let application = Bundle.main.bundleURL.standardizedFileURL
+        if application.path == destination.standardizedFileURL.path { return true }
+        guard application.path == "/Applications/Branespace.app",
+              let attributes = try? FileManager.default.attributesOfItem(atPath: application.path),
+              attributes[.type] as? FileAttributeType == .typeDirectory,
+              attributes[.ownerAccountID] as? NSNumber == 0 else { return false }
+        return true
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -352,8 +361,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let proposal = reply["proposal_sha256"] as? String
             let canUpdate = reply["status"] as? String == "available" && proposal.map {
                 DesktopUpdateCandidate.matches($0, "^[0-9a-f]{64}$")
-            } == true && Bundle.main.bundleURL.standardizedFileURL.path == self.destination.standardizedFileURL.path
-                && self.foreground?.isRunning != true
+            } == true && self.updatable && self.foreground?.isRunning != true
+                && (try? DesktopUpdateCandidate.document(self.resources.appendingPathComponent("distribution.json")).1["installation_owner"] as? String) == "direct"
             if canUpdate {
                 alert.informativeText += "\n\nUpdate will verify the download, restart idle running instances and preserve your databases and browser pairing. Active work postpones installation."
                 alert.addButton(withTitle: "Update")
@@ -377,6 +386,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.global().async {
                     do {
                         let application = try candidate.acquire(resources: self.resources)
+                        if Bundle.main.bundleURL.standardizedFileURL.path == "/Applications/Branespace.app" {
+                            try candidate.launchSharedUpdate(application: application, resources: self.resources)
+                            DispatchQueue.main.async {
+                                self.busy = false
+                                self.acquiringUpdate = false
+                                NSApp.terminate(nil)
+                            }
+                            return
+                        }
                         DispatchQueue.main.async {
                             let configuration = NSWorkspace.OpenConfiguration()
                             configuration.createsNewApplicationInstance = true

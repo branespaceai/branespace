@@ -34,6 +34,7 @@ from branespace.app.runtime.desktop.files import (  # noqa: E402
 from branespace.app.runtime.inspection.application_updates import read_distribution  # noqa: E402
 from branespace.app.runtime.web_shell.installed_core import capture_release_file  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
+from tools.web_shell.delivery.macos_installer import package_root_template  # noqa: E402
 from tools.web_shell.delivery.macos_release import MacOSRelease, release_coordinates  # noqa: E402
 from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE  # noqa: E402
 from tools.web_shell.distribution.desktop_runtime import inspect_runtime_inventory  # noqa: E402
@@ -231,6 +232,11 @@ def build_app(
         )
         manifest.chmod(0o600)
         write_distribution(resources, coordinates, distribution)
+        # Sealed source for the same authenticated shared-installation owner.
+        # No downloaded script supplies the privileged update program.
+        package_bootstrap = resources / "package-bootstrap.txt"
+        package_bootstrap.write_text(package_root_template())
+        package_bootstrap.chmod(0o600)
         # Licenses and notices supplied inside the runtime/release stay intact.
         environment = {
             "HOME": str(workspace),

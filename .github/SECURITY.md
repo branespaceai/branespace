@@ -713,6 +713,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   subsequent login and data-preserving removal passed on Debian and Fedora.
   Advisory replies, confirmation, authorization outcome and application release
   admission were explicit fixture inputs; this is not release qualification.
+  The macOS direct-install desktop uses the same authenticated native package
+  bootstrap for a root-owned `/Applications/Branespace.app`. Its sealed resources
+  supply the privileged program; the advisory index supplies none of that code.
+  After ordinary-account acquisition it pins the candidate helper and image,
+  rechecks the installed distribution, and dispatches the system AppleScript
+  authorization broker with a cleared environment and closed inherited file
+  descriptors. The broker owns credential entry. The desktop exits; the existing
+  bootstrap captures and re-verifies the app/helper under root custody before
+  native owner coordination. It rechecks the old distribution immediately before
+  apply and never retries an uncertain operation. Success or explicit broker
+  cancellation reopens the installed window; other outcomes show a closed notice.
+  This path excludes Homebrew-owned and ordinary-user-owned shared applications.
+  Local shell and AppleScript branch tests use explicit OS-authentication and
+  native-effect substitutions; the complete privileged GUI path remains R&D and
+  still requires a disposable integrated rehearsal.
   Windows protected distribution inputs additionally contain the
   owner's bounded certificate SHA-256 allowlist; the same configuration digest
   binds these pins to each proposal. Missing pins fail before network access,

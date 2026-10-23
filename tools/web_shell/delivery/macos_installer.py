@@ -114,6 +114,19 @@ def _template(block: str, *, action: str, mode_help: str, verification: str = ""
     return template
 
 
+def package_root_template() -> str:
+    """The existing privileged bootstrap body, also sealed into the native app."""
+    source = (Path(__file__).parents[1] / "homebrew/bootstrap.sh").read_text()
+    start = "<<'BRANESPACE_PACKAGE_ROOT' || :\n"
+    end = "\nBRANESPACE_PACKAGE_ROOT\n"
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise DeliveryError("Package bootstrap has an ambiguous privileged body.")
+    body = source.split(start, 1)[1].split(end, 1)[0] + "\n"
+    if body.count("# ROOT_RELEASE_PINS") != 1 or not body.startswith("set -euo pipefail\n"):
+        raise DeliveryError("Package bootstrap has an invalid privileged body.")
+    return body
+
+
 def render_package_bootstrap(
     *, release: MacOSRelease, image: Path, image_url: str, team_id: str, helper: Path
 ) -> str:

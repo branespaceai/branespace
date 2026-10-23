@@ -210,3 +210,116 @@ struct DesktopUpdateCandidate {
         return application
     }
 }
+
+// The shared GUI uses the already authenticated package bootstrap. Only this
+// sealed program and closed, locally rechecked selection enter OS authorization.
+extension DesktopUpdateCandidate {
+    static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    func sharedProgram(application: URL, resources: URL, desktopPID: Int32) throws -> String {
+        guard desktopPID > 1, try acceptsApplication(application),
+              try Self.document(resources.appendingPathComponent("distribution.json")).0 == configuration else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let templateFile = try FileHandle(forReadingFrom: resources.appendingPathComponent("package-bootstrap.txt"))
+        defer { try? templateFile.close() }
+        let templateData = try templateFile.read(upToCount: 65537) ?? Data()
+        guard templateData.count <= 65536, let template = String(data: templateData, encoding: .utf8),
+              template.components(separatedBy: "# ROOT_RELEASE_PINS").count == 2,
+              template.components(separatedBy: "phase='installing or updating Branespace'").count == 2,
+              template.hasPrefix("set -euo pipefail\n") else { throw CocoaError(.fileReadCorruptFile) }
+        let helper = try FileHandle(forReadingFrom: application.appendingPathComponent("Contents/MacOS/BranespaceCLI"))
+        defer { try? helper.close() }
+        let helperBytes = try helper.read(upToCount: 16 * 1024 * 1024 + 1) ?? Data()
+        guard !helperBytes.isEmpty, helperBytes.count <= 16 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+        func sha(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+        let pins: [(String, String)] = [
+            ("TEAM_ID", team), ("RELEASE_VERSION", version), ("BUNDLE_BUILD", String(revision)),
+            ("ARCHITECTURE", architecture), ("OS_VERSION", minimumOS), ("OS_MAXIMUM_EXCLUSIVE", maximumOS),
+            ("COMPATIBILITY_SHA256", String(compatibility.dropFirst(7))),
+            ("IMAGE_SHA256", imageDigest), ("IMAGE_SIZE", String(imageBytes)),
+            ("HELPER_SHA256", sha(helperBytes)), ("HELPER_SIZE", String(helperBytes.count)),
+            ("EXPECTED_DISTRIBUTION", sha(configuration)), ("DESKTOP_PID", String(desktopPID))
+        ]
+        let binding = """
+        require_selected_application() {
+            installed='/Applications/Branespace.app'
+            [ -d "$installed" ] && [ ! -L "$installed" ] || exit 75
+            [ "$(/usr/bin/stat -f %u "$installed")" = 0 ] || exit 75
+            selected=$(/usr/bin/shasum -a 256 "$installed/Contents/Resources/distribution.json")
+            [ "${selected%% *}" = "$EXPECTED_DISTRIBUTION" ] || exit 75
+        }
+        require_selected_application
+        """
+        let block = pins.map { "readonly \($0.0)=\(Self.shellQuote($0.1))" }.joined(separator: "\n") + "\n" + binding
+        let wait = """
+        # Wait only for the requesting window to leave. Never signal a process;
+        # native exclusive application custody remains the replacement gate.
+        attempts=0
+        while /bin/kill -0 "$DESKTOP_PID" 2>/dev/null; do
+            [ "$attempts" -lt 30 ] || exit 75
+            attempts=$((attempts + 1))
+            /bin/sleep 1
+        done
+        require_selected_application
+        phase='installing or updating Branespace'
+        """
+        return template.replacingOccurrences(of: "# ROOT_RELEASE_PINS", with: block)
+            .replacingOccurrences(of: "phase='installing or updating Branespace'", with: wait)
+    }
+
+    static let sharedAuthorizationScript = """
+    on run argv
+        try
+            set resultText to do shell script (item 1 of argv) with administrator privileges
+            if resultText is not "Branespace updated." then error number 75
+            do shell script "/usr/bin/open -n /Applications/Branespace.app"
+        on error ignored number code
+            if code is -128 then
+                do shell script "/usr/bin/open -n /Applications/Branespace.app"
+            else
+                display alert "Branespace update needs attention" message "The update could not be confirmed. Its application files and update records have been retained for inspection. Do not repeat an uncertain update." buttons {"OK"} default button "OK" as warning
+            end if
+        end try
+    end run
+    """
+
+    func launchSharedUpdate(application: URL, resources: URL) throws {
+        guard resources.standardizedFileURL.path == "/Applications/Branespace.app/Contents/Resources",
+              getuid() != 0, getuid() == geteuid(), getgid() == getegid() else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let program = try sharedProgram(application: application, resources: resources, desktopPID: getpid())
+        let command = ["/usr/bin/env", "-i", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C",
+                       "/bin/bash", "-c", program, "branespace-package-update",
+                       application.deletingLastPathComponent().appendingPathComponent("release.dmg").path,
+                       application.path].map(Self.shellQuote).joined(separator: " ")
+        let arguments = ["/usr/bin/osascript", "-e", Self.sharedAuthorizationScript, command].map { strdup($0)! }
+        let environment = (["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"] as [String]).map { strdup($0)! }
+        defer { arguments.forEach { free($0) }; environment.forEach { free($0) } }
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else { throw CocoaError(.executableNotLoadable) }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawnattr_init(&attributes) == 0 else { throw CocoaError(.executableNotLoadable) }
+        defer { posix_spawnattr_destroy(&attributes) }
+        for descriptor in 0...2 {
+            guard posix_spawn_file_actions_addopen(&actions, Int32(descriptor), "/dev/null", O_RDWR, 0) == 0 else {
+                throw CocoaError(.executableNotLoadable)
+            }
+        }
+        guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else {
+            throw CocoaError(.executableNotLoadable)
+        }
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { $0 } + [nil]
+        var envp: [UnsafeMutablePointer<CChar>?] = environment.map { $0 } + [nil]
+        var child: pid_t = 0
+        guard posix_spawn(&child, "/usr/bin/osascript", &actions, &attributes, &argv, &envp) == 0 else {
+            throw CocoaError(.executableNotLoadable)
+        }
+        // Dispatch is not installation success. The independent OS script owns
+        // authorization, the final result, and reopening the installed window.
+    }
+}
