@@ -2,7 +2,7 @@
 <# A manual, hosted-only eSigner connectivity rehearsal. Signs two inert inputs;
 never a release. Raw vendor output, credentials and generated keys are not evidence. #>
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$OutputDirectory)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$InspectAccessOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -19,7 +19,7 @@ foreach ($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')
     if (-not [Environment]::GetEnvironmentVariable($name)) {throw 'The signing environment is incomplete.'}
 }
 $null=New-Item -ItemType Directory -Path $work
-$report=[ordered]@{qualified=$false;passed=$false;stage='starting';signer_sha256=$pin;checks=@();vendor_exit_codes=@();certificate_unloaded=$false;release_published=$false}
+$report=[ordered]@{qualified=$false;access_inspection_only=[bool]$InspectAccessOnly;passed=$false;stage='starting';signer_sha256=$pin;checks=@();vendor_exit_codes=@();certificate_unloaded=$false;release_published=$false}
 $cka=Join-Path $work 'cka\eSignerCKATool.exe'
 $stage='starting';$installed=$false;$failure=$false
 function CertificateHash($certificate) {
@@ -38,8 +38,14 @@ function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
             $process.Kill($true);$process.WaitForExit(5000)|Out-Null
             throw 'The signing tool exceeded its wait budget; its outcome is unconfirmed and is not retried.'
         }
-        $null=$output.GetAwaiter().GetResult();$null=$errors.GetAwaiter().GetResult()
-        $script:report.vendor_exit_codes+=@{stage=$script:stage;exit_code=$process.ExitCode}
+        $diagnostic=$output.GetAwaiter().GetResult()+$errors.GetAwaiter().GetResult()
+        # Closed booleans/status codes only; never emit vendor text or account data.
+        $script:report.vendor_exit_codes+=@{stage=$script:stage;exit_code=$process.ExitCode
+            reported_error=($diagnostic -match '(?i)\b(error|failed|exception|invalid|denied)\b')
+            reported_authentication_failure=($diagnostic -match '(?i)(invalid_grant|invalid.credentials|unauthorized|authentication.failed|login.failed)')
+            reported_no_certificates=($diagnostic -match '(?i)no (available )?(credentials|certificates)')
+            http_errors=@([regex]::Matches($diagnostic,'(?i)(?:http|status(?: code)?)\D{0,10}([45]\d\d)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)}
+        $diagnostic=$null
         if($process.ExitCode -ne 0){throw 'The signing tool did not confirm this step.'}
     } finally {$process.Dispose()}
 }
@@ -65,12 +71,20 @@ try {
     $stage='configure-signing-access'
     RunQuiet $cka @('config','-mode','product','-user',$env:ESIGNER_USERNAME,'-pass',$env:ESIGNER_PASSWORD,'-totp',$env:ESIGNER_TOTP_SECRET,'-key',(Join-Path $work 'cka\master.key'),'-r')
     foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){[Environment]::SetEnvironmentVariable($name,$null)}
+    $stage='unload-cached-certificate'
+    RunQuiet $cka @('unload')
     $stage='load-signing-certificate'
     RunQuiet $cka @('load')
-    $certificates=@(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {(CertificateHash $_) -ceq $pin})
+    $allCertificates=@(Get-ChildItem Cert:\CurrentUser\My)
+    $certificates=@($allCertificates | Where-Object {(CertificateHash $_) -ceq $pin})
+    $report.certificate_observation=@{personal_store_count=$allCertificates.Count
+        personal_store_fingerprints=@($allCertificates|ForEach-Object {CertificateHash $_})
+        expected_certificate_count=$certificates.Count
+        expected_certificate_has_private_key=@($certificates|ForEach-Object {[bool]$_.HasPrivateKey})}
     if($certificates.Count -ne 1 -or -not $certificates[0].HasPrivateKey){throw 'The exact issued certificate and signing provider were not loaded.'}
     $certificate=$certificates[0]
     $report.checks+='exact-issued-certificate-loaded'
+    if($InspectAccessOnly){$report.passed=$true;$stage='access-inspection-complete'} else {
     $stage='build-inert-inputs'
     $inputs=Join-Path $work 'inputs';$content=Join-Path $work 'content'
     $null=New-Item -ItemType Directory -Path $inputs,$content
@@ -110,6 +124,7 @@ try {
     $report.checks+='changed-payload-rejected'
     $report.passed=$true
     $stage='complete'
+    }
 } catch {
     # Vendor errors can contain account details. Keep only the fixed phase and exit code.
     $failure=$true

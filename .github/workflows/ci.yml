@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      signing_access_only:
+        description: Inspect certificate loading without requesting signatures
+        required: false
+        type: boolean
+        default: true
       focused_check:
         description: Select a focused disposable rehearsal; other checks are skipped
         required: false
@@ -813,9 +818,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Sign and verify two inert inputs
+      - name: Inspect signing access or sign two inert inputs
         shell: pwsh
         env:
+          SIGNING_ACCESS_ONLY: ${{ inputs.signing_access_only }}
           WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
           ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
           ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
@@ -823,3 +829,4 @@ jobs:
         run: >-
           & ./tools/web_shell/windows/signing/probe.ps1
           -OutputDirectory (Join-Path $env:RUNNER_TEMP 'branespace-signing-probe')
+          -InspectAccessOnly:([bool]::Parse($env:SIGNING_ACCESS_ONLY))

@@ -4,6 +4,8 @@ This manual R&D check uses the private `windows-signing` GitHub environment on
 `codex/macos-package-coordinator-rnd`. It signs one inert executable and one
 file catalog, verifies both with Windows against the owner-pinned certificate,
 then exercises the existing complete-payload verifier and changed-payload refusal.
+`signing_access_only` defaults to true and stops after certificate loading.
+Set it to false explicitly to request the two inert signatures.
 It neither builds nor publishes a release. Successful authentication alone is
 not a successful signature or release qualification.
 
