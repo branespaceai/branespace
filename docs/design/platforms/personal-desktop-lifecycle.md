@@ -23234,3 +23234,40 @@ this namespace-only directory. Failure and final logs remain at
 `/private/tmp/brane-relevance-unit-contracts-modules-20261023.log` and
 `/private/tmp/brane-relevance-routes-fixed-20261023.log`. This is focused source
 conformance, not installed-application or release qualification.
+
+
+### Installed Core with the integrated plugin catalog — R&D, 2026-10-23
+
+The disposable noneditable Core wheel at
+`/private/tmp/brane-computer-installed-rnd-m6k2coiv/environment` passed fresh
+HTTP onboarding with the integrated plugin catalog, live model discovery,
+configuration of Engine/relevance/Memory/computer/scheduler, server restart and
+idempotent reapplication. This took 8.946 seconds, with no skips. All 2,265 loaded
+Core module files were checked against the installed wheel directory. The model
+endpoint was a synthetic loopback fixture; no paid model or user instance was used.
+
+Four further installed-Core cases passed in 17.368 seconds, with no skips:
+`SQLitePersonalWorkerTests.test_authenticated_worker_reopens_two_turn_history_in_selected_storage`,
+`SQLiteSelectedWorkerTests.test_real_worker_embeds_private_message_and_promotes_durable_job`,
+`SQLiteSelectedRetrievalTests.test_query_owner_restart_retains_index_and_old_terminal_receipt`,
+and `SelectedActualPluginTests.test_installed_plugin_retains_recalls_and_forgets_after_remount`.
+They verify actual Engine, Local Vector and Memory runtime use, selected-database
+relations/receipts, conversation history after reconstruction, retained vector
+retrieval, and Memory retention/recall/forget. All 1,897 Core module origins in
+that process remained in the wheel. Each case owns a separate disposable store;
+this is not one continuous application-update rehearsal or a real model-quality
+check. Source test modules were appended after installed dependencies for the
+fixture harness only.
+
+The wheel uses Core `eb4ea7a416a132aab5f5e605c936eefa1d6a49cf`; `git diff --quiet`
+confirmed `branespace`, `pyproject.toml` and `plugins` unchanged through
+`7844238db`. The plugin catalog is private commit
+`d5e3a10e1eb29919e884d53e0f667bdda2a43645`. Existing local dependency packages are
+reused; this is not a frozen release environment. Commands use the environment's
+Python with `-I -B`, explicit plugin source environment variables, and
+`unittest.TestLoader.loadTestsFromName(s)`. Logs are retained at
+`/private/tmp/brane-installed-first-run-before-20261023.log` and
+`/private/tmp/brane-installed-conversation-memory-relevance-20261023.log`.
+No new wheel, compatibility lock, canonical evidence or public output was made
+for these checks. Windows interrupted repair, maintained Homebrew integration,
+full release-pipeline orchestration and qualification remain open.
