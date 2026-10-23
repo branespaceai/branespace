@@ -23384,3 +23384,43 @@ Together with the full run above, this confirms both hosted scheduling paths.
 The following push includes the import correction and this note together, so
 its cumulative comparison must select runtime checks despite a documentation
 commit at the tip.
+
+
+### Native CI and staging publication handoff — R&D, 2026-10-23
+
+Core `23697612d5f5abeb3abbcc7379872221fd461828` passed the complete selected
+private regression run
+[39975913345](https://github.com/branespaceai/branespace/actions/runs/39975913345).
+The cumulative push included the onboarding import correction, so native/Shell
+checks ran despite a documentation-only tip. All selected Windows, both macOS
+architectures, Linux and Shell jobs passed; the opt-in extended regression stayed
+skipped. This is focused platform conformance, not release qualification or proof
+that every intermittent deadline is resolved.
+
+Web commit `f2e94341bf58044ab8de78d4e9014b952f4fefc5` adds an explicit application
+map option to the existing staging Site deployment operator. It consumes the
+successful upload directory, recomputes the original plan/base result, requires
+the unchanged live base, rechecks every R2 object and advisory before upload and
+activation, and verifies the selected version/map afterward. Failed attempts,
+changed controls and uncertain effects cannot authorize automatic replay. The
+ordinary hosted web-deployment workflow continues preserving its map. Signing,
+qualification and publication approval stay separate; there is no new credential,
+remote writer, production path or release identity.
+
+The 51 staging checks and 133 actual-SDK/local-R2/Worker delivery checks passed.
+Wrangler's real dry-run accepted the literal public-map override, and the reader
+accepted the retained prior real upload result without claiming its deleted
+fixture objects still exist. The full private Web run
+[39978907560](https://github.com/branespaceai/branespace_web/actions/runs/39978907560)
+passed both its all-applications job and delivery job. The clean Site bundle at
+`/private/tmp/brane-site-publication-bundle-20261023-f2e9434` compiled and passed
+its portable dry-run. Its log is
+`/private/tmp/brane-site-publication-bundle-20261023.log`; Wrangler reported its
+existing duplicate text-module warning while retaining one module in the output.
+This turn created no remote object, Worker version, deployment or public map.
+
+The Windows interrupted-repair fixture remains untouched pending the owner's SSH
+setup. Maintained Homebrew upgrade behavior, complete hosted signing/build/upload
+orchestration, the combined installed-application rehearsal and explicit release
+qualification remain open. The staged-map command is one completed handoff, not
+a claim that the whole release pipeline or high-level goal is complete.
