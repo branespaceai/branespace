@@ -23148,3 +23148,52 @@ current Core imports and selected-storage composition, followed by the combined
 disposable workflow. No exhaustive verifier, compatibility-lock repin, final
 application build, canonical receipt, hosted CI or public release ran here.
 Windows interrupted-update inspection remains untouched while SSH is pending.
+
+
+### Installed macOS computer composition through selected storage — R&D, 2026-10-23
+
+The two computer/Core integration fixtures now use current Core module paths
+and explicit selected-storage interfaces. They initialize a fresh SQLite
+selection only for the disposable scenario. Install/enable use its configuration
+port; activation, runtime loading, resource queries, approval, execution and
+terminal inspection use its conversation/runtime storage port. Neither fixture
+imports a concrete SQLite implementation. The current plugin contributes both
+execution and artifact acquisition, so the exact capability/sidecar assertions
+now include both existing declarations. No provider or Core runtime code changed.
+Plugin commit: `d5e3a10e1eb29919e884d53e0f667bdda2a43645`.
+
+A disposable noneditable Core wheel from
+`eb4ea7a416a132aab5f5e605c936eefa1d6a49cf` was installed only under
+`/private/tmp/brane-computer-installed-rnd-m6k2coiv/environment`. Its Core package
+and distribution metadata resolve there. Dependencies reuse the existing local
+development environment; this is deliberately not a frozen release environment.
+The exact one-manifest computer contract catalog is separate. Setup details,
+build/install logs and the disposable wheel remain in that workspace. No user
+instance, existing interpreter environment or final release artifact was changed.
+
+Using that interpreter with `-I -B`, the following selectors were loaded from the
+computer project's tests directory and run separately, with no skips:
+
+- `test_macos_provider_core_integration.MacOSProviderCoreIntegrationTests.test_real_core_mount_executes_through_exact_supervised_facet`
+  passed in 1.653 seconds. It uses the real activation/mount/supervisor path and
+  an existing synthetic controlling-terminal approval fixture, executes the
+  exact `/usr/bin/printf` test command, inspects its durable terminal record and
+  verifies cooperative shutdown. Log: `current-sidecars.log` in the workspace.
+- `test_macos_provider_core_integration.MacOSProviderCoreIntegrationTests.test_real_mounted_execution_dies_with_supervisor_parent`
+  passed in 3.257 seconds. Its isolated harness uses the same installed Core and
+  selected storage; the exact worker and payload disappear after deliberate
+  loss of their test parent. Log: `parent-death.log`.
+- `verifier.test_reporting.VerifyReportingTests.test_isolated_supervisor_must_import_from_installed_core`
+  passed in 0.016 seconds against the current development Core after the fixture
+  changes. It checks the isolated harness shape and installed-import observation
+  contract. Log: `isolated-harness-regression.log`.
+
+The initial obsolete import, the configuration-only activation refusal and the
+old one-sidecar assertion are preserved in `before.log`, `selected-storage.log`
+and `activation-storage.log`. Ruff check/format and diff whitespace pass; the
+reviewed changes are confined to these two fixtures. Their source paths and test
+inventories remain unchanged. This closes this focused installed-composition
+gap, not the complete installed verifier or combined application rehearsal.
+There was no compatibility-lock repin, final application build, canonical receipt,
+hosted CI or public release. The Windows interrupted-repair fixture remains
+untouched pending SSH.
