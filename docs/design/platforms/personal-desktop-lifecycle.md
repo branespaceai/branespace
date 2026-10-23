@@ -23834,7 +23834,7 @@ refusal, retained failures, exact signer selection and redacted diagnostics.
 No exhaustive verifier or canonical release gate ran.
 
 
-### 2026-10-24 — graphical Windows entry and signing diagnostics R&D
+### 2026-10-23 — graphical Windows entry and signing diagnostics R&D
 
 The complete application's first-run CLI returned `setup_required`, with no
 background registration or instance creation. A native `pythonw.exe` observation
@@ -23889,3 +23889,21 @@ The corrected harness exercised the unchanged source under its normal layout.
 Evidence: `/private/tmp/brane-windows-signing-20261023/native-diagnostic-result.json`
 and `native_scan_tests_plain.stdout` / `.stderr`. The real scan/sign result is
 still pending. No release or instance data is sent by this inert rehearsal.
+
+
+Hosted run `40029069232` verified the issued certificate's first executable
+signature and timestamp. Both scans passed with unchanged inputs; catalog
+signing then returned `80090003` and the closed provider fact that its signing
+hash still requires a scan. The catalog remains unsigned. This is a narrower
+vendor compatibility failure, not an authentication failure. The sanitized
+result remains at
+`/private/tmp/brane-windows-signing-20261023/scanned-signing-result.json`.
+CodeSignTool 1.3.2's bundled catalog implementation computes its own signing
+attributes. The next R&D candidate uses its native catalog signing command with
+forced malware checking and a separate output directory. Windows must verify
+the resulting catalog and exact issued signer before the ordinary payload
+verifier can run. This candidate has not yet completed the real signing check.
+
+Seven native signing-gate tests pass in 9.971 seconds without credentials or
+external calls, including the four catalog refusal cases. Test discovery
+validates 22,558 tests across 1,835 modules; these tests were not all executed.

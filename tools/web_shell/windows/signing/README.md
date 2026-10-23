@@ -79,3 +79,14 @@ The selected certificate's malware protection stays enabled. The scanner and
 its temporary files are removed with the adapter; access-only checks do not scan.
 
 Reference: [SSL.com pre-signing scan with CKA](https://www.ssl.com/guide/how-to-use-pre-signing-malware-scan-with-ssl-com-esigner/amp/).
+
+
+The scanned executable passed native signature, exact certificate and timestamp
+verification in hosted run `40029069232`. The catalog scan passed too, but its
+subsequent CKA/SignTool request still required scanning of the signing hash.
+That result is retained; it does not authorize an automatic retry. The next
+bounded candidate uses CodeSignTool's own catalog signing with `-malware_block`,
+so its scanner and signer share the catalog digest implementation. The tool
+writes a separate output; the original catalog is replaced only after unchanged
+input and native signature, exact signer and timestamp verification. The same
+explicit Credential ID is supplied. No protection setting is disabled.

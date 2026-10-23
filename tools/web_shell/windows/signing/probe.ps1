@@ -114,6 +114,31 @@ function ScanCode($scanner,[string]$file) {
         throw 'The vendor scan did not confirm unchanged input as eligible for signing.'
     }
 }
+function SignCatalog($scanner,[string]$file) {
+    # CodeSignTool scans and signs the same catalog digest. Preserve the unsigned
+    # input until Windows validates the separate signed output against our pin.
+    $before=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    $output=Join-Path $work 'catalog-output'
+    if(Test-Path -LiteralPath $output){throw 'The catalog output must be fresh.'}
+    $null=New-Item -ItemType Directory -Path $output
+    $script:report.scan_requests++
+    $script:report.signature_requests++
+    $script:report.signing_outcome='unconfirmed'
+    RunQuiet $scanner.java @(
+        ('-Dlog4j2.configurationFile='+[Uri]::new((Join-Path $scanner.directory 'log4j2.xml')).AbsoluteUri),
+        '-jar',(Join-Path $scanner.directory 'jar/code_sign_tool-1.3.2.jar'),'sign',
+        ('-username='+$env:ESIGNER_USERNAME),('-password='+$env:ESIGNER_PASSWORD),
+        ('-credential_id='+$env:ESIGNER_CREDENTIAL_ID),('-totp_secret='+$env:ESIGNER_TOTP_SECRET),
+        ('-input_file_path='+$file),('-output_dir_path='+$output),'-malware_block'
+    ) 90 $scanner.directory
+    if($script:report.vendor_exit_codes[-1].reported_error -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -cne $before) {
+        throw 'Catalog signing did not preserve the original input or reported an error.'
+    }
+    $signed=Join-Path $output ([IO.Path]::GetFileName($file))
+    VerifySigned $signed
+    [IO.File]::Copy($signed,$file,$true)
+}
 function VerifySigned([string]$file) {
     $signature=Get-AuthenticodeSignature -LiteralPath $file
     if($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
@@ -135,7 +160,6 @@ try {
     if(-not (Test-Path -LiteralPath $cka -PathType Leaf)){throw 'The vendor adapter is unavailable.'}
     $stage='configure-signing-access'
     RunQuiet $cka @('config','-mode','product','-user',$env:ESIGNER_USERNAME,'-pass',$env:ESIGNER_PASSWORD,'-totp',$env:ESIGNER_TOTP_SECRET,'-key',(Join-Path $work 'cka\master.key'),'-r')
-    [Environment]::SetEnvironmentVariable('ESIGNER_TOTP_SECRET',$null)
     $stage='unload-cached-certificate'
     RunQuiet $cka @('unload')
     $stage='load-signing-certificate'
@@ -180,14 +204,9 @@ try {
     $document=[ordered]@{schema='branespace.windows_download.v1';version='0.1.0rc1';architecture='x86_64';compatibility_sha256=('a'*64);archive_sha256=(Get-FileHash $archive).Hash.ToLowerInvariant();archive_bytes=(Get-Item $archive).Length;installer_sha256=(Get-FileHash $installer).Hash.ToLowerInvariant();installer_bytes=(Get-Item $installer).Length}
     [IO.File]::WriteAllText($manifest,($document|ConvertTo-Json -Compress)+"`n",[Text.UTF8Encoding]::new($false))
     $null=New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
-    $stage='scan-inert-catalog'
-    ScanCode $scanner $catalog
-    $report.checks+='inert-catalog-scan-confirmed'
-    $stage='sign-inert-catalog'
-    $report.signature_requests++
-    $report.signing_outcome='unconfirmed'
-    RunQuiet $signtool @('sign','/debug','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$catalog)
-    VerifySigned $catalog
+    $stage='scan-and-sign-inert-catalog'
+    $report.catalog_signer='CodeSignTool-1.3.2'
+    SignCatalog $scanner $catalog
     $report.checks+='catalog-signature-and-timestamp-verified'
     $stage='verify-complete-authenticated-payload'
     $verify=Join-Path $PSScriptRoot '..\..\delivery\verify_windows.ps1'
@@ -213,8 +232,8 @@ try {
     # Inspect fixed inert output paths even when SignTool exits unsuccessfully.
     # A remote request can have happened without a complete local signature.
     $report.signature_observations=@()
-    foreach($name in @('BranespaceInstaller.exe','payload.cat')) {
-        $path=Join-Path $work ('inputs\'+$name)
+    foreach($name in @('inputs/BranespaceInstaller.exe','inputs/payload.cat','catalog-output/payload.cat')) {
+        $path=Join-Path $work $name
         if(Test-Path -LiteralPath $path -PathType Leaf) {
             try {
                 $observed=Get-AuthenticodeSignature -LiteralPath $path
