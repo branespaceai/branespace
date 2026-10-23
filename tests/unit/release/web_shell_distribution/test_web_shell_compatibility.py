@@ -14,6 +14,7 @@ from tests.unit.release.four_role.four_role_lock_fixture import (
 )
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
+    edge_identity,
     firefox_identity,
 )
 from tools.compatibility.compatibility_primitives import (
@@ -60,11 +61,11 @@ def tearDownModule() -> None:
 
 
 class WebShellCompatibilityTests(unittest.TestCase):
-    def test_v2_browser_schema_keeps_safari_and_firefox_observations_closed(self):
+    def test_v2_browser_schema_keeps_native_observations_closed(self):
         schema = json.loads(
             SCHEMA_PATH.with_name("web-shell-compatibility-v2.schema.json").read_bytes()
         )
-        for browser in (_browser_manifest_identity(), firefox_identity()):
+        for browser in (_browser_manifest_identity(), firefox_identity(), edge_identity()):
             validate_schema_value(
                 browser,
                 schema=schema["$defs"]["browser_coordinate"],

@@ -258,6 +258,9 @@
         },
         {
           "$ref": "#/$defs/firefox_browser"
+        },
+        {
+          "$ref": "#/$defs/edge_browser"
         }
       ]
     },
@@ -636,6 +639,48 @@
           "$ref": "#/$defs/sha256"
         },
         "geckodriver_version_output_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "edge_browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "platform",
+        "architecture",
+        "edge_binary_sha256",
+        "msedgedriver_version",
+        "msedgedriver_binary_sha256",
+        "msedgedriver_version_output_sha256"
+      ],
+      "properties": {
+        "name": {
+          "const": "edge"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){3}$"
+        },
+        "platform": {
+          "const": "win32"
+        },
+        "architecture": {
+          "const": "x86_64"
+        },
+        "edge_binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "msedgedriver_version": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){3}$"
+        },
+        "msedgedriver_binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "msedgedriver_version_output_sha256": {
           "$ref": "#/$defs/sha256"
         }
       }

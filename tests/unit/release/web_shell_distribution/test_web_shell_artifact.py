@@ -12,9 +12,11 @@ from unittest.mock import patch
 
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
+    edge_identity,
     firefox_identity,
     linux_firefox_profile,
     normalized_unsafe_archive,
+    windows_edge_profile,
 )
 from tools.compatibility.compatibility_primitives import canonical_json_bytes, validate_schema_value
 from tools.web_shell.artifact import web_shell_artifact
@@ -473,6 +475,70 @@ class WebShellArtifactTests(unittest.TestCase):
         del missing["support"]["browsers"][0]["firefox_application_ini_sha256"]
         with self.assertRaises(web_shell_artifact.WebShellArtifactError):
             web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(missing))
+
+    def test_edge_artifact_binds_windows_observations_and_requires_v2(self):
+        browser = edge_identity()
+        spec = copy.replace(
+            self.fixture.spec("edge.tar.gz"),
+            support_profile=windows_edge_profile(),
+            browsers=(browser,),
+            server_runtime={
+                "implementation": "cpython",
+                "version": "3.14.8",
+                "platform": "win32",
+                "architecture": "x86_64",
+            },
+            operating_systems=(
+                {"name": "windows", "version": "10.0.26100", "architecture": "x86_64"},
+            ),
+        )
+        artifact = web_shell_artifact.build_artifact(spec)
+        observed = web_shell_artifact.validate_artifact_bytes(artifact.path.read_bytes())
+        manifest = json.loads(observed.manifest_bytes)
+        self.assertEqual(manifest["support"]["browsers"], [browser])
+        self.assertEqual(compatibility._stable_browser_identity({"identity": browser}), browser)
+        schema = json.loads(
+            web_shell_artifact.SCHEMA_PATH.with_name(
+                "web-shell-artifact-manifest-v2.schema.json"
+            ).read_bytes()
+        )
+        _assert_schema_value(manifest, schema, schema)
+        legacy = copy.deepcopy(manifest)
+        legacy.update(schema_id="branespace.web_shell_artifact_manifest.v1", schema_version=1)
+        del legacy["support"]["profile_sha256"]
+        with self.assertRaises(web_shell_artifact.WebShellArtifactError):
+            web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(legacy))
+
+    def test_edge_metadata_refuses_missing_fields_platform_and_driver_substitution(self):
+        valid = edge_identity()
+        candidates = [
+            {key: value for key, value in valid.items() if key != missing} for missing in valid
+        ]
+        candidates.extend(
+            {**valid, **change}
+            for change in (
+                {"unknown": "value"},
+                {"platform": "linux"},
+                {"architecture": "arm64"},
+                {"edge_binary_sha256": "missing"},
+                {"msedgedriver_binary_sha256": "missing"},
+                {"msedgedriver_version_output_sha256": "missing"},
+                {"version": "155.0.4283.62beta"},
+                {"version": "155.0.4283.62\n"},
+                {"msedgedriver_version": "156.0.4283.62"},
+                {"msedgedriver_version": "155.0.4284.62"},
+            )
+        )
+        for browser in candidates:
+            with (
+                self.subTest(browser=browser),
+                self.assertRaises(compatibility.WebShellCompatibilityError),
+            ):
+                compatibility._stable_browser_identity({"identity": browser})
+        patched_driver = {**valid, "msedgedriver_version": "155.0.4283.63"}
+        self.assertEqual(
+            compatibility._stable_browser_identity({"identity": patched_driver}), patched_driver
+        )
 
     def test_closed_json_schema_accepts_the_built_manifest_and_rejects_unknown_fields(self) -> None:
         built = web_shell_artifact.build_artifact(self.fixture.spec("schema.tar.gz"))

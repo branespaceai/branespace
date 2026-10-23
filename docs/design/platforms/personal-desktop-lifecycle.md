@@ -23649,3 +23649,45 @@ changed source file remains below 1,000 physical lines. Review
 checked the native API types, emulation refusal, legacy architecture spelling
 and unchanged non-Windows behavior. The complete installed application remains
 the next integration boundary; no canonical artifact or dependent pin changed.
+
+### Native Windows Edge observations — R&D checkpoint (2026-10-23)
+
+The existing Windows VM supplied a real browser coordinate for the v2 delivery
+path: Microsoft Edge and Microsoft Edge WebDriver 155.0.4283.62, native x64.
+The matching driver came from Microsoft's HTTPS distribution; both executable
+Authenticode signatures verified before execution. The browser and driver
+digests were unchanged after the probe. No browser update, system setting,
+existing profile, Branespace instance or service registration was used.
+
+A disposable WebDriver session exercised a loopback page under a separate
+private profile. ECDSA P-256 generation/sign/verify, IndexedDB write and read
+after reload, same-origin fetch and EventSource delivery all passed. The session
+was deleted and the existing Windows preparation runner confirmed that its
+retained job had no surviving processes. This establishes those feature facts
+for this VM/browser, not complete Shell UI or Windows release qualification.
+
+New v2 artifact/compatibility records can represent that exact Windows Edge
+observation. The fields bind native architecture, browser and driver versions,
+both executable digests and the driver-version-output digest. The first three
+version components must agree, following Microsoft's WebDriver rule; differing
+patch components remain admissible and exact. Unknown fields, missing facts,
+other platforms/architectures, malformed hashes and mismatched driver builds
+are refused. V1 stays unchanged. This implements the existing owner-approved
+ADR-126 profile decision and adds no platform-support claim.
+
+Focused validation ran the two Web Shell artifact/compatibility test modules:
+23 of 24 passed initially, exposing an incorrect JSON-schema definition name
+in the new Edge branch. After correcting it, the three affected Edge/schema
+checks passed in 0.753 seconds. Ruff and diff checks pass. Inventory-only
+discovery validates 22,527 tests in 1,832 modules; no product-wide test suite
+was run. The change was reviewed for field closure, version correlation and
+unchanged legacy admission.
+
+Private inputs, source and native results are retained under
+`/private/tmp/brane-windows-browser-20261023`; the VM's disposable browser files
+are under `C:\Users\CodexBuddy\brane-browser-rd-1023`. The driver archive SHA-256
+is `00dd7fbc6fc4bd68e6e86badbe76e6570513414085f476e73d3787ba3410d562`.
+The actual prepared application still needs the platform-neutral Core release
+record path: the old Core lock builder remains tied to its frozen Mac candidate.
+No canonical lock, final application artifact, release evidence or publication
+was produced by this checkpoint.

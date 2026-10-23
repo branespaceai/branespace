@@ -470,7 +470,7 @@ def _coordinate(value: object, *, implementation: str, include_platform: bool) -
 
 
 def validate_browser_coordinate(value: object, *, manifest_version: int) -> dict[str, object]:
-    """Validate an exact observation; v2 alone adds native Linux Firefox."""
+    """Validate exact browser evidence; native Firefox and Edge require v2."""
     browser = _object(value, label="browser")
     if browser.get("name") == "safari":
         digests = {
@@ -496,6 +496,13 @@ def validate_browser_coordinate(value: object, *, manifest_version: int) -> dict
             "architecture",
             "geckodriver_version",
         }
+    elif manifest_version == 2 and browser.get("name") == "edge":
+        digests = {
+            "edge_binary_sha256",
+            "msedgedriver_binary_sha256",
+            "msedgedriver_version_output_sha256",
+        }
+        keys = digests | {"name", "version", "platform", "architecture", "msedgedriver_version"}
     else:
         raise ArtifactError("Web Shell browser envelope is unsupported")
     _support_entries([browser], keys=keys, label="browser")
@@ -509,6 +516,16 @@ def validate_browser_coordinate(value: object, *, manifest_version: int) -> dict
         or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", browser["geckodriver_version"]) is None
     ):
         raise ArtifactError("Web Shell Firefox coordinate is invalid")
+    if browser["name"] == "edge":
+        exact_version = r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){3}"
+        if (
+            browser["platform"] != "win32"
+            or browser["architecture"] != "x86_64"
+            or re.fullmatch(exact_version, browser["version"]) is None
+            or re.fullmatch(exact_version, browser["msedgedriver_version"]) is None
+            or browser["version"].split(".")[:3] != browser["msedgedriver_version"].split(".")[:3]
+        ):
+            raise ArtifactError("Web Shell Edge coordinate is invalid")
     return dict(browser)
 
 

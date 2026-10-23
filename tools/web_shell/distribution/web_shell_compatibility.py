@@ -651,9 +651,9 @@ def _stable_browser_identity(coordinates: Mapping[str, object]) -> dict[str, obj
                 coordinates["identity"], manifest_version=2
             )
         except runtime.ArtifactError as error:
-            raise WebShellCompatibilityError("Firefox runtime coordinates are invalid") from error
-        if identity["name"] != "firefox":
-            raise WebShellCompatibilityError("Firefox runtime coordinates are invalid")
+            raise WebShellCompatibilityError("Native browser coordinates are invalid") from error
+        if identity["name"] not in ("firefox", "edge"):
+            raise WebShellCompatibilityError("Native browser coordinates are invalid")
         return identity
     required = {
         "safari_version",

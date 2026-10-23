@@ -91,6 +91,41 @@ def linux_firefox_profile():
     return profile
 
 
+def edge_identity():
+    """Synthetic Windows evidence, never a qualified platform declaration."""
+    return {
+        "name": "edge",
+        "version": "155.0.4283.62",
+        "platform": "win32",
+        "architecture": "x86_64",
+        "msedgedriver_version": "155.0.4283.62",
+        **dict.fromkeys(
+            (
+                "edge_binary_sha256",
+                "msedgedriver_binary_sha256",
+                "msedgedriver_version_output_sha256",
+            ),
+            _DIGEST,
+        ),
+    }
+
+
+def windows_edge_profile():
+    profile = support_profile()
+    profile["architecture"] = "x86_64"
+    profile["python"]["version"] = "3.14.8"
+    profile["operating_system"] = {
+        "name": "windows",
+        "kind": "server",
+        "versions": {"minimum": "10.0.26100", "maximum_exclusive": "10.0.26200"},
+    }
+    profile["service"] = {"manager": "task-scheduler", "scope": "user-login"}
+    profile["browser"].update(
+        name="edge", versions={"minimum": "155.0", "maximum_exclusive": "156.0"}
+    )
+    return profile
+
+
 class WebShellArtifactFixture:
     def __init__(self, root: Path | None = None) -> None:
         self.temporary = tempfile.TemporaryDirectory() if root is None else None
