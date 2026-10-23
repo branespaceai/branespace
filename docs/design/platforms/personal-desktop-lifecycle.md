@@ -22279,3 +22279,39 @@ The publisher's Linux advisory offers and the native desktop's package-manager
 Update action still require implementation and integrated testing. This is
 focused R&D only. The pending Windows rehearsal, compatibility inputs, installed
 instances, public services and publication state are unchanged.
+
+
+## Linux repository-to-advisory composition — R&D, 2026-10-23
+
+The repository report now includes the compatibility digest from the exact
+application coordinates it already validates. The Site's private index producer
+uses that field to bind its Linux offer to the native package, release version,
+revision and architecture. It takes the final signed RPM digest from the output
+inventory, never the pre-signing input digest. APT/DNF remain responsible for
+native authentication and selection at installation time.
+
+The two real offline archive/repository checks passed again with assertions on
+this field: DEB in 15.131 seconds and RPM in 13.980 seconds. Their retained results
+are `/private/tmp/brane-linux-updates-deb-jqwfcapo` and
+`/private/tmp/brane-linux-updates-rpm-2y3wb6um`, from source snapshot
+`06c06d829c436d108b9b62817c9ba3ded05e51c0ef3c83345e2c7487ae1aa905`.
+No package was installed; payloads and application release admission are inert
+fixtures, while native archives, package hooks and repository signatures are real.
+
+The actual Site Node CLI consumed those reports and release controls after a
+byte/hash check of every repository object. Core's actual selector then accepted
+the exact expected offer with the package's protected distribution configuration,
+and refused the other manager, insufficient libc/systemd, and an equal installed
+revision. This composition is retained at
+`/private/tmp/brane-linux-update-composition-khrqsqrs/result.json`.
+
+The Site's final 131-test application-delivery suite and typecheck passed,
+including compiled local Worker and R2 availability checks. Core's changed
+Python files pass Ruff; source/directory limits remain unchanged. The preceding
+configuration slice passed the full architecture guard with only its existing
+warning-threshold reports. No public/staging deployment, compatibility repin,
+native update action, instance modification or qualification occurred.
+
+Linux advisory preparation is now implemented and locally tested. The native
+desktop's manager-owned Update dispatch and integrated installation workflow
+remain open, as do the pending Windows completion/recovery rehearsals.

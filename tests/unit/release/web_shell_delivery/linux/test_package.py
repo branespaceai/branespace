@@ -651,6 +651,12 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         self.assertEqual(result["package"], identity.name)
         self.assertEqual(result["package_coordinates"], identity.record())
         self.assertFalse(result["release_qualified"])
+        self.assertEqual(
+            result["compatibility_sha256"],
+            hashlib.sha256(
+                (self.app / "release/shell-compatibility.json").read_bytes()
+            ).hexdigest(),
+        )
         self.assertFalse(result["publication_eligible"])
         self.assertFalse(result["uploaded"])
         package_format = arguments["package_format"]

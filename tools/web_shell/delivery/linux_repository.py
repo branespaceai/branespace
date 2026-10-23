@@ -350,6 +350,7 @@ def prepare_repository(
             "package_coordinates": identity.record(),
             "package_format": package_format,
             "architecture": facts["architecture"],
+            "compatibility_sha256": facts["compatibility_sha256"],
             "input_package_sha256": expected_package_sha256,
             **(
                 {"dnf_plugin_sha256": expected_dnf_plugin_sha256}
