@@ -23318,3 +23318,11 @@ explain those failures or justify raising their timeouts. Logs are retained at
 `/private/tmp/brane-ci-existing-failures-20261023.log` for focused investigation.
 No production job, signing credential, artifact publication or release gate was
 introduced by this scheduling change.
+
+The scheduling change at `b9ed80249fde5dee949fcc15a441129b1f694d41`
+passed GitHub run `39972953854`. The new comparison job selected the full runtime
+checks for that executable workflow change, and all selected jobs passed; the
+explicit extended regression remained skipped. This documentation follow-up
+exercises the separate documentation-only path. No workflow was manually
+redispatched. Reading required-status protection returned GitHub's plan-level
+HTTP 403; no protection settings were changed or claimed verified.
