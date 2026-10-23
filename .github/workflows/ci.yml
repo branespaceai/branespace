@@ -18,7 +18,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-download, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -128,7 +128,7 @@ jobs:
 
   windows-download:
     needs: change-scope
-    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' || inputs.focused_check == 'windows-startup') }}
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' || inputs.focused_check == 'windows-runtime' || inputs.focused_check == 'windows-startup') }}
     name: Windows / native application delivery (unqualified)
     runs-on: windows-2025
     timeout-minutes: 8
@@ -159,7 +159,7 @@ jobs:
           python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-retirement-constraints.txt" cryptography
 
       - name: Verify signatures and exact payloads
-        if: ${{ inputs.focused_check != 'windows-startup' }}
+        if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
         shell: powershell
         timeout-minutes: 5
         env:
@@ -172,7 +172,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
       - name: Check desktop update selection and cancellation
-        if: ${{ inputs.focused_check != 'windows-startup' }}
+        if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
         shell: powershell
         run: >-
           python -B -m unittest -v
@@ -180,7 +180,7 @@ jobs:
           tests.unit.release.web_shell_delivery.windows_bootstrap.test_render
 
       - name: Inspect native image custody across file relocation
-        if: ${{ inputs.focused_check != 'windows-startup' }}
+        if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
         shell: powershell
         timeout-minutes: 2
         env:
@@ -191,6 +191,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
 
       - name: Check native startup custody before Python
+        if: ${{ inputs.focused_check != 'windows-runtime' }}
         shell: powershell
         # Includes two fresh ordinary-account profiles and their registration
         # rehearsals before the separately bounded actual-launcher checks.
@@ -199,6 +200,43 @@ jobs:
           BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST: "1"
         run: |
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
+
+      - name: Prepare and relocate the pinned official Windows Python base
+        if: ${{ inputs.focused_check != 'windows-startup' }}
+        shell: bash
+        timeout-minutes: 3
+        # Download an exact public input; the preparer itself is offline. No
+        # signing identity, host registration, VM access or application release.
+        run: |
+          python -B - <<'PYTHON'
+          import hashlib
+          import os
+          import tempfile
+          import unittest
+          import urllib.request
+          from pathlib import Path
+          from tools.web_shell.windows.preparation.python_input import SOURCE_URL, SOURCE_SHA256
+
+          root = Path(tempfile.mkdtemp(prefix="brane-python-input-")).resolve()
+          archive = root / "python.zip"
+          with urllib.request.urlopen(SOURCE_URL, timeout=30) as response, archive.open("xb") as target:
+              total = 0
+              while chunk := response.read(1024 * 1024):
+                  total += len(chunk)
+                  if total > 128 * 1024 * 1024:
+                      raise RuntimeError("Official Python archive exceeds the input bound")
+                  target.write(chunk)
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != SOURCE_SHA256:
+              raise RuntimeError("Official Python archive differs from the source pin")
+          os.environ["BRANESPACE_WINDOWS_PYTHON_ARCHIVE"] = str(archive)
+          suite = unittest.defaultTestLoader.loadTestsFromNames([
+              "tests.unit.release.web_shell_delivery.windows_runtime.test_python_input",
+              "tests.unit.release.web_shell_delivery.windows_runtime.test_python_runtime",
+              "tests.unit.release.web_shell_delivery.windows.test_windows_commands.WindowsCommandsNativeTests",
+          ])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(not result.wasSuccessful())
+          PYTHON
 
   windows-chocolatey:
     needs: change-scope

@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 22397
-test_id_sha256 = "0490b52c956c22f76770e456146fe1c2eee4c9b69e8a38c8a4539d27da2044b5"
+test_count = 22487
+test_id_sha256 = "8734e54a92dde4719cca6c1cbe05ad4d567b9aa3a8d94b458c3d26a8eb498d38"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 4135
-test_id_sha256 = "8d0d9daef5de4cd543467aed846487a26b5cdff2de3daad021a09a789148c946"
+test_count = 4221
+test_id_sha256 = "0c4fa54f09e0f9a10a5adbb9eac78b3ad41cfc488943a627947d96fe8233d63a"
 
 [lanes.contract]
 test_count = 1013
@@ -16,20 +16,20 @@ test_count = 669
 test_id_sha256 = "b2d1e3e98395a9d1342791e49a11ce139f910549885d467541c7c2141e246284"
 
 [lanes.fast]
-test_count = 5817
-test_id_sha256 = "e95f8480cabe6c4e67546bb8cb1165dad744784e7d24522e11c0b18e8138c2f5"
+test_count = 5903
+test_id_sha256 = "fd6258ccd3b12f9d95e5aa547b3b20fca3daa9c708e79c0922e06c295a3596f1"
 
 [lanes.integration]
 test_count = 15473
 test_id_sha256 = "e7a75b90ce17eda0b1e17da830e48ed8e64b8266a7473e78afd0ff71f263d739"
 
 [lanes.system]
-test_count = 1106
-test_id_sha256 = "66ced13a68c8d904a5371901658c180cafb31d5f86d83f41314a4bdbd433c49a"
+test_count = 1110
+test_id_sha256 = "b4e2ebfb26e3469fb475d14c504fc15e02bb421f88d3b2d2fdc27294422248b9"
 
 [lanes.extended]
-test_count = 16579
-test_id_sha256 = "2452daa8fd723b35792962617ade3d0b8f67bded514eb20e6c66f3b5f1a5ab71"
+test_count = 16583
+test_id_sha256 = "70d328b4572a5cb22f6c2e2f78065ecf3ef8547b71fdf9d4aa214bcc86389d5f"
 
 [lanes.live]
 test_count = 1
@@ -1719,8 +1719,12 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.compatibility.test_compatibility_lock" = "unit"
 "tests.unit.release.compatibility.test_foundation_custody" = "unit"
 "tests.unit.release.compatibility.test_lock_creation" = "unit"
+"tests.unit.release.compatibility.test_monorepo_bundle" = "unit"
+"tests.unit.release.compatibility.test_monorepo_capture" = "unit"
 "tests.unit.release.compatibility.test_provider_snapshot_provenance" = "unit"
 "tests.unit.release.compatibility.test_schema_alternatives" = "unit"
+"tests.unit.release.compatibility.test_schema_documents" = "unit"
+"tests.unit.release.core.test_ci_scope" = "unit"
 "tests.unit.release.core.test_core_dependency_metadata" = "unit"
 "tests.unit.release.core.test_release_cli" = "unit"
 "tests.unit.release.core.test_release_gate_cli" = "unit"
@@ -1738,6 +1742,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.four_role.test_four_role_runtime_evidence" = "unit"
 "tests.unit.release.gates.test_direct_gate_runner" = "unit"
 "tests.unit.release.gates.test_installed_core_gates" = "unit"
+"tests.unit.release.gates.test_monorepo_gates" = "unit"
 "tests.unit.release.legal.test_cargo_corpus_generation" = "unit"
 "tests.unit.release.legal.test_python_legal_files" = "unit"
 "tests.unit.release.legal.test_python_wheel_tags" = "unit"
@@ -1762,6 +1767,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.linux_runtime.test_python_runtime" = "unit"
 "tests.unit.release.linux_runtime.test_tk_runtime" = "unit"
 "tests.unit.release.linux_runtime.test_update_custody" = "unit"
+"tests.unit.release.plugin_source.test_monorepo_source_release" = "unit"
 "tests.unit.release.plugin_source.test_plugin_source_release" = "unit"
 "tests.unit.release.web_shell_acceptance.test_accessibility_preparation" = "unit"
 "tests.unit.release.web_shell_acceptance.test_accessibility_probe_sources" = "unit"
@@ -1804,6 +1810,8 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_delivery.windows_removal.test_owner_protocol" = "unit"
 "tests.unit.release.web_shell_delivery.windows_removal.test_reserved_client" = "unit"
 "tests.unit.release.web_shell_delivery.windows_removal.test_running_retirement" = "unit"
+"tests.unit.release.web_shell_delivery.windows_runtime.test_python_input" = "unit"
+"tests.unit.release.web_shell_delivery.windows_runtime.test_python_runtime" = "unit"
 "tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer" = "unit"
 "tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission" = "unit"
 "tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation" = "unit"
