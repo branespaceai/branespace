@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,3 +170,39 @@ class StarterPluginPackagingTests(unittest.TestCase):
         (self.output / "plugins").symlink_to("elsewhere")
         with self.assertRaises(DesktopServiceError):
             catalog.catalog_roots(self.output)
+
+
+class CatalogImportBoundaryTests(unittest.TestCase):
+    def test_fresh_catalog_reader_does_not_load_onboarding_or_agent_execution(self):
+        code = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from branespace.app.runtime.desktop.catalog import starter_plugin_ids
+from branespace.app.runtime.custody import direct_update
+import branespace
+assert Path(branespace.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve())
+assert direct_update.__name__ == 'branespace.app.runtime.custody.direct_update'
+ids = starter_plugin_ids()
+assert ids and all(isinstance(value, str) for value in ids)
+assert 'branespace.app.services.onboarding.commands' not in sys.modules
+assert 'branespace.app.services.onboarding.queries' not in sys.modules
+assert not any(name.startswith('branespace.app.services.agents.') for name in sys.modules)
+print(json.dumps({'starter_plugins': len(ids), 'execution_imported': False}))
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code, str(ROOT)],
+                cwd=temporary,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            {
+                "starter_plugins": 19,
+                "execution_imported": False,
+            },
+        )

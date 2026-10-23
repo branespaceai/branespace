@@ -23326,3 +23326,53 @@ explicit extended regression remained skipped. This documentation follow-up
 exercises the separate documentation-only path. No workflow was manually
 redispatched. Reading required-status protection returned GitHub's plan-level
 HTTP 403; no protection settings were changed or claimed verified.
+
+### Keep native package catalog inspection out of agent execution — R&D, 2026-10-23
+
+The retained macOS x64 failure captured a cold owner process compiling agent
+execution modules during package inspection. Importing the inert desktop catalog
+reproduced that unnecessary dependency: `onboarding.__init__` eagerly imported
+commands and queries, which loaded composition presets and agent execution.
+The catalog needs only `provider_catalog`. Its cold import loaded 1,090 Core
+modules before the correction and 60 afterward in this local diagnostic.
+
+Onboarding now resolves its command/query exports only when requested, using the
+same package-export pattern already used by relevance. The 21 public exported
+names and exact exported objects are unchanged, and `dir()` retains those names.
+No command behavior, plugin choice, timeout, effect permission or state transition
+changed. A fresh subprocess now imports both the real catalog and package update
+inspection without loading onboarding commands/queries or agent services. The
+regression is included in the existing macOS and Windows CI jobs.
+
+Focused verification and corrections:
+
+- The new cold catalog test first failed on the original eager import, then
+  passed after correction. Expanded coverage includes `custody.direct_update`.
+- The onboarding unit modules, starter catalog tests, desktop application tests
+  and package-layout check exercised 107 distinct cases. Initial sandbox runs
+  could not inspect process groups or bind loopback sockets; those affected
+  scenarios were rerun with the required host access. No stopped Git fixture
+  processes remained afterward.
+- Two existing fixture defects surfaced: the closed backup-module list omitted
+  `personal.py`, `personal_restore.py` and `restore_evidence.py`; the POSIX native
+  update fixture supplied only `app_home` where the supervisor now consumes a
+  complete `WebShellLaunchSpec`. The list now names those exact approved modules,
+  and the fixture supplies the typed spec while retaining its explicit release
+  verification seam. Runtime validation and assertions were not weakened.
+- The failed real-Core native-holder scenario and shared shutdown fixture passed
+  together: 2 tests in 12.873 seconds. Real Core starts and settles, the native
+  holder retains instance/storage/listener custody, unrelated descriptors close,
+  malformed requests fail, and explicit holder shutdown releases custody.
+- The source HTTP first-run rehearsal with the integrated plugin catalog passed
+  in 8.681 seconds, using disposable selected storage and a loopback model fixture.
+- All 109 distinct cases across those targeted runs ultimately passed, with no
+  skips; this is not a claim that one final 109-case suite was rerun. Ruff,
+  formatting, diff checks and strict structure checks for the affected source,
+  test and workflow directories passed.
+
+Logs are retained under `/private/tmp/brane-onboarding-import-*-20261023.log`
+and `/private/tmp/brane-native-handoff-fixture-fixed-20261023.log`. This removes
+a demonstrated import dependency; it does not prove that every intermittent
+native deadline is resolved. The Windows interrupted-repair VM remains untouched
+pending SSH. No database performance measurement, release rebuild, qualification
+or public publication was performed.

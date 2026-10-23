@@ -471,6 +471,7 @@ jobs:
         if: ${{ inputs.focused_check != 'windows-media' && inputs.focused_check != 'windows-resources' && inputs.focused_check != 'windows-listeners' }}
         run: >-
           python -B -m unittest -v
+          tests.unit.release.web_shell_distribution.test_starter_plugins.CatalogImportBoundaryTests
           tests.unit.app.inspection.test_application_updates
           tests.unit.release.web_shell_delivery.windows.test_windows_desktop
 
@@ -641,6 +642,7 @@ jobs:
         # Inert images and native-command fixtures; no Apple submission or signing.
         run: >-
           python -B -m unittest -v
+          tests.unit.release.web_shell_distribution.test_starter_plugins.CatalogImportBoundaryTests
           tests.unit.release.web_shell_delivery.posix.test_macos_package
           tests.unit.release.web_shell_delivery.linux.test_coordinates
           tests.unit.release.web_shell_delivery.linux.test_installer

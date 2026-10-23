@@ -47,13 +47,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "commands.py",
                 "sources.py",
             },
-            # The v1 snapshot owner admits a captured storage profile before native inspection.
+            # Snapshot admission and approved personal backup/forward recovery composition.
             Path("app/services/backups"): {
                 "__init__.py",
                 "admission.py",
                 "commands.py",
                 "dtos.py",
+                "personal.py",
+                "personal_restore.py",
                 "queries.py",
+                "restore_evidence.py",
                 "results.py",
             },
             # Existing storage, identity and scheduling composition owners.

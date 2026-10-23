@@ -524,7 +524,7 @@ class NativeUpdateShutdownTests(unittest.TestCase):
         from branespace.app.runtime.web_shell.installed_endpoints import (
             _acquire_installed_runtime_lock,
         )
-        from branespace.app.runtime.web_shell.processes import _Child
+        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec, _Child
         from branespace.app.runtime.web_shell.protocol import receive_core_ready_v2_frame
         from branespace.app.runtime.web_shell.supervisor import WebShellSession
         from branespace.bootstrap.home.installed_runtime import (
@@ -637,7 +637,18 @@ class NativeUpdateShutdownTests(unittest.TestCase):
                     runtime_lock=runtime_lock,
                     control_listener=bind_installed_runtime_control(home),
                     shell_origin=metadata.shell_origin,
-                    spec=SimpleNamespace(app_home=home),
+                    # Release verification is a fixture seam here; keep the same
+                    # complete launch coordinates consumed by the real supervisor.
+                    spec=WebShellLaunchSpec(
+                        compatibility_record_path=Path(directory) / "release/record.json",
+                        expected_compatibility_record_sha256="sha256:" + "a" * 64,
+                        compatibility_lock_path=Path(directory) / "release/lock.json",
+                        shell_archive_path=Path(directory) / "release/shell.tar.gz",
+                        core_wheel_path=Path(directory) / "release/core.whl",
+                        integration_contract_path=Path(directory) / "release/contract.md",
+                        app_home=home,
+                        plugin_source_roots=(root / "plugins",),
+                    ),
                     release=Mock(),
                     installation_id=metadata.installation_id,
                     supervisor_lifetime_id=lifetime,
