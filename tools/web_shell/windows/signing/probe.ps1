@@ -1,0 +1,129 @@
+#Requires -Version 7.0
+<# A manual, hosted-only eSigner connectivity rehearsal. Signs two inert inputs;
+never a release. Raw vendor output, credentials and generated keys are not evidence. #>
+[CmdletBinding()]
+param([Parameter(Mandatory=$true)][string]$OutputDirectory)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+    $env:GITHUB_REPOSITORY -cne 'branespaceai/branespace' -or
+    $env:GITHUB_REF -cne 'refs/heads/codex/macos-package-coordinator-rnd' -or
+    $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:OS -cne 'Windows_NT') {
+    throw 'Use the restricted manual signing rehearsal on a disposable hosted Windows runner.'
+}
+$pin=$env:WINDOWS_SIGNER_SHA256
+if ($pin -cne 'c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af') {throw 'The owner-pinned signing certificate differs.'}
+$work=[IO.Path]::GetFullPath($OutputDirectory)
+if ($work -cne $OutputDirectory -or (Test-Path -LiteralPath $work)) {throw 'Select a fresh absolute signing workspace.'}
+foreach ($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')) {
+    if (-not [Environment]::GetEnvironmentVariable($name)) {throw 'The signing environment is incomplete.'}
+}
+$null=New-Item -ItemType Directory -Path $work
+$report=[ordered]@{qualified=$false;passed=$false;stage='starting';signer_sha256=$pin;checks=@();vendor_exit_codes=@();certificate_unloaded=$false;release_published=$false}
+$cka=Join-Path $work 'cka\eSignerCKATool.exe'
+$stage='starting';$installed=$false;$failure=$false
+function CertificateHash($certificate) {
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate.RawData)).ToLowerInvariant()
+}
+function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
+    $start=[Diagnostics.ProcessStartInfo]::new($file)
+    $start.UseShellExecute=$false;$start.CreateNoWindow=$true
+    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){$null=$start.Environment.Remove($name)}
+    foreach($argument in $arguments){$start.ArgumentList.Add($argument)}
+    $process=[Diagnostics.Process]::Start($start)
+    try {
+        $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
+        if(-not $process.WaitForExit($seconds*1000)) {
+            $process.Kill($true);$process.WaitForExit(5000)|Out-Null
+            throw 'The signing tool exceeded its wait budget; its outcome is unconfirmed and is not retried.'
+        }
+        $null=$output.GetAwaiter().GetResult();$null=$errors.GetAwaiter().GetResult()
+        $script:report.vendor_exit_codes+=@{stage=$script:stage;exit_code=$process.ExitCode}
+        if($process.ExitCode -ne 0){throw 'The signing tool did not confirm this step.'}
+    } finally {$process.Dispose()}
+}
+function VerifySigned([string]$file) {
+    $signature=Get-AuthenticodeSignature -LiteralPath $file
+    if($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
+        (CertificateHash $signature.SignerCertificate) -cne $pin -or -not $signature.TimeStamperCertificate) {
+        throw 'Native signature, exact signer or timestamp verification failed.'
+    }
+}
+try {
+    $stage='verify-vendor-installer'
+    $setup=Join-Path $work 'eSignerCKA.exe'
+    Invoke-WebRequest -Uri 'https://github.com/SSLcom/eSignerCKA/releases/download/v1.1.2/SSL.COM.eSigner.CKA_1.1.2_build_202600624.exe' -OutFile $setup -TimeoutSec 60
+    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '3f088403139505ddfb0ed3b56b72893f92c865f98b382753a1e1c695a5cece35' -or (Get-Item -LiteralPath $setup).Length -ne 16103264) {throw 'The pinned vendor installer differs.'}
+    $vendor=Get-AuthenticodeSignature -LiteralPath $setup
+    if($vendor.Status -ne 'Valid' -or (CertificateHash $vendor.SignerCertificate) -cne '21c6cc85328fd4447077ada27e81a9ff6e6c1aacb19f4bfda2bbda4a481d4eaf') {throw 'Vendor Authenticode verification failed.'}
+    $report.checks+='pinned-vendor-installer-authenticated'
+    $stage='install-vendor-adapter'
+    RunQuiet $setup @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR='+ (Join-Path $work 'cka')))
+    $installed=$true
+    if(-not (Test-Path -LiteralPath $cka -PathType Leaf)){throw 'The vendor adapter is unavailable.'}
+    $stage='configure-signing-access'
+    RunQuiet $cka @('config','-mode','product','-user',$env:ESIGNER_USERNAME,'-pass',$env:ESIGNER_PASSWORD,'-totp',$env:ESIGNER_TOTP_SECRET,'-key',(Join-Path $work 'cka\master.key'),'-r')
+    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){[Environment]::SetEnvironmentVariable($name,$null)}
+    $stage='load-signing-certificate'
+    RunQuiet $cka @('load')
+    $certificates=@(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {(CertificateHash $_) -ceq $pin})
+    if($certificates.Count -ne 1 -or -not $certificates[0].HasPrivateKey){throw 'The exact issued certificate and signing provider were not loaded.'}
+    $certificate=$certificates[0]
+    $report.checks+='exact-issued-certificate-loaded'
+    $stage='build-inert-inputs'
+    $inputs=Join-Path $work 'inputs';$content=Join-Path $work 'content'
+    $null=New-Item -ItemType Directory -Path $inputs,$content
+    $source=Join-Path $work 'Inert.cs'
+    [IO.File]::WriteAllText($source,'[assembly:System.Reflection.AssemblyTitle("Branespace signing connectivity test")] public class Inert { public static int Main() { return 91; } }')
+    $installer=Join-Path $inputs 'BranespaceInstaller.exe'
+    RunQuiet (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') @('/nologo','/target:exe','/platform:x64',('/out:'+$installer),$source)
+    [IO.File]::WriteAllText((Join-Path $content 'fixture.txt'),'Data-only signing connectivity test. No installation, instance or release.')
+    $archive=Join-Path $inputs 'application.zip'
+    [IO.Compression.ZipFile]::CreateFromDirectory($content,$archive)
+    $tools=@(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -File|Sort-Object FullName -Descending)
+    if($tools.Count -eq 0){throw 'The native signing tool is unavailable.'}
+    $signtool=$tools[0].FullName
+    $stage='sign-inert-executable'
+    RunQuiet $signtool @('sign','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$installer)
+    VerifySigned $installer
+    $report.checks+='inert-executable-signature-and-timestamp-verified'
+    $manifest=Join-Path $inputs 'payload.json';$catalog=Join-Path $inputs 'payload.cat'
+    $document=[ordered]@{schema='branespace.windows_download.v1';version='0.1.0rc1';architecture='x86_64';compatibility_sha256=('a'*64);archive_sha256=(Get-FileHash $archive).Hash.ToLowerInvariant();archive_bytes=(Get-Item $archive).Length;installer_sha256=(Get-FileHash $installer).Hash.ToLowerInvariant();installer_bytes=(Get-Item $installer).Length}
+    [IO.File]::WriteAllText($manifest,($document|ConvertTo-Json -Compress)+"`n",[Text.UTF8Encoding]::new($false))
+    $null=New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
+    $stage='sign-inert-catalog'
+    RunQuiet $signtool @('sign','/fd','SHA256','/tr','http://ts.ssl.com','/td','SHA256','/sha1',$certificate.Thumbprint,$catalog)
+    VerifySigned $catalog
+    $report.checks+='catalog-signature-and-timestamp-verified'
+    $stage='verify-complete-authenticated-payload'
+    $verify=Join-Path $PSScriptRoot '..\..\delivery\verify_windows.ps1'
+    $selected=@{Directory=$inputs;ExpectedVersion='0.1.0rc1';ExpectedArchitecture='x86_64';ExpectedCompatibilitySha256=$document.compatibility_sha256;ExpectedArchiveSha256=$document.archive_sha256;ExpectedArchiveBytes=$document.archive_bytes;AllowedSignerSha256=@($pin)}
+    $observed=& $verify @selected
+    if(-not $observed.verified -or $observed.qualified -or $observed.installer_signer_sha256 -cne $pin -or $observed.catalog_signer_sha256 -cne $pin){throw 'Payload verification differs from the issued identity.'}
+    $report.checks+='native-manifest-and-complete-payload-verified'
+    $stage='reject-changed-payload'
+    [IO.File]::AppendAllText($archive,'changed')
+    $rejected=$false
+    try {$null=& $verify @selected} catch {$rejected=$true}
+    if(-not $rejected){throw 'Changed payload was accepted.'}
+    $report.checks+='changed-payload-rejected'
+    $report.passed=$true
+    $stage='complete'
+} catch {
+    # Vendor errors can contain account details. Keep only the fixed phase and exit code.
+    $failure=$true
+} finally {
+    $report.stage=$stage
+    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){[Environment]::SetEnvironmentVariable($name,$null)}
+    if($installed) {
+        try {RunQuiet $cka @('unload') 30;$report.certificate_unloaded=$true} catch {$failure=$true}
+    }
+    foreach($path in @((Join-Path $work 'cka'),(Join-Path $env:APPDATA 'eSignerCKA'))) {
+        if(Test-Path -LiteralPath $path){try {Remove-Item -LiteralPath $path -Recurse -Force} catch {$failure=$true}}
+    }
+    if($failure){$report.passed=$false}
+    [IO.File]::WriteAllText((Join-Path $work 'result.json'),($report|ConvertTo-Json -Depth 5)+"`n")
+    $report|ConvertTo-Json -Depth 5
+}
+if($failure){throw 'The bounded signing rehearsal did not pass. Inspect its sanitized phase report; do not automatically repeat signing.'}

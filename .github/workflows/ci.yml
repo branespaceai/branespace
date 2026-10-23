@@ -18,14 +18,14 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-signing, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
 
 concurrency:
   group: core-regression-${{ github.workflow }}-${{ github.ref }}-${{ inputs.focused_check || 'all' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ inputs.focused_check != 'windows-signing' }}
 
 jobs:
   change-scope:
@@ -797,3 +797,29 @@ jobs:
 
       - name: Run the unqualified artifact regression and discard its outputs
         run: python tools/core_release/release.py regression
+
+  windows-signing:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-signing' &&
+      github.repository == 'branespaceai/branespace' && github.event.repository.private == true &&
+      github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
+    name: Windows / issued signing identity (unqualified)
+    runs-on: windows-2025
+    timeout-minutes: 8
+    environment: windows-signing
+    steps:
+      - name: Check out the selected private R&D revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Sign and verify two inert inputs
+        shell: pwsh
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+        run: >-
+          & ./tools/web_shell/windows/signing/probe.ps1
+          -OutputDirectory (Join-Path $env:RUNNER_TEMP 'branespace-signing-probe')

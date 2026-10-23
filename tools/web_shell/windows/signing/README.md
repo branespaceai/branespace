@@ -1,0 +1,30 @@
+# Windows signing connectivity rehearsal
+
+This manual R&D check uses the private `windows-signing` GitHub environment on
+`codex/macos-package-coordinator-rnd`. It signs one inert executable and one
+file catalog, verifies both with Windows against the owner-pinned certificate,
+then exercises the existing complete-payload verifier and changed-payload refusal.
+It neither builds nor publishes a release. Successful authentication alone is
+not a successful signature or release qualification.
+
+The environment holds `ESIGNER_USERNAME`, `ESIGNER_PASSWORD` and
+`ESIGNER_TOTP_SECRET`; `WINDOWS_SIGNER_SHA256` holds the public certificate pin.
+The signing secret is the complete, case-sensitive Base64 value displayed by
+eSigner, including any `+`, `/` and `=` characters. It is not the signing PIN or
+a current one-time code. Enter credentials directly into GitHub secrets; never
+put them in source, logs or workflow inputs.
+
+The job downloads SSL.com eSigner CKA 1.1.2 using its recorded SHA-256, validates
+its native signature and exact vendor certificate, and installs it only on the
+disposable hosted runner. Microsoft SignTool requests SHA-256 signatures and
+SSL.com timestamps. The leaf certificate is selected by its exact SHA-256; the
+first certificate in the Windows store is never implicitly selected.
+
+Only the sanitized phase/check report is retained. Vendor output and credential
+configuration are not uploaded; the adapter is unloaded and its local files
+removed. The hosted runner is discarded afterward. No step automatically retries
+a signing request. A timeout or failed response requires inspection before
+another manual run. This is a two-signature use of the enrolled signing account.
+
+References: [SSL.com automation](https://www.ssl.com/how-to/automate-esigner-ev-code-signing/)
+and [CKA integration](https://www.ssl.com/how-to/how-to-integrate-esigner-cka-with-ci-cd-tools-for-automated-code-signing/).
