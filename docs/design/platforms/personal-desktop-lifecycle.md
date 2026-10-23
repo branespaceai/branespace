@@ -78,10 +78,11 @@ are not silently included in R&D publication authority. The fresh Windows
 schema-update fixture reached file completion and storage admission, but its final
 private completion failed. Read-only checks verified both the required pre-update
 backup and the new schema. The final startup callback failed without retaining its
-exception; a reproduced transient binding-lock refusal is being corrected and
-checked on Windows before another full rehearsal.
-Its tested transfer is
-`/private/tmp/brane-windows-schema-update-20261023-fixed/prepare.txt`. Docker with
+exception; the reproduced transient binding-lock refusal is corrected and passes
+focused Windows checks. The owner removed the failed fixture's idle task while
+preserving its database, backup and failure records. Administrator certificate
+cleanup and fresh Prepare are pending via
+`/private/tmp/brane-windows-schema-completion-fixed-20261023/finish-then-prepare.txt`. Docker with
 the agreed memory and the Windows VM remain useful for the remaining disposable
 checks. Manual sign-in or administrator actions are requested only for an actual
 native check.
@@ -21572,3 +21573,29 @@ The owner removed only the failed schema fixture's idle task after checking the
 exact selected application, storage digest and retained backup directory. Its
 application, updated database, backup and `completing` private records remain.
 The old test signing identity still awaits Administrator Finish.
+
+
+Focused Windows continuation CI
+[39879355004](https://github.com/branespaceai/branespace/actions/runs/39879355004)
+passed on `32e4e0870`: six selected-authority checks (including real binding-lock
+contention), two native resource-transfer checks and one real Core/Shell
+continuation at the retained origin with cooperative shutdown. The successful
+log is retained at `/private/tmp/brane-completion-native-pass-20261023.log`.
+
+The prepared fresh VM payload is under
+`/private/tmp/brane-windows-schema-completion-fixed-20261023/` and uses exact source
+`747469e11dce3fea78507362d3b347481adb6d80`. The follow-up CI commit changes only
+scratch setup in the test and documentation; all transferred product, Core/Shell
+and rehearsal inputs were compared and are unchanged. Native C/resource inputs
+also match the prior strict `c898706a9` build, so its three hash-checked helpers
+were reused. The payload has 123 members, with all 3,721 Core hashes verified;
+115 Core files differ from the borrowed runtime baseline. Archive SHA-256 is
+`3e6548d1887a1da2174e27be6934a50cc8da0abbfa9824e9358f28ca3da45ab3`.
+The combined old-certificate Finish/new Prepare script has SHA-256
+`c2526cd74c48f32159ab116dd6308c307d19b07762ce7ccf15bc9bd7792d566c`.
+
+The owner was asked to run that combined script after confirming exact task
+cleanup. It verifies old signing-identity removal before preparing a fresh
+application with the already-approved disposable trust. The full schema-changing
+update, ordinary-owner verification and final signing-identity removal remain
+pending; neither focused CI nor this preparation closes the integrated rehearsal.
