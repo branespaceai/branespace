@@ -28,6 +28,7 @@ class LinuxApplicationPreparationTests(unittest.TestCase):
             path.chmod(0o600)
         self.record = {
             "release_qualified": False,
+            "architecture": "aarch64",
             "source": {"sha256": app.python_input.SOURCE_SHA256},
             "input_blockers": [{"code": "upstream-declaration"}],
             "files": runtime_inventory(self.runtime),
@@ -51,6 +52,45 @@ class LinuxApplicationPreparationTests(unittest.TestCase):
         self.assertEqual((self.payload / "python-base-preparation.json").read_bytes(), self.raw)
         (self.payload / "runtime/python").write_bytes(b"later assembly")
         self.assertEqual((self.runtime / "python").read_bytes(), b"\x7fELFfixture")
+
+    def test_base_selection_binds_architecture_and_its_independent_archive_pin(self):
+        with self.assertRaises(ReleaseValidationError):
+            app.copy_python_base(self.base, self.digest, self.payload, architecture="x86_64")
+        self.record["architecture"] = "x86_64"
+        self.record["source"]["sha256"] = app.python_input.X86_64_SOURCE_SHA256
+        raw = json.dumps(self.record).encode()
+        (self.base / "preparation.json").write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        with self.assertRaises(ReleaseValidationError):
+            app.copy_python_base(self.base, digest, self.payload)
+        self.assertEqual(list(self.payload.iterdir()), [])
+        self.assertEqual(
+            app.copy_python_base(self.base, digest, self.payload, architecture="x86_64"),
+            self.record,
+        )
+
+    def test_x64_interpreter_and_shared_library_require_their_distinct_elf_types(self):
+        (self.runtime / "python").unlink()
+        (self.runtime / "bin").mkdir()
+        interpreter = self.runtime / "bin/python3.14"
+        shared = self.runtime / "extension.so"
+        shared.write_bytes(elf_bytes(machine=62))
+        executable = bytearray(elf_bytes(machine=62))
+        executable[16:18] = (2).to_bytes(2, "little")
+        interpreter.write_bytes(executable)
+        with patch.object(app.native, "run", return_value=b"statically linked\n"):
+            images = app.inspect_native_runtime(self.runtime, self.root, architecture="x86_64")
+            self.assertEqual(set(images), {"bin/python3.14", "extension.so"})
+            shared.write_bytes(executable)
+            with self.assertRaisesRegex(ReleaseValidationError, "object type"):
+                app.inspect_native_runtime(self.runtime, self.root, architecture="x86_64")
+
+    def test_foreign_architecture_is_rejected_before_running_a_native_tool(self):
+        (self.runtime / "python").write_bytes(elf_bytes(machine=183))
+        with patch.object(app.native, "run") as run:
+            with self.assertRaisesRegex(ReleaseValidationError, "architecture"):
+                app.inspect_native_runtime(self.runtime, self.root, architecture="x86_64")
+            run.assert_not_called()
 
     def test_changed_record_runtime_or_notice_is_rejected_before_copying(self):
         for relative in ("preparation.json", "runtime/python", "provenance/notice"):
@@ -131,6 +171,18 @@ class LinuxApplicationPreparationTests(unittest.TestCase):
         self.assertEqual(
             result["python"]["resolved_libraries"], {"libc.so.6": "/usr/lib/libc.so.6"}
         )
+
+    def test_x64_vector_math_library_is_an_explicit_system_dependency(self):
+        self.native(
+            facts={"versions": ["GLIBC_2.22"], "search_paths": [], "needed": ["libmvec.so.1"]},
+            resolution="libmvec.so.1 => /usr/lib64/libmvec.so.1 (0x1234)\n",
+        )
+        result = app.inspect_native_runtime(self.runtime, self.root, architecture="x86_64")
+        self.assertEqual(
+            result["python"]["resolved_libraries"], {"libmvec.so.1": "/usr/lib64/libmvec.so.1"}
+        )
+        with self.assertRaises(ReleaseValidationError):
+            app.inspect_native_runtime(self.runtime, self.root)
 
     def test_native_resolution_records_the_required_system_font_libraries(self):
         self.native(

@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.linux import native
+from tools.web_shell.linux import native, python_input
 
 VERSION = "9.0.4"
 SOURCES = {
@@ -59,8 +59,12 @@ _CONFIGURE = (
     "--enable-shared",
     "--disable-zipfs",
     "CC=/usr/bin/gcc",
-    "CFLAGS=-O2 -march=armv8-a",
 )
+
+_VERSIONS = {
+    "aarch64": {"GLIBC_2.17"},
+    "x86_64": {"GLIBC_2.2.5", "GLIBC_2.3", "GLIBC_2.7", "GLIBC_2.14"},
+}
 
 
 def _extract(contents: bytes, name: str, destination: Path) -> Path:
@@ -97,10 +101,10 @@ def _extract(contents: bytes, name: str, destination: Path) -> Path:
     return destination / prefix
 
 
-def _require_library(facts: dict) -> None:
+def _require_library(facts: dict, *, architecture: str = "aarch64") -> None:
     if (
         set(facts["needed"]) != _NEEDED
-        or facts["versions"] != ["GLIBC_2.17"]
+        or set(facts["versions"]) != _VERSIONS.get(architecture)
         or facts["search_paths"]
         or facts["sonames"]
     ):
@@ -108,11 +112,23 @@ def _require_library(facts: dict) -> None:
 
 
 def install_tk(
-    runtime: Path, *, tcl_source: Path, tk_source: Path, workspace: Path, provenance: Path
+    runtime: Path,
+    *,
+    tcl_source: Path,
+    tk_source: Path,
+    workspace: Path,
+    provenance: Path,
+    architecture: str = "aarch64",
 ) -> dict:
     """Replace one library only after pinned input and native-output verification."""
-    if platform.system() != "Linux" or platform.machine() != "aarch64":
-        raise ReleaseValidationError("Tk preparation requires native aarch64 Linux")
+    target = python_input.input_for_architecture(architecture)
+    if platform.system() != "Linux" or platform.machine() != architecture:
+        raise ReleaseValidationError("Tk preparation requires its selected Linux architecture")
+    configure = _CONFIGURE + (
+        "CFLAGS=-O2 -march=armv8-a"
+        if architecture == "aarch64"
+        else "CFLAGS=-O2 -march=x86-64 -mtune=generic",
+    )
     for directory in (runtime, workspace, provenance):
         native.private_directory(directory)
     sources = {"tcl": tcl_source, "tk": tk_source}
@@ -133,7 +149,7 @@ def install_tk(
         native.run(["/usr/bin/gcc", "--version"], workspace=work, label="compiler").decode().strip()
     )
     native.run(
-        [str(trees["tcl"] / "unix/configure"), *_CONFIGURE],
+        [str(trees["tcl"] / "unix/configure"), *configure],
         workspace=builds["tcl"],
         label="configure",
         timeout=120,
@@ -150,7 +166,7 @@ def install_tk(
             "/usr/bin/env",
             "LD_LIBRARY_PATH=" + str(builds["tcl"]),
             str(trees["tk"] / "unix/configure"),
-            *_CONFIGURE,
+            *configure,
             "--with-tcl=" + str(builds["tcl"]),
             "--enable-xft",
         ],
@@ -165,8 +181,10 @@ def install_tk(
         timeout=240,
     )
     built = builds["tk"] / "libtcl9tk9.0.so"
-    facts = native.inspect_elf(built, workspace=work, label="tk-xft")
-    _require_library(facts)
+    facts = native.inspect_elf(
+        built, workspace=work, label="tk-xft", expected_machine=target.elf_machine
+    )
+    _require_library(facts, architecture=architecture)
     replacement = read_regular_input(built, label="built Tk library")
     if hashlib.sha256(replacement).hexdigest() != facts["sha256"]:
         raise ReleaseValidationError("Tk library changed after inspection")
@@ -194,7 +212,8 @@ def install_tk(
             for name, digest in SOURCES.items()
         },
         "compiler": compiler,
-        "configure": list(_CONFIGURE),
+        "configure": list(configure),
+        "architecture": architecture,
         "tcl_targets": ["binaries", "libraries"],
         "tk_options": ["--enable-xft", "--with-tcl=<private-tcl-build>"],
         "tk_targets": ["libtcl9tk9.0.so", "LD_SEARCH_FLAGS=", "CC_SEARCH_FLAGS="],

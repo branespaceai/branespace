@@ -113,6 +113,15 @@ remains open. Evidence is retained in
 now uses explicitly named category files with duplicate and missing-entry checks;
 it no longer relies on an oversized single-file exception.
 
+The Linux application preparer now accepts both explicit architecture selections.
+Its complete x86-64 R&D build passes on AlmaLinux 8/glibc 2.28 under Docker's
+x86-64 emulation on the ARM64 Mac: 38 packages, 94 native images, the 19-plugin
+starter catalog, CLI help, bundled TLS and in-memory vector search. Both runtime
+probes and native launchers pass across relocation. This reuses the previously
+verified Python/ODBC inputs and adds the measured x86-64 Tk/Xft recipe. It creates
+no instance and qualifies no physical host or graphical desktop. Evidence is in
+`/private/tmp/brane-linux-application-20261023/application-fixed.log`.
+
 ## Goal and completion checkpoints — 2026-10-15
 
 The owner explicitly set completion of the whole five-part installation and
@@ -23539,3 +23548,59 @@ maintained Homebrew upgrade behavior, the combined installed-application workflo
 and explicit qualification remain open. The Windows interrupted-repair fixture
 is untouched pending SSH. No final release pin/lock, canonical release artifact,
 production endpoint, public repository or package-manager publication changed.
+
+
+### Complete Linux x86-64 runtime preparation — R&D, 2026-10-23
+
+`tools.web_shell.linux.application_runtime --architecture x86_64` now binds the
+selected Python archive and preparation record to x86-64 ELF identity, including
+the upstream interpreter's ET_EXEC type. ARM64 remains the explicit default;
+candidate metadata cannot choose the architecture. The Tk builder uses baseline
+`-march=x86-64 -mtune=generic` and the exact observed Xft dependencies and GLIBC
+symbol versions. Source hashes and notices are retained with the prepared runtime.
+
+The first complete build stopped because the x86-64 USearch wheel depends on
+`libmvec.so.1`. The builder's RPM ownership query identified it as part of glibc
+2.28; the [glibc source history](https://sourceware.org/pipermail/glibc-cvs/2015q2/058529.html)
+also identifies it as the x86-64 vector-math library. The preparer now permits
+that exact system library for x86-64. The foreign-path, unknown-library, ELF
+identity and maximum observed GLIBC requirement checks remain enforced.
+
+Before rebuilding, the retained assembled payload passed all 94 native-image
+checks, the real starter catalog reader, isolated imports of all five database
+extras, a small in-memory USearch query and the packaged CLI's `--help`. A fresh
+complete run then passed offline as UID 65534 in the disposable AlmaLinux 8
+container with no host mounts, network or capabilities. It assembled 38 locked
+packages and 19 starter plugins, rebuilt Tk/Xft, verified the bundled ODBC
+manager and TLS roots, and repeated the runtime/vector/launcher checks after
+relocation to a path containing spaces. The final file inventories matched.
+No service, database connection or instance was created.
+
+The verified Python preparation digest remains
+`ee558034d9506732c4a70125e7b8dfe83147b5cb4200e053d53c9d8a93477693`,
+and the reused derived ODBC wheel remains
+`40535c4c2ccd64f0dc9479d2a40bc578aa7774e5fc462f44339d38cc99168c74`.
+The R&D Core wheel is from `999b6c313`; its subsequent changes in this branch are
+preparation tools, tests and documentation. Plugin source remains
+`d5e3a10e1eb29919e884d53e0f667bdda2a43645`. No canonical dependency lock or
+dependent repository was repinned. The base's existing input/provenance blockers
+remain in the preparation record.
+
+Verification:
+
+```text
+python -B -m unittest tests.unit.release.linux_runtime.test_application_runtime tests.unit.release.linux_runtime.test_tk_runtime
+# 29 passed, including five added architecture/dependency regressions.
+python -B tools/repository/test_tiers.py validate
+# 22,522 tests across 1,832 modules discovered; product suites were not executed.
+python -B tools/repository/architecture_guard.py --check
+# Passed; 491 existing warnings remain.
+```
+
+Ruff lint/format and diff whitespace checks pass. The first complete failure,
+component inspection, corrected complete result, input hashes and case-preserving
+prepared archive are retained under `/private/tmp/brane-linux-application-20261023`.
+This is x86-64 execution through Docker emulation, not physical-host release
+qualification. A graphical desktop, complete installed application lifecycle,
+signed release automation and explicit owner qualification remain separate.
+The existing ARM64 build was not repeated; its focused policy tests pass.

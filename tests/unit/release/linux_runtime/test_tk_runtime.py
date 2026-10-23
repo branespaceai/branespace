@@ -67,7 +67,7 @@ class TkRuntimePreparationTests(unittest.TestCase):
             raise ReleaseValidationError("fixture compile failure")
         return b"native compiler fixture\n"
 
-    def install(self):
+    def install(self, *, architecture="aarch64"):
         with (
             patch.object(tk.native, "run", side_effect=self.command),
             patch.object(tk.native, "inspect_elf", return_value=self.facts),
@@ -78,6 +78,7 @@ class TkRuntimePreparationTests(unittest.TestCase):
                 tk_source=self.inputs["tk"],
                 workspace=self.work,
                 provenance=self.provenance,
+                architecture=architecture,
             )
 
     def test_build_replaces_only_tk_and_retains_exact_notices(self):
@@ -94,6 +95,18 @@ class TkRuntimePreparationTests(unittest.TestCase):
         self.assertTrue(
             any("LD_SEARCH_FLAGS=" in call and "CC_SEARCH_FLAGS=" in call for call in self.calls)
         )
+
+    def test_x64_build_uses_baseline_flags_and_its_measured_native_requirements(self):
+        self.facts["versions"] = ["GLIBC_2.2.5", "GLIBC_2.3", "GLIBC_2.7", "GLIBC_2.14"]
+        with patch.object(tk.platform, "machine", return_value="x86_64"):
+            result = self.install(architecture="x86_64")
+        self.assertEqual(result["architecture"], "x86_64")
+        self.assertIn("CFLAGS=-O2 -march=x86-64 -mtune=generic", result["configure"])
+        self.assertEqual(self.library.read_bytes(), self.replacement)
+        with self.assertRaises(ReleaseValidationError):
+            tk._require_library(self.facts)
+        with self.assertRaises(ReleaseValidationError):
+            tk._require_library({**self.facts, "versions": ["GLIBC_2.28"]}, architecture="x86_64")
 
     def test_wrong_source_pin_never_runs_a_build_or_replaces_the_library(self):
         self.inputs["tk"].write_bytes(b"tampered source")

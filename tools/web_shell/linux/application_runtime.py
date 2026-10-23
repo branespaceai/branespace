@@ -41,7 +41,6 @@ _SYSTEM_LIBRARIES = {
     "libm.so.6",
     "librt.so.1",
     "libutil.so.1",
-    "ld-linux-aarch64.so.1",
     "libgcc_s.so.1",
     "libstdc++.so.6",
     "libz.so.1",
@@ -51,14 +50,20 @@ _PROBE = r"""
 import importlib,importlib.metadata,json,platform,sys
 from pathlib import Path
 root = Path(sys.argv[1])
-assert platform.python_version() == '3.14.8' and platform.machine() == 'aarch64'
+assert platform.python_version() == '3.14.8' and platform.machine() == sys.argv[2]
 assert Path(sys.prefix) == root and sys.prefix == sys.base_prefix
 assert all(Path(p).is_relative_to(root) for p in sys.path)
 for name in ('fastapi','uvicorn','pydantic','cryptography.hazmat.bindings._rust',
-             'PIL.Image','numpy','usearch.index','numkong','authlib','httpx2','joserfc',
+             'PIL.Image','numpy','usearch.index','authlib','httpx2','joserfc',
              'tuf','psycopg','oracledb','pymysql','pyodbc','tkinter'):
     importlib.import_module(name)
-import pyodbc,oracledb,sqlite3,tkinter
+import pyodbc,oracledb,sqlite3,tkinter,numpy
+from usearch.index import Index
+index=Index(ndim=3,metric='cos',dtype='f32')
+vector=numpy.array([1.,0.,0.],dtype=numpy.float32)
+index.add(42,vector)
+match=index.search(vector,1)[0]
+assert match.key==42 and match.distance<=0.001
 drivers = pyodbc.drivers()
 assert oracledb.is_thin_mode()
 assert tkinter.Tcl().eval('expr {6 * 7}') == '42'
@@ -70,7 +75,7 @@ assert odbc == {str(root / 'lib/python3.14/site-packages/pyodbc.libs/libodbc.so.
 print(json.dumps({'python':platform.python_version(),'prefix':sys.prefix,
     'packages':{d.metadata['Name'].lower().replace('_','-'):d.version
                 for d in importlib.metadata.distributions()},'odbc_manager':next(iter(odbc)),
-    'odbc_drivers':drivers}))
+    'odbc_drivers':drivers,'architecture':platform.machine(),'ann_search_passed':True}))
 """
 
 
@@ -79,7 +84,10 @@ def _write_json(path: Path, value: object) -> None:
     path.chmod(0o600)
 
 
-def copy_python_base(base: Path, expected_digest: str, payload: Path) -> dict:
+def copy_python_base(
+    base: Path, expected_digest: str, payload: Path, *, architecture: str = "aarch64"
+) -> dict:
+    target = python_input.input_for_architecture(architecture)
     native.private_directory(base)
     native.private_directory(base / "runtime")
     native.private_directory(base / "provenance")
@@ -94,7 +102,8 @@ def copy_python_base(base: Path, expected_digest: str, payload: Path) -> dict:
         not isinstance(record, dict)
         or record.get("release_qualified") is not False
         or not isinstance(record.get("source"), dict)
-        or record.get("source", {}).get("sha256") != python_input.SOURCE_SHA256
+        or record.get("architecture") != architecture
+        or record.get("source", {}).get("sha256") != target.source_sha256
         or not isinstance(record.get("input_blockers"), list)
         or record.get("files") != runtime_inventory(base / "runtime")
         or record.get("provenance_files") != runtime_inventory(base / "provenance")
@@ -113,9 +122,15 @@ def copy_python_base(base: Path, expected_digest: str, payload: Path) -> dict:
 
 
 def inspect_native_runtime(
-    runtime: Path, workspace: Path, *, label_prefix: str = "runtime"
+    runtime: Path, workspace: Path, *, label_prefix: str = "runtime", architecture: str = "aarch64"
 ) -> dict[str, dict]:
     """Measure dependencies of every installed image; do not infer an OS range."""
+    selected = python_input.input_for_architecture(architecture)
+    system_libraries = _SYSTEM_LIBRARIES | (
+        {"ld-linux-x86-64.so.2", "libmvec.so.1"}
+        if architecture == "x86_64"
+        else {"ld-linux-aarch64.so.1"}
+    )
     images = {}
     for path in sorted(runtime.rglob("*")):
         if path.is_symlink() or not path.is_file():
@@ -124,7 +139,15 @@ def inspect_native_runtime(
             if stream.read(4) != b"\x7fELF":
                 continue
         label = f"{label_prefix}-native-{len(images)}"
-        facts = native.inspect_elf(path, workspace=workspace, label=label)
+        facts = native.inspect_elf(
+            path,
+            workspace=workspace,
+            label=label,
+            expected_machine=selected.elf_machine,
+            expected_type=2
+            if architecture == "x86_64" and path == runtime / "bin/python3.14"
+            else 3,
+        )
         search_entries = [entry for paths in facts["search_paths"] for entry in paths.split(":")]
         search_entries.extend(name for name in facts["needed"] if "/" in name)
         for search in search_entries:
@@ -159,7 +182,7 @@ def inspect_native_runtime(
         for name, filename in resolved.items():
             target = Path(filename).resolve(strict=True)
             if not target.is_relative_to(runtime) and (
-                name not in _SYSTEM_LIBRARIES
+                name not in system_libraries
                 or not any(
                     target.is_relative_to(root)
                     for root in map(Path, ("/lib", "/lib64", "/usr/lib", "/usr/lib64"))
@@ -184,14 +207,16 @@ def prepare_runtime(
     tk_source: Path,
     workspace: Path,
     output: Path,
+    architecture: str = "aarch64",
 ) -> dict:
+    python_input.input_for_architecture(architecture)
     if (
         platform.system() != "Linux"
-        or platform.machine() != "aarch64"
+        or platform.machine() != architecture
         or platform.libc_ver()[0] != "glibc"
     ):
         raise ReleaseValidationError(
-            "Prepare this application runtime on native aarch64/glibc Linux"
+            "Prepare this application runtime on its selected architecture of glibc Linux"
         )
     for path in (workspace, output):
         if (
@@ -214,7 +239,9 @@ def prepare_runtime(
     payload = workspace / "payload"
     payload.mkdir(mode=0o700)
     try:
-        base_record = copy_python_base(python_base, expected_python_preparation_sha256, payload)
+        base_record = copy_python_base(
+            python_base, expected_python_preparation_sha256, payload, architecture=architecture
+        )
         starter = payload / "starter"
         starter.mkdir(mode=0o700)
         capture_starter_plugins(plugin_sources, starter)
@@ -226,6 +253,7 @@ def prepare_runtime(
             tk_source=tk_source,
             workspace=workspace,
             provenance=payload / "provenance",
+            architecture=architecture,
         )
         # Discard only this copied base's bundled pip and README. The selected
         # application wheel closure supplies every site-packages payload anew.
@@ -241,8 +269,10 @@ def prepare_runtime(
         launcher.install_launcher(payload, workspace=workspace)
         desktop_files = desktop_entry.install_desktop(payload)
         command_files = runtime_inventory(payload / "bin")
-        native_images = inspect_native_runtime(runtime, workspace)
-        command_images = inspect_native_runtime(payload / "bin", workspace, label_prefix="command")
+        native_images = inspect_native_runtime(runtime, workspace, architecture=architecture)
+        command_images = inspect_native_runtime(
+            payload / "bin", workspace, label_prefix="command", architecture=architecture
+        )
         private_tree(runtime)
         files = runtime_inventory(runtime)
         record = {
@@ -250,7 +280,7 @@ def prepare_runtime(
             "release_qualified": False,
             "publication_eligible": False,
             "license_policy_approved": False,
-            "architecture": "aarch64",
+            "architecture": architecture,
             "python_preparation_sha256": expected_python_preparation_sha256,
             "input_blockers": base_record["input_blockers"],
             "dependency_lock_sha256": hashlib.sha256(lock).hexdigest(),
@@ -297,7 +327,15 @@ def prepare_runtime(
             )
             probe = json.loads(
                 run_step(
-                    [str(runtime / "bin/python3.14"), "-I", "-B", "-c", _PROBE, str(runtime)],
+                    [
+                        str(runtime / "bin/python3.14"),
+                        "-I",
+                        "-B",
+                        "-c",
+                        _PROBE,
+                        str(runtime),
+                        architecture,
+                    ],
                     workspace=workspace,
                     label=label,
                 )
@@ -326,6 +364,7 @@ def prepare_runtime(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=python_input.ARCHITECTURES, default="aarch64")
     for name in (
         "python-base",
         "wheelhouse",
@@ -342,6 +381,7 @@ def main() -> int:
     try:
         report = prepare_runtime(
             python_base=args.python_base,
+            architecture=args.architecture,
             expected_python_preparation_sha256=args.expected_python_preparation_sha256,
             wheelhouse=args.wheelhouse,
             dependency_lock=args.dependency_lock,
