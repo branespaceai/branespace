@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
 import types
 import unittest
@@ -44,6 +45,7 @@ from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     support_profile,
 )
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.artifact.desktop_release_inputs import create_desktop_release_inputs
 from tools.web_shell.artifact.web_shell_artifact import build_artifact, validate_manifest_bytes
 from tools.web_shell.distribution.web_shell_compatibility import (
     INTEGRATION_CONTRACT_PATH,
@@ -76,7 +78,10 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
     def test_v2_release_admits_os_patch_and_commits_profile_in_artifact(self) -> None:
         self._verify_materialization(bounded=True)
 
-    def _verify_materialization(self, *, bounded: bool) -> None:
+    def test_v2_desktop_inputs_bind_the_installed_preparation_and_starter_inventory(self):
+        self._verify_materialization(bounded=True, desktop_inputs=True)
+
+    def _verify_materialization(self, *, bounded: bool, desktop_inputs: bool = False) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             fixture_root = root / "artifact-fixture"
@@ -110,6 +115,40 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                 lock_value["source_pins"]["core"]["commit"] = fixture.source_commit
                 lock_value["artifacts"]["core_wheel"]["sha256"] = _digest(wheel)
                 lock = canonical_json_bytes(lock_value)
+                prepared_runtime = root / "prepared" / "runtime"
+                if desktop_inputs:
+                    prepared_runtime.mkdir(parents=True)
+                    starter = canonical_json_bytes(
+                        {
+                            "schema": "branespace.desktop_starter_inventory.v1",
+                            "plugins": {"fixture": {}},
+                        }
+                    )
+                    dependencies = b"exact dependency lock fixture"
+                    prepared = canonical_json_bytes(
+                        {
+                            "schema": "branespace.desktop_runtime_preparation.v1",
+                            "architecture": "arm64",
+                            "dependency_lock_sha256": hashlib.sha256(dependencies).hexdigest(),
+                            "starter_inventory_sha256": hashlib.sha256(starter).hexdigest(),
+                            "packages": {
+                                "branespace": {
+                                    "version": "0.1.0rc1",
+                                    "sha256": hashlib.sha256(wheel).hexdigest(),
+                                }
+                            },
+                        }
+                    )
+                    (prepared_runtime / "desktop-runtime.json").write_bytes(prepared)
+                    (prepared_runtime.parent / "starter-plugins.json").write_bytes(starter)
+                    lock = create_desktop_release_inputs(
+                        core_commit=fixture.source_commit,
+                        core_wheel=wheel,
+                        preparation=prepared,
+                        starter_inventory=starter,
+                        dependency_lock=dependencies,
+                        observed_host=RuntimeHost("macos", "26.5.2", "arm64", "CPython", "3.14.5"),
+                    )
                 browser = _browser_runtime(manifest)
                 contract = INTEGRATION_CONTRACT_PATH.read_bytes()
                 record = create_web_shell_compatibility_record_bytes(
@@ -137,6 +176,7 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                         return_value="0.1.0rc1",
                     ),
                     patch("sys.platform", "darwin"),
+                    patch("sys.prefix", str(prepared_runtime) if desktop_inputs else sys.prefix),
                     patch("platform.machine", return_value="arm64"),
                     patch("platform.python_version", return_value="3.14.5"),
                     patch(
@@ -148,6 +188,20 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                         **paths,
                         expected_compatibility_record_sha256=_digest(record),
                     )
+                    if desktop_inputs:
+                        for path in (
+                            prepared_runtime / "desktop-runtime.json",
+                            prepared_runtime.parent / "starter-plugins.json",
+                        ):
+                            captured = path.read_bytes()
+                            path.write_bytes(captured + b" ")
+                            with self.assertRaisesRegex(
+                                WebShellReleaseError, "differs from release"
+                            ):
+                                verify_web_shell_release(
+                                    **paths, expected_compatibility_record_sha256=_digest(record)
+                                )
+                            path.write_bytes(captured)
                     if bounded:
                         mutated = json.loads(record)
                         mutated["envelope"]["support_profile"]["operating_system"]["versions"][

@@ -16,6 +16,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.web_shell.installed_core import (
+    DESKTOP_RELEASE_INPUTS_SCHEMA_ID,
+    WebShellReleaseError,
+    release_observed_host,
+    require_desktop_observed_support,
+    strict_canonical_object,
+    validate_desktop_release_inputs,
+)
 from branespace.app.runtime.web_shell.runtime_support import (
     SupportProfileError,
     validate_observations,
@@ -112,7 +120,7 @@ def create_web_shell_compatibility_record_bytes(
 
     try:
         _require_canonical_integration_contract(integration_contract_bytes)
-        lock = validate_compatibility_lock_bytes(compatibility_lock_bytes)
+        lock = _validate_core_inputs(compatibility_lock_bytes)
         artifact_identity = validate_artifact_bytes(
             shell_archive_bytes,
             strict_public=True,
@@ -382,7 +390,7 @@ def _validate_record_bytes(
     if integration["sha256"] != _digest(integration_contract_bytes):
         raise WebShellCompatibilityError("Web Shell integration-contract digest differs")
 
-    lock = validate_compatibility_lock_bytes(compatibility_lock_bytes)
+    lock = _validate_core_inputs(compatibility_lock_bytes)
 
     _validate_core_and_shell_coordinates(record, lock=lock, manifest=manifest)
     _validate_manifest_correlations(
@@ -401,6 +409,18 @@ def _validate_record_bytes(
     )
 
 
+def _validate_core_inputs(raw: bytes) -> dict:
+    value = parse_json_object(raw, label="Core release inputs")
+    if value.get("schema_id") != DESKTOP_RELEASE_INPUTS_SCHEMA_ID:
+        return validate_compatibility_lock_bytes(raw)
+    try:
+        return validate_desktop_release_inputs(
+            strict_canonical_object(raw, label="Desktop release inputs")
+        )
+    except WebShellReleaseError as error:
+        raise WebShellCompatibilityError(str(error)) from error
+
+
 def _derived_record_value(
     *,
     lock: Mapping[str, object],
@@ -411,6 +431,11 @@ def _derived_record_value(
     browser_identity: Mapping[str, object],
     support_profile: dict[str, object] | None = None,
 ) -> dict[str, object]:
+    if (
+        lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID
+        and manifest.get("schema_version") != 2
+    ):
+        raise WebShellCompatibilityError("Desktop release inputs require a v2 Shell tuple")
     source_pins = mapping(lock.get("source_pins"), path="compatibility lock source_pins")
     core_pin = mapping(source_pins.get("core"), path="compatibility lock core source pin")
     artifact = mapping(manifest.get("artifact"), path="Shell manifest artifact")
@@ -498,6 +523,11 @@ def _validate_core_and_shell_coordinates(
     lock: Mapping[str, object],
     manifest: Mapping[str, object],
 ) -> None:
+    if (
+        lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID
+        and manifest.get("schema_version") != 2
+    ):
+        raise WebShellCompatibilityError("Desktop release inputs require a v2 Shell tuple")
     source_pins = mapping(lock.get("source_pins"), path="compatibility lock source_pins")
     core_pin = mapping(source_pins.get("core"), path="compatibility lock core source pin")
     core = mapping(record["core"], path="$.core")
@@ -609,10 +639,15 @@ def _validate_host_correlations(
     envelope: Mapping[str, object],
     lock: Mapping[str, object],
 ) -> None:
-    host = mapping(lock.get("qualified_host"), path="compatibility lock qualified_host")
+    try:
+        host = release_observed_host(lock)
+    except WebShellReleaseError as error:
+        raise WebShellCompatibilityError(str(error)) from error
     if "support_profile" in envelope:
         try:
             validate_observations(profile=envelope["support_profile"], envelope=envelope, host=host)
+            if lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID:
+                require_desktop_observed_support(lock, envelope["support_profile"])
         except SupportProfileError as error:
             raise WebShellCompatibilityError(str(error)) from error
         return

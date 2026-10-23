@@ -8,6 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.runtime.web_shell.runtime_support import RuntimeHost
+from tests.unit.release.web_shell_distribution.test_web_shell_compatibility import (
+    _desktop_input_fixture,
+)
 from tools.web_shell.delivery.macos_installer import render_installer
 from tools.web_shell.delivery.macos_release import DeliveryError, release_coordinates
 
@@ -15,6 +19,29 @@ from .fixtures import COMMAND_FIXTURE, coordinates
 
 
 class MacOSReleaseCoordinatesTests(unittest.TestCase):
+    def test_v2_projects_native_desktop_inputs_and_refuses_the_legacy_envelope(self):
+        raw, _, _ = coordinates(bounded=True)
+        record = json.loads(raw)
+        lock, _, _ = _desktop_input_fixture(
+            RuntimeHost("macos", "27.0.1", "arm64", "CPython", "3.14.5")
+        )
+        record["core"]["compatibility_lock_sha256"] = "sha256:" + hashlib.sha256(lock).hexdigest()
+        raw = json.dumps(record).encode()
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        release = release_coordinates(raw, lock, expected_digest=digest, bundle_build=17)
+        self.assertEqual(release.version, "0.1.0rc1")
+        self.assertEqual(release.os_version, "27.0")
+        record["schema_id"] = "branespace.web_shell_compatibility.v1"
+        record["schema_version"] = 1
+        raw = json.dumps(record).encode()
+        with self.assertRaises(DeliveryError):
+            release_coordinates(
+                raw,
+                lock,
+                expected_digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+                bundle_build=17,
+            )
+
     def test_v2_projects_authenticated_bounds_without_rewriting_tested_host(self):
         record, lock, digest = coordinates(bounded=True)
         release = release_coordinates(record, lock, expected_digest=digest, bundle_build=17)

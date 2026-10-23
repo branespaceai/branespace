@@ -20,6 +20,10 @@ from pathlib import Path
 
 from branespace.app.runtime.desktop.application import APP_SCHEMA
 from branespace.app.runtime.desktop.files import directory
+from branespace.app.runtime.web_shell.installed_core import (
+    WebShellReleaseError,
+    release_observed_host,
+)
 from branespace.app.runtime.web_shell.runtime_support import validate_observations, validate_profile
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from tools.release_foundation.bundle_io import read_regular_input
@@ -97,7 +101,7 @@ def coordinates(
         _, manifest = read("desktop.json")
         profile = validate_profile(record["envelope"]["support_profile"])
         validate_observations(
-            profile=profile, envelope=record["envelope"], host=lock["qualified_host"]
+            profile=profile, envelope=record["envelope"], host=release_observed_host(lock)
         )
         if (
             record["schema_id"] != "branespace.web_shell_compatibility.v2"
@@ -131,7 +135,7 @@ def coordinates(
             "systemd_minimum": profile["service"]["minimum"],
             "compatibility_sha256": hashlib.sha256(raw).hexdigest(),
         }
-    except (KeyError, TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError, WebShellReleaseError) as error:
         raise ReleaseValidationError("Package release coordinates are inconsistent") from error
 
 

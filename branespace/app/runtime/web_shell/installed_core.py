@@ -408,3 +408,161 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _reject_number(value: str) -> Any:
     raise ValueError(f"unsupported JSON number: {value}")
+
+
+DESKTOP_RELEASE_INPUTS_SCHEMA_ID = "branespace.desktop_release_inputs.v1"
+
+
+def _closed_release_object(value: object, fields: set[str], label: str) -> dict:
+    result = mapping(value, label=label)
+    if set(result) != fields:
+        raise WebShellReleaseError(f"{label} has missing or unknown fields.")
+    return result
+
+
+def validate_desktop_release_inputs(value: object) -> dict:
+    """Close platform-neutral desktop identities, without asserting qualification."""
+    from branespace.app.runtime.web_shell.runtime_support import (
+        SupportProfileError,
+        _os_version,
+        version,
+    )
+
+    record = _closed_release_object(
+        value,
+        {"schema_id", "schema_version", "release", "source_pins", "artifacts", "observed_host"},
+        "Desktop release inputs",
+    )
+    if (
+        record["schema_id"] != DESKTOP_RELEASE_INPUTS_SCHEMA_ID
+        or type(record["schema_version"]) is not int
+        or record["schema_version"] != 1
+    ):
+        raise WebShellReleaseError("Desktop release input schema is unsupported.")
+    release = _closed_release_object(record["release"], {"product", "version"}, "Desktop release")
+    if (
+        release["product"] != "branespace"
+        or type(release["version"]) is not str
+        or re.fullmatch(
+            r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:(?:a|b|rc)[1-9][0-9]{0,3})?",
+            release["version"],
+        )
+        is None
+    ):
+        raise WebShellReleaseError("Desktop release version is invalid.")
+    pins = _closed_release_object(record["source_pins"], {"core"}, "Desktop source pins")
+    core = _closed_release_object(pins["core"], {"repository_id", "commit"}, "Desktop Core source")
+    if (
+        core["repository_id"] != "branespace"
+        or type(core["commit"]) is not str
+        or re.fullmatch(r"[0-9a-f]{40}", core["commit"]) is None
+    ):
+        raise WebShellReleaseError("Desktop Core source coordinate is invalid.")
+    artifacts = _closed_release_object(
+        record["artifacts"],
+        {"core_wheel", "runtime_preparation", "dependency_lock", "starter_inventory"},
+        "Desktop artifact coordinates",
+    )
+    for role, artifact in artifacts.items():
+        require_digest(_closed_release_object(artifact, {"sha256"}, role)["sha256"], label=role)
+    host = _closed_release_object(
+        record["observed_host"],
+        {
+            "operating_system",
+            "operating_system_version",
+            "architecture",
+            "python_implementation",
+            "python_version",
+            "libc_family",
+            "libc_version",
+            "windows_kind",
+            "systemd_version",
+        },
+        "Desktop observed host",
+    )
+    name = host["operating_system"]
+    if (
+        name not in ("macos", "linux", "windows")
+        or host["architecture"] not in ("arm64", "x86_64")
+        or host["python_implementation"] != "CPython"
+        or type(host["python_version"]) is not str
+        or re.fullmatch(r"3\.14\.(?:0|[1-9][0-9]{0,5})", host["python_version"]) is None
+        or type(host["systemd_version"]) is not int
+        or (name == "linux" and not 1 <= host["systemd_version"] <= 9999)
+        or (name != "linux" and host["systemd_version"] != 0)
+        or (name == "windows" and host["windows_kind"] not in ("client", "server"))
+        or (name != "windows" and host["windows_kind"] != "")
+        or (name == "linux" and host["libc_family"] not in ("glibc", "musl"))
+        or (name != "linux" and (host["libc_family"] != "" or host["libc_version"] != ""))
+    ):
+        raise WebShellReleaseError("Desktop native host observation is incomplete or invalid.")
+    try:
+        version(_os_version(name, host["operating_system_version"]))
+        if name == "linux":
+            version(host["libc_version"])
+    except SupportProfileError as error:
+        raise WebShellReleaseError("Desktop native host observation is invalid.") from error
+    return record
+
+
+def release_observed_host(lock: Mapping[str, object]) -> dict:
+    """V1 keeps its historical field; new inputs describe observations only."""
+    if lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID:
+        return validate_desktop_release_inputs(lock)["observed_host"]
+    return mapping(lock.get("qualified_host"), label="Core qualified host")
+
+
+def validate_desktop_runtime_binding(
+    record: Mapping[str, object], *, preparation_bytes: bytes, starter_bytes: bytes
+) -> None:
+    """Bind the exact prepared interpreter/dependencies and starter plugin inventory."""
+    validate_desktop_release_inputs(record)
+    artifacts = record["artifacts"]
+    if (
+        sha256(preparation_bytes) != artifacts["runtime_preparation"]["sha256"]
+        or sha256(starter_bytes) != artifacts["starter_inventory"]["sha256"]
+    ):
+        raise WebShellReleaseError("Prepared runtime or starter inventory differs from release.")
+    try:
+        prepared = json.loads(preparation_bytes, object_pairs_hook=_unique_object)
+        starter = json.loads(starter_bytes, object_pairs_hook=_unique_object)
+        if (
+            prepared["schema"] != "branespace.desktop_runtime_preparation.v1"
+            or prepared["architecture"] != record["observed_host"]["architecture"]
+            or prepared["dependency_lock_sha256"]
+            != artifacts["dependency_lock"]["sha256"].removeprefix("sha256:")
+            or prepared["starter_inventory_sha256"]
+            != artifacts["starter_inventory"]["sha256"].removeprefix("sha256:")
+            or prepared["packages"]["branespace"]["sha256"]
+            != artifacts["core_wheel"]["sha256"].removeprefix("sha256:")
+            or prepared["packages"]["branespace"]["version"] != record["release"]["version"]
+            or starter["schema"] != "branespace.desktop_starter_inventory.v1"
+            or type(starter["plugins"]) is not dict
+            or not 1 <= len(starter["plugins"]) <= 512
+        ):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, UnicodeError) as error:
+        raise WebShellReleaseError("Prepared runtime coordinates differ from release.") from error
+
+
+def require_desktop_runtime_binding(record: Mapping[str, object], runtime: Path) -> None:
+    prepared = capture_release_file(runtime / "desktop-runtime.json", role="Runtime preparation")
+    starter = capture_release_file(
+        runtime.parent / "starter-plugins.json", role="Starter inventory"
+    )
+    validate_desktop_runtime_binding(
+        record, preparation_bytes=prepared.contents, starter_bytes=starter.contents
+    )
+
+
+def require_desktop_observed_support(record: Mapping[str, object], profile: object) -> None:
+    from branespace.app.runtime.web_shell.runtime_support import RuntimeHost, require_supported_host
+
+    host = validate_desktop_release_inputs(record)["observed_host"]
+    require_supported_host(
+        profile,
+        RuntimeHost(
+            **{key: item for key, item in host.items() if key != "operating_system_version"},
+            os_version=host["operating_system_version"],
+        ),
+    )

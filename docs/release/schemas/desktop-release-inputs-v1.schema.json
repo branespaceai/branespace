@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/desktop-release-inputs-v1.schema.json",
+  "title": "Branespace desktop release inputs v1",
+  "description": "Exact prepared Core/runtime/plugin inputs and native host observations. No qualification claim. File correlation, canonical encoding and Linux prerelease rejection also require the executable validator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "release",
+    "source_pins",
+    "artifacts",
+    "observed_host"
+  ],
+  "properties": {
+    "schema_id": {
+      "const": "branespace.desktop_release_inputs.v1"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "version"
+      ],
+      "properties": {
+        "product": {
+          "const": "branespace"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(?:(?:a|b|rc)[1-9][0-9]{0,3})?$"
+        }
+      }
+    },
+    "source_pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "core"
+      ],
+      "properties": {
+        "core": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "core_wheel",
+        "runtime_preparation",
+        "dependency_lock",
+        "starter_inventory"
+      ],
+      "properties": {
+        "core_wheel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        },
+        "runtime_preparation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        },
+        "dependency_lock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        },
+        "starter_inventory": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        }
+      }
+    },
+    "observed_host": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operating_system",
+            "operating_system_version",
+            "architecture",
+            "python_implementation",
+            "python_version",
+            "libc_family",
+            "libc_version",
+            "windows_kind",
+            "systemd_version"
+          ],
+          "properties": {
+            "operating_system": {
+              "const": "macos"
+            },
+            "operating_system_version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+            },
+            "architecture": {
+              "enum": [
+                "arm64",
+                "x86_64"
+              ]
+            },
+            "python_implementation": {
+              "const": "CPython"
+            },
+            "python_version": {
+              "type": "string",
+              "pattern": "^3\\.14\\.(?:0|[1-9][0-9]{0,5})$"
+            },
+            "libc_family": {
+              "const": ""
+            },
+            "libc_version": {
+              "const": ""
+            },
+            "windows_kind": {
+              "const": ""
+            },
+            "systemd_version": {
+              "const": 0,
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operating_system",
+            "operating_system_version",
+            "architecture",
+            "python_implementation",
+            "python_version",
+            "libc_family",
+            "libc_version",
+            "windows_kind",
+            "systemd_version"
+          ],
+          "properties": {
+            "operating_system": {
+              "const": "linux"
+            },
+            "operating_system_version": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z._+-]+)?$"
+            },
+            "architecture": {
+              "enum": [
+                "arm64",
+                "x86_64"
+              ]
+            },
+            "python_implementation": {
+              "const": "CPython"
+            },
+            "python_version": {
+              "type": "string",
+              "pattern": "^3\\.14\\.(?:0|[1-9][0-9]{0,5})$"
+            },
+            "libc_family": {
+              "enum": [
+                "glibc",
+                "musl"
+              ]
+            },
+            "libc_version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+            },
+            "windows_kind": {
+              "const": ""
+            },
+            "systemd_version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operating_system",
+            "operating_system_version",
+            "architecture",
+            "python_implementation",
+            "python_version",
+            "libc_family",
+            "libc_version",
+            "windows_kind",
+            "systemd_version"
+          ],
+          "properties": {
+            "operating_system": {
+              "const": "windows"
+            },
+            "operating_system_version": {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+            },
+            "architecture": {
+              "enum": [
+                "arm64",
+                "x86_64"
+              ]
+            },
+            "python_implementation": {
+              "const": "CPython"
+            },
+            "python_version": {
+              "type": "string",
+              "pattern": "^3\\.14\\.(?:0|[1-9][0-9]{0,5})$"
+            },
+            "libc_family": {
+              "const": ""
+            },
+            "libc_version": {
+              "const": ""
+            },
+            "windows_kind": {
+              "enum": [
+                "client",
+                "server"
+              ]
+            },
+            "systemd_version": {
+              "const": 0,
+              "type": "integer"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

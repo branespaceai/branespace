@@ -10,7 +10,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.web_shell.runtime_support import FEATURES
+from branespace.app.runtime.web_shell.runtime_support import FEATURES, RuntimeHost
+from tests.unit.release.web_shell_distribution.test_web_shell_compatibility import (
+    _desktop_input_fixture,
+)
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
 from tools.web_shell.delivery import linux_package_inspection as inspection
@@ -386,6 +389,30 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             (json.dumps(value, sort_keys=True) + "\n").encode(),
         )
         self.assertFalse(self.output.exists())
+
+    def test_native_desktop_inputs_supply_linux_package_coordinates(self):
+        self.record["envelope"]["operating_system"]["architecture"] = "arm64"
+        lock, _, _ = _desktop_input_fixture(
+            RuntimeHost(
+                "linux",
+                "7.0.14-test",
+                "arm64",
+                "CPython",
+                "3.14.8",
+                "glibc",
+                "2.41",
+                systemd_version=257,
+            )
+        )
+        self.write("release/compatibility-lock.json", lock)
+        self.record["core"]["compatibility_lock_sha256"] = (
+            "sha256:" + hashlib.sha256(lock).hexdigest()
+        )
+        self.write_record()
+        facts = package.coordinates(self.app, package_name="branespace", package_revision=3)
+        self.assertEqual(facts["package_coordinates"]["release_version"], "0.1.0rc1")
+        self.assertEqual(facts["glibc_minimum"], "2.41")
+        self.assertEqual(facts["systemd_minimum"], 257)
 
     def test_normal_package_labels_are_derived_from_the_exact_selected_lock(self):
         facts = package.coordinates(self.app, package_name="branespace", package_revision=3)

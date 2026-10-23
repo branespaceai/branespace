@@ -7,6 +7,11 @@ import json
 import re
 from dataclasses import dataclass
 
+from branespace.app.runtime.web_shell.installed_core import (
+    DESKTOP_RELEASE_INPUTS_SCHEMA_ID,
+    WebShellReleaseError,
+    release_observed_host,
+)
 from branespace.app.runtime.web_shell.runtime_support import validate_observations, validate_profile
 
 
@@ -73,8 +78,13 @@ def release_coordinates(
             != "sha256:" + hashlib.sha256(lock_bytes).hexdigest()
         ):
             raise DeliveryError("Compatibility record does not bind these release coordinates.")
+        if (
+            lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID
+            and record["schema_version"] != 2
+        ):
+            raise DeliveryError("Desktop release inputs require v2 coordinates.")
         version = lock["release"]["version"]
-        host = lock["qualified_host"]
+        host = release_observed_host(lock)
         os_envelope = record["envelope"]["operating_system"]
         if (
             host["operating_system"] != "macos"
@@ -112,7 +122,7 @@ def release_coordinates(
             bundle_build,
             maximum,
         )
-    except (KeyError, TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError, WebShellReleaseError) as error:
         if isinstance(error, DeliveryError):
             raise
         raise DeliveryError("Malformed macOS release coordinates.") from error

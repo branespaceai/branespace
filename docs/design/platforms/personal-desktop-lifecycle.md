@@ -23691,3 +23691,58 @@ The actual prepared application still needs the platform-neutral Core release
 record path: the old Core lock builder remains tied to its frozen Mac candidate.
 No canonical lock, final application artifact, release evidence or publication
 was produced by this checkpoint.
+
+
+### 2026-10-23 — explicit eSigner credential access R&D
+
+The owner saved the code-signing Credential ID in the private `windows-signing`
+environment after noticing that the account also lists an eSeal as its default.
+A separate access-only check now uses the official CodeSignTool 1.3.2
+`credential_info` command with that explicit ID. It receives no TOTP secret and
+requests no signatures. The portable vendor archive is fixed by SHA-256
+`f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a`;
+its production endpoints and fixed JAR/configuration are checked before use.
+Credentials use direct process arguments; raw vendor responses are discarded.
+
+Five focused tests passed for response classification, special characters,
+credential environment removal, and redaction of timeout/launch errors. Hosted
+run `40016846608` on `ab4cce9a27efdc7ff0e6dc437b7a09a556040219`
+returned `invalid_grant` before certificate details, matching the earlier CKA
+configuration refusal. Explicit selection has not resolved authentication.
+Saved-login accuracy or API account access remains unresolved; an updated
+support message is prepared for the owner. The report and logs are retained in
+`/private/tmp/brane-windows-signing-20261023/explicit-credential-result.json`
+and `explicit-credential-run.log`. No signature, publication or qualification
+was performed.
+
+### 2026-10-23 — prepared desktop Core input records R&D
+
+The frozen engineering-candidate Core lock rejects actual Windows observations.
+Under ADR-126's already-approved versioned platform profile decision, the v2
+Shell tuple can now consume `branespace.desktop_release_inputs.v1`: exact Core
+source/wheel, runtime-preparation, dependency-lock and starter-inventory digests,
+plus native host observations. The record is derived from captured preparation
+inputs and does not assert qualification. Windows client/server and Linux libc
+and systemd facts are explicit. The existing Core lock and v1 Shell admission
+remain unchanged; new desktop inputs require v2.
+
+The installed verifier checks the selected runtime's preparation marker and
+starter inventory against those identities. The normal exact installed-Core
+wheel check and support-profile admission still apply. macOS and Linux package
+labels consume the same observed-host projection. No instance or database is
+opened by record preparation.
+
+The focused run of compatibility/custody modules, macOS coordinate tests and
+four Linux coordinate checks ran 41 tests: 40 passed, and the Linux malformed
+input test exposed an untranslated release-input error. The package wrappers
+now retain their documented error types. Eight affected/new package-coordinate
+checks then passed; their synthetic hosts were corrected to match the fixtures'
+existing Python and architecture observations. New coverage includes complete
+Windows tuple construction, installed metadata substitution refusal, all three
+native host schemas, and rejection of new inputs under legacy envelopes.
+Ruff lint/format and diff checks pass. The architecture guard passes with 7,425
+sources, 1,366 Git-owned directories and 492 existing/advisory warnings.
+Inventory-only discovery validates 22,538 tests in 1,833 modules; no exhaustive
+suite ran. The change was reviewed for closed coordinates, exact byte binding,
+legacy behavior and package projection. Native prepared-application composition
+is the next check; no final artifact or canonical release evidence is produced.

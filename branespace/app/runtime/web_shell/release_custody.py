@@ -19,10 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from branespace.app.runtime.web_shell.installed_core import (
+    DESKTOP_RELEASE_INPUTS_SCHEMA_ID,
     MAX_RELEASE_INPUT_BYTES,
     CapturedReleaseFile,
     WebShellReleaseError,
     capture_release_file,
+    release_observed_host,
+    require_desktop_observed_support,
+    require_desktop_runtime_binding,
+    validate_desktop_release_inputs,
     windows_release_directory,
 )
 from branespace.app.runtime.web_shell.installed_core import (
@@ -197,6 +202,8 @@ def verify_web_shell_release(
     if release.get("version") != core_version:
         raise WebShellReleaseError("installed Core version differs from its compatibility lock.")
     _validate_runtime_envelope(record=record, lock=lock)
+    if lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID:
+        require_desktop_runtime_binding(lock, Path(sys.prefix).resolve(strict=True))
 
     for role, path in paths.items():
         if capture_release_file(path, role=role) != captured[role]:
@@ -383,7 +390,11 @@ def _validate_release_correlations(
         or set(record) != _RECORD_FIELDS
     ):
         raise WebShellReleaseError("Web Shell compatibility-record schema is unsupported.")
-    if (
+    if lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID:
+        validate_desktop_release_inputs(lock)
+        if record["schema_version"] != 2:
+            raise WebShellReleaseError("Desktop release inputs require a v2 Shell tuple.")
+    elif (
         lock.get("schema_id") != CORE_COMPATIBILITY_LOCK_SCHEMA_ID
         or lock.get("schema_version") != 1
     ):
@@ -466,8 +477,10 @@ def _validate_runtime_envelope(*, record: Mapping[str, object], lock: Mapping[st
             validate_observations(
                 profile=envelope["support_profile"],
                 envelope=envelope,
-                host=_mapping(lock.get("qualified_host"), label="Core qualified host"),
+                host=release_observed_host(lock),
             )
+            if lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID:
+                require_desktop_observed_support(lock, envelope["support_profile"])
             require_supported_host(envelope["support_profile"], current_host())
         except SupportProfileError as error:
             raise WebShellReleaseError(str(error)) from error

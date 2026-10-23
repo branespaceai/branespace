@@ -9,6 +9,12 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.web_shell.installed_core import (
+    WebShellReleaseError,
+    validate_desktop_release_inputs,
+    validate_desktop_runtime_binding,
+)
+from branespace.app.runtime.web_shell.runtime_support import RuntimeHost
 from tests.unit.release.four_role.four_role_lock_fixture import (
     lock_fixture,
 )
@@ -16,12 +22,14 @@ from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
     edge_identity,
     firefox_identity,
+    windows_edge_profile,
 )
 from tools.compatibility.compatibility_primitives import (
     CompatibilityLockError,
     canonical_json_bytes,
     validate_schema_value,
 )
+from tools.web_shell.artifact.desktop_release_inputs import create_desktop_release_inputs
 from tools.web_shell.artifact.web_shell_artifact import validate_manifest_bytes
 from tools.web_shell.distribution import web_shell_compatibility as compatibility
 from tools.web_shell.distribution.web_shell_compatibility import (
@@ -61,6 +69,135 @@ def tearDownModule() -> None:
 
 
 class WebShellCompatibilityTests(unittest.TestCase):
+    def test_desktop_input_records_bind_prepared_bytes_for_all_native_hosts(self):
+        hosts = (
+            RuntimeHost(
+                "windows", "10.0.26100", "AMD64", "CPython", "3.14.8", windows_kind="server"
+            ),
+            RuntimeHost("macos", "26.5.2", "arm64", "CPython", "3.14.5"),
+            RuntimeHost(
+                "linux",
+                "6.12.8-amd64",
+                "x86_64",
+                "CPython",
+                "3.14.8",
+                "glibc",
+                "2.39",
+                systemd_version=256,
+            ),
+        )
+        for host in hosts:
+            with self.subTest(host=host.operating_system):
+                raw, preparation, starter = _desktop_input_fixture(host)
+                record = json.loads(raw)
+                self.assertEqual(record["observed_host"]["operating_system"], host.operating_system)
+                self.assertNotIn("qualified_host", record)
+                schema = json.loads(
+                    SCHEMA_PATH.with_name("desktop-release-inputs-v1.schema.json").read_bytes()
+                )
+                validate_schema_value(record, schema=schema, root=schema, path="$", depth=0)
+                validate_desktop_runtime_binding(
+                    record, preparation_bytes=preparation, starter_bytes=starter
+                )
+                self.assertEqual(compatibility._validate_core_inputs(raw), record)
+                for field, changed in (
+                    ("preparation_bytes", preparation + b" "),
+                    ("starter_bytes", starter + b" "),
+                ):
+                    kwargs = {
+                        "preparation_bytes": preparation,
+                        "starter_bytes": starter,
+                        field: changed,
+                    }
+                    with self.assertRaises(WebShellReleaseError):
+                        validate_desktop_runtime_binding(record, **kwargs)
+                for role in ("core_wheel", "dependency_lock"):
+                    changed = copy.deepcopy(record)
+                    changed["artifacts"][role]["sha256"] = "sha256:" + "0" * 64
+                    with self.assertRaises(WebShellReleaseError):
+                        validate_desktop_runtime_binding(
+                            changed, preparation_bytes=preparation, starter_bytes=starter
+                        )
+
+    def test_desktop_inputs_refuse_unknown_or_incomplete_native_coordinates(self):
+        raw, _, _ = _desktop_input_fixture(
+            RuntimeHost(
+                "windows", "10.0.26100", "x86_64", "CPython", "3.14.8", windows_kind="server"
+            )
+        )
+        record = json.loads(raw)
+        for field, value in (("schema_version", True), ("extra", "ignored")):
+            with self.subTest(field=field), self.assertRaises(WebShellReleaseError):
+                validate_desktop_release_inputs({**record, field: value})
+        for field, value in (
+            ("architecture", "AMD64"),
+            ("windows_kind", ""),
+            ("python_version", "3.14"),
+            ("systemd_version", True),
+            ("libc_family", "glibc"),
+            ("operating_system_version", None),
+            ("extra", "ignored"),
+        ):
+            changed = copy.deepcopy(record)
+            changed["observed_host"][field] = value
+            with self.subTest(field=field), self.assertRaises(WebShellReleaseError):
+                validate_desktop_release_inputs(changed)
+        with self.assertRaises(WebShellCompatibilityError):
+            compatibility._validate_core_inputs(json.dumps(record).encode())
+
+    def test_windows_desktop_inputs_build_a_complete_v2_shell_tuple(self):
+        fixture = WebShellArtifactFixture()
+        self.addCleanup(fixture.close)
+        fixture.add_public_legal_files()
+        host = RuntimeHost(
+            "windows", "10.0.26100", "x86_64", "CPython", "3.14.8", windows_kind="server"
+        )
+        inputs, _, _ = _desktop_input_fixture(host, core_commit=fixture.source_commit)
+        browser = edge_identity()
+        profile = windows_edge_profile()
+        spec = copy.replace(
+            fixture.spec("windows-v2.tar.gz", strict_public=True),
+            support_profile=profile,
+            server_runtime={
+                "implementation": "cpython",
+                "version": "3.14.8",
+                "platform": "win32",
+                "architecture": "x86_64",
+            },
+            operating_systems=(
+                {"name": "windows", "version": "10.0.26100", "architecture": "x86_64"},
+            ),
+            browsers=(browser,),
+        )
+        artifact = fixture.build_artifact(spec)
+        kwargs = {
+            "compatibility_lock_bytes": inputs,
+            "shell_archive_bytes": artifact.path.read_bytes(),
+            "integration_contract_bytes": INTEGRATION_CONTRACT_PATH.read_bytes(),
+            "browser_runtime_coordinates": {"identity": browser},
+            "support_profile": profile,
+            "dependency_npm_cache": fixture.npm_cache,
+            "dependency_node_modules": fixture.node_modules,
+            "_project_legal_policy": fixture.project_legal_policy,
+        }
+        record = create_web_shell_compatibility_record_bytes(**kwargs)
+        observed = validate_web_shell_compatibility_record_bytes(
+            record, **{k: v for k, v in kwargs.items() if k != "support_profile"}
+        )
+        self.assertEqual(observed.value["schema_version"], 2)
+        self.assertEqual(observed.value["core"]["compatibility_lock_sha256"], _digest(inputs))
+        changed = json.loads(inputs)
+        changed["observed_host"]["windows_kind"] = "client"
+        with self.assertRaises(WebShellCompatibilityError):
+            create_web_shell_compatibility_record_bytes(
+                **{**kwargs, "compatibility_lock_bytes": canonical_json_bytes(changed)}
+            )
+        legacy = fixture.build_artifact(fixture.spec("legacy-inputs.tar.gz", strict_public=True))
+        with self.assertRaisesRegex(WebShellCompatibilityError, "v2 Shell tuple"):
+            create_web_shell_compatibility_record_bytes(
+                **{**kwargs, "shell_archive_bytes": legacy.path.read_bytes()}
+            )
+
     def test_v2_browser_schema_keeps_native_observations_closed(self):
         schema = json.loads(
             SCHEMA_PATH.with_name("web-shell-compatibility-v2.schema.json").read_bytes()
@@ -665,3 +802,36 @@ def _all_keys(value: object) -> set[str]:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _desktop_input_fixture(host, *, core_commit="a" * 40):
+    core, dependency_lock = b"captured Core wheel fixture", b"captured dependency lock fixture"
+    starter = canonical_json_bytes(
+        {
+            "schema": "branespace.desktop_starter_inventory.v1",
+            "plugins": {"fixture": {"sha256": "b" * 64}},
+        }
+    )
+    preparation = canonical_json_bytes(
+        {
+            "schema": "branespace.desktop_runtime_preparation.v1",
+            "architecture": "x86_64" if host.architecture == "AMD64" else host.architecture,
+            "dependency_lock_sha256": hashlib.sha256(dependency_lock).hexdigest(),
+            "starter_inventory_sha256": hashlib.sha256(starter).hexdigest(),
+            "packages": {
+                "branespace": {"version": "0.1.0rc1", "sha256": hashlib.sha256(core).hexdigest()}
+            },
+        }
+    )
+    return (
+        create_desktop_release_inputs(
+            core_commit=core_commit,
+            core_wheel=core,
+            preparation=preparation,
+            starter_inventory=starter,
+            dependency_lock=dependency_lock,
+            observed_host=host,
+        ),
+        preparation,
+        starter,
+    )
