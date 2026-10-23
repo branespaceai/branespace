@@ -806,7 +806,7 @@ class DesktopWindow:
 
     def package_repair_available(self):
         return (
-            sys.platform == "linux"
+            sys.platform in {"linux", "win32"}
             and self.state == "needs_attention"
             and self.reason == "update_incomplete"
         )

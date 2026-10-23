@@ -82,8 +82,9 @@ without replay or restart. The owner then verified the backup, pre-update and ne
 schemas, task/origin/storage continuity and cooperative shutdown. Its task and
 temporary signing identity are removed; all evidence remains. A reproduced expired
 reply deadline is corrected locally, and post-completion recovery now acquires fresh
-idle-instance custody at the saved origin. Focused Windows checks and a fresh clean
-schema-update rehearsal remain pending. Docker with the agreed memory and the
+idle-instance custody at the saved origin. Eleven focused Windows checks passed,
+and the fresh clean schema-update rehearsal is prepared for the owner. Docker with
+the agreed memory and the
 Windows VM remain useful for those disposable checks. Manual sign-in or administrator
 actions are requested only for an actual native check.
 
@@ -21646,3 +21647,39 @@ passed the six affected Python files. The focused Windows continuation CI now
 includes real Core/Shell recovery after releasing all original updater resources,
 as well as refusal when the saved port is still held; its execution remains pending.
 No canonical qualification or production publication was performed.
+
+
+Focused Windows continuation CI
+[39882602675](https://github.com/branespaceai/branespace/actions/runs/39882602675)
+passed on `884a5bbb0aed10934d56d2e3eff1dcfd084e3b55`: six selected-authority checks,
+two native resource-transfer checks, one real Core/Shell continuation and two
+post-completion recovery checks. The latter release the original updater resources,
+acquire fresh native custody at the saved origin and run real Core/Shell, or refuse
+an occupied saved port before dispatch. Task dispatch and release admission retain
+the fixture substitutions documented in the test. The log is retained at
+`/private/tmp/brane-resume-recovery-native-pass-20261023.log`.
+
+The follow-up presentation check found that the shared desktop window still hid
+package repair on Windows. It now exposes the same Linux/Windows inspection and
+explicit confirmation flow. A regression failed on the Windows projection before
+the one-line platform correction, retained in
+`/private/tmp/brane-windows-repair-button-before-20261023.log`. The complete focused
+`tests.unit.release.linux_runtime.test_desktop_protocol` module passed 17 tests in
+7.822 seconds with command/widget doubles; this is not a graphical Windows rehearsal.
+Scoped Ruff, formatting and diff checks passed. The 13 desktop architecture tests
+also passed. The previous repository structural check passed with 7,389 source
+files, 1,363 Git-owned directories and the same 486 warning-threshold observations;
+this presentation change adds no file or directory and leaves the source below
+its 1,000-line ceiling.
+
+The fresh schema-update payload at
+`/private/tmp/brane-windows-schema-reply-fixed-20261023/` uses exact committed
+source `884a5bbb0aed10934d56d2e3eff1dcfd084e3b55`. All 3,721 Core hashes and 123
+transferred members were verified from the rendered Prepare script. Its archive
+SHA-256 is `cf45259644028ea0921f4426f3d38e955b0d22862c4fbace7b469ad32cf620fa`;
+script SHA-256 is `ddab97d259bfe36820dbbe0ccc458174be668757ddf7df6d1674782802a16366`.
+The three native helpers match the earlier strict build; their C/header/resource
+inputs are unchanged. The subsequent repair-button change is not part of this
+headless update fixture. The previous fixture's signing identity was confirmed
+removed before asking the owner to prepare this new one. Full native schema-update
+acknowledgement and final cleanup remain pending; no release qualification is claimed.

@@ -40,6 +40,33 @@ class DesktopProtocolTests(unittest.TestCase):
         window.perform, window.confirm = Mock(), Mock(return_value=True)
         return window
 
+    def test_interrupted_update_offers_reviewed_repair_on_linux_and_windows(self):
+        for platform in ("linux", "win32"):
+            with self.subTest(platform=platform), patch.object(ui.sys, "platform", platform):
+                window = self.recovery_window("retiring")
+                window.reason = "update_incomplete"
+                window.epoch = 0
+                window.refresh, window._request = Mock(), Mock()
+                window.render()
+                window.buttons["update"].state.assert_called_once_with(["!disabled"])
+                window.buttons["update"].configure.assert_called_once_with(
+                    text="Repair interrupted update…"
+                )
+                window.buttons["update"].grid.assert_called_once()
+                for action in ("open", "storage", "disable"):
+                    window.buttons[action].state.assert_called_once_with(["disabled"])
+                window.update()
+                window.perform.assert_called_once_with("package-repair-plan")
+                window.confirm.assert_not_called()
+                window.finish_package_review(
+                    {"state": "package_update_repair_ready", "expected_update": "a" * 64}
+                )
+                window.confirm.assert_called_once()
+                window._request.assert_called_once_with(
+                    "package-repair", "action", expected_update="a" * 64
+                )
+                window.refresh.assert_called_once()
+
     def test_incomplete_registration_projects_the_normal_enable_action(self):
         window = self.recovery_window("incomplete")
         window.render()

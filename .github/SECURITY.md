@@ -535,8 +535,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   at the saved Shell origin; a busy origin refuses repair instead of choosing a
   different port. Only then may it perform one verified continuation through the
   existing named-pipe handoff. Private records never recreate old process handles.
-  Repair before native file completion remains unfinished implementation work;
-  the new post-completion recovery still needs its native integrated check.
+  Repair before native file completion remains unfinished implementation work.
+  Post-completion recovery passes native custody and real Core/Shell checks with
+  substituted release admission and task dispatch; a full installer repair remains
+  unproven. The Windows desktop exposes the existing inspected, confirmed repair
+  action; ordinary Open/Start still cannot clear an update hold.
   The ordinary participant now composes required selected-adapter backups before
   file replacement and schema admission; code-only updates need no database archive.
   Missing recovery prerequisites still fail at preflight. This implementation has
