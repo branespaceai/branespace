@@ -560,12 +560,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and previously-running service continuation use their existing ordered phases.
   Old uncertain tasks and retained outputs are not overwritten or removed by
   repair. Missing/contradictory file journals still refuse; a post-file-completion
-  repair uses the separate private recovery route. This connected entry is R&D
-  and still needs its full disposable native rehearsal.
-  Post-completion recovery passes native custody and real Core/Shell checks with
-  substituted release admission and task dispatch; a full installer repair remains
-  unproven. The Windows desktop exposes the existing inspected, confirmed repair
-  action; ordinary Open/Start still cannot clear an update hold.
+  repair uses the separate private recovery route. The connected entry passes a
+  disposable native stopped-instance rehearsal after interrupted file publication,
+  including real SQLite admission, private/public completion and preservation of
+  the earlier unconfirmed task. Release admission is substituted and the ordinary
+  peer is launched manually on the hosted runner; this does not establish the full
+  password-free running-instance installer repair. Post-completion recovery also
+  passes native custody and real Core/Shell checks with substituted release
+  admission and task dispatch. The Windows desktop exposes the existing inspected,
+  confirmed repair action; ordinary Open/Start still cannot clear an update hold.
   The ordinary participant now composes required selected-adapter backups before
   file replacement and schema admission; code-only updates need no database archive.
   Missing recovery prerequisites still fail at preflight. This implementation has
@@ -1060,11 +1063,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Python nor creates an instance, database, browser binding or startup entry;
   interrupted initial installation and reinstall after removal still require
   inspection rather than treating an absent app as proof of a new installation.
-  Ordinary-account file, verification-policy and refusal checks have run;
-  the new privileged first-install/replacement/repair integration checks have not.
-  macOS privileged update/repair, retirement, removal and receipt rehearsals remain pending.
-  Native compilation, ordinary-account refusal, disposable launchd and direct
-  Core/Shell tests do not establish that handoff or working Homebrew integration.
+  Ordinary-account file, verification-policy and refusal checks have run.
+  Privileged first-install, replacement, cancellation and explicit repair now pass
+  the 15 disposable root-to-user lifecycle checks on both macOS arm64 and x86_64.
+  Those fixtures use synthetic application admission; they do not qualify a signed
+  release or establish Homebrew upgrade behavior. Full retirement/removal and
+  release-receipt rehearsals remain separate.
   Private instance/service readers keep current-user custody. Reading the inert
   plugin catalogue grants no installation, activation or permission. Exact
   interpreter, release, compatibility and storage checks remain; root ownership

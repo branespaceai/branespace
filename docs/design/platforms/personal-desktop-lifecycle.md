@@ -21901,7 +21901,96 @@ is not evidence that those native cases ran.
 The hosted `windows-pending-recovery` fixture is prepared to interrupt a real native
 publication before storage admission, then use the product installer repair entry
 with an ordinary account and real SQLite admission. It verifies original task
-preservation and exact completion. Results are pending. The separate clean-running
-schema-update VM fixture remains immutable at `884a5bbb0`, awaiting the owner's
-Prepare output. No release qualification, public deployment, dependency repin,
-main-checkout integration or development-data reset is claimed.
+preservation and exact completion. The focused native pass and the process-entry
+correction it required are recorded below. The separate clean-running schema-update
+VM fixture remains immutable at `884a5bbb0`, awaiting the owner's Prepare output.
+No release qualification, public deployment, dependency repin, main-checkout
+integration or development-data reset is claimed.
+
+
+### Focused native lifecycle follow-up — R&D, 2026-10-23
+
+The automatic private-branch checks exposed three stale fixture assumptions and
+one unavailable test image while the Windows repair entry was being connected.
+The Windows delivery build omitted the new file-recovery compilation unit; its
+negative command case also still treated the now-supported `repair` command as
+unknown. The build now includes that source, retains an unknown-command refusal,
+and separately verifies that repair without its original reservation refuses.
+The macOS interrupted-update test expected `stopped` after required backup had
+already advanced the durable phase to `backed_up`; the assertion now checks the
+actual required phase. Neither correction weakens a product trust check.
+
+Fedora's previously pinned disposable DNF image returned registry 404. The fixture
+now pins the available Fedora 44 image at
+`sha256:b96f024cecbe9515eb049107d2856e7ad923f7aac09a3c90e7a0d52a46fa3454`.
+This changes only the disposable test environment, not a distributed runtime,
+release coordinate or dependent-repository pin. Ten Linux rehearsal-driver unit
+checks passed after the change.
+
+Focused hosted results:
+
+- [39896188622](https://github.com/branespaceai/branespace/actions/runs/39896188622),
+  source `870ac8347213a5b434145c0a845bb6f2238f9a2c`, passed on macOS arm64 and
+  x86_64. Each ran 80 portable checks and 15 real privileged root-to-user
+  first-install, update, cancellation and repair checks. The privileged checks
+  took 113.522 seconds on arm64 and 416.647 seconds on x86_64. Application
+  admission remains synthetic in these lifecycle fixtures.
+- [39896673238](https://github.com/branespaceai/branespace/actions/runs/39896673238),
+  source `83773aea2fc9a31a935b253b18e49933c04b4d5e`, passed the native Windows
+  delivery checks, including authenticated disposable payload extraction,
+  first installation, update with no registered consumers, original-reservation
+  refusal for repair, native consumer custody and ordinary-account registration.
+  These checks do not establish a complete running-instance repair.
+- [39897316952](https://github.com/branespaceai/branespace/actions/runs/39897316952),
+  source `096260a1b9eab18f7484e09cf6a4dbca1b3bbfba`, passed with
+  `focused_check=windows-pending-recovery`. A native publication was interrupted
+  before storage admission. The product `repair` entry then completed that same
+  stopped-instance update, including real SQLite admission, private selection,
+  native file completion, public records and private completion. It preserved the
+  original unconfirmed task and application bytes; the disposable fixture removed
+  its own tasks and test certificate afterward. Native Authenticode, filesystem,
+  account identity, channel and task checks are real. Release admission is
+  substituted, and the hosted fixture manually launches the ordinary peer because
+  it has no interactive login. This does not qualify password-free launch or a
+  full running-instance repair. The log is
+  `/private/tmp/brane-windows-repair-native-pass-20261023.log`.
+- [39896680057](https://github.com/branespaceai/branespace/actions/runs/39896680057),
+  source `83773aea2fc9a31a935b253b18e49933c04b4d5e`, passed the real DNF/systemd
+  rehearsal with two ordinary users.
+  It exercised active-work postponement, signed package update, later-login
+  startup and removal while retaining database and physical-file data. Application
+  release admission and child behavior are fixture substitutions. The complete
+  disposable rehearsal took 282.903 seconds.
+
+Logs are retained at `/private/tmp/brane-ci-macos-lifecycle-pass-20261023.log`,
+`/private/tmp/brane-ci-windows-delivery-pass-20261023.log` and
+`/private/tmp/brane-ci-dnf-lifecycle-pass-20261023.log`. The initial automatic
+failures remain in [39895059099](https://github.com/branespaceai/branespace/actions/runs/39895059099)
+and the local `brane-ci-delivery-first`, `brane-ci-macos-x64-first`,
+`brane-ci-macos-arm64-first` and `brane-ci-dnf-first` logs dated `20261023`.
+
+The pending Windows repair rehearsal also revealed an actual entrypoint defect:
+the module dispatcher did not route `--package-owner-repair` to its framed receiver.
+The receiver tests had called it directly and missed that process entry. The new
+`WindowsPackageEntryTests` executes the module as `__main__` for preparation,
+retirement and repair. It failed before the correction and passes afterward;
+all ten pending-participant tests pass locally. The two logs are
+`/private/tmp/brane-windows-repair-entry-before-20261023.log` and
+`/private/tmp/brane-windows-repair-entry-after-20261023.log`.
+
+The private fixture's diagnostic output now admits only bounded exception names
+and basename/function/line frames. Five diagnostic validation checks passed;
+messages, locals and private paths are excluded. Compile-time native tracing is
+restricted to repair: an intermediate diagnostic build polluted the expected
+stderr of an ordinary interruption probe, so that failure is retained and the
+trace was narrowed before another repair rehearsal. Strict MinGW compilation
+passed. This tracing is not part of a normal product build.
+
+The tier inventory now includes the ten previously unregistered recovery modules
+and exactly 22,397 discovered tests. Discovery and partition validation passed;
+that is not a claim that all 22,397 tests ran. Repository structure checks passed
+with 7,393 source files, 1,363 Git-owned directories, 949 legacy Python packages
+and 487 warning-threshold observations. No structural exception was added.
+These are focused R&D results. No canonical release evidence, public deployment,
+release-artifact rebuild, main-checkout integration or development-data reset
+was performed.
