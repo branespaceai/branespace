@@ -21994,3 +21994,27 @@ and 487 warning-threshold observations. No structural exception was added.
 These are focused R&D results. No canonical release evidence, public deployment,
 release-artifact rebuild, main-checkout integration or development-data reset
 was performed.
+
+
+### Explicit Windows bootstrap repair — R&D, 2026-10-23
+
+The generated installer now exposes the existing native repair command through
+`-Action Repair -RepairRequestId <original-request-id>`. It requires the original
+request, keeps the script's exact release and signer selection, acquires/verifies
+the full payload, and accepts only the native `update-repair-complete` receipt.
+Missing/malformed IDs and IDs supplied with another action refuse before download
+or workspace creation. Ordinary Install never switches itself into repair. The
+native coordinator continues to own all reservation, file, account and storage
+checks; this is surface exposure of ADR-162's accepted explicit repair semantics,
+not a new recovery authority.
+
+The disposable native bootstrap fixture now deliberately interrupts publication
+with an empty consumer inventory, verifies that another request cannot change the
+original hold/journal/application, and invokes the generated Repair script with
+the original request. Earlier worker and application trees remain. Seven portable
+rendering/Chocolatey checks pass in 0.009 seconds. The changed native fixture
+compiles and links with MinGW warnings treated as errors. Logs are
+`/private/tmp/brane-windows-bootstrap-repair-portable-20261023.log` and
+`/private/tmp/brane-bootstrap-repair-native-build-20261023.log`. Real Windows
+execution is pending; the fixture opens no instance or database. Full running
+repair, qualification and public delivery remain separate.

@@ -649,11 +649,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Explicit removal authenticates and holds the selected manifest, catalog
   and installer without acquiring the archive. Its observation is scoped to the
   installer and cannot authorize candidate installation or payload use. The
-  bootstrap requires the full payload scope for install/update and the installer
-  scope for removal. Chocolatey recipes embed these same pinned inputs and invoke
+  bootstrap requires the full payload scope for install/update/repair and the
+  installer scope for removal. Explicit Repair requires the original update request
+  ID; malformed IDs or a repair ID attached to another action refuse before
+  acquisition. Repair passes the same pinned payload selection to the native
+  coordinator, which alone validates the original reservation and file journal.
+  It never becomes an ordinary retry or a new logical update. Chocolatey recipes
+  embed these same pinned inputs and invoke
   the bootstrap for each lifecycle action; application files remain outside the
   package recipe directory. No before-modify script deletes the installed app.
-  Running-instance composition and interrupted repair remain integration work.
+  Full running-instance bootstrap/Chocolatey repair remains integration work.
   Native certificate validation may use OS network retrieval and has no application
   hard deadline. A separate installer-only materializer consumes that held archive
   through a fixed embedded worker and the Windows framework ZIP reader. It creates

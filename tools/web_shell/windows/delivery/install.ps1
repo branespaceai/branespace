@@ -3,10 +3,19 @@
 trust input; downloading a feed cannot select a signer or a command to execute. #>
 [CmdletBinding()]
 param([string]$ApplicationDirectory='', [string]$PayloadDirectory='',
-    [ValidateSet('Install','Uninstall')][string]$Action='Install')
+    [ValidateSet('Install','Uninstall','Repair')][string]$Action='Install',
+    [string]$RepairRequestId='')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $uninstall=$Action -eq 'Uninstall'
+$repair=$Action -eq 'Repair'
+if ($repair) {
+    if ($RepairRequestId -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z') {
+        throw 'Repair requires the original request ID printed by the interrupted update.'
+    }
+} elseif ($PSBoundParameters.ContainsKey('RepairRequestId')) {
+    throw 'RepairRequestId is accepted only with -Action Repair.'
+}
 # RELEASE_PINS
 function Get-BranespaceVerifiedPayload {
 # EMBEDDED_VERIFIER
@@ -32,7 +41,8 @@ if ($ApplicationDirectory -cne [IO.Path]::GetFullPath($ApplicationDirectory) -or
 }
 if ($PayloadDirectory) {$PayloadDirectory=[IO.Path]::GetFullPath($PayloadDirectory)}
 $staging=$null;$verified=$null;$process=$null;$client=$null;$handler=$null
-$nativeCompleted=$false;$workspace='';$request=[guid]::NewGuid().ToString()
+$nativeCompleted=$false;$workspace=''
+$request=if ($repair) {$RepairRequestId} else {[guid]::NewGuid().ToString()}
 function Copy-BranespaceInput([string]$name,[long]$maximum,[long]$exact=0) {
     $source=$null;$output=$null;$response=$null;$cancel=[Threading.CancellationTokenSource]::new()
     try {
@@ -84,7 +94,7 @@ try {
     $verified=Get-BranespaceVerifiedPayload @selection
     $scope=if ($uninstall) {'installer'} else {'payload'}
     if (-not $verified.verified -or $verified.scope -cne $scope -or $null -eq $verified.custody) {throw 'Native verification did not retain the selected inputs.'}
-    $operation=if ($uninstall) {'remove'} elseif ([IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
+    $operation=if ($uninstall) {'remove'} elseif ($repair) {'repair'} elseif ([IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
     $arguments=@($operation,$ApplicationDirectory,$request)
     if (-not $uninstall) {$arguments+=@($ExpectedVersion,$ExpectedArchitecture,
         $ExpectedCompatibilitySha256,$ExpectedArchiveSha256,[string]$ExpectedArchiveBytes)+$AllowedSignerSha256}
@@ -109,11 +119,11 @@ try {
     }
     if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) {throw 'Installer output did not settle; retain this attempt for inspection.'}
     if ($process.ExitCode -ne 0) {throw ('Native installer exit '+$process.ExitCode+': '+$errors.Result.Trim())}
-    $expected=if ($uninstall) {'removal-complete-instance-data-retained'} elseif ($operation -ceq 'install') {'installation-complete'} else {'update-complete'}
+    $expected=if ($uninstall) {'removal-complete-instance-data-retained'} elseif ($repair) {'update-repair-complete'} elseif ($operation -ceq 'install') {'installation-complete'} else {'update-complete'}
     if (($output.Result -split '\r?\n') -cnotcontains $expected) {throw 'Installer did not confirm completion; retain this attempt for inspection.'}
     $nativeCompleted=$true
-    Write-Host ('Branespace '+$ExpectedVersion+' '+$(if ($uninstall) {'removed; instance data retained.'} elseif ($operation -ceq 'install') {'installed.'} else {'updated.'}))
-    [pscustomobject]@{completed=$true;operation=$operation;version=$ExpectedVersion;architecture=$ExpectedArchitecture;application=$ApplicationDirectory}
+    Write-Host ('Branespace '+$ExpectedVersion+' '+$(if ($uninstall) {'removed; instance data retained.'} elseif ($repair) {'repaired.'} elseif ($operation -ceq 'install') {'installed.'} else {'updated.'}))
+    [pscustomobject]@{completed=$true;operation=$operation;request_id=$request;version=$ExpectedVersion;architecture=$ExpectedArchitecture;application=$ApplicationDirectory}
 } catch {
     if ($workspace) {Write-Warning ('Installer files retained at '+$workspace+'. Request '+$request+'.')}
     throw

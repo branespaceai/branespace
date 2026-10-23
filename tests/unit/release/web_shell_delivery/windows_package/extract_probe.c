@@ -3,6 +3,7 @@
 #include "extract.h"
 #include "candidate.h"
 #include "consumer_registry.h"
+#include "owner_preparation.h"
 #include <strsafe.h>
 #include "application_files.h"
 #include <stdio.h>
@@ -68,14 +69,40 @@ static int initial_probe(BwVerifiedPayload *payload, const wchar_t *destination,
     return ok ? 0 : 79;
 }
 
+/* Real native publication with no consumers, deliberately leaving its original
+ * reservation/journal for the generated bootstrap's explicit repair action. */
+static int interrupt_update(BwVerifiedPayload *payload, const wchar_t *application) {
+    BwConsumerSnapshot *inventory = NULL;
+    BwVerifiedCandidate *candidate = NULL;
+    BwOwnerGroup *group = NULL;
+    wchar_t worker[PATH_CAPACITY];
+    size_t count = 1;
+    int ok = 0;
+    if (bw_consumers_freeze(application, 0, &inventory) != BW_CONSUMERS_OK ||
+        !bw_consumers_records(inventory, &count) || count ||
+        FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.fixture-interrupted-worker", application))) goto done;
+    candidate = bw_candidate_prepare(payload, worker, 30000);
+    if (!candidate) goto done;
+    group = bw_owner_group_open(inventory, candidate, initial_id);
+    ok = group && bw_owner_group_prepare(group) && bw_owner_group_stop(group) &&
+        bw_owner_group_publish(group);
+done:
+    /* Do not admit/complete/cancel: retain the actual native pending operation. */
+    bw_owner_group_release(group);
+    bw_candidate_release(candidate);
+    bw_consumers_release(inventory);
+    return ok ? 0 : 79;
+}
+
 int wmain(int argc, wchar_t **argv) {
     char version[24], architecture[16], compatibility[65], archive[65], pin[65];
     ULONGLONG length = 0;
+    int interrupted_update=argc==10 && !wcscmp(argv[9],L"update-interrupt");
     int candidate=argc==10 && (!wcscmp(argv[9],L"candidate") || !wcscmp(argv[9],L"candidate-hold"));
     int initial=argc==10 && (!wcscmp(argv[9],L"initial") || !wcscmp(argv[9],L"initial-bad-id") ||
         !wcscmp(argv[9],L"initial-inventory") || !wcscmp(argv[9],L"initial-interrupt") ||
         !wcscmp(argv[9],L"initial-stage"));
-    if ((argc != 9 && argc != 10) || (argc == 10 && !candidate && !initial && wcscmp(argv[9],L"1")) || !text(argv[2],version,sizeof(version)) || !text(argv[3],architecture,sizeof(architecture)) ||
+    if ((argc != 9 && argc != 10) || (argc == 10 && !candidate && !initial && !interrupted_update && wcscmp(argv[9],L"1")) || !text(argv[2],version,sizeof(version)) || !text(argv[3],architecture,sizeof(architecture)) ||
         !text(argv[4],compatibility,sizeof(compatibility)) || !text(argv[5],archive,sizeof(archive)) ||
         !text(argv[7],pin,sizeof(pin)) || !argv[6][0] || argv[6][0] == L'0') return 2;
     for (const wchar_t *p=argv[6]; *p; ++p) {
@@ -88,7 +115,8 @@ int wmain(int argc, wchar_t **argv) {
     if (!payload) return 76;
     puts("authenticated-payload"); fflush(stdout);
     int result;
-    if (initial) result=initial_probe(payload,argv[8],argv[9]);
+    if (interrupted_update) result=interrupt_update(payload,argv[8]);
+    else if (initial) result=initial_probe(payload,argv[8],argv[9]);
     else if (candidate) {
         /* Admission must retain the originally captured policy, not these
          * caller buffers after verification. */
@@ -96,7 +124,7 @@ int wmain(int argc, wchar_t **argv) {
         result=candidate_probe(payload,argv[8],!wcscmp(argv[9],L"candidate-hold"));
     } else result=bw_extract_payload(payload,argv[8],argc==10 ? 1 : 30000);
     if (!bw_payload_current(payload)) result=77;
-    if (!candidate && !initial && result==BW_EXTRACT_RETAINED) {
+    if (!candidate && !initial && !interrupted_update && result==BW_EXTRACT_RETAINED) {
         struct bw_principals principals={0};
         HANDLE root=bw_open_path(argv[8],1);
         if (!bw_principals(&principals) || root==INVALID_HANDLE_VALUE ||

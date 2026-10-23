@@ -52,6 +52,23 @@ while removal runs. It does not download or claim to verify the application
 archive. Only the native removal owner can settle accounts and remove application
 files; instance data is retained.
 
+`-Action Repair -RepairRequestId <original-request-id>` explicitly continues an
+interrupted update through the native recovery coordinator. Use the same release
+script and payload selection as the failed update, and the request ID printed by
+that attempt. For example:
+
+```powershell
+$originalRequest = Read-Host 'Request ID from the interrupted update'
+& .\install.ps1 -Action Repair -RepairRequestId $originalRequest
+```
+
+Repair authenticates the payload again and checks the original protected update
+record before continuing. It preserves the original update identity and earlier
+attempt files; it never silently starts a new update. Missing, malformed or
+inapplicable repair IDs fail. A missing or contradictory native file journal still
+requires inspection, and recovery after file completion uses the separate native
+owner repair action. Ordinary Install does not automatically switch to Repair.
+
 Confirmed success removes the bootstrap's acquired files and empty
 workspace. Failures preserve that attempt's files and request ID. A timed-out
 native process may still be running: observation does not kill it, repeat the
@@ -60,6 +77,6 @@ next. Native worker and previous-application trees have their own lifecycle and
 are not removed by this bootstrap.
 
 This remains R&D. Automatic elevation, desktop entry integration, the complete
-Chocolatey running-instance workflow, interrupted repair and production release
-assembly/signing remain separate work. Focused Windows checks use disposable
-certificates and inert application entries; they are not a qualified distribution.
+Chocolatey running-instance workflow, full running-instance installer repair and
+production release assembly/signing remain separate work. Focused Windows checks
+use disposable certificates and inert application entries; they are not a qualified distribution.
