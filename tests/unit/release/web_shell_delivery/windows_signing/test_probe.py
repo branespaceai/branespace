@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -49,7 +50,7 @@ function RunQuiet([string]$executable,[string[]]$arguments,[int]$seconds,[string
 }
 try {
     $accepted=$false
-    try {ScanCode $scanner $file;$accepted=$true} catch {}
+    try {ScanCode $scanner $file;$accepted=$true} catch {if($case -eq 'success'){throw}}
     if($called -ne 1 -or $report.scan_requests -ne 1){throw 'Scanner call was not observed.'}
     @{accepted=$accepted;scan_requests=$report.scan_requests;signatures_requested=0}|ConvertTo-Json -Compress
 } finally {
@@ -96,7 +97,7 @@ function VerifySigned([string]$candidate) {
 }
 try {
     $accepted=$false
-    try {SignCatalog $scanner $file;$accepted=$true} catch {}
+    try {SignCatalog $scanner $file;$accepted=$true} catch {if($case -eq 'success'){throw}}
     if($called -ne 1 -or $report.scan_requests -ne 1 -or $report.signature_requests -ne 1) {
         throw 'Catalog call was not observed exactly once.'
     }
@@ -118,6 +119,8 @@ class SigningScanGateTests(unittest.TestCase):
         encoded = base64.b64encode((setup + script).encode("utf-16le")).decode()
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            # A pwsh -> Python -> powershell.exe chain otherwise inherits PS7 modules.
+            env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=15,

@@ -889,7 +889,7 @@ jobs:
         with:
           name: windows-native-inputs-${{ github.sha }}-${{ github.run_attempt }}
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
           path: |
             ${{ runner.temp }}/branespace-application-signing/signed-native/
             ${{ runner.temp }}/branespace-application-signing/result.json

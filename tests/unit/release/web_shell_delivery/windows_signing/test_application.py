@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -44,7 +45,8 @@ foreach($name in @('Branespace.exe','BranespaceService.exe','BranespaceInstaller
 if($case -eq 'extra'){[IO.File]::WriteAllText((Join-Path $inputDirectory 'other.exe'),'other')}
 if($case -eq 'stream'){Set-Content -LiteralPath (Join-Path $inputDirectory 'Branespace.exe') -Stream extra -Value data}
 $accepted=$false;$count=0
-try {$captured=CaptureApplicationInputs $inputDirectory;$count=$captured.Count;$accepted=$true} catch {}
+try {$captured=CaptureApplicationInputs $inputDirectory;$count=$captured.Count;$accepted=$true}
+catch {if($case -eq 'success'){throw}}
 @{accepted=$accepted;captured=$count;signatures_requested=$report.signature_requests}|ConvertTo-Json -Compress
 """
 
@@ -66,7 +68,8 @@ function VerifySigned([string]$path) {
     if($case -eq 'signature'){throw 'Wrong signature.'}
 }
 $accepted=$false
-try {SignExecutable @{} 'signtool.exe' @{Thumbprint='exact certificate'} $file;$accepted=$true} catch {}
+try {SignExecutable @{} 'signtool.exe' @{Thumbprint='exact certificate'} $file;$accepted=$true}
+catch {if($case -eq 'success'){throw}}
 @{accepted=$accepted;scans=$scans;signs=$signs;verifications=$verifications;
   requested=$report.signature_requests;outcome=$report.signing_outcome}|ConvertTo-Json -Compress
 """
@@ -82,7 +85,8 @@ function SignExecutable($scanner,[string]$tool,$certificate,[string]$file) {
     [IO.File]::WriteAllText($file,'signed')
 }
 $accepted=$false
-try {SignApplicationEntries $captured @{} 'signtool.exe' @{};$accepted=$true} catch {}
+try {SignApplicationEntries $captured @{} 'signtool.exe' @{};$accepted=$true}
+catch {if($case -eq 'success'){throw}}
 $record=Join-Path $work 'signed-native/native-inputs.json'
 @{accepted=$accepted;calls=$calls;record_published=(Test-Path -LiteralPath $record);
   remaining_diagnostics=@(Get-ChildItem -LiteralPath (Join-Path $work 'signed-native') -File).Count
@@ -99,6 +103,8 @@ class ApplicationSigningTests(unittest.TestCase):
         encoded = base64.b64encode(program.encode("utf-16le")).decode()
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            # A pwsh -> Python -> powershell.exe chain otherwise inherits PS7 modules.
+            env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=15,

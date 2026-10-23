@@ -122,3 +122,9 @@ preparation records their hashes. The installer remains an acquisition input
 outside the runtime. Final application assembly, authenticated archive/catalog
 construction and qualification are subsequent steps; signed entrypoints alone
 do not constitute an installable release.
+
+The native Python test harness clears only inherited `PSModulePath` when it
+starts Windows PowerShell. This follows Microsoft's documented
+[PowerShell 7 child-process behavior](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath):
+a Python intermediary otherwise carries the newer shell's modules into Windows
+PowerShell 5.1. No machine or user environment setting is changed.
