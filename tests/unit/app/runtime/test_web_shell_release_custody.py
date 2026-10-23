@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import copy
 import csv
+import ctypes
 import dataclasses
 import hashlib
 import io
@@ -13,7 +14,7 @@ import types
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.web_shell.release_custody import (
     WEB_SHELL_ARCHIVE_ROOT,
@@ -30,6 +31,7 @@ from branespace.app.runtime.web_shell.runtime_support import (
     RuntimeHost,
     SupportProfileError,
     current_host,
+    host_architecture,
     require_supported_host,
     validate_observations,
     validate_profile,
@@ -331,6 +333,57 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
         self.assertEqual(host.libc_version, "")
         self.assertEqual(host.systemd_version, 0)
         self.assertEqual(host.os_version, "7.0.14-linuxkit")
+
+    def windows_machine_api(self, *, process=0, native=0x8664, success=True):
+        def observe(_handle, process_result, native_result):
+            ctypes.cast(process_result, ctypes.POINTER(ctypes.c_ushort))[0] = process
+            ctypes.cast(native_result, ctypes.POINTER(ctypes.c_ushort))[0] = native
+            return int(success)
+
+        return types.SimpleNamespace(
+            GetCurrentProcess=Mock(return_value=-1), IsWow64Process2=Mock(side_effect=observe)
+        )
+
+    def test_windows_host_ignores_missing_or_misleading_environment_architecture(self):
+        for ambient in ("", "ARM64", "unsupported"):
+            with (
+                self.subTest(ambient=ambient),
+                patch("sys.platform", "win32"),
+                patch("platform.machine", return_value=ambient),
+                patch("ctypes.WinDLL", return_value=self.windows_machine_api(), create=True),
+            ):
+                self.assertEqual(host_architecture(), "AMD64")
+                self.assertEqual(current_host().architecture, "AMD64")
+
+    def test_windows_host_does_not_admit_emulation_unknown_or_failed_os_query(self):
+        for observation in (
+            {"process": 0x8664, "native": 0xAA64},
+            {"process": 0x14C},
+            {"native": 0x14C},
+            {"native": 0},
+            {"success": False},
+        ):
+            with (
+                self.subTest(observation=observation),
+                patch("sys.platform", "win32"),
+                patch("platform.machine", return_value="AMD64"),
+                patch(
+                    "ctypes.WinDLL",
+                    return_value=self.windows_machine_api(**observation),
+                    create=True,
+                ),
+            ):
+                self.assertEqual(host_architecture(), "")
+
+    def test_windows_host_api_unavailability_does_not_fall_back_to_environment(self):
+        for error in (OSError, AttributeError):
+            with (
+                self.subTest(error=error),
+                patch("sys.platform", "win32"),
+                patch("platform.machine", return_value="AMD64"),
+                patch("ctypes.WinDLL", side_effect=error, create=True),
+            ):
+                self.assertEqual(host_architecture(), "")
 
     def test_host_probe_records_windows_build_and_kind_independently(self):
         with (

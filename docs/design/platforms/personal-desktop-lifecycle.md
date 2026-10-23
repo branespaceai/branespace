@@ -23604,3 +23604,48 @@ This is x86-64 execution through Docker emulation, not physical-host release
 qualification. A graphical desktop, complete installed application lifecycle,
 signed release automation and explicit owner qualification remain separate.
 The existing ARM64 build was not repeated; its focused policy tests pass.
+
+
+### Windows host admission under the desktop environment — R&D, 2026-10-23
+
+A read-only probe through the prepared Windows runtime reproduced a host-admission
+defect: the deliberately restricted desktop environment removes the processor
+variables used by Python's `platform.machine()`. On the native x64 VM it returned
+an empty string; a misleading inherited value made it report ARM64. This affects
+the actual release verifier, which the earlier running-update fixtures replace
+with fixture verification. Those lifecycle results remain valid within that scope.
+
+The runtime-support owner now queries Windows `IsWow64Process2` for native machine
+identity and refuses an emulated process, an unknown machine or an unavailable
+query. Both current support profiles and the older exact-host envelope use that
+observation. Other operating systems retain their existing observer. This corrects
+the implementation of ADR-126's existing native-host requirement; it adds no
+platform, fallback or new authority.
+
+The corrected source, loaded only in the diagnostic process, admitted the real
+Windows Server 2025 x64 / CPython 3.14.8 host with both the actual restricted
+desktop environment and a misleading ARM64 environment value. The product's
+profile validator ran with a bounded synthetic release profile. No installed
+application, service, instance or database was changed. Evidence is retained in
+`/private/tmp/brane-windows-application-20261023/host_admission_probe_fixed.stdout`
+and `host_admission_corrected_native.stdout`. These are focused observations, not
+a complete release-verification or qualification result.
+
+Verification:
+
+```text
+python -B -m unittest tests.unit.app.runtime.test_web_shell_release_custody
+# 18 tests passed in 6.162 seconds.
+python -B -m ruff check --no-cache branespace/app/runtime/web_shell/runtime_support.py branespace/app/runtime/web_shell/release_custody.py tests/unit/app/runtime/test_web_shell_release_custody.py
+python -B -m ruff format --no-cache --check branespace/app/runtime/web_shell/runtime_support.py branespace/app/runtime/web_shell/release_custody.py tests/unit/app/runtime/test_web_shell_release_custody.py
+# Both passed.
+```
+
+The test-inventory API discovered and validated 22,525 tests in 1,832 modules
+after the three new regressions; discovery executed no product suite.
+`python -B tools/repository/architecture_guard.py --check` passed with the same
+491 existing size warnings. The affected directories retain 15 entries and each
+changed source file remains below 1,000 physical lines. Review
+checked the native API types, emulation refusal, legacy architecture spelling
+and unchanged non-Windows behavior. The complete installed application remains
+the next integration boundary; no canonical artifact or dependent pin changed.

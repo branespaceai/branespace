@@ -7,6 +7,7 @@ Exact qualification observations remain separate from these declared bounds.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import platform
 import re
@@ -170,6 +171,33 @@ class RuntimeHost:
     systemd_version: int = 0
 
 
+def host_architecture() -> str:
+    """Observe native Windows identity without trusting inherited environment fields."""
+    if sys.platform != "win32":
+        return platform.machine()
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.argtypes = []
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.IsWow64Process2.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_ushort),
+            ctypes.POINTER(ctypes.c_ushort),
+        ]
+        kernel.IsWow64Process2.restype = ctypes.c_int
+        process, native = ctypes.c_ushort(), ctypes.c_ushort()
+        if (
+            not kernel.IsWow64Process2(
+                kernel.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)
+            )
+            or process.value
+        ):
+            return ""  # Unknown or emulated is not a supported native host.
+        return {0x8664: "AMD64", 0xAA64: "ARM64"}.get(native.value, "")
+    except AttributeError, OSError:
+        return ""
+
+
 def current_host() -> RuntimeHost:
     """Observe the running interpreter and native OS; unknown facts stay unknown.
 
@@ -216,7 +244,7 @@ def current_host() -> RuntimeHost:
     return RuntimeHost(
         name,
         os_version,
-        platform.machine(),
+        host_architecture(),
         platform.python_implementation(),
         platform.python_version(),
         libc_family,

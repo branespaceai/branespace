@@ -52,6 +52,7 @@ from branespace.app.runtime.web_shell.installed_core import (
 from branespace.app.runtime.web_shell.runtime_support import (
     SupportProfileError,
     current_host,
+    host_architecture,
     require_supported_host,
     validate_observations,
 )
@@ -482,7 +483,7 @@ def _validate_runtime_envelope(*, record: Mapping[str, object], lock: Mapping[st
     )
     host = _mapping(lock.get("qualified_host"), label="Core qualified host")
     current_platform = sys.platform
-    current_architecture = platform.machine().lower()
+    current_architecture = host_architecture().lower()
     current_python = platform.python_version()
     current_operating_system = (
         "macos" if current_platform == "darwin" else platform.system().lower()
