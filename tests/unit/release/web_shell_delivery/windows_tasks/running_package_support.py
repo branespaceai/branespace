@@ -77,7 +77,7 @@ def verify_schema_backup(home, paths, prior_binding, installation_id, update_id)
     record = read_json(attempt / ("backup-" + installation_id + ".json"))
     assert record["backup_required"] and record["manifest_digest"]
     assert record["source_migration_digest"] != migration_manifest_digest()
-    archive = attempt / ("backup-" + installation_id)
+    archive = attempt / ("backup-capture-" + record["capture_ids"][-1])
     manifest = verify_personal_backup(home=home, backup_directory=archive)
     assert manifest.revision == prior_binding.admitted_revision
     assert manifest.receipt().manifest_digest == record["manifest_digest"]

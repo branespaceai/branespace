@@ -646,10 +646,11 @@ consumer = SimpleNamespace(paths=paths, selection=selection)
 attempt = home.parent/'attempt'
 attempt.mkdir(mode=0o700)
 record_path = attempt/('backup-'+selection.installation_id+'.json')
-archive = attempt/('backup-'+selection.installation_id)
 if expected.storage.database_backup_required:
     storage.inspect_selected_core_update_backup(home, expected=expected)
 personal_backup.stage_update_backups(attempt, (plan,), (expected,))
+capture_ids = read_json(record_path)['capture_ids']
+archive = attempt/('backup-capture-'+capture_ids[-1]) if capture_ids else None
 def capture(custody):
     personal_backup.capture_update_backups(attempt, (consumer,), (plan,), (expected,), {home: custody})
     return personal_backup.update_backup_arguments(attempt, plan, scope=expected)
@@ -948,7 +949,7 @@ with personal_storage_maintenance(home) as custody:
         options = capture(custody)
     assert options == {'source_migration_digest': expected.storage.migration_digest}
     assert read_history_binding(home, before.identity) is None
-    assert not archive.exists()
+    assert archive is None and not list(attempt.glob('backup-capture-*'))
     stage_maintenance(home, expected.intent)
     result = storage.resume_selected_core_update(home, custody=custody, expected=expected.intent, **options)
     assert result.applied_count == 0 and capture_settled_binding(home) == after

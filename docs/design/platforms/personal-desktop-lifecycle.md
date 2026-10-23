@@ -55,10 +55,11 @@ creation or signing credential was performed or obtained by this work.
 The remaining completion checklist, in dependency order, is:
 
 1. Finish clean Windows schema-update acknowledgement and explicit
-   recovery before owner/file settlement, plus resolution of incomplete native
-   captures. All installation-owner paths compose required backups. Direct and
-   POSIX package repair now recover a completed capture's lost acknowledgement
-   or begin a proven untouched capture before replacing files.
+   recovery before owner/file settlement. All installation-owner paths compose
+   required backups. Direct and POSIX package repair recover a completed capture's
+   lost acknowledgement or begin an untouched capture. Explicit repair also has a
+   focused native SQLite pass for preserving incomplete captures and creating a
+   separate recovery point under renewed custody; Windows pre-file repair remains open.
 2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
    Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
@@ -21683,3 +21684,83 @@ inputs are unchanged. The subsequent repair-button change is not part of this
 headless update fixture. The previous fixture's signing identity was confirmed
 removed before asking the owner to prepare this new one. Full native schema-update
 acknowledgement and final cleanup remain pending; no release qualification is claimed.
+
+
+### Explicit repair after an unconfirmed backup capture — R&D, 2026-10-23
+
+The prior direct-repair fixture confirmed that incomplete or unretained native
+archives left an update held with no usable repair path. The two original checks
+passed in 24.924 seconds while asserting that refusal; their log is
+`/private/tmp/brane-partial-backup-before-20261023.log`.
+
+The existing owner-authorized Repair action now distinguishes three cases. An
+untouched destination permits its original capture once. Independently retained
+completion is reverified and read back without another capture. Without completion
+proof, explicit pre-replacement repair rechecks the original selected database and
+migration scope under exclusive maintenance, records a new capture identity, and
+creates a separate recovery point through the same trusted adapter interface.
+Every earlier identity and output path remains intact and unconfirmed. The old
+native operation may have produced files; this implementation neither overwrites
+its destination nor declares its outcome. A failure propagates without looping.
+Malformed provenance, changed storage, indirect paths or a damaged retained archive
+still refuse before file replacement. This adds no restoration or rollback action.
+
+This implements the accepted ADR-162 explicit-repair and ADR-175 capture boundaries:
+installation ownership, selected storage, native exclusion and recovery admission
+remain unchanged. The private update-backup journal is version 2 and records the
+ordered capture identities; only its last identity may carry the current completed
+manifest digest. The archive/anchor format is unchanged. Old disposable version-1
+update journals have no compatibility conversion. The pending Windows completion
+fixture remains pinned to its separate source snapshot and is not modified here.
+
+The nine direct native-update checks passed in 100.695 seconds, including both
+partial/unretained cases through final file exchange and schema admission. Seven
+additional fault checks passed in 53.781 seconds: partial native bytes, a second
+interrupted capture without an automatic loop, damaged independent completion,
+invalid capture identities/malformed manifests/indirect paths, changed migration
+receipts, released custody and the POSIX package participant's repair call. These
+use real SQLite backups, independent provenance, protected files and native
+application custody where applicable; release admission and service registration
+retain their documented fixture substitutions.
+
+Commands used the project Python with `-B -m unittest -v`:
+
+```text
+tests.system.substrate.migration_profiles.test_direct_update_backup.DirectUpdateBackupTests
+tests.system.substrate.migration_profiles.test_backup_capture_repair.BackupCaptureRepairTests
+```
+
+Logs are `/private/tmp/brane-partial-backup-direct-20261023.log` and
+`/private/tmp/brane-partial-backup-repair-fixed-20261023.log`. The first new fault
+fixture incorrectly expected a raw `OSError`; SQLite correctly translated it to
+`CoreStorageUnavailable`. The corrected fixture requires the injected interruption
+to have actually run before accepting either error. Its earlier failure log remains
+`/private/tmp/brane-partial-backup-repair-20261023.log`. One initial command also had
+a misspelled test module; that import error was corrected before the full direct run.
+
+The related update/admission/restore integration and architecture run passed
+**33 checks in 86.442 seconds**:
+
+```text
+tests.integration.substrate.restore.sqlite.test_personal_backup.SQLiteUpdateBackupAdmissionTests
+tests.integration.substrate.restore.sqlite.test_personal_backup.SQLitePersonalBackupTests.test_writer_loss_after_native_copy_cannot_retain_completion
+tests.architecture.application.test_backup_storage_boundary
+tests.architecture.application.test_desktop_service_boundary
+```
+
+Its log is `/private/tmp/brane-partial-backup-integration-20261023.log`. Together
+with the direct and fault cases this is 49 focused passing checks. Scoped Ruff,
+format and `git diff --check` passed. `python -B tools/repository/architecture_guard.py
+--check` passed with 7,390 source files, 1,363 Git-owned directories, 949 legacy
+Python packages and the unchanged 486 warning-threshold observations; log:
+`/private/tmp/brane-partial-backup-structure-20261023.log`. The final review checked
+that new capture selection occurs only in explicit repair, exact old storage is
+reinspected before recording another identity, retained proof cannot be bypassed
+by a new archive, and admission uses the selected completed capture. No database
+implementation, production claim or ownership rule changed.
+
+The selected-provider ports and database implementations did not change. This is
+focused SQLite and composition evidence, not an interrupted native-tool rehearsal
+for every external database, Windows pre-file repair, a complete installer lifecycle
+or release qualification. No application artifact rebuild, dependent-repository
+repin, production publication, main-checkout integration or dev-data reset follows.

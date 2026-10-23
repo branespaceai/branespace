@@ -956,9 +956,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   With intact old files, repair reconciles every private backup before returning
   file-replacement custody. A completed archive needs its independent retained
   receipt and fresh verification; a missing archive directory proves capture never
-  began, while partial or unconfirmed outputs remain held. Equal-byte reinstalls
-  use each participant's actual stopped/backed-up state. No backup acknowledgement
-  grants restoration, database downgrade or uncertain-effect replay.
+  began. Explicit pre-replacement repair may record a separate capture identity
+  when the current output has no retained completion proof. It rechecks the original
+  database/schema under exclusive custody, preserves every prior identity and path,
+  and attempts one new selected-adapter capture. An error does not start another
+  attempt; no earlier unknown outcome becomes success or failure. Malformed proof,
+  changed custody and a damaged retained archive still refuse recovery. Normal
+  startup and repeated backup commands cannot select this repair path. Equal-byte
+  reinstalls use each participant's actual stopped/backed-up state. No backup
+  acknowledgement grants restoration, database downgrade or uncertain-effect replay.
   Registration retirement uses the same native peer checks and prepares every
   owner before any retirement. After work settlement and retained runtime custody,
   launchd unloads the exact saved job before its definition is removed; systemd

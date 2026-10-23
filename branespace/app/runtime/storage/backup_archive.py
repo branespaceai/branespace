@@ -198,17 +198,29 @@ def read_manifest(directory: Path, *, retained: RetainedCoreBackup):
     return manifest
 
 
-def read_retained_manifest(directory: Path, lease):
-    """The archive may name an index key; only independent anchor custody grants provenance."""
+def inspect_retained_manifest(directory: Path, lease) -> CoreBackupManifest | None:
+    """Return retained provenance, or its absence; malformed or changed proof still fails.
+
+    Absence does not classify an earlier native capture as failed or authorize
+    reuse of its files. Only a separately authorized capture may use a new path.
+    """
     with private_archive_directory(directory) as descriptor:
         raw = _read_bytes(descriptor, _MANIFEST, max_bytes=65536)
     if raw is None:
-        raise CoreStorageUnavailable("Backup manifest is missing.")
+        return None
     candidate = CoreBackupManifest.from_bytes(raw)
     receipt = lease.retained_backup(candidate.backup_id)
     if receipt is None:
-        raise CoreStorageUnavailable("Backup has no independently retained provenance.")
+        return None
     return read_manifest(directory, retained=receipt)
+
+
+def read_retained_manifest(directory: Path, lease):
+    """The archive may name an index key; only independent anchor custody grants provenance."""
+    manifest = inspect_retained_manifest(directory, lease)
+    if manifest is None:
+        raise CoreStorageUnavailable("Backup has no independently retained provenance.")
+    return manifest
 
 
 def validate_archive_destination(directory, home, anchor):

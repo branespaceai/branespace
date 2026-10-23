@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from branespace.app.runtime.desktop import management
 from branespace.app.runtime.desktop.files import (
@@ -22,7 +22,7 @@ from branespace.app.runtime.desktop.runner import UPDATE_REVIEW_PENDING, read_st
 from branespace.app.runtime.desktop.selection import load, paths_for
 from branespace.app.runtime.storage.backup_archive import (
     CoreBackupManifest,
-    read_retained_manifest,
+    inspect_retained_manifest,
     validate_archive_destination,
 )
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -171,9 +171,12 @@ def _prepare_running(home, selection, binding, directory):
         raise BackupPostponed("The service could not confirm idle preparation.")
 
 
-def _update_backup_paths(attempt, plan):
-    stem = "backup-" + plan.before.installation_id
-    return attempt / (stem + ".json"), attempt / stem
+def _update_backup_path(attempt, plan):
+    return attempt / ("backup-" + plan.before.installation_id + ".json")
+
+
+def _capture_directory(attempt, value):
+    return attempt / ("backup-capture-" + value["capture_ids"][-1])
 
 
 def stage_update_backups(attempt, plans, scopes):
@@ -181,9 +184,11 @@ def stage_update_backups(attempt, plans, scopes):
 
     An incomplete capture cannot erase this requirement. The independent archive
     receipt is recorded only after native/database/file verification succeeds.
+    Capture identities retain every destination; only the final identity can have
+    the recorded manifest digest. Earlier identities remain unconfirmed evidence.
     """
     for plan, scope in zip(plans, scopes, strict=True):
-        path, _ = _update_backup_paths(attempt, plan)
+        path = _update_backup_path(attempt, plan)
         if scope is not None and (
             scope.intent.before != plan.storage_before or scope.intent.after != plan.storage_after
         ):
@@ -194,7 +199,7 @@ def stage_update_backups(attempt, plans, scopes):
             path,
             json_bytes(
                 {
-                    "schema": "branespace.update_backup.v1",
+                    "schema": "branespace.update_backup.v2",
                     "registration": plan.evidence(),
                     "maintenance": None
                     if scope is None
@@ -204,13 +209,16 @@ def stage_update_backups(attempt, plans, scopes):
                     else scope.storage.applied_migration_digest,
                     "backup_required": scope is not None and scope.storage.database_backup_required,
                     "manifest_digest": None,
+                    "capture_ids": [str(uuid4())]
+                    if scope is not None and scope.storage.database_backup_required
+                    else [],
                 }
             ),
         )
 
 
 def _update_backup_record(attempt, plan, *, expected):
-    path, _ = _update_backup_paths(attempt, plan)
+    path = _update_backup_path(attempt, plan)
     value = read_json(path)
     keys = {
         "schema",
@@ -219,17 +227,29 @@ def _update_backup_record(attempt, plan, *, expected):
         "source_migration_digest",
         "backup_required",
         "manifest_digest",
+        "capture_ids",
     }
     if (
         not isinstance(value, dict)
         or set(value) != keys
-        or value["schema"] != "branespace.update_backup.v1"
+        or value["schema"] != "branespace.update_backup.v2"
         or value["registration"] != plan.evidence()
         or type(value["backup_required"]) is not bool
     ):
         raise DesktopServiceError("update_storage_recovery_required")
     if value["maintenance"] != (None if expected is None else expected.to_bytes().decode("ascii")):
         raise DesktopServiceError("storage_selection_changed")
+    captures = value["capture_ids"]
+    try:
+        if (
+            type(captures) is not list
+            or any(type(item) is not str or str(UUID(item)) != item for item in captures)
+            or len(set(captures)) != len(captures)
+            or bool(captures) != value["backup_required"]
+        ):
+            raise ValueError
+    except ValueError, TypeError, AttributeError:
+        raise DesktopServiceError("update_storage_recovery_required") from None
     source, digest = value["source_migration_digest"], value["manifest_digest"]
     if digest is not None and (
         type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}", digest) is None
@@ -265,7 +285,7 @@ def capture_update_backups(attempt, consumers, plans, scopes, storage):
             or scope.storage.applied_migration_digest != value["source_migration_digest"]
         ):
             raise DesktopServiceError("storage_selection_changed")
-        path, destination = _update_backup_paths(attempt, plan)
+        path, destination = _update_backup_path(attempt, plan), _capture_directory(attempt, value)
         history = read_history_binding(home, plan.storage_before.identity)
         manifest = capture_selected_core_update_backup(
             home=home,
@@ -274,6 +294,8 @@ def capture_update_backups(attempt, consumers, plans, scopes, storage):
             directory=destination,
             admission_directory=None if history else consumer.paths.directory / "recovery",
         )
+        if _update_backup_record(attempt, plan, expected=expected) != value:
+            raise DesktopServiceError("storage_selection_changed")
         write_bytes(
             path,
             json_bytes({**value, "manifest_digest": manifest.receipt().manifest_digest}),
@@ -306,7 +328,7 @@ def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
         return arguments
     if value["manifest_digest"] is None:
         raise DesktopServiceError("update_storage_recovery_required")
-    _, destination = _update_backup_paths(attempt, plan)
+    destination = _capture_directory(attempt, value)
     return {
         **arguments,
         "backup_directory": destination,
@@ -315,12 +337,13 @@ def update_backup_arguments(attempt, plan, *, scope=None, publication=None):
 
 
 def recover_update_backups(attempt, consumers, plans, scopes, storage):
-    """Explicit pre-replacement recovery: prove completion or start an untouched capture.
+    """Explicit repair proves a capture or authorizes one separate recovery point.
 
-    A capture creates and flushes its unique destination before invoking native
-    backup. Existing partial outputs cannot be retried or overwritten. A lost
-    updater acknowledgement can be recovered only from independently retained
-    provenance and fresh verification of the original archive.
+    A lost acknowledgement requires retained provenance and fresh verification.
+    Without completion proof, retain the earlier capture identity and every byte,
+    and record a new destination before starting one capture under fresh custody.
+    No partial path is reused, no unknown outcome is reclassified, and failure
+    propagates without another attempt. This is never called by automatic restart.
     """
     from .storage import (
         inspect_selected_core_update_under_maintenance,
@@ -332,18 +355,21 @@ def recover_update_backups(attempt, consumers, plans, scopes, storage):
         require_storage_maintenance(storage[home], home)
         if consumer.paths.home != home or capture_settled_binding(home) != plan.storage_before:
             raise DesktopServiceError("storage_selection_changed")
-        if scope is None and plan.storage_before != plan.storage_after:
-            scope = inspect_selected_core_update_under_maintenance(
+        if plan.storage_before != plan.storage_after:
+            current = inspect_selected_core_update_under_maintenance(
                 home, before=plan.storage_before, after=plan.storage_after, custody=storage[home]
             )
-            scope.storage.require_compatible_forward()
+            current.storage.require_compatible_forward()
+            if scope is not None and scope != current:
+                raise DesktopServiceError("storage_selection_changed")
+            scope = current
         value = inspect_update_backup(attempt, plan, scope=scope)
         if not value["backup_required"]:
             continue
         if value["manifest_digest"] is not None:
             verify_update_backups(attempt, (plan,), (scope,), storage)
             continue
-        path, destination = _update_backup_paths(attempt, plan)
+        path, destination = _update_backup_path(attempt, plan), _capture_directory(attempt, value)
         try:
             destination.lstat()
         except FileNotFoundError:
@@ -353,7 +379,19 @@ def recover_update_backups(attempt, consumers, plans, scopes, storage):
         if binding is None:
             raise DesktopServiceError("update_storage_recovery_required")
         with exclusive_history(home, custody=storage[home], binding=binding) as anchor:
-            manifest = read_retained_manifest(destination, anchor)
+            manifest = inspect_retained_manifest(destination, anchor)
+        if manifest is None:
+            if inspect_update_backup(attempt, plan, scope=scope) != value:
+                raise DesktopServiceError("storage_selection_changed")
+            # All earlier entries remain unconfirmed. Their native exporters may
+            # have produced files; neither their paths nor their receipts change.
+            write_bytes(
+                path,
+                json_bytes({**value, "capture_ids": [*value["capture_ids"], str(uuid4())]}),
+                replace=True,
+            )
+            capture_update_backups(attempt, (consumer,), (plan,), (scope,), storage)
+            continue
         digest = manifest.receipt().manifest_digest
         manifest = verify_selected_core_update_backup(
             home,

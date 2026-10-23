@@ -5,6 +5,7 @@ synthetic. The candidate owns its real changed migration catalog; native file
 exchange, database backup/admission and private registrations are exercised.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -25,6 +26,23 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.substrate.restore.sqlite import test_personal_backup as backup_tests
 from tests.unit.app.desktop.fixtures import NormalDirectUpdateFixture
 from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
+
+
+def backup_record(attempt, installation_id):
+    path = attempt / ("backup-" + installation_id + ".json")
+    value = read_json(path)
+    return path, value, attempt / ("backup-capture-" + value["capture_ids"][-1])
+
+
+def retained_files(directory):
+    result = {}
+    for path in directory.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as stream:
+                result[str(path.relative_to(directory))] = hashlib.file_digest(
+                    stream, "sha256"
+                ).hexdigest()
+    return result
 
 
 def exercise(home, binary, mode):
@@ -65,34 +83,30 @@ def exercise(home, binary, mode):
             fixture.assertEqual(bundles.fingerprint(fixture.app), original)
             fixture.assertEqual(capture_settled_binding(home), before)
             attempt = next(fixture.app.parent.glob(".branespace-app-updates/normal-*"))
-            archive = attempt / ("backup-" + fixture.selected.installation_id)
+            _, prior_record, archive = backup_record(attempt, fixture.selected.installation_id)
             fixture.assertEqual(archive.exists(), mode != "before_capture")
-            fixture.assertIsNone(read_json(archive.with_suffix(".json"))["manifest_digest"])
+            fixture.assertIsNone(prior_record["manifest_digest"])
+            original_files = retained_files(archive) if archive.exists() else None
             repair = fixture.inspect()
             fixture.assertEqual(repair["state"], "update_repair_ready")
-            if mode in {"unretained_backup", "incomplete_backup"}:
-                with (
-                    patch.object(storage, "capture_selected_core_update_backup") as capture,
-                    fixture.assertRaises(direct_update.DirectUpdateIncomplete) as failure,
-                ):
-                    fixture.apply(repair["expected_update"])
-                fixture.assertIsInstance(failure.exception.__cause__, CoreStorageUnavailable)
-                capture.assert_not_called()
-                fixture.assertEqual(bundles.fingerprint(fixture.app), original)
-                fixture.assertEqual(capture_settled_binding(home), before)
-                fixture.assertTrue(
-                    (
-                        fixture.app.parent / f".{fixture.app.name}.branespace-update-pending"
-                    ).is_file()
-                )
-                return
             with patch.object(
                 storage,
                 "capture_selected_core_update_backup",
                 wraps=storage.capture_selected_core_update_backup,
             ) as capture:
                 result = fixture.apply(repair["expected_update"])
-            fixture.assertEqual(capture.call_count, int(mode == "before_capture"))
+            fixture.assertEqual(capture.call_count, int(mode != "capture_ack_lost"))
+            _, recovered_record, recovered_archive = backup_record(
+                attempt, fixture.selected.installation_id
+            )
+            if mode in {"unretained_backup", "incomplete_backup"}:
+                fixture.assertEqual(
+                    recovered_record["capture_ids"][:-1], prior_record["capture_ids"]
+                )
+                fixture.assertNotEqual(recovered_archive, archive)
+                fixture.assertEqual(retained_files(archive), original_files)
+            else:
+                fixture.assertEqual(recovered_record["capture_ids"], prior_record["capture_ids"])
         elif mode in {
             "before_exchange",
             "after_exchange",
@@ -119,7 +133,7 @@ def exercise(home, binary, mode):
                 fixture.assertEqual(capture_settled_binding(home), before)
             if mode == "corrupt_before_exchange":
                 attempt = next(fixture.app.parent.glob(".branespace-app-updates/normal-*"))
-                archive = attempt / ("backup-" + fixture.selected.installation_id)
+                _, _, archive = backup_record(attempt, fixture.selected.installation_id)
                 with (archive / "core.dump").open("ab") as stream:
                     stream.write(b"damaged")
                 repair = fixture.inspect()
@@ -159,8 +173,7 @@ def exercise(home, binary, mode):
         fixture.assertEqual(result["state"], "updated")
         fixture.assertEqual(result["restarted_instances"], 0)
         attempt = fixture.app.parent / ".branespace-app-updates" / ("normal-" + result["update_id"])
-        archive = attempt / ("backup-" + fixture.selected.installation_id)
-        record = read_json(archive.with_suffix(".json"))
+        _, record, archive = backup_record(attempt, fixture.selected.installation_id)
         fixture.assertTrue(record["backup_required"] and record["manifest_digest"])
         after = capture_settled_binding(home)
         fixture.assertEqual(after.identity, before.identity)
@@ -226,8 +239,8 @@ class DirectUpdateBackupTests(unittest.TestCase):
     def test_pre_capture_interruption_starts_the_original_backup_once(self):
         self.check("before_capture")
 
-    def test_archive_without_independent_completion_cannot_be_admitted_or_recaptured(self):
+    def test_unretained_archive_is_preserved_while_explicit_repair_captures_separately(self):
         self.check("unretained_backup")
 
-    def test_incomplete_backup_preserves_files_and_cannot_be_recaptured(self):
+    def test_incomplete_backup_is_preserved_while_explicit_repair_captures_separately(self):
         self.check("incomplete_backup")
