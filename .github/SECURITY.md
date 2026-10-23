@@ -535,7 +535,15 @@ Branespace is currently a local-first, same-user, trusted-host system:
   at the saved Shell origin; a busy origin refuses repair instead of choosing a
   different port. Only then may it perform one verified continuation through the
   existing named-pipe handoff. Private records never recreate old process handles.
-  Repair before native file completion remains unfinished implementation work.
+  The installer-only file-recovery routine can now reconcile a retained publication
+  journal against the exact NTFS directory and entry-file identities. Only the two
+  layouts adjacent to its last flushed attempt are admitted; the routine continues
+  proven unfinished moves without overwriting destinations or clearing the startup
+  hold. A previously archived file journal is read back before finishing its pending
+  receipt. Changed objects, contradictory progress and concurrent custody refuse.
+  Native fault checks cover this bounded file phase. Connecting it to the original
+  multi-account participant recovery and installer entry remains unfinished work;
+  the helper itself proves no private settlement, backup or storage admission.
   Post-completion recovery passes native custody and real Core/Shell checks with
   substituted release admission and task dispatch; a full installer repair remains
   unproven. The Windows desktop exposes the existing inspected, confirmed repair

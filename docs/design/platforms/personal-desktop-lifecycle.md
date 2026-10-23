@@ -24,7 +24,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass | Clean Windows schema-update acknowledgement and interruption recovery; incomplete native-capture resolution; complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass | Clean Windows schema-update acknowledgement; integrated installer interruption recovery; complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -59,7 +59,8 @@ The remaining completion checklist, in dependency order, is:
    required backups. Direct and POSIX package repair recover a completed capture's
    lost acknowledgement or begin an untouched capture. Explicit repair also has a
    focused native SQLite pass for preserving incomplete captures and creating a
-   separate recovery point under renewed custody; Windows pre-file repair remains open.
+   separate recovery point under renewed custody. Windows file-publication recovery now
+   passes native interruption checks; its multi-account installer composition remains open.
 2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
    Windows desktop workflow with real Core, including removal and repair.
    The private Homebrew prototype is not an adopted upstream capability.
@@ -21764,3 +21765,49 @@ focused SQLite and composition evidence, not an interrupted native-tool rehearsa
 for every external database, Windows pre-file repair, a complete installer lifecycle
 or release qualification. No application artifact rebuild, dependent-repository
 repin, production publication, main-checkout integration or dev-data reset follows.
+
+
+### Retained Windows application-file recovery — R&D, 2026-10-23
+
+The trusted installer now has a bounded file-recovery routine for an exact retained
+publication journal. It requires the original reservation and native object identities,
+validates the complete layout against the two states adjacent to the last flushed
+attempt, and continues only moves demonstrated unfinished. Destinations are never
+overwritten. The ordinary startup hold remains until the existing completion path;
+an already archived journal is read back instead of renamed again. Private database,
+backup, registration and task authority remain with the original ordinary accounts.
+This implements the existing ADR-162 repair boundary, without an ADR or journal-format
+change. It is not yet connected to a complete installer repair entry.
+
+Focused native Windows CI
+[39888382736](https://github.com/branespaceai/branespace/actions/runs/39888382736)
+passed on `6b57910b6bc5b944b3a3a2f0ec2c654bf8c3bdc2` with `focused_check=windows-files`: 37 new recovery cases,
+six existing completion cases, three existing publication cases, native directory
+sharing checks and coordinator contracts. The new cases interrupt before and after
+all 14 journal boundaries, then exercise same-byte identity replacement, changed file
+content, contradictory journal progress, impossible object placement, a changed
+request, conflicting file custody, a second interrupted repair, journal archival
+before receipt and conflicting journal names. These use real NTFS objects, ACLs,
+handles and renames with inert application bytes; they do not claim signed-application,
+private-storage or multi-account recovery qualification.
+
+The first run, 39888201664, rejected a test-hook declaration under strict MSVC.
+Moving that declaration to file scope corrected the harness without changing the
+recovery behavior. Both logs remain at `/private/tmp/brane-file-recovery-native-first-20261023.log`
+and `/private/tmp/brane-file-recovery-native-pass-20261023.log`. Offline MinGW compilation
+also passed with warnings treated as errors. The repository structural check passed
+with the unchanged 486 warning observations, and the affected custody directory has
+15 entries; the new source is 300 lines. No runtime image gains installer mutation
+code. All 13 `tests.architecture.application.test_desktop_service_boundary` checks
+passed in 0.021 seconds; log: `/private/tmp/brane-file-recovery-boundary-20261023.log`.
+Review checked strict bounded journal parsing, exact-object and full-layout
+validation, startup fencing, retained failures and separate participant authority.
+
+The next dependency is the native coordinator and ordinary-account repair protocol.
+Before native file completion, public registrations still name the original inventory;
+recovery must freeze and revalidate that inventory and the authenticated candidate
+against the retained reservation, then settle each original participant before this
+file routine can be used. Post-completion private recovery remains its separate
+readback path. The prepared clean schema-update VM fixture is unchanged and pending.
+No release artifact, compatibility repin, production publication, main-checkout
+integration or dev-data reset was performed.
