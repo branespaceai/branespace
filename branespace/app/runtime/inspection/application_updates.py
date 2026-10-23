@@ -129,6 +129,7 @@ class Distribution:
     revision: int
     compatibility_sha256: str
     configuration_sha256: str
+    signer_sha256: tuple[str, ...] = ()
 
     @property
     def index_url(self) -> str:
@@ -147,8 +148,10 @@ def read_distribution(resources: Path) -> Distribution | None:
     except FileNotFoundError:
         return None
     try:
+        document = _document(raw)
+        windows = document.get("platform") == "windows"
         value = _object(
-            _document(raw),
+            document,
             {
                 "schema",
                 "origin",
@@ -160,8 +163,20 @@ def read_distribution(resources: Path) -> Distribution | None:
                 "version",
                 "revision",
                 "compatibility_sha256",
-            },
+            }
+            | ({"signer_sha256"} if windows else set()),
         )
+        signers = value.get("signer_sha256", [])
+        if windows and (
+            type(signers) is not list
+            or not 1 <= len(signers) <= 8
+            or any(
+                type(pin) is not str or re.fullmatch(r"[0-9a-f]{64}", pin) is None
+                for pin in signers
+            )
+            or len(set(signers)) != len(signers)
+        ):
+            raise UpdateCheckError("update_configuration_invalid")
         if (
             value["schema"] != "branespace.application_distribution.v1"
             or type(value["platform"]) is not str
@@ -212,6 +227,7 @@ def read_distribution(resources: Path) -> Distribution | None:
             value["revision"],
             value["compatibility_sha256"],
             hashlib.sha256(raw).hexdigest(),
+            tuple(signers),
         )
     except KeyError, TypeError, ValueError:
         raise UpdateCheckError("update_configuration_invalid") from None

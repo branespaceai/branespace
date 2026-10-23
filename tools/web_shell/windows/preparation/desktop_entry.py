@@ -16,9 +16,10 @@ from branespace.app.runtime.desktop.files import directory, write_bytes
 from branespace.app.runtime.desktop.inputs_windows import read_bytes
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.preparation.distribution import write_distribution
 
 
-def prepare_desktop(application: Path) -> dict:
+def prepare_desktop(application: Path, *, distribution: dict | None = None) -> dict:
     if sys.platform != "win32":
         raise ReleaseValidationError("Prepare the Windows desktop on its native host")
     directory(application, private=True)
@@ -50,15 +51,28 @@ def prepare_desktop(application: Path) -> dict:
     write_bytes(desktop / "desktop_ui.py", contents)
     write_bytes(desktop / "desktop_text.json", text)
     write_bytes(desktop / "preparation.json", (json.dumps(report, sort_keys=True) + "\n").encode())
+    if distribution is not None:
+        write_distribution(application, distribution)
     return report
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--application", type=Path, required=True)
+    parser.add_argument(
+        "--distribution",
+        type=Path,
+        help="Owner-selected update origin, track, revision and certificate pins",
+    )
     args = parser.parse_args()
     try:
-        report = prepare_desktop(args.application)
+        configuration = None
+        if args.distribution is not None:
+            raw = read_regular_input(args.distribution, label="Windows update configuration")
+            if len(raw) > 8192:
+                raise ReleaseValidationError("Windows update configuration exceeds its bound")
+            configuration = json.loads(raw)
+        report = prepare_desktop(args.application, distribution=configuration)
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Desktop preparation failed: {error}\n")
     print(json.dumps(report, sort_keys=True))

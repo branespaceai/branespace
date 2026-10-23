@@ -689,7 +689,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   supplies no commands, alternate origin, signer policy or installation ownership.
   Staging/production and private distributions remain separate; checking transmits
   no private instance/account/database information and grants no installation
-  authority. Failed checks cannot report up-to-date status. Explicit Update binds
+  authority. Windows protected distribution inputs additionally contain the
+  owner's bounded certificate SHA-256 allowlist; the same configuration digest
+  binds these pins to each proposal. Missing pins fail before network access,
+  and changing them invalidates a previously observed proposal. Advisory data
+  cannot add or replace this policy. Failed checks cannot report up-to-date status. Explicit Update binds
   the accepted version/revision/compatibility to the native authenticated candidate
   before service disruption, retaining normal-update custody and uncertainty.
   A compromised index can omit releases or advertise stale signed releases; it

@@ -1,5 +1,7 @@
 """Windows desktop adaptation: closed actions, private preferences and shutdown."""
 
+import copy
+import hashlib
 import importlib.util
 import json
 import queue
@@ -12,8 +14,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.desktop import files
+from branespace.app.runtime.inspection import application_updates as updates
+from branespace.app.runtime.web_shell.runtime_support import FEATURES, RuntimeHost
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation import desktop_entry as entry
+from tools.web_shell.windows.preparation.distribution import write_distribution
 
 
 def _desktop_module():
@@ -282,6 +287,196 @@ class WindowsDesktopTests(unittest.TestCase):
             with self.assertRaises(ReleaseValidationError):
                 entry.prepare_desktop(self.app)
             write.assert_not_called()
+
+
+class WindowsDistributionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "app"
+        files.directory(self.root, private=True, create=True)
+        files.directory(self.root / "release", private=True, create=True)
+        self.profile = {
+            "architecture": "x86_64",
+            "python": {"implementation": "cpython", "version": "3.14.0"},
+            "operating_system": {
+                "name": "windows",
+                "kind": "client",
+                "versions": {"minimum": "10.0.22000", "maximum_exclusive": "11.0"},
+            },
+            "service": {"manager": "task-scheduler", "scope": "user-login"},
+            "browser": {
+                "name": "edge",
+                "versions": {"minimum": "140.0", "maximum_exclusive": "200.0"},
+                "required_features": FEATURES,
+            },
+        }
+        self.lock = self.encode(
+            {
+                "schema_id": "branespace.release_compatibility_lock.v1",
+                "schema_version": 1,
+                "release": {"version": "1.0.0"},
+            }
+        )
+        self.record = self.encode(
+            {
+                "schema_id": "branespace.web_shell_compatibility.v2",
+                "schema_version": 2,
+                "core": {"compatibility_lock_sha256": self.digest(self.lock)},
+                "envelope": {
+                    "support_profile": self.profile,
+                    "operating_system": {
+                        "name": "windows",
+                        "architecture": "x86_64",
+                        "version": "10.0.26100",
+                    },
+                },
+            }
+        )
+        files.write_bytes(self.root / "release/compatibility-lock.json", self.lock)
+        files.write_bytes(self.root / "release/shell-compatibility.json", self.record)
+        files.write_bytes(
+            self.root / "desktop.json",
+            self.encode(
+                {
+                    "schema": "branespace.desktop_app.v1",
+                    "compatibility_sha256": self.digest(self.record),
+                }
+            ),
+        )
+        self.configuration = {
+            "origin": "https://releases.example.test",
+            "channel": "staging",
+            "track": "stable",
+            "revision": 1,
+            "installation_owner": "direct",
+            "signer_sha256": ["a" * 64, "b" * 64],
+        }
+        self.host = RuntimeHost(
+            "windows", "10.0.26100", "AMD64", "CPython", "3.14.0", windows_kind="client"
+        )
+
+    @staticmethod
+    def encode(value):
+        return (json.dumps(value, sort_keys=True) + "\n").encode()
+
+    @staticmethod
+    def digest(raw):
+        return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    def offer(self):
+        return {
+            "version": "1.1.0",
+            "revision": 2,
+            "compatibility_sha256": "sha256:" + "c" * 64,
+            "support_profile": copy.deepcopy(self.profile),
+            "installation_owner": "direct",
+            "package_version": None,
+            "delivery": {
+                "path": "/downloads/windows/staging/1.1.0/x86_64/2/payload.json",
+                "sha256": "sha256:" + "d" * 64,
+                "bytes": 500,
+            },
+        }
+
+    def index(self, offer):
+        return self.encode(
+            {
+                "schema": "branespace.application_updates.v1",
+                "channel": "staging",
+                "track": "stable",
+                "platform": "windows",
+                "architecture": "x86_64",
+                "releases": [offer],
+            }
+        )
+
+    def test_owner_policy_is_bound_to_the_exact_prepared_windows_release(self):
+        write_distribution(self.root, self.configuration)
+        selected = updates.read_distribution(self.root)
+        self.assertEqual(selected.signer_sha256, tuple(self.configuration["signer_sha256"]))
+        self.assertEqual(selected.version, "1.0.0")
+        self.assertEqual(selected.compatibility_sha256, self.digest(self.record))
+        self.assertEqual(
+            selected.index_url,
+            "https://releases.example.test/downloads/updates/v1/stable/windows/x86_64.json",
+        )
+        before = files.read_bytes(self.root / "distribution.json")
+        write_distribution(self.root, self.configuration)
+        with self.assertRaises(files.DesktopServiceError):
+            write_distribution(self.root, dict(self.configuration, signer_sha256=["f" * 64]))
+        self.assertEqual(files.read_bytes(self.root / "distribution.json"), before)
+
+    def test_missing_or_invalid_owner_signer_policy_stops_before_network_access(self):
+        write_distribution(self.root, self.configuration)
+        original = files.read_json(self.root / "distribution.json")
+        invalid = [
+            None,
+            [],
+            ["a" * 64] * 2,
+            ["A" * 64],
+            [0],
+            ["publisher display name"],
+            ["a" * 64] * 9,
+        ]
+        for pins in invalid:
+            with self.subTest(pins=pins):
+                value = dict(original)
+                if pins is None:
+                    del value["signer_sha256"]
+                else:
+                    value["signer_sha256"] = pins
+                files.write_bytes(self.root / "distribution.json", self.encode(value), replace=True)
+                with patch.object(updates, "fetch_index") as network:
+                    self.assertEqual(
+                        updates.check(self.root),
+                        {
+                            "state": "update_check",
+                            "status": "failed",
+                            "reason": "update_configuration_invalid",
+                        },
+                    )
+                network.assert_not_called()
+
+    def test_signer_change_invalidates_the_previous_update_proposal(self):
+        write_distribution(self.root, self.configuration)
+        with (
+            patch.object(updates.runtime_support, "current_host", return_value=self.host),
+            patch.object(updates, "fetch_index", return_value=self.index(self.offer())),
+        ):
+            shown = updates.check(self.root)
+            self.assertEqual(shown["status"], "available")
+            self.assertEqual(
+                updates.select_update(self.root, expected_proposal=shown["proposal_sha256"])[
+                    "status"
+                ],
+                "selected",
+            )
+            value = files.read_json(self.root / "distribution.json")
+            value["signer_sha256"] = ["e" * 64]
+            files.write_bytes(self.root / "distribution.json", self.encode(value), replace=True)
+            self.assertEqual(
+                updates.select_update(self.root, expected_proposal=shown["proposal_sha256"]),
+                {
+                    "state": "update_selection",
+                    "status": "failed",
+                    "reason": "update_selection_changed",
+                },
+            )
+
+    def test_advisory_data_cannot_add_a_signer_policy(self):
+        write_distribution(self.root, self.configuration)
+        offered = self.offer()
+        offered["signer_sha256"] = ["e" * 64]
+        with self.assertRaises(updates.UpdateCheckError):
+            updates.select_candidate(
+                self.index(offered), updates.read_distribution(self.root), self.host
+            )
+
+    def test_preparation_requires_an_explicit_complete_owner_configuration(self):
+        invalid = dict(self.configuration, unexpected="value")
+        with self.assertRaises(ReleaseValidationError):
+            write_distribution(self.root, invalid)
+        self.assertFalse((self.root / "distribution.json").exists())
+        self.assertIsNone(updates.read_distribution(self.root))
 
 
 @unittest.skipUnless(sys.platform == "win32", "Native Windows pipe semantics required")

@@ -80,6 +80,29 @@ operation or undo its effects. Inspect that attempt before deciding what to do
 next. Native worker and previous-application trees have their own lifecycle and
 are not removed by this bootstrap.
 
+During private application preparation, the optional `--distribution` argument
+to `tools.web_shell.windows.preparation.desktop_entry` selects a local JSON file
+with exactly `origin`, `channel`, `track`, `installation_owner`, `revision` and
+`signer_sha256`. Use the installation owner's HTTPS origin, `staging` or
+`production`, `stable` or `preview`, `direct` or `chocolatey`, a positive revision
+up to 9999, and one to eight unique lowercase certificate SHA-256 fingerprints.
+These public certificate fingerprints are not private signing keys. They must
+come from the owner's trust policy, never from a downloaded index.
+
+Preparation derives the version, architecture and compatibility hash from the
+already prepared Windows x64 release and writes protected `distribution.json`
+before the application is sealed. Missing configuration leaves update discovery
+unconfigured. Missing, malformed or repeated signer pins make a configured
+Windows installation fail its check before network access. Changing any protected
+distribution input, including signer pins, invalidates an earlier update proposal.
+Preparation never overwrites a different existing selection.
+
+The Windows advisory offer selects the exact bounded `payload.json` bytes; that
+manifest binds the complete archive and native installer. Site preparation checks
+those file hashes and requires all five immutable download routes before it can
+prepare an index. This does not replace Authenticode or implement the desktop
+Update action. Native acquisition, elevation and window handoff remain open.
+
 This remains R&D. Automatic elevation, desktop entry integration, the complete
 Chocolatey running-instance workflow, full running-instance installer repair and
 production release assembly/signing remain separate work. Focused Windows checks
