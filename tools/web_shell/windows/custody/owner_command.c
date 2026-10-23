@@ -577,14 +577,14 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     HANDLE directory = INVALID_HANDLE_VALUE, lease = INVALID_HANDLE_VALUE;
     BwOwnerChannel *channel = NULL;
     char *body = NULL; size_t length = 0;
-    int result = 75;
+    int result = 75, recovery = 0;
     const char *stage = "preparation-entry";
     if (argc != 3 || !argv || !argv[1] || !argv[2] || wcslen(argv[2]) != 36 ||
         (wcscmp(argv[1], L"--branespace-package-update") &&
          wcscmp(argv[1], L"--branespace-package-retire") &&
          wcscmp(argv[1], L"--branespace-package-repair"))) goto done;
     int retirement = !wcscmp(argv[1], L"--branespace-package-retire");
-    int recovery = !wcscmp(argv[1], L"--branespace-package-repair");
+    recovery = !wcscmp(argv[1], L"--branespace-package-repair");
     for (unsigned i = 0; i < 36; ++i) { if (argv[2][i] > 127) goto done; id[i] = (char)argv[2][i]; }
     stage = "preparation-custody";
     if (!bw_principals(&principals) ||
@@ -623,7 +623,7 @@ int bw_owner_preparation_command(const wchar_t *application, int argc, wchar_t *
     }
 done:
 #ifdef BRANESPACE_OWNER_CHANNEL_TRACE
-    if (result) fprintf(stderr, "owner-channel %s native=%lu\n", stage, (unsigned long)GetLastError());
+    if (result && recovery) fprintf(stderr, "owner-channel %s native=%lu\n", stage, (unsigned long)GetLastError());
 #else
     (void)stage;
 #endif
