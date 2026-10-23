@@ -22676,3 +22676,48 @@ unchanged 11/4/1 native case inventories were checked locally using
 `/private/tmp/brane-check-focused-ci-20261023.py`. Ordinary CI still selects both
 architectures and both complete groups. The ten-minute ceiling, native assertions
 and product code are unchanged; no release qualification is implied.
+
+
+### Committed plugin integration and Intel completion — R&D, 2026-10-23
+
+The remaining Intel install/update job passed at Core `9cd4d5578`:
+[run 39942922748](https://github.com/branespaceai/branespace/actions/runs/39942922748).
+It ran the 11 native root-to-user installation/update cases in 292.839 seconds,
+including cancellation, plus 86 orchestration checks (four platform skips).
+Together with the earlier ARM groups and Intel repair group, this closes the
+focused matrix follow-up. It does not qualify release artifacts or replace the
+pending real shared-GUI authorization rehearsal. Its local log is retained at
+`/private/tmp/brane-ci-39942922748-x64-install.log`.
+
+The selected-database plugin branch `17d5b3e` was merged with the existing committed
+catalog `35691e2` in a separate worktree at
+`/private/tmp/brane-plugin-lifecycle-integration-20261023`. Merge `24ce32a` is
+conflict-free and leaves the newer Cutroom commits unchanged. The user's dirty
+plugin checkout was not edited or included. Current Core plus that integrated
+plugin source passed 25 SQLite relevance worker/retrieval cases and 31 CRM DML
+contract/handler cases.
+
+The first Memory run failed before embedding dispatch: its synthetic fixture
+supplied local provider/connection metadata during admission but not through the
+newer mounted binding resolver. A content-free diagnostic identified only those
+metadata fields and their derived payload/digest as different. The fixture now
+applies its existing synthetic identity through both resolver paths and retains
+the real mounted resolver and seal. No production permission, binding or model
+code changed. The original failing rebuild then passed in 2.453 seconds. All four
+plugin acceptance wrappers passed in 17.127 seconds, exercising eight underlying
+Core cases for retention, recall, forgetting, authority, rebuild checkpoints,
+lost acknowledgement, cancellation and promotion. Ruff and `git diff --check`
+passed; the affected source has 472 physical lines in a 14-entry directory.
+
+Focused commands (with the integrated plugin and Core roots on `PYTHONPATH`):
+
+- `python -B -m unittest -v test_local_vector_memory_core_acceptance`
+- `python -B -m unittest -v tests.integration.relevance.runtime.test_selected_worker.SQLiteSelectedWorkerTests tests.integration.relevance.runtime.test_selected_retrieval.SQLiteSelectedRetrievalTests`
+- `python -B -m unittest discover -v -s tests -p 'test_dml*.py'` in `crm.simple`
+- `python -B -m ruff check --no-cache tests/integration/memory/revectorization_execution/test_selected_actual_rebuild.py`
+
+Logs remain under `/private/tmp/brane-integrated-{memory-fixed,relevance,crm-dml}-20261023.log`.
+These are source integration checks, not installed-artifact or full plugin
+verification. The Memory monorepo verifier and older relevance fixture conversion
+remain separate follow-ups. No dependent release was repinned, no canonical
+release evidence was made, and the main Core checkout remains unchanged.

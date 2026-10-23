@@ -134,19 +134,32 @@ class SelectedActualRebuildTests(unittest.TestCase):
         # The synthetic embedding provider has no production connection-type
         # package. Keep its fixture class consistent at dispatch as at admission.
         original = bound_embedding.resolve_model_embedding_operation_binding
+        scoped_original = bound_embedding._resolve_profile_scoped_model_embedding_operation_binding
 
-        def binding(**kwargs):
+        def fixture_binding(value):
             return replace(
-                original(**kwargs),
+                value,
                 provider_class="local_runtime",
                 data_egress_class="local_process",
                 connection_type_id=source.CONNECTION_TYPE_ID,
             )
 
+        def binding(**kwargs):
+            return fixture_binding(original(**kwargs))
+
+        def scoped_binding(**kwargs):
+            value, seal = scoped_original(**kwargs)
+            return fixture_binding(value), seal
+
         with (
             SelectedMemoryWorkflow.target(self),
             patch.object(
                 bound_embedding, "resolve_model_embedding_operation_binding", side_effect=binding
+            ),
+            patch.object(
+                bound_embedding,
+                "_resolve_profile_scoped_model_embedding_operation_binding",
+                side_effect=scoped_binding,
             ),
         ):
             yield
