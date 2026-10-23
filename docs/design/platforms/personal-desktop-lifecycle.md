@@ -22600,3 +22600,16 @@ still pending. Its log is retained at
 `/private/tmp/brane-ci-39933993268-x64-install.log`. The repair-only Python stack
 hook did not cover that ordinary update child. This leaves the Intel group open;
 no product timeout change or successful whole-run claim follows from that result.
+
+
+The disposable timed-stack hook now also covers ordinary package-owner update
+children, rather than repair alone. The existing 15-second fixture wait and
+native time budgets remain unchanged. The focused `macos-owner-cancel` CI
+selector runs only the previously failing Intel cancellation case, reducing the
+next diagnostic to one job; normal install/update and repair inventories remain
+unchanged. No new product behavior or release-qualification claim is introduced.
+The generated ordinary-owner driver compiled and its actual timed child stack
+was captured and included in the unchanged fixture timeout. Workflow YAML,
+embedded Python and the 11/4/1 case selections were validated locally; Ruff and
+diff checks passed before dispatch. Native execution of the focused case remains
+separate from those checks.

@@ -344,19 +344,19 @@ class PackageCandidateFixture(NativePackageFixture):
             self.assertEqual(pwd.getpwuid(self.owner_uid).pw_dir, str(self.user))
             self.assertEqual(self.user.stat().st_uid, self.owner_uid)
         self.home = self.user / ("candidate-instance-" + self.root.name)
-        repair_trace = ""
+        owner_trace = ""
         if sys.platform == "darwin":
-            # Preserve only a Python stack for the exact disposable repair child.
+            # Preserve only Python stacks for disposable owner protocol children.
             # Native timeout and protocol behavior are unchanged.
-            repair_trace = (
+            owner_trace = (
                 "import faulthandler,os;"
-                f"repair_path=Path({str(self.user)!r})/('candidate-repair-'+str(os.getpid())+'.stack');"
-                "repair_trace=open(repair_path,'x') if sys.argv[2]=='--package-owner-repair' else None;"
-                "faulthandler.dump_traceback_later(10,file=repair_trace) if repair_trace else None;"
+                f"owner_path=Path({str(self.user)!r})/('candidate-owner-'+str(os.getpid())+'.stack');"
+                "owner_trace=open(owner_path,'x') if sys.argv[2].startswith('--package-owner-') else None;"
+                "faulthandler.dump_traceback_later(10,file=owner_trace) if owner_trace else None;"
             )
         self.fixture_driver = (
             f"import sys;from pathlib import Path;sys.path.insert(0,{str(source)!r});"
-            + repair_trace
+            + owner_trace
             + "from tests.system.package_lifecycle.test_candidate_preflight import candidate_fixture;"
             "raise SystemExit(candidate_fixture(Path(sys.argv[1]),sys.argv[2],"
             + (f"Path({str(self.user)!r})" if sys.platform == "darwin" else "None")
@@ -710,14 +710,14 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
 
     def line(self, process):
         if not select.select([process.stdout], [], [], 15)[0]:
-            traces = sorted(self.user.glob("candidate-repair-*.stack"))[-4:]
+            traces = sorted(self.user.glob("candidate-owner-*.stack"))[-4:]
             diagnostic = "\n".join(
                 path.name + ":\n" + path.read_text(errors="backslashreplace")[-8000:]
                 for path in traces
             )
             self.fail(
                 f"Fixture deadline; native exit={process.poll()}.\n"
-                + (diagnostic or "No disposable repair child stack was captured")
+                + (diagnostic or "No disposable owner child stack was captured")
             )
         return process.stdout.readline().decode().strip()
 
