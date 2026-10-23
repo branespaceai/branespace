@@ -20,6 +20,8 @@ from tools.plugin_source_release.model import (
     PluginSourceReleaseError,
     PluginSourceRepository,
 )
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.release_foundation.source_coordinates import SourcePin
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness import runtime_launcher as _launcher
@@ -233,7 +235,7 @@ class InstalledWebShell:
 
 @dataclass(frozen=True, slots=True)
 class _RuntimeCatalogSnapshot:
-    coordinates: tuple[tuple[str, Path, str], ...]
+    coordinates: tuple[tuple[str, Path, str, str, str], ...]
     plugin_ids: tuple[str, ...]
     tree_digests: tuple[str, ...]
     files: tuple[CapturedFile, ...] = field(repr=False)
@@ -613,15 +615,18 @@ def _capture_runtime_catalog(context: AcceptanceContext) -> _RuntimeCatalogSnaps
         repository_id = coordinate.get("repository_id")
         commit = coordinate.get("commit")
         try:
+            source_pin = SourcePin.parse(contract.role, coordinate)
+            root = source_pin.repository_root(root)
             repositories.append(
                 PluginSourceRepository(
                     role=contract.role,
                     repository_id=repository_id,
                     root=root,
                     commit=commit,
+                    source_subpath=source_pin.source_subpath,
                 )
             )
-        except PluginSourceReleaseError as exc:
+        except (PluginSourceReleaseError, ReleaseValidationError, OSError) as exc:
             raise WebShellAcceptanceError("installed Web Shell source pin is invalid") from exc
     try:
         captures = capture_repositories(
@@ -637,7 +642,14 @@ def _capture_runtime_catalog(context: AcceptanceContext) -> _RuntimeCatalogSnaps
         raise WebShellAcceptanceError("installed Web Shell catalog paths collide")
     return _RuntimeCatalogSnapshot(
         coordinates=tuple(
-            (repository.role, repository.root, repository.commit) for repository in repositories
+            (
+                repository.role,
+                repository.root,
+                repository.repository_id,
+                repository.commit,
+                repository.source_subpath,
+            )
+            for repository in repositories
         ),
         plugin_ids=tuple(capture.contract.plugin_id for capture in captures),
         tree_digests=tuple(capture.catalog_tree_sha256 for capture in captures),

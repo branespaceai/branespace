@@ -28,6 +28,10 @@ from tools.compatibility.compatibility_lock import (
 from tools.compatibility.compatibility_lock import (
     verify_bundle as verify_closed_bundle,
 )
+from tools.compatibility.operator_documents import (
+    bundle_documents_for,
+    require_schema_dependencies,
+)
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
 from tools.release_foundation.bundle_io import (
@@ -90,62 +94,6 @@ CORE_CATALOG_PLUGINS = (
     ("core.computer_resources", "ai.branespace.core.computer_resources"),
     ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
 )
-BUNDLE_DOCUMENTS = {
-    "docs/release/runbooks/0.1.0rc1-release-notes.md": (
-        "changelog",
-        "docs/release/0.1.0rc1-release-notes.md",
-    ),
-    ".github/SECURITY.md": ("security_policy", ".github/SECURITY.md"),
-    "docs/release/runbooks/0.1.0rc1-support-envelope.md": (
-        "support_policy",
-        "docs/release/0.1.0rc1-support-envelope.md",
-    ),
-    "docs/release/README.md": ("release_readme", "docs/release/README.md"),
-    "docs/release/runbooks/0.1.0rc1-backup-restore-rollback.md": (
-        "backup_restore_rollback",
-        "docs/release/0.1.0rc1-backup-restore-rollback.md",
-    ),
-    "docs/release/runbooks/0.1.0rc1-compatibility-lock-and-bundle.md": (
-        "compatibility_lock_and_bundle",
-        "docs/release/0.1.0rc1-compatibility-lock-and-bundle.md",
-    ),
-    "docs/release/runbooks/0.1.0rc1-installation-and-verification.md": (
-        "installation_and_verification",
-        "docs/release/0.1.0rc1-installation-and-verification.md",
-    ),
-    "docs/release/runbooks/0.1.0rc1-operator-recovery.md": (
-        "operator_recovery",
-        "docs/release/0.1.0rc1-operator-recovery.md",
-    ),
-    "docs/release/0.1.0rc1-web-shell-integration-v1.md": (
-        "web_shell_integration",
-        "docs/release/0.1.0rc1-web-shell-integration-v1.md",
-    ),
-    "docs/release/schemas/compatibility-lock-v1.schema.json": (
-        "compatibility_lock_schema",
-        "docs/release/schemas/compatibility-lock-v1.schema.json",
-    ),
-    "docs/release/schemas/acceptance-audit-v1.schema.json": (
-        "acceptance_audit_schema",
-        "docs/release/schemas/acceptance-audit-v1.schema.json",
-    ),
-    "docs/release/schemas/release-tag-receipt-v1.schema.json": (
-        "release_tag_receipt_schema",
-        "docs/release/schemas/release-tag-receipt-v1.schema.json",
-    ),
-    "docs/release/qualification/0.1.0rc1-acceptance-procedures.json": (
-        "acceptance_procedure_registry",
-        "docs/release/0.1.0rc1-acceptance-procedures.json",
-    ),
-    "docs/release/qualification/0.1.0rc1-production-release-convergence.md": (
-        "subgoal4_release_plan",
-        "docs/release/0.1.0rc1-production-release-convergence.md",
-    ),
-    "tests/fixtures/governance/web_shell_presenter_proof_v1.json": (
-        "web_shell_presenter_proof_vector",
-        "tests/fixtures/governance/web_shell_presenter_proof_v1.json",
-    ),
-}
 CLOSEOUT_DOCUMENT = (
     ACCEPTANCE_AUDIT_SOURCE_PATH,
     ACCEPTANCE_AUDIT_BUNDLE_PATH,
@@ -423,10 +371,7 @@ def _verify_operator_document_sources(
     repositories: Mapping[str, BundleRepository],
 ) -> None:
     records = _mapping(lock["operator_documents"], label="operator_documents")
-    expected_roles = {role for role, _destination in BUNDLE_DOCUMENTS.values()}
-    if set(records) != expected_roles:
-        raise ReleaseValidationError("compatibility lock operator-document roles are invalid")
-    for source, (role, destination) in BUNDLE_DOCUMENTS.items():
+    for source, (role, destination) in bundle_documents_for(records).items():
         record = _mapping(records[role], label=f"operator_documents.{role}")
         if record["bundle_path"] != destination:
             raise ReleaseValidationError(f"{role} bundle path breaks the operator-document set")
@@ -434,6 +379,7 @@ def _verify_operator_document_sources(
         pinned = _read_pinned_file(repositories["core"], PurePosixPath(source))
         if bundled != pinned:
             raise ReleaseValidationError(f"{role} is not the exact runtime Git blob")
+        require_schema_dependencies(role, pinned, records)
 
 
 def _verify_core_archives(
@@ -483,15 +429,13 @@ def _populate_bundle(
     _stage_dependency_locks(stage, lock=lock, core=repositories["core"])
     _stage_catalogs(stage, lock=lock, repositories=repositories)
     documents = _mapping(lock["operator_documents"], label="operator_documents")
-    expected_roles = {role for role, _destination in BUNDLE_DOCUMENTS.values()}
-    if set(documents) != expected_roles:
-        raise ReleaseValidationError("compatibility lock operator-document roles are invalid")
-    for source, (role, destination) in BUNDLE_DOCUMENTS.items():
+    for source, (role, destination) in bundle_documents_for(documents).items():
         record = _mapping(documents[role], label=f"operator_documents.{role}")
         if record["bundle_path"] != destination:
             raise ReleaseValidationError(f"{role} bundle path breaks the operator-document set")
         contents = _read_pinned_file(repositories["core"], PurePosixPath(source))
         _require_bytes_digest(contents, record["sha256"], label=role)
+        require_schema_dependencies(role, contents, documents)
         _write_file(stage, destination, contents)
     _stage_acceptance_material(
         stage,

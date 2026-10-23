@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.release_foundation.source_coordinates import SourcePin
 from tools.release_support.identity import SOURCE_DATE_EPOCH
 
 SCHEMA_ID = "branespace.first_party_plugin_source_release.v1"
@@ -43,7 +45,7 @@ class PluginSourceReleaseError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class RoleContract:
-    """One fixed first-party repository and its installable catalog projection."""
+    """One first-party project and its installable catalog projection."""
 
     role: str
     repository_id: str
@@ -172,19 +174,28 @@ PLUGIN_KEYS = tuple(contract.plugin_key for contract in ROLE_CONTRACTS)
 
 @dataclass(frozen=True, slots=True)
 class PluginSourceRepository:
-    """One exact local repository coordinate supplied to a candidate build."""
+    """One project at a pinned commit; root always names the full Git checkout."""
 
     role: str
     repository_id: str
     root: Path
     commit: str
+    source_subpath: str = "."
+
+    @property
+    def source_pin(self) -> SourcePin:
+        value = {"repository_id": self.repository_id, "commit": self.commit}
+        if self.source_subpath != ".":
+            value["source_subpath"] = self.source_subpath
+        return SourcePin.parse(self.role, value)
 
     def __post_init__(self) -> None:
         if type(self.role) is not str or self.role not in ROLE_BY_NAME:
             raise PluginSourceReleaseError("plugin source repository role is unsupported")
-        contract = ROLE_BY_NAME[self.role]
-        if type(self.repository_id) is not str or self.repository_id != contract.repository_id:
-            raise PluginSourceReleaseError("plugin source repository identity is invalid")
+        try:
+            _ = self.source_pin
+        except ReleaseValidationError as exc:
+            raise PluginSourceReleaseError("plugin source repository identity is invalid") from exc
         if not isinstance(self.root, Path):
             raise PluginSourceReleaseError("plugin source repository root must be a Path")
         if type(self.commit) is not str or _COMMIT_PATTERN.fullmatch(self.commit) is None:
@@ -254,7 +265,7 @@ class PluginSourceReleaseSpec:
             raise PluginSourceReleaseError("plugin source release filesystem inputs must be Paths")
         if type(self.repositories) is not tuple or len(self.repositories) != len(ROLE_NAMES):
             raise PluginSourceReleaseError(
-                "plugin source release requires exactly seven repositories"
+                "plugin source release requires exactly seven source projects"
             )
         if any(type(repository) is not PluginSourceRepository for repository in self.repositories):
             raise PluginSourceReleaseError("plugin source release repository coordinate is invalid")

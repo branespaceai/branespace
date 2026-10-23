@@ -213,13 +213,9 @@ def _validate_build_inputs_current(
     snapshots: tuple[bytes, bytes, bytes],
     phase: str,
 ) -> None:
-    for repository in spec.repositories:
+    for root, commit in dict.fromkeys((r.root, r.commit) for r in spec.repositories):
         try:
-            verify_exact_pinned_worktree(
-                repository.root,
-                repository.commit,
-                f"{repository.role} plugin source",
-            )
+            verify_exact_pinned_worktree(root, commit, "plugin source")
         except Exception as exc:
             raise PluginSourceReleaseError(f"plugin source repository changed {phase}") from exc
     input_paths = (spec.compatibility_lock, spec.shared_license, spec.shared_notice)
@@ -457,9 +453,12 @@ def _validate_repository_record(
 
     if type(contract) is not RoleContract:
         raise PluginSourceReleaseError("repository role contract is invalid")
+    source_pins = _mapping(projection["source_pins"], "source_pins")
+    pin = _mapping(source_pins[contract.role], "source pin")
     _require_keys(
         record,
         {
+            *({"source_subpath"} if "source_subpath" in pin else set()),
             "role",
             "repository_id",
             "commit",
@@ -480,16 +479,18 @@ def _validate_repository_record(
         },
         "repository record",
     )
-    source_pins = _mapping(projection["source_pins"], "source_pins")
-    pin = _mapping(source_pins[contract.role], "source pin")
     plugins = _mapping(projection["plugins"], "plugins")
     locked_plugin = _mapping(plugins[contract.plugin_key], "plugin")
     catalogs = _mapping(projection["catalogs"], "catalogs")
     locked_catalog = _mapping(catalogs[contract.role], "catalog")
     if (
         record["role"] != contract.role
-        or record["repository_id"] != contract.repository_id
-        or pin != {"repository_id": contract.repository_id, "commit": record["commit"]}
+        or pin
+        != {
+            "repository_id": record["repository_id"],
+            "commit": record["commit"],
+            **({"source_subpath": record["source_subpath"]} if "source_subpath" in record else {}),
+        }
         or _SHA1_PATTERN.fullmatch(_text(record["commit"], "repository commit")) is None
         or _SHA1_PATTERN.fullmatch(_text(record["git_tree_sha1"], "Git tree")) is None
         or record["plugin_key"] != contract.plugin_key
@@ -533,6 +534,7 @@ def _validate_repository_record(
         full_lock_sha256=full_lock_sha256,
         core_wheel=core_wheel,
         repository_commit=_text(record["commit"], "repository commit"),
+        source_pin=pin,
         git_tree_sha1=_text(record["git_tree_sha1"], "Git tree"),
         source_tree_sha256=_text(record["source_tree_sha256"], "source tree digest"),
         runtime_artifact_revision=_text(

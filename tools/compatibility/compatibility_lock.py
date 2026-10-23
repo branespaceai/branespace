@@ -58,6 +58,9 @@ from tools.compatibility.compatibility_primitives import (  # noqa: E402
 from tools.compatibility.compatibility_primitives import (  # noqa: E402
     validate_schema_value as _validate_schema_value,
 )
+from tools.compatibility.schema_documents import load_release_schema  # noqa: E402
+from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
+from tools.release_foundation.source_coordinates import SourcePin  # noqa: E402
 
 SCHEMA_PATH = REPOSITORY_ROOT / "docs/release/schemas/compatibility-lock-v1.schema.json"
 ACCEPTANCE_AUDIT_SCHEMA_PATH = (
@@ -218,10 +221,7 @@ def validate_compatibility_lock_bytes(raw: bytes) -> dict[str, object]:
     lock = _parse_json_object(raw, label="compatibility lock")
     if raw != canonical_json_bytes(lock):
         raise CompatibilityLockError("compatibility lock bytes are not canonical JSON")
-    schema = _parse_json_object(
-        _read_regular_file(SCHEMA_PATH, label="compatibility lock schema"),
-        label="compatibility lock schema",
-    )
+    schema = load_release_schema(SCHEMA_PATH)
     _validate_schema_value(lock, schema=schema, root=schema, path="$", depth=0)
     _validate_release_correlations(lock)
     return lock
@@ -665,18 +665,17 @@ def _catalog_tree_sha256(files: Mapping[str, bytes]) -> str:
 
 
 def _acceptance_audit_schema() -> dict[str, object]:
-    return _parse_json_object(
-        _read_regular_file(ACCEPTANCE_AUDIT_SCHEMA_PATH, label="acceptance audit schema"),
-        label="acceptance audit schema",
-    )
+    return load_release_schema(ACCEPTANCE_AUDIT_SCHEMA_PATH)
 
 
 def _validate_release_correlations(lock: Mapping[str, object]) -> None:
     source_pins = _mapping(lock["source_pins"], path="source_pins")
-    for role, repository_id in EXPECTED_REPOSITORIES.items():
+    for role in EXPECTED_REPOSITORIES:
         pin = _mapping(source_pins[role], path=f"source_pins.{role}")
-        if pin["repository_id"] != repository_id:
-            raise CompatibilityLockError("a source pin names the wrong repository")
+        try:
+            SourcePin.parse(role, pin)
+        except ReleaseValidationError as exc:
+            raise CompatibilityLockError("a source pin names the wrong project") from exc
 
     plugins = _mapping(lock["plugins"], path="plugins")
     for role, plugin_id in EXPECTED_PLUGIN_IDS.items():

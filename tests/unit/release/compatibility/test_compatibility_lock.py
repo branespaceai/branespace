@@ -47,7 +47,8 @@ from tools.compatibility.compatibility_lock import (
     validate_acceptance_evidence,
     verify_bundle,
 )
-from tools.release_support.bundle import BUNDLE_DOCUMENTS, CLOSEOUT_DOCUMENT
+from tools.compatibility.operator_documents import BUNDLE_DOCUMENTS
+from tools.release_support.bundle import CLOSEOUT_DOCUMENT
 
 
 class CompatibilityLockTests(unittest.TestCase):
@@ -58,7 +59,10 @@ class CompatibilityLockTests(unittest.TestCase):
             role: (source, destination) for source, (role, destination) in BUNDLE_DOCUMENTS.items()
         }
 
-        self.assertEqual(set(paths_by_role), required_roles)
+        self.assertEqual(
+            set(paths_by_role),
+            required_roles | {"source_pins_schema", "four_role_evidence_schema"},
+        )
         self.assertEqual(
             paths_by_role["changelog"],
             (
@@ -145,7 +149,10 @@ class CompatibilityLockTests(unittest.TestCase):
         self.assertFalse(audit_schema["additionalProperties"])
         self.assertIn("compatibility_lock_sha256", audit_schema["properties"])
         self.assertNotIn("closeout", audit_schema["properties"])
-        four_role_details = audit_schema["$defs"]["four_role_evidence_details"]
+        details_reference = audit_schema["$defs"]["four_role_evidence_details"]["$ref"]
+        four_role_details = json.loads(
+            (ACCEPTANCE_AUDIT_SCHEMA_PATH.parent / details_reference).read_text()
+        )
         self.assertIn("ollama_client_executable_path", four_role_details["required"])
         self.assertIn("ollama_client_executable_sha256", four_role_details["required"])
         self.assertEqual(

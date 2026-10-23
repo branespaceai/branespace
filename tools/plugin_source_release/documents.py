@@ -97,6 +97,11 @@ def repository_manifest_records(
             "role": capture.contract.role,
             "repository_id": capture.repository.repository_id,
             "commit": capture.repository.commit,
+            **(
+                {"source_subpath": capture.repository.source_subpath}
+                if capture.repository.source_subpath != "."
+                else {}
+            ),
             "git_tree_sha1": capture.git_tree_sha1,
             "plugin_key": capture.contract.plugin_key,
             "plugin_id": capture.plugin_record["plugin_id"],
@@ -115,6 +120,7 @@ def repository_manifest_records(
                 full_lock_sha256=full_lock_sha256,
                 core_wheel=core_wheel,
                 repository_commit=capture.repository.commit,
+                source_pin=capture.repository.source_pin.as_dict(),
                 git_tree_sha1=capture.git_tree_sha1,
                 source_tree_sha256=capture.source_tree_sha256,
                 runtime_artifact_revision=_text(
@@ -140,6 +146,7 @@ def runtime_dependency_record(
     git_tree_sha1: str,
     source_tree_sha256: str,
     runtime_artifact_revision: str,
+    source_pin: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Bind an owner declaration and static corroboration to required qualification."""
 
@@ -147,6 +154,17 @@ def runtime_dependency_record(
 
     if type(contract) is not RoleContract:
         raise PluginSourceReleaseError("runtime dependency role contract is invalid")
+    from tools.release_foundation.source_coordinates import SourcePin
+
+    coordinate = SourcePin.parse(
+        contract.role,
+        source_pin
+        if source_pin is not None
+        else {
+            "repository_id": contract.repository_id,
+            "commit": repository_commit,
+        },
+    )
     corroboration_digest = _text(
         corroboration.get("record_sha256"),
         "static corroboration digest",
@@ -173,7 +191,12 @@ def runtime_dependency_record(
             "descriptive_verifier_path": "scripts/verify.py",
             "verifier_mode": "installed_core",
             "role": contract.role,
-            "repository_id": contract.repository_id,
+            "repository_id": coordinate.repository_id,
+            **(
+                {"source_subpath": coordinate.source_subpath}
+                if coordinate.source_subpath != "."
+                else {}
+            ),
             "plugin_id": contract.plugin_id,
             "full_compatibility_lock_sha256": full_lock_sha256,
             "host_provided_core_wheel": dict(core_wheel),
@@ -318,6 +341,11 @@ def render_third_party_notices(
             + _text(record.get("repository_id"), "repository identity")
             + " @ "
             + _text(record.get("commit"), "repository commit")
+            + (
+                " / " + _text(record["source_subpath"], "source subpath")
+                if "source_subpath" in record
+                else ""
+            )
         )
     lines.append("")
     return "\n".join(lines).encode("utf-8")

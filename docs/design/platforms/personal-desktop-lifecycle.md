@@ -22811,3 +22811,65 @@ its original `capture.log` remains. The same check passed with permitted process
 inspection and a fresh output directory. Historical source archive/qualification
 inputs still need explicit monorepo commit-plus-subpath integration before the
 next canonical qualification; this successful assembler check does not close it.
+
+
+### Plugin source archive and monorepo coordinates — R&D, 2026-10-23
+
+The historical seven-role source archive and its installed Web Shell catalog
+consumer now accept the official plugin monorepo. Each new source pin names
+`branespace_plugins`, the exact commit, and `source_subpath` for the source
+project. The computer-resource project still contains its separately declared
+macOS plugin subdirectory. This applies Accepted ADR-176's repository/subpath
+ownership; it does not change plugin identity, activation, storage or runtime
+authority. The current native app's separate 19-plugin starter capture remains
+as recorded above.
+
+The archive input's local root is the full Git checkout. Capture verifies the
+entire checkout, including sibling and ignored material, before and after reading
+immutable Git objects. A shared checkout is checked once per phase. Only each
+selected project subtree is archived; `git_tree_sha1` binds that subtree when
+`source_subpath` is present. Manifest, public compatibility projection, static
+runtime qualification binding and source notices retain the explicit subpath.
+The installed-catalog consumer accepts explicit project paths and retains the
+full coordinate in its refresh snapshot. Duplicate roles, wrong/missing subpaths,
+aliases, project paths supplied as repository roots and in-checkout outputs are
+rejected. Existing two-field standalone pins retain their original meaning.
+
+Source-coordinate schemas are shared by the compatibility lock and acceptance
+audit. The existing oversized schemas were split by responsibility: the common
+source pins and four-role evidence shape have their own local schema documents.
+The loader admits only the closed local document graph and never fetches a URL.
+Those documents receive individual Git-pinned digests in new private bundles;
+construction and source verification reject omitted referenced schemas. Historical
+inline schemas retain their old document inventory. A semantic comparison showed
+that the extracted four-role evidence and unrelated lock/audit constraints are
+unchanged. A pre-existing runbook link to the root README is now marked Source
+only, matching the private bundle's established link convention.
+
+Focused verification used `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B`:
+
+- `-m unittest -v tests.unit.release.plugin_source.test_plugin_source_release tests.unit.release.plugin_source.test_monorepo_source_release tests.unit.release.compatibility.test_schema_documents tests.unit.release.compatibility.test_schema_alternatives tests.unit.release.compatibility.test_compatibility_lock`
+  passed 40 checks in 113.727 seconds before the additional consumer/bundle cases.
+- `-m unittest -v tests.unit.release.plugin_source.test_monorepo_source_release.MonorepoSourceReleaseTests.test_runtime_harness_consumes_locked_monorepo_project_paths tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime`
+  passed 24 checks in 2.446 seconds.
+- `-m unittest -v tests.unit.release.compatibility.test_schema_documents.ReleaseSchemaDocumentTests.test_git_pinned_bundle_round_trip_requires_the_imported_schemas tests.unit.release.compatibility.test_lock_creation.CompatibilityLockCreationTests.test_create_lock_runs_both_real_loaders_on_stage_and_final`
+  passed two checks in 2.368 seconds.
+- Ruff check/format, `git diff --check`, and the skill's read-only structure
+  checker passed for the ten affected source/test/schema directories. Their
+  largest source/schema file is 958 physical lines; no structure exception was
+  added. Parent directories were not reorganized or claimed as globally checked.
+
+Logs remain at `/private/tmp/brane-monorepo-release-regression-20261023.log`,
+`/private/tmp/brane-monorepo-runtime-catalog-fixed-20261023.log` and
+`/private/tmp/brane-monorepo-bundle-20261023.log`. Earlier logs preserve a sandbox
+process-inspection refusal, the existing runbook link failure and a new test's
+incorrect assumption about input order. The latter was corrected to expect the
+consumer's fixed role order; product ordering was unchanged.
+
+This closes only source-archive/lock validation and the runtime catalog handoff.
+Lock creation, direct-gate checkout/materialization, clean-pin verification,
+provider snapshot provenance and the remaining plugin verifiers still need
+monorepo integration. No compatibility lock was generated or repinned, no final
+application was rebuilt, no hosted CI was dispatched, and no release qualification
+was performed. The Windows interrupted-update fixture remains retained while
+the owner prepares SSH access.

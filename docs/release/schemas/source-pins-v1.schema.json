@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/source-pins-v1.schema.json",
+  "title": "Exact release source projects",
+  "description": "Historical standalone coordinates and explicit official-monorepo project subpaths. A subpath is relative to the pinned Git repository root.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "core",
+    "ollama_provider",
+    "openai_provider",
+    "public_text_link_filter",
+    "agentic_engine",
+    "memory",
+    "macos_computer_resource",
+    "spatial_local_lexical"
+  ],
+  "properties": {
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository_id",
+        "commit"
+      ],
+      "properties": {
+        "repository_id": {
+          "const": "branespace"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "ollama_provider": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "provider.ollama"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit",
+            "source_subpath"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace_plugins"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "source_subpath": {
+              "const": "provider.ollama"
+            }
+          }
+        }
+      ]
+    },
+    "openai_provider": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "provider.openai"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit",
+            "source_subpath"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace_plugins"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "source_subpath": {
+              "const": "provider.openai"
+            }
+          }
+        }
+      ]
+    },
+    "public_text_link_filter": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "provider.public_text_link_filter"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit",
+            "source_subpath"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace_plugins"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "source_subpath": {
+              "const": "provider.public_text_link_filter"
+            }
+          }
+        }
+      ]
+    },
+    "agentic_engine": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "agentic_engine"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit",
+            "source_subpath"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace_plugins"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "source_subpath": {
+              "const": "agentic_engine"
+            }
+          }
+        }
+      ]
+    },
+    "memory": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "memory"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit",
+            "source_subpath"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace_plugins"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "source_subpath": {
+              "const": "memory"
+            }
+          }
+        }
+      ]
+    },
+    "macos_computer_resource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "agentic_computer_resource_local"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit",
+            "source_subpath"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace_plugins"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "source_subpath": {
+              "const": "agentic_computer_resource_local"
+            }
+          }
+        }
+      ]
+    },
+    "spatial_local_lexical": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "spatial.local_lexical"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository_id",
+            "commit",
+            "source_subpath"
+          ],
+          "properties": {
+            "repository_id": {
+              "const": "branespace_plugins"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "source_subpath": {
+              "const": "spatial.local_lexical"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -731,7 +731,8 @@ def _snapshot() -> runtime._RuntimeCatalogSnapshot:
     )
     return runtime._RuntimeCatalogSnapshot(
         coordinates=tuple(
-            (contract.role, Path("/private/repository"), _COMMIT) for contract in ROLE_CONTRACTS
+            (contract.role, Path("/private/repository"), contract.repository_id, _COMMIT, ".")
+            for contract in ROLE_CONTRACTS
         ),
         plugin_ids=tuple(contract.plugin_id for contract in ROLE_CONTRACTS),
         tree_digests=tuple(f"sha256:{index:064x}" for index in range(1, 8)),

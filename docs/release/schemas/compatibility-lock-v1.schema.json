@@ -32,140 +32,7 @@
       "$ref": "#/$defs/release"
     },
     "source_pins": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "core",
-        "ollama_provider",
-        "openai_provider",
-        "public_text_link_filter",
-        "agentic_engine",
-        "memory",
-        "macos_computer_resource",
-        "spatial_local_lexical"
-      ],
-      "properties": {
-        "core": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "branespace"
-                }
-              }
-            }
-          ]
-        },
-        "ollama_provider": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "provider.ollama"
-                }
-              }
-            }
-          ]
-        },
-        "openai_provider": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "provider.openai"
-                }
-              }
-            }
-          ]
-        },
-        "public_text_link_filter": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "provider.public_text_link_filter"
-                }
-              }
-            }
-          ]
-        },
-        "agentic_engine": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "agentic_engine"
-                }
-              }
-            }
-          ]
-        },
-        "memory": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "memory"
-                }
-              }
-            }
-          ]
-        },
-        "macos_computer_resource": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "agentic_computer_resource_local"
-                }
-              }
-            }
-          ]
-        },
-        "spatial_local_lexical": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/source_pin"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "repository_id": {
-                  "const": "spatial.local_lexical"
-                }
-              }
-            }
-          ]
-        }
-      }
+      "$ref": "source-pins-v1.schema.json"
     },
     "catalogs": {
       "type": "object",
@@ -522,6 +389,12 @@
         },
         "web_shell_presenter_proof_vector": {
           "$ref": "#/$defs/bundle_file"
+        },
+        "source_pins_schema": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "four_role_evidence_schema": {
+          "$ref": "#/$defs/bundle_file"
         }
       }
     },
@@ -651,22 +524,6 @@
         },
         "support_envelope": {
           "const": "macos_arm64_single_node_loopback.v1"
-        }
-      }
-    },
-    "source_pin": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "repository_id",
-        "commit"
-      ],
-      "properties": {
-        "repository_id": {
-          "$ref": "#/$defs/identifier"
-        },
-        "commit": {
-          "$ref": "#/$defs/git_commit"
         }
       }
     },

@@ -48,11 +48,14 @@ def capture_repositories(
     *,
     compatibility_lock: Mapping[str, object],
 ) -> tuple[RepositoryCapture, ...]:
-    """Capture and recheck all seven repositories in one frozen role order."""
+    """Capture seven project trees and recheck their full checkouts in role order."""
 
     supplied = {repository.role: repository for repository in repositories}
-    if set(supplied) != {contract.role for contract in ROLE_CONTRACTS}:
+    if len(supplied) != len(repositories) or set(supplied) != {
+        contract.role for contract in ROLE_CONTRACTS
+    }:
         raise PluginSourceReleaseError("plugin source repository inventory is incomplete")
+    _verify_repositories(repositories)
     captures: list[RepositoryCapture] = []
     for contract in ROLE_CONTRACTS:
         repository = supplied[contract.role]
@@ -65,7 +68,16 @@ def capture_repositories(
         )
     if len({capture.plugin_record["plugin_id"] for capture in captures}) != len(captures):
         raise PluginSourceReleaseError("plugin source repositories repeat a plugin identity")
+    _verify_repositories(repositories)
     return tuple(captures)
+
+
+def _verify_repositories(repositories: tuple[PluginSourceRepository, ...]) -> None:
+    for root, commit in dict.fromkeys((r.root, r.commit) for r in repositories):
+        try:
+            verify_exact_pinned_worktree(root, commit, "plugin source")
+        except ReleaseValidationError as exc:
+            raise PluginSourceReleaseError("repository failed exact source verification") from exc
 
 
 def source_tree_sha256(files: tuple[CapturedFile, ...]) -> str:
@@ -248,15 +260,11 @@ def _capture_repository(
     source_pin = _mapping(
         _mapping(compatibility_lock["source_pins"], "source_pins")[contract.role], "source pin"
     )
-    if source_pin != {"repository_id": repository.repository_id, "commit": repository.commit}:
+    if source_pin != repository.source_pin.as_dict():
         raise PluginSourceReleaseError("repository coordinate differs from the compatibility lock")
     try:
-        root = verify_exact_pinned_worktree(
-            repository.root,
-            repository.commit,
-            f"{contract.role} plugin source",
-        )
-        tree = git_text(root, "rev-parse", f"{repository.commit}^{{tree}}")
+        root = repository.root
+        tree = git_text(root, "rev-parse", repository.source_pin.tree_expression)
         if _TREE_PATTERN.fullmatch(tree) is None:
             raise PluginSourceReleaseError("Git returned an invalid repository tree identity")
         source_files = _capture_full_tree(repository, root=root)
@@ -266,7 +274,6 @@ def _capture_repository(
             contract,
             source_files,
         )
-        verify_exact_pinned_worktree(root, repository.commit, f"{contract.role} plugin source")
     except ReleaseValidationError as exc:
         raise PluginSourceReleaseError(
             f"{contract.role} repository failed exact source verification"
@@ -320,7 +327,7 @@ def _capture_full_tree(
             "-r",
             "-z",
             "--full-tree",
-            repository.commit,
+            repository.source_pin.tree_expression,
         ).split(b"\0")
         if record
     )
@@ -347,7 +354,7 @@ def _capture_full_tree(
         ):
             raise PluginSourceReleaseError("pinned plugin source tree entry is unsupported")
         collision_keys.add(collision)
-        contents = read_pinned_file(repository, PurePosixPath(safe))
+        contents = read_pinned_file(repository, PurePosixPath(repository.source_subpath) / safe)
         blob_identity = hashlib.sha1(usedforsecurity=False)
         blob_identity.update(f"blob {len(contents)}\0".encode("ascii"))
         blob_identity.update(contents)

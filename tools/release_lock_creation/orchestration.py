@@ -17,6 +17,7 @@ from tools.compatibility.compatibility_lock import (
     canonical_json_bytes,
     load_compatibility_lock,
 )
+from tools.compatibility.operator_documents import BUNDLE_DOCUMENTS
 from tools.compatibility.provider_snapshot_provenance import verify_provider_snapshot_provenance
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
@@ -38,7 +39,6 @@ from tools.release_support.archives import (
     validate_sdist,
     validate_wheel,
 )
-from tools.release_support.bundle import BUNDLE_DOCUMENTS
 from tools.release_support.identity import (
     CORE_VERSION,
     REPOSITORY_ROOT,
