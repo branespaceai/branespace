@@ -1,6 +1,8 @@
 """Owner-selected Windows bootstrap coordinates, without executing a payload."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from tools.web_shell.windows.delivery.render import render_installer
 
@@ -17,6 +19,19 @@ class WindowsBootstrapRenderingTests(unittest.TestCase):
             archive_bytes=3 * 1024**3,
             signer_sha256=["c" * 64, "d" * 64],
         )
+
+    def test_native_updater_fixture_preserves_executables_larger_than_service_records(self):
+        from tests.unit.release.web_shell_delivery.windows_bootstrap.update_fixture import prepare
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        source = root / "source"
+        source.mkdir()
+        raw = b"MZ" + b"inert" * 32768
+        (source / "BranespaceInstaller.exe").write_bytes(raw)
+        manifest = prepare(root / "old", source, "https://localhost:54443", "a" * 64, "0.0.1", 1)
+        self.assertEqual(manifest["installer_bytes"], len(raw))
+        self.assertEqual((root / "old/content/bin/Branespace.exe").read_bytes(), raw)
+        self.assertLess((root / "old/content/desktop/update.ps1").stat().st_size, 64 * 1024)
 
     def test_output_is_self_contained_and_preserves_large_exact_coordinates(self):
         script = render_installer(**self.selection)

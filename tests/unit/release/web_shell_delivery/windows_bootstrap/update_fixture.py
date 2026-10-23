@@ -31,7 +31,8 @@ def prepare(root, source, origin, pin, version, revision):
     # instance, private database or candidate application code is run here.
     entry = (source / "BranespaceInstaller.exe").read_bytes()
     for name in ("bin/Branespace.exe", "bin/BranespaceService.exe", "runtime/python.exe"):
-        files.write_bytes(content / name, entry)
+        # Executable fixture bytes are not bounded operational JSON records.
+        (content / name).write_bytes(entry)
     lock = encode(
         {
             "schema_id": "branespace.release_compatibility_lock.v1",
