@@ -94,6 +94,7 @@ class OfficialRuntimeTests(unittest.TestCase):
         report = json.loads((output / "python-base.json").read_bytes())
         self.assertEqual(report["python"]["sha256"], python_input.SOURCE_SHA256)
         self.assertTrue(report["after"]["module_origins_inside_runtime"])
+        self.assertEqual(report["after"]["python_platform"], "win-amd64")
         self.assertEqual(runtime, output / "prepared runtime")
         self.assertFalse((output / "extracted").exists())
         self.assertFalse(report["qualified"])

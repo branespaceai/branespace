@@ -435,10 +435,10 @@ claimed for this new entry. This remains R&D, not a released Windows download.
 
 ## Native preparation commands
 
-`commands.run_step` is an R&D building block for the missing Windows dependency
-installation path. It is not yet connected to the shared dependency installer;
-that installer still has POSIX staging, interpreter-path and file-inventory
-assumptions to replace explicitly. Existing macOS/Linux preparation is unchanged.
+`commands.run_step` runs the native Windows dependency installer with protected
+staging and explicit process custody. The complete Windows runtime preparer now
+composes that installer, the Python base, starter catalog, TLS trust, native
+launchers and desktop window. Existing macOS/Linux preparation is unchanged.
 
 The runner selects an absolute local `.exe`, uses a closed environment derived
 from Windows system folders, and assigns its child to a private kill-on-close job
@@ -474,11 +474,11 @@ Run focused checks with:
 python -B -m unittest tests.unit.release.web_shell_delivery.windows.test_windows_commands -q
 ```
 
-On macOS, **13 portable cases passed and 4 Windows cases skipped**. Portable
-cases use real local pipes with inert Win32 results; they verify the orchestration,
-not native process creation or NTFS behavior. The four native cases cover actual
-closed-environment capture, failed exit, timeout with a child process, and output
-overflow. They remain unrun because Jump Desktop has no controllable window.
+On 2026-10-23, **14 portable cases passed on macOS and all five native cases
+passed as CodexBuddy over SSH**. Portable cases use real local pipes with inert
+Win32 results. The native cases cover closed-environment capture, failed exit,
+timeout with a child process, output overflow, and an extended local interpreter
+path. They verify process behavior, not release qualification.
 
 A source-only native probe bundle is ready at
 `/private/tmp/branespace-windows-build-commands-20261016/probe.zip` (38,979 bytes,
@@ -486,5 +486,31 @@ SHA-256 `1f0a207f42adfbd2cca6bdaec215541e599fd29526431cee3303d4675a0a1762`).
 It checks its captured source hashes and requires the unelevated CodexBuddy
 account. It runs disposable tests without installing packages, writing startup
 hooks, opening a Core home or registering a task. The bundle's portable import
-and test path passed from an isolated Python invocation. Native conformance must
-pass before this primitive is used by the complete Windows runtime preparer.
+and test path passed from an isolated Python invocation. The later native
+execution and complete runtime preparation below supersede its unrun status.
+
+
+## Complete Windows runtime preparation
+
+`tools.web_shell.windows.preparation.application_runtime` accepts the pinned
+Windows Python ZIP, explicit wheelhouse and dependency lock, portable starter
+archive and hash, and the exact bytes/hashes of both native launchers. It installs
+offline, verifies the dependency payloads, prepares bundled TLS trust and the
+shared desktop window, then checks imports, a small in-memory vector search and
+relocation before publishing a new output directory. It creates no instance or
+startup registration and does not attach release inputs or authenticate a public
+release.
+
+The 2026-10-23 native rehearsal passed with Python 3.14.8, 39 packages and all
+19 Windows starter plugins. Its fresh build and relocation completed as ordinary
+CodexBuddy without changing Windows long-path policy. Build failures and useful
+intermediate trees remain separate. The corrected checks use the interpreter's
+build platform rather than environment-dependent machine reporting; pip's target
+and internal temporary tree use Windows verbatim paths. Windows USearch is tested
+by a real search, without imposing a Linux-specific optional dependency.
+
+Local evidence is retained in `/private/tmp/brane-windows-application-20261023/`,
+including `complete.stdout` and the successful packaged CLI entry check in
+`cli_check.stdout`. The prepared runtime remains on the test VM at
+`C:\Users\CodexBuddy\brane-app-rd-1023b\prepared app`. Complete installation,
+first-run setup and authenticated distribution remain separate integration work.

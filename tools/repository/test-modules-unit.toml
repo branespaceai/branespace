@@ -321,6 +321,7 @@
 "tests.unit.release.web_shell_delivery.windows_removal.test_owner_protocol" = "unit"
 "tests.unit.release.web_shell_delivery.windows_removal.test_reserved_client" = "unit"
 "tests.unit.release.web_shell_delivery.windows_removal.test_running_retirement" = "unit"
+"tests.unit.release.web_shell_delivery.windows_runtime.test_application" = "unit"
 "tests.unit.release.web_shell_delivery.windows_runtime.test_dependencies" = "unit"
 "tests.unit.release.web_shell_delivery.windows_runtime.test_python_input" = "unit"
 "tests.unit.release.web_shell_delivery.windows_runtime.test_python_runtime" = "unit"

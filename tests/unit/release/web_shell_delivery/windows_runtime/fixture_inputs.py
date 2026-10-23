@@ -23,7 +23,9 @@ from tools.release_foundation.python_wheel import (
 from tools.web_shell.distribution.desktop_dependencies import CERTIFI_VERSION, DESKTOP_CORE_EXTRAS
 
 
-def prepare(root: Path) -> None:
+def prepare(
+    root: Path, *, starter_inventory: dict | None = None, core_wheel: Path | None = None
+) -> None:
     if sys.platform != "win32":
         raise RuntimeError("Native Windows fixture inputs require Windows")
     root.mkdir()
@@ -42,7 +44,17 @@ def prepare(root: Path) -> None:
 
     def pip(*arguments, timeout=120):
         result = subprocess.run(
-            [sys.executable, "-I", "-B", "-m", "pip", "--disable-pip-version-check", *arguments],
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-m",
+                "pip",
+                "--isolated",
+                "--disable-pip-version-check",
+                "--no-input",
+                *arguments,
+            ],
             cwd=repository,
             capture_output=True,
             timeout=timeout,
@@ -53,22 +65,31 @@ def prepare(root: Path) -> None:
             print(result.stderr[-16000:].decode(errors="replace"))
             raise RuntimeError("Disposable Windows dependency input preparation failed")
 
-    build = root / "core-wheel"
-    build.mkdir()
-    pip(
-        "wheel",
-        "--no-build-isolation",
-        "--no-deps",
-        "--no-cache-dir",
-        "--wheel-dir",
-        str(build),
-        ".",
-    )
-    core = tuple(build.glob("branespace-*.whl"))
-    if len(core) != 1:
-        raise RuntimeError("Exactly one disposable Core wheel is required")
+    if core_wheel is None:
+        build = root / "core-wheel"
+        build.mkdir()
+        pip(
+            "wheel",
+            "--no-build-isolation",
+            "--no-deps",
+            "--no-cache-dir",
+            "--wheel-dir",
+            str(build),
+            ".",
+        )
+        core = tuple(build.glob("branespace-*.whl"))
+        if len(core) != 1:
+            raise RuntimeError("Exactly one disposable Core wheel is required")
+        core_wheel = core[0]
+    elif not core_wheel.is_absolute() or not core_wheel.is_file() or core_wheel.is_symlink():
+        raise RuntimeError("Select an exact already-built disposable Core wheel")
     wheels = root / "wheels"
     wheels.mkdir()
+    requirements = set()
+    if starter_inventory is not None:
+        for plugin in starter_inventory["plugins"].values():
+            if plugin["python_project"] is not None:
+                requirements.update(plugin["python_project"]["requirements"])
     pip(
         "download",
         "--only-binary=:all:",
@@ -77,9 +98,10 @@ def prepare(root: Path) -> None:
         str(wheels),
         "--constraint",
         str(constraints),
-        f"{core[0]}[{','.join(DESKTOP_CORE_EXTRAS)}]",
+        f"{core_wheel}[{','.join(DESKTOP_CORE_EXTRAS)}]",
         "certifi==" + CERTIFI_VERSION,
         "pip==" + QUALIFIED_PIP_VERSION,
+        *sorted(requirements),
     )
     lock = ['lock-version = "1.0"\n']
     for path in sorted(wheels.iterdir()):
@@ -111,7 +133,7 @@ def prepare(root: Path) -> None:
         json.dumps(
             {
                 "qualified": False,
-                "disposable_core_wheel": core[0].name,
+                "disposable_core_wheel": core_wheel.name,
                 "native_wheels": len(tuple(wheels.iterdir())),
             }
         )

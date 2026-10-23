@@ -52,7 +52,7 @@ def install_dependencies(
     ).encode()
     tree.write_tree(workspace, wheel_files)
     stage = workspace / "wheelhouse"
-    command = [str(runtime / "python.exe"), "-I", "-S", "-B", "-c"]
+    command = ["\\\\?\\" + str(runtime / "python.exe"), "-I", "-S", "-B", "-c"]
     commands.run_step(
         [
             *command,
@@ -65,12 +65,16 @@ def install_dependencies(
     )
     target = workspace / "pip-output"
     tree.write_tree(target, {})
+    # Python file APIs need verbatim paths even for pip's internal temporary
+    # install tree on hosts where LongPathsEnabled is off. This changes only
+    # this installer process; no host setting or inherited environment is used.
+    install = r'import os,tempfile;tempfile.tempdir="\\\\?\\"+os.environ["TEMP"];' + shared._INSTALL
     # --target avoids changing the interpreter or its upstream pip. Verification
     # happens before this target can be placed on an import path.
     commands.run_step(
         [
             *command,
-            shared._INSTALL,
+            install,
             str(stage / pip.filename),
             "--isolated",
             "--disable-pip-version-check",
@@ -86,7 +90,7 @@ def install_dependencies(
             "--requirement",
             str(workspace / "requirements.txt"),
             "--target",
-            str(target),
+            "\\\\?\\" + str(target),
         ],
         workspace=workspace,
         label="dependency-install",

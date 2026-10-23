@@ -75,7 +75,10 @@ def _validate(command, label, timeout):
         or not 0 < timeout <= 600
     ):
         raise ReleaseValidationError("Windows preparation command bounds are invalid")
-    path = PureWindowsPath(command[0])
+    spelling = command[0]
+    if re.match(r"^\\\\\?\\[A-Za-z]:\\", spelling):
+        spelling = spelling[4:]
+    path = PureWindowsPath(spelling)
     if (
         not path.is_absolute()
         or not re.fullmatch(r"[A-Za-z]:", path.drive)

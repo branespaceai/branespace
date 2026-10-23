@@ -11,8 +11,8 @@ import argparse
 import hashlib
 import io
 import json
-import platform
 import sys
+import sysconfig
 import zipfile
 from contextlib import suppress
 from pathlib import Path
@@ -23,10 +23,10 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation import commands, python_input, tree
 
 _PROBE = r"""
-import bz2, compression.zstd, ctypes, json, lzma, platform, sqlite3, ssl, sys, tkinter, zlib
+import bz2, compression.zstd, ctypes, json, lzma, platform, sqlite3, ssl, sys, sysconfig, tkinter, zlib
 from pathlib import Path
 root = Path(sys.argv[1])
-assert sys.platform == 'win32' and platform.machine() == 'AMD64'
+assert sys.platform == 'win32' and sysconfig.get_platform() == 'win-amd64'
 assert sys.version_info[:3] == (3, 14, 8) and ctypes.sizeof(ctypes.c_void_p) == 8
 assert sys.flags.isolated and sys.flags.dont_write_bytecode
 assert Path(sys.executable) == root / 'python.exe'
@@ -52,7 +52,7 @@ for module in tuple(sys.modules.values()):
     origin = getattr(module, '__file__', None)
     if origin and not origin.startswith('<'):
         assert Path(origin).is_relative_to(root), origin
-print(json.dumps({'python': platform.python_version(), 'machine': platform.machine(),
+print(json.dumps({'python': platform.python_version(), 'python_platform': sysconfig.get_platform(),
     'prefix': str(root), 'openssl': ssl.OPENSSL_VERSION, 'sqlite': sqlite3.sqlite_version,
     'tcl': tcl, 'tk': tk, 'isolated': True, 'module_origins_inside_runtime': True}))
 """
@@ -70,7 +70,7 @@ def runtime_inventory(runtime: Path) -> dict:
 
 
 def prepare_runtime(*, archive: Path, output: Path) -> Path:
-    if sys.platform != "win32" or platform.machine() != "AMD64":
+    if sys.platform != "win32" or sysconfig.get_platform() != "win-amd64":
         raise ReleaseValidationError("Prepare the Windows Python base on native x64 Windows")
     if not output.is_absolute() or output.parent.resolve(strict=True) != output.parent:
         raise ReleaseValidationError("Windows Python output must have a canonical absolute parent")

@@ -51,7 +51,7 @@ class RealCoreDependenciesTests(unittest.TestCase):
         inputs = Path(os.environ["BRANESPACE_WINDOWS_DEPENDENCY_INPUTS"])
         captured = wheels.capture_wheels(inputs / "wheels", (inputs / "pylock.toml").read_bytes())
         parent = Path(tempfile.mkdtemp(prefix="brane-windows-core-")).resolve()
-        output = parent / "base"
+        output = parent / ("base with a deliberately longer path " + "x" * 40)
         try:
             runtime = python_runtime.prepare_runtime(
                 archive=Path(os.environ["BRANESPACE_WINDOWS_PYTHON_ARCHIVE"]),
@@ -88,20 +88,20 @@ print(json.dumps({'real_core_and_providers_imported':True,'isolated':bool(sys.fl
 """
             imports = json.loads(
                 commands.run_step(
-                    [str(moved / "python.exe"), "-I", "-B", "-c", code],
+                    ["\\\\?\\" + str(moved / "python.exe"), "-I", "-B", "-c", code],
                     workspace=output,
                     label="relocated-imports",
                 )
             )
             tls = json.loads(
                 commands.run_step(
-                    [str(moved / "python.exe"), "-I", "-B", "-c", TLS_PROBE],
+                    ["\\\\?\\" + str(moved / "python.exe"), "-I", "-B", "-c", TLS_PROBE],
                     workspace=output,
                     label="relocated-tls",
                 )
             )
             help_text = commands.run_step(
-                [str(moved / "python.exe"), "-I", "-B", "-m", "branespace", "--help"],
+                ["\\\\?\\" + str(moved / "python.exe"), "-I", "-B", "-m", "branespace", "--help"],
                 workspace=output,
                 label="relocated-cli",
             )

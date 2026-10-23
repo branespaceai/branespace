@@ -175,6 +175,13 @@ class WindowsCommandsTests(unittest.TestCase):
         self.assertEqual(self.record()["state"], "passed")
         self.assertTrue(self.record()["cleanup_confirmed"])
 
+    def test_verbatim_local_path_reaches_the_exact_process_without_losing_quoting(self):
+        self.command[0] = "\\\\?\\" + self.command[0]
+        api = FakeApi()
+        self.assertEqual(self.run_fixture(api), api.output)
+        self.assertEqual(api.launch["application"], self.command[0])
+        self.assertEqual(api.launch["command"], subprocess.list2cmdline(self.command))
+
     def test_empty_streams_have_zero_counts_and_still_reserve_the_attempt(self):
         api = FakeApi(output=b"", errors=b"")
         self.assertEqual(self.run_fixture(api), b"")
@@ -272,6 +279,8 @@ class WindowsCommandsTests(unittest.TestCase):
             ([], "step", 1),
             (["python.exe"], "step", 1),
             ([r"\\server\share\python.exe"], "step", 1),
+            ([r"\\?\UNC\server\share\python.exe"], "step", 1),
+            ([r"\\.\C:\runtime\python.exe"], "step", 1),
             ([r"C:\runtime\..\python.exe"], "step", 1),
             ([r"C:\tool.cmd"], "step", 1),
             (self.command, "../escape", 1),
@@ -341,6 +350,19 @@ class WindowsCommandsNativeTests(unittest.TestCase):
 
     def record(self):
         return json.loads((self.root / "progress.json").read_bytes())
+
+    def test_verbatim_local_interpreter_starts_under_native_custody(self):
+        executable = sys.executable
+        if not executable.startswith("\\\\?\\"):
+            executable = "\\\\?\\" + executable
+        result = commands.run_step(
+            [executable, "-I", "-B", "-c", "print(42)"],
+            workspace=self.root,
+            label="verbatim",
+            timeout=5,
+        )
+        self.assertEqual(result.strip(), b"42")
+        self.assertTrue(self.record()["cleanup_confirmed"])
 
     def test_real_capture_and_environment_have_no_inherited_credentials(self):
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only", "PYTHONPATH": "injected"}):

@@ -103,10 +103,13 @@ result is retained at
 Both use disposable signed fixtures and touch no real application or instance.
 Docker with the agreed memory remains available for bounded disposable database checks.
 
-The current Windows source-preparation slices also pass focused checks: complete
-Core dependencies and all five database extras on native Windows; a portable
-19-plugin starter catalog with the Windows computer provider; and long-path
-interpreter launch without changing the host's registry setting. The test inventory
+The complete Windows runtime preparer now passes a fresh native assembly and
+relocation with Python 3.14.8, 39 packages, all five database extras, 19 starter
+plugins, bundled TLS trust and a real in-memory vector search. It runs as ordinary
+CodexBuddy without changing the host's long-path policy. The result has no instance,
+release inputs or distribution signature; full installer/onboarding composition
+remains open. Evidence is retained in
+`/private/tmp/brane-windows-application-20261023/complete.stdout`. The test inventory
 now uses explicitly named category files with duplicate and missing-entry checks;
 it no longer relies on an oversized single-file exception.
 
