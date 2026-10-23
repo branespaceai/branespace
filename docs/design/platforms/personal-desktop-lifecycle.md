@@ -22,7 +22,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | --- | --- | --- |
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website preparation and local S3/R2 delivery | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
 | Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance Windows repair now completes original-attempt file/SQLite/registration recovery | Clean Windows schema-update acknowledgement; running-instance installer interruption recovery; complete install/update/remove rehearsals |
 
@@ -22095,3 +22095,46 @@ pending owner action. No clipboard replacement or additional VM request was made
 The later running-repair fixture must wait until the earlier disposable task and
 signing identity have been cleaned up. No release artifact, compatibility lock,
 dependent repository coordinate, production setting or existing instance changed.
+
+
+## Windows website delivery and native observation — 2026-10-23
+
+R&D only. Web source `384669ba21b89a01e77f1fc67f2ea73d73f2cf57` adds the
+missing explicit Windows download family to the existing Site Worker: one
+channel/version/x64/revision directory contains `install.ps1`, `payload.json`,
+`payload.cat`, `application.zip` and `BranespaceInstaller.exe`. The same immutable
+mapping, R2 SHA-256/size validation and streaming delivery apply. The converter
+checks the canonical native payload manifest, full verification observation,
+owner-selected certificate pins, script literals and every final file before
+preparing its staging plan. It grants no signature or publication authority.
+
+Core source `e933e75869ddf4b4834d893dbc5e2253e93192ff` adds manifest and catalog
+SHA-256 observations from already-held native verification streams. The existing
+Windows native probe compares them with the final selected files. The private
+[Windows delivery run](https://github.com/branespaceai/branespace/actions/runs/39902705338)
+passed its signature/payload, file-custody and startup steps. It used disposable
+certificates and inert applications. The terminal API later timed out; the
+GitHub connector confirmed successful completion and supplied the retained log
+at `/private/tmp/brane-windows-site-native-pass-20261023.log`.
+
+Locally, seven Core bootstrap/Chocolatey renderer tests passed, three actual
+PowerShell inputs parsed, and a script from the real Core renderer passed the
+Web converter with inert payloads. The Web focused preparation/S3/R2/route run
+passed 67 checks. Its complete reusable delivery command, including existing
+Linux/macOS/advisory and Site-route checks, passed 107 tests. Site typechecking
+and the staging gate's refusal of a focused-only CI run also passed. Logs:
+`/private/tmp/brane-windows-site-delivery-20261023.log` and
+`/private/tmp/brane-windows-site-ci-command-20261023.log`.
+
+The existing five-minute Web delivery job is now reusable and separately
+dispatchable in source. GitHub returned 404 for its new workflow because it is
+absent from the default branch; a hosted execution remains pending registration
+during private branch integration. The exact job command passed locally. The
+full-Web CI remains required for staging deployment; focused delivery success
+does not substitute for it. No Worker, R2 object, release map, signing trust,
+compatibility lock or production setting changed. Windows update-index
+publication, production signing and integrated desktop setup remain open.
+
+The clean schema-update VM fixture remains immutable and pending. The later
+running-repair fixture was neither substituted nor requested again. This work
+does not close either integrated Windows rehearsal or the full five-part goal.
