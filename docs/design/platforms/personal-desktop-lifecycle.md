@@ -22530,3 +22530,16 @@ prior case. The preparation job initializes its own real private database throug
 the same helper used by the completion job. Six-minute step limits, nine-minute
 job limits and all product deadlines remain unchanged. Windows native validation
 of the split is pending.
+
+
+Hosted follow-up `39932151990` passed the corrected, unsplit Windows inspection
+fixture at `bb0574e6a`. In macOS follow-up `39932167876`, ARM64 passed and Intel
+printed `OK` for all 15 native tests in 422.767 seconds. The Intel API reports
+all steps successful but the whole job cancelled at its ten-minute ceiling;
+cold setup consumed most of the remaining budget. The earlier repair timeout did
+not recur. Its retained log is
+`/private/tmp/brane-ci-39932167876-macos-x64.log`. The macOS matrix now runs
+independent install/update and repair groups on each architecture. Their union is
+the unchanged full native test inventory; the ten-minute limit remains. This
+workflow grouping still needs hosted validation, and is not a product or release
+qualification change.

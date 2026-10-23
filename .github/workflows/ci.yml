@@ -556,22 +556,25 @@ jobs:
 
   macos-packages:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'macos-packages' }}
-    name: macOS / ${{ matrix.architecture }} native package lifecycle (unqualified)
+    name: macOS / ${{ matrix.architecture }} package ${{ matrix.scope }} (unqualified)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        scope: [install-update, repair]
+        architecture: [arm64, x64]
         include:
-          - runner: macos-15
-            architecture: arm64
-          - runner: macos-15-intel
-            architecture: x64
+          - architecture: arm64
+            runner: macos-15
+          - architecture: x64
+            runner: macos-15-intel
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PIP_NO_INPUT: "1"
       PYTHONDONTWRITEBYTECODE: "1"
       TEST_ARCHITECTURE: ${{ matrix.architecture }}
+      TEST_PACKAGE_SCOPE: ${{ matrix.scope }}
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -624,7 +627,7 @@ jobs:
         # /Applications installation or release qualification is involved.
         run: |
           native_python=$(python -c 'import sys; print(sys.executable)')
-          sudo -n env BRANESPACE_TEST_MACOS_PACKAGE=1 "$native_python" -B - <<'PYCODE'
+          sudo -n env BRANESPACE_TEST_MACOS_PACKAGE=1 TEST_PACKAGE_SCOPE="$TEST_PACKAGE_SCOPE" "$native_python" -B - <<'PYCODE'
           import os
           import unittest
 
@@ -633,6 +636,20 @@ jobs:
               "tests.system.package_lifecycle.test_initial_package.MacInitialPackageTests",
               "tests.system.package_lifecycle.test_package_update.MacPackageTransactionTests",
           ])
+          scope = os.environ["TEST_PACKAGE_SCOPE"]
+          assert scope in {"install-update", "repair"}
+          def cases(group):
+              for item in group:
+                  if isinstance(item, unittest.TestSuite):
+                      yield from cases(item)
+                  else:
+                      yield item
+          # The two disjoint groups cover the complete native inventory. Each
+          # gets its own cold compiler/setup budget and retains every assertion.
+          suite = unittest.TestSuite(
+              case for case in cases(suite)
+              if ("repair" in case.id().rsplit(".", 1)[-1]) == (scope == "repair")
+          )
           expected = suite.countTestCases()
           assert expected > 0
           result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
