@@ -529,10 +529,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Apply obtains runtime, runner and storage custody before publishing any unfinished
   public record or private completion. An already committed publication is read
   back; database admission and file replacement are never repeated. A completed
-  running instance is read back without starting it again. An unfinished running
-  instance remains refused because private records cannot recreate its listeners.
-  Repair before native file completion and lost running-holder recovery remain
-  separate unfinished implementation work.
+  running instance is read back without starting it again. For an unfinished
+  prior-running instance, explicit repair requires an idle exact task and fresh
+  runner, runtime and exclusive storage custody. It binds new exclusive listeners
+  at the saved Shell origin; a busy origin refuses repair instead of choosing a
+  different port. Only then may it perform one verified continuation through the
+  existing named-pipe handoff. Private records never recreate old process handles.
+  Repair before native file completion remains unfinished implementation work;
+  the new post-completion recovery still needs its native integrated check.
   The ordinary participant now composes required selected-adapter backups before
   file replacement and schema admission; code-only updates need no database archive.
   Missing recovery prerequisites still fail at preflight. This implementation has
@@ -571,8 +575,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   acquires its own locks before reopening admission and adopts copies of the exact
   retained listeners. Only supervisor readiness completes its private journal.
   Losing the observer after durable completion cannot stop or replay the new service;
-  earlier uncertainty retains the incomplete journal. This implementation still
-  needs its integrated running-instance rehearsal and explicit interrupted repair.
+  earlier uncertainty retains the incomplete journal. Final readiness refreshes
+  its reply's I/O window only within the original operation deadline. The real
+  two-account code-only update passed. A schema-changing update preserved its
+  required backup, storage identity and origin, then completed through explicit
+  readback after a missed final reply. A clean acknowledgement and the new
+  interrupted continuation still need their corrected integrated rehearsals.
   Full simultaneous multi-account private execution remains unproven.
   The native installer payload verifier accepts inert inputs only from a protected
   shared staging tree. It binds native Authenticode and owner-pinned certificates

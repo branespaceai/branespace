@@ -24,7 +24,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
 | Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update checks | Complete Windows desktop/setup composition, production signing and signed application-release automation |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update passed, preserving task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass | Native Windows schema-changing backup rehearsal and interruption recovery; incomplete native-capture resolution; complete install/update/remove rehearsals |
+| Updates, backup and recovery | The real two-account Windows running update passed; the schema-changing update and backup passed with explicit completion readback after a missed reply; both preserved task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass | Clean Windows schema-update acknowledgement and interruption recovery; incomplete native-capture resolution; complete install/update/remove rehearsals |
 
 The relational-data ownership correction has selected-adapter implementations and
 focused evidence across the five database providers. SQL Server's native `.bak`
@@ -34,8 +34,9 @@ backup, restoration, writer-exclusion, plugin-record and lost-acknowledgment che
 Windows shared-media custody and the converted native regressions also pass.
 SQL Server's candidate pre-update capture and forward-schema recovery now pass
 focused native checks, including plugin relationships and interrupted preparation.
-All three installation-owner paths now compose required backups; complete native
-Windows schema-changing and combined lifecycle rehearsals remain open. This is not
+All three installation-owner paths now compose required backups. The native Windows
+schema change and backup passed with explicit completion readback; clean final
+acknowledgement and combined lifecycle rehearsals remain open. This is not
 a completed adapter release. The owner will assess performance during fresh-environment
 testing; no benchmark is required here.
 
@@ -53,7 +54,7 @@ creation or signing credential was performed or obtained by this work.
 
 The remaining completion checklist, in dependency order, is:
 
-1. Finish the native Windows schema-changing backup rehearsal and explicit
+1. Finish clean Windows schema-update acknowledgement and explicit
    recovery before owner/file settlement, plus resolution of incomplete native
    captures. All installation-owner paths compose required backups. Direct and
    POSIX package repair now recover a completed capture's lost acknowledgement
@@ -74,18 +75,17 @@ The remaining completion checklist, in dependency order, is:
 
 The owner has reserved fresh-environment acceptance, final public documentation
 and production/public launch for a new chat. Those steps follow this handoff and
-are not silently included in R&D publication authority. The fresh Windows
-schema-update fixture reached file completion and storage admission, but its final
-private completion failed. Read-only checks verified both the required pre-update
-backup and the new schema. The final startup callback failed without retaining its
-exception; the reproduced transient binding-lock refusal is corrected and passes
-focused Windows checks. The owner removed the failed fixture's idle task while
-preserving its database, backup and failure records. Administrator certificate
-cleanup and fresh Prepare are pending via
-`/private/tmp/brane-windows-schema-completion-fixed-20261023/finish-then-prepare.txt`. Docker with
-the agreed memory and the Windows VM remain useful for the remaining disposable
-checks. Manual sign-in or administrator actions are requested only for an actual
-native check.
+are not silently included in R&D publication authority. The latest Windows schema
+update started the new Core/Shell and completed its registration, but the installer
+missed the final reply. Explicit readback finished only the private owner record,
+without replay or restart. The owner then verified the backup, pre-update and new
+schemas, task/origin/storage continuity and cooperative shutdown. Its task and
+temporary signing identity are removed; all evidence remains. A reproduced expired
+reply deadline is corrected locally, and post-completion recovery now acquires fresh
+idle-instance custody at the saved origin. Focused Windows checks and a fresh clean
+schema-update rehearsal remain pending. Docker with the agreed memory and the
+Windows VM remain useful for those disposable checks. Manual sign-in or administrator
+actions are requested only for an actual native check.
 
 ## Goal and completion checkpoints — 2026-10-15
 
@@ -21599,3 +21599,50 @@ cleanup. It verifies old signing-identity removal before preparing a fresh
 application with the already-approved disposable trust. The full schema-changing
 update, ordinary-owner verification and final signing-identity removal remain
 pending; neither focused CI nor this preparation closes the integrated rehearsal.
+
+
+### Windows schema update readback and final reply — 2026-10-23 (R&D)
+
+Fixture `781eec0e-038b-4c40-ab85-1870e5ecd86a`, update
+`d962be7c-4cfe-4d1f-a1d5-7691c92fb50a`, completed file publication, compatible
+storage admission, selection and public records. The new Core/Shell became ready
+at its original origin. Its private registration reached `completed`, while the
+installer's owner record stayed `completing` after a lost final reply. The native
+exit was 4, so this is not a clean normal-update pass.
+
+The owner ran explicit completed-record readback, which changed only the owner
+completion record and reported no update replay or service restart. The existing
+verification then confirmed the required backup, pre-update schema, updated schema,
+original task, origin and storage identity, two quiet runtime generations and
+cooperative shutdown. It removed the disposable task. Administrator Finish then
+removed the temporary signing certificate/private key. Application files, private
+instance, backup and failure records remain. Both result documents say
+`qualified: false`.
+
+A focused test reproduced a final reply being discarded because the named-pipe
+channel retained the previous absolute I/O deadline across startup. The final
+ready acknowledgement now refreshes its send window within the original operation
+budget. It never extends that budget, retries the reply or undoes durable success
+when the observer is gone. The failing regression is retained at
+`/private/tmp/brane-windows-completion-reply-before-20261023.log`.
+
+Explicit post-file-completion repair also now handles a prior-running instance
+whose updater resources are gone and whose exact task is idle. It requires the
+existing protected completion proof and selected storage, acquires real runner,
+runtime and exclusive database custody, and binds the saved Shell port. A live
+task or occupied saved port refuses recovery. It publishes only unfinished owner
+records and uses the existing verified continuation once; no files or migrations
+are replayed. Completed consumers are read back without another start. Native
+repair before file completion remains separate unfinished work.
+
+The focused command was `python -B -m unittest -v` with modules
+`tests.unit.release.web_shell_delivery.windows_registration.test_completed_repair`,
+`tests.unit.release.web_shell_delivery.windows_registration.test_running_repair`,
+`tests.unit.release.web_shell_delivery.windows_registration.test_resume_completion`
+and class
+`tests.unit.release.web_shell_delivery.windows_tasks.test_service_resume.ResumeProtocolTests`.
+It ran 27 tests: 25 passed and two native Windows tests skipped on macOS. Ruff
+passed the six affected Python files. The focused Windows continuation CI now
+includes real Core/Shell recovery after releasing all original updater resources,
+as well as refusal when the saved port is still held; its execution remains pending.
+No canonical qualification or production publication was performed.

@@ -297,7 +297,6 @@ def _resume_message(channel, request, phase, *, deadline):
 def resume_windows_service(paths):
     """Continue only a live verified update, inside the existing Scheduler task."""
     from branespace.app.runtime.web_shell.control import (
-        WebShellControlError,
         receive_control_payload,
         send_control_payload,
     )
@@ -385,17 +384,38 @@ def resume_windows_service(paths):
                     raise DesktopServiceError("update_registration_changed")
             # Durable success survives loss of its observer. Never stop/replay
             # the newly ready service just because the installer disconnected.
-            with suppress(OSError, WebShellControlError):
-                send_control_payload(channel, request | {"phase": "running"})
-            channel.close()
+            _acknowledge_windows_ready(channel, request, deadline=deadline)
 
         return runner._run_owned(
             paths, native_custody=custody, expected_selection=selection, on_running=ready
         )
 
 
+def _acknowledge_windows_ready(channel, request, *, deadline):
+    from branespace.app.runtime.web_shell.control import send_control_payload
+
+    # Startup and final verification may outlive the previous I/O window.
+    # Refresh only the send window within the original whole-operation budget;
+    # an expired operation or lost observer cannot undo committed readiness.
+    with suppress(OSError, WebShellControlError):
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            channel.settimeout(min(30, remaining))
+            send_control_payload(channel, request | {"phase": "running"})
+    channel.close()
+
+
 def restart_windows_registered_consumer(preparation, plan, receipt, request, *, deadline):
-    """Restart exactly one previously running Scheduler service, without replay."""
+    """Restart using the actual retired supervisor's retained listener copies."""
+    if receipt.state != "retired":
+        raise DesktopServiceError("update_registration_changed")
+    return _continue_windows_registered_consumer(
+        preparation, plan, receipt.listeners, request, deadline=deadline
+    )
+
+
+def _continue_windows_registered_consumer(preparation, plan, retained, request, *, deadline):
+    """Transfer live private custody once; only receiver readiness completes it."""
     from branespace.app.runtime.desktop.windows import WindowsUserTask
     from branespace.app.runtime.web_shell.control import (
         receive_control_payload,
@@ -410,12 +430,12 @@ def restart_windows_registered_consumer(preparation, plan, receipt, request, *, 
     consumer = next(
         item for item in preparation.snapshot._current_consumers if item.paths.home == home
     )
-    if not plan.was_running or receipt.state != "retired" or consumer.selection != plan.after:
+    if not plan.was_running or consumer.selection != plan.after:
         raise DesktopServiceError("update_registration_changed")
     transfer = preparation.transfers[home]
     require_storage_maintenance(preparation.storage[home], home)
     preparation.runtimes[home].require_windows(home)
-    listeners = receipt.listeners.require(home)
+    listeners = retained.require(home)
     selection, evidence, _, _ = _windows_selected(consumer.paths, request=request)
     if selection != plan.after or evidence != {**plan.evidence(), "phase": "selected"}:
         raise DesktopServiceError("update_registration_changed")
@@ -478,6 +498,97 @@ def restart_windows_registered_consumer(preparation, plan, receipt, request, *, 
             if _read(consumer.paths) != {**plan.evidence(), "phase": "completed"}:
                 raise DesktopServiceError("update_incomplete")
         return "completed"
+
+
+class WindowsPackageRecoveryCustody:
+    """Fresh idle-instance custody for explicit repair after native completion.
+
+    Records select the exact recovery; they cannot recreate process handles.
+    Acquire real locks and new exclusive listeners at the saved origin instead.
+    No application replacement, database admission or previous effect is repeated.
+    """
+
+    def __init__(self, pending, stack):
+        self.pending, self.stack, self.snapshot = pending, stack, pending.snapshot
+        self.runner_gates, self.runtimes, self.storage = {}, {}, {}
+        self.transfers, self.listeners = {}, {}
+
+    def acquire(self):
+        from branespace.app.runtime.desktop.windows import WindowsUserTask
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+        from branespace.bootstrap.storage.runtime import (
+            personal_storage_maintenance,
+            windows_storage_transfer,
+        )
+
+        for consumer, plan, needed in zip(
+            self.snapshot.consumers, self.pending.plans, self.pending.unfinished, strict=True
+        ):
+            if not needed:
+                continue
+            home = consumer.paths.home
+            gate = self.stack.enter_context(ExitStack())
+            self.runner_gates[home] = gate
+            gate.enter_context(locked(consumer.paths.directory / "runner.lock"))
+            self.runtimes[home] = self.stack.enter_context(_acquire_installed_runtime_lock(home))
+            self.runtimes[home].require_windows(home)
+            if plan.was_running:
+                transfer = self.stack.enter_context(windows_storage_transfer(home))
+                self.transfers[home], self.storage[home] = transfer, transfer.claim()
+            else:
+                self.storage[home] = self.stack.enter_context(
+                    personal_storage_maintenance(home, require_existing=True)
+                )
+            WindowsUserTask(consumer.paths).require_retirement_ready(plan.after)
+            if capture_settled_binding(home, wait=True) != plan.storage_after:
+                raise DesktopServiceError("storage_selection_changed")
+            if plan.was_running:
+                self.listeners[home] = self._reserve_origin(plan)
+
+    def _reserve_origin(self, plan):
+        from branespace.app.runtime.web_shell.installed_endpoints import _reserve_loopback_listener
+        from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+
+        from .handoff import WindowsListenerCustody
+
+        home = plan.after.spec.app_home
+        metadata = load_installed_runtime_metadata(home)
+        if (
+            metadata is None
+            or not metadata.initial_pairing_issued
+            or metadata.installation_id != plan.after.installation_id
+        ):
+            raise DesktopServiceError("update_registration_changed")
+        # Reserve the fixed Shell port first. A conflict is an error, never a
+        # new origin. The private Core port has no persisted browser identity.
+        shell = self.stack.enter_context(_reserve_loopback_listener(metadata.shell_port))
+        core = self.stack.enter_context(_reserve_loopback_listener())
+        for listener in (core, shell):
+            listener.listen(4)
+        retained = self.stack.enter_context(WindowsListenerCustody(home, (core, shell), metadata))
+        return retained
+
+    def complete(self, plan, *, deadline):
+        from .registration_update import complete_windows_stopped_registration_update
+
+        home = plan.after.spec.app_home
+        if plan.was_running:
+            consumer = next(item for item in self.snapshot.consumers if item.paths.home == home)
+            # This explicit repair owns the idle task and all private locks.
+            # Ordinary login never clears a failed-start or exhausted-budget latch.
+            runner.record(consumer.paths, "stopped", attempts=[])
+            return _continue_windows_registered_consumer(
+                self, plan, self.listeners[home], self.pending.request, deadline=deadline
+            )
+        return complete_windows_stopped_registration_update(
+            self.snapshot,
+            plan,
+            custody=self.storage[home],
+            runtime_custody=self.runtimes[home],
+            request=self.pending.request,
+        )
 
 
 def restart_posix_registered_consumers(received, observations, intent):

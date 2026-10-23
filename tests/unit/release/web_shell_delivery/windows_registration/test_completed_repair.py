@@ -38,6 +38,7 @@ from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell.installed_endpoints import (
     InstalledRuntimeCustody,
     _acquire_installed_runtime_lock,
+    _reserve_loopback_listener,
 )
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 from branespace.bootstrap.home.installed_runtime import (
@@ -49,15 +50,19 @@ from branespace.data_layer.sqlite.database.manager import database_path
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native Windows uses the owner fixture")
-class CompletedWindowsRepairTests(unittest.TestCase):
+class CompletedWindowsRepairFixture(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.app, self.home = self.root / "application", self.root / "instance"
         self.app.mkdir(mode=0o700)
         initialize_selected_core(self.home)
+        with _reserve_loopback_listener() as listener:
+            self.shell_port = listener.getsockname()[1]
         metadata = persist_installed_runtime_metadata(
             self.home,
-            InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
+            InstalledRuntimeMetadata.create(
+                shell_port=self.shell_port
+            ).mark_initial_pairing_issued(),
         )
         user = self.root / "user"
         local = user / "local"
@@ -234,6 +239,8 @@ class CompletedWindowsRepairTests(unittest.TestCase):
             self.paths, self.after.spec, apply=apply, expected_update=expected
         )
 
+
+class CompletedWindowsRepairTests(CompletedWindowsRepairFixture):
     def test_inspect_and_apply_finish_only_registration_with_real_private_custody(self):
         original = (database_path(self.home).read_bytes(), self.paths.state.read_bytes())
         inspected = self.repair()
@@ -308,16 +315,6 @@ class CompletedWindowsRepairTests(unittest.TestCase):
             self.repair(apply=True, expected=observation["expected_update"])
         self.assertEqual(self.changes, 0)
         self.assertEqual(read_json(self.attempt / "state.json")["phase"], "publishing")
-
-    def test_unfinished_running_plan_never_becomes_stopped_repair(self):
-        self.plan = replace(self.plan, was_running=True)
-        self.intent["registrations"] = [self.plan.recovery_record()]
-        write_bytes(self.attempt / "intent.json", json_bytes(self.intent), replace=True)
-        self.journal("selected")
-        with self.assertRaisesRegex(DesktopServiceError, "update_running_repair_required"):
-            self.repair()
-        self.start.assert_not_called()
-        self.assertEqual(self.changes, 0)
 
     def test_completed_running_plan_is_read_back_without_starting_again(self):
         self.plan = replace(self.plan, was_running=True)

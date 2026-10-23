@@ -2,7 +2,7 @@
 
 The protected completion receipt supplies file authority. Private records only
 reconstruct the exact account inventory; they cannot authorize file replacement,
-repeat database admission, or recover a running instance's lost listeners.
+repeat database admission, or establish runtime custody from private records.
 """
 
 from __future__ import annotations
@@ -112,9 +112,10 @@ def _plan(consumer, entry, storage_intent, spec, update_id):
     journal = registration._read(consumer.paths)
     if journal is None or journal["phase"] not in {"selected", "completed"}:
         raise DesktopServiceError("update_registration_changed")
-    # No stopped path may reconstruct or discard a previously running holder.
     if journal["was_running"] and journal["phase"] != "completed":
-        raise DesktopServiceError("update_running_repair_required")
+        # Inspection never stops a holder. Apply must separately acquire every
+        # native lock and bind the persisted origin before it may resume.
+        windows.WindowsUserTask(consumer.paths).require_retirement_ready(consumer.selection)
     home = consumer.paths.home
     with personal_storage_runtime(home, require_existing=True):
         binding, maintenance = capture_maintenance_state(home)
