@@ -23873,3 +23873,19 @@ Ruff lint/format and diff checks pass. The architecture guard passes with
 7,427 source files and 1,366 Git-owned directories. Discovery-only inventory
 now validates 22,551 tests in 1,834 modules. No exhaustive suite, canonical
 release evidence or public publication ran.
+
+The retained diagnostic run `40027911978` returned native `80090003`, an
+unsigned executable, and a closed provider fact requiring a pre-signing scan.
+Authentication and exact certificate selection passed. No catalog signing was
+requested; the earlier request remains unconfirmed. The official CodeSignTool
+`scan_code` prerequisite is now composed before each of the two inert SignTool
+requests. It preserves the certificate's configured protection and receives the
+explicit Credential ID. Five native scan-gate cases pass in 5.331 seconds without
+credentials or external calls: exact positive output, literal argument
+transport, missing/error refusal and changed-input refusal. The first two test
+harness attempts failed before test execution due to fixture layout and use of
+a private-state writer for ordinary test files; both failures remain retained.
+The corrected harness exercised the unchanged source under its normal layout.
+Evidence: `/private/tmp/brane-windows-signing-20261023/native-diagnostic-result.json`
+and `native_scan_tests_plain.stdout` / `.stderr`. The real scan/sign result is
+still pending. No release or instance data is sent by this inert rehearsal.

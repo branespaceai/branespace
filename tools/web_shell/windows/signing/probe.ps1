@@ -15,7 +15,7 @@ $pin=$env:WINDOWS_SIGNER_SHA256
 if ($pin -cne 'c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af') {throw 'The owner-pinned signing certificate differs.'}
 $work=[IO.Path]::GetFullPath($OutputDirectory)
 if ($work -cne $OutputDirectory -or (Test-Path -LiteralPath $work)) {throw 'Select a fresh absolute signing workspace.'}
-foreach ($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')) {
+foreach ($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET','ESIGNER_CREDENTIAL_ID')) {
     if (-not [Environment]::GetEnvironmentVariable($name)) {throw 'The signing environment is incomplete.'}
 }
 $null=New-Item -ItemType Directory -Path $work
@@ -23,6 +23,7 @@ $report=[ordered]@{qualified=$false;access_inspection_only=[bool]$InspectAccessO
 $cka=Join-Path $work 'cka\eSignerCKATool.exe'
 $stage='starting';$installed=$false;$failure=$false
 $report.signature_requests=0
+$report.scan_requests=0
 $report.signing_outcome='not_attempted'
 function CertificateHash($certificate) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate.RawData)).ToLowerInvariant()
@@ -40,11 +41,15 @@ function SignToolErrors([string]$diagnostic) {
         timestamp_failure=($diagnostic -match '(?i)timestamp (server|service).*(could not|failed|unavailable|invalid)')
     }
 }
-function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
+function ScanPermitted([string]$diagnostic) {
+    return ($diagnostic -cmatch '(?m)^code object is not a malware\. You can proceed signing this code object\r?$')
+}
+function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90,[string]$directory='') {
     $start=[Diagnostics.ProcessStartInfo]::new($file)
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true
     $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){$null=$start.Environment.Remove($name)}
+    if($directory){$start.WorkingDirectory=$directory;$start.Environment['CODE_SIGN_TOOL_PATH']=$directory}
+    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET','ESIGNER_CREDENTIAL_ID')){$null=$start.Environment.Remove($name)}
     foreach($argument in $arguments){$start.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::Start($start)
     try {
@@ -61,6 +66,7 @@ function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
             reported_authentication_failure=$authenticationFailed
             oauth_error_codes=@(OAuthErrorCodes $diagnostic)
             native_signing_errors=(SignToolErrors $diagnostic)
+            scan_permitted=(ScanPermitted $diagnostic)
             certificate_filters=@([regex]::Matches($diagnostic,'(?im)^After (EKU|expiry|Hash|Private Key) filter, ([0-9]{1,5}) certs? were left\.')|ForEach-Object {@{filter=$_.Groups[1].Value.ToLowerInvariant();remaining=[int]$_.Groups[2].Value}})
             reported_no_certificates=($diagnostic -match '(?i)no (available )?(credentials|certificates)')
             http_errors=@([regex]::Matches($diagnostic,'(?i)(?:http|status(?: code)?)\D{0,10}([45]\d\d)')|ForEach-Object {$_.Groups[1].Value}|Select-Object -Unique)}
@@ -68,6 +74,45 @@ function RunQuiet([string]$file,[string[]]$arguments,[int]$seconds=90) {
         if($authenticationFailed){throw 'The signing adapter reported an authentication failure.'}
         if($process.ExitCode -ne 0){throw 'The signing tool did not confirm this step.'}
     } finally {$process.Dispose()}
+}
+function PrepareScanner {
+    $scanner=Join-Path $work 'scanner'
+    $archive=Join-Path $work 'scanner.zip'
+    Invoke-WebRequest -Uri 'https://github.com/SSLcom/CodeSignTool/releases/download/v1.3.2/CodeSignTool-v1.3.2.zip' -OutFile $archive -TimeoutSec 60
+    if((Get-Item -LiteralPath $archive).Length -ne 31515855 -or
+        (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a') {throw 'The pinned scanner archive differs.'}
+    $zip=[IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        foreach($name in @('jar/code_sign_tool-1.3.2.jar','conf/code_sign_tool.properties')) {
+            $entry=$zip.GetEntry($name)
+            if($null -eq $entry){throw 'The scanner input is missing.'}
+            $target=Join-Path $scanner $name
+            $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$target,$false)
+        }
+    } finally {$zip.Dispose()}
+    $properties=[IO.File]::ReadAllLines((Join-Path $scanner 'conf/code_sign_tool.properties'))
+    if($properties -cnotcontains 'OAUTH2_ENDPOINT=https://login.ssl.com/oauth2/token' -or
+        $properties -cnotcontains 'CSC_API_ENDPOINT=https://cs.ssl.com'){throw 'Scanner production endpoints differ.'}
+    [IO.File]::WriteAllText((Join-Path $scanner 'log4j2.xml'),'<Configuration status="OFF"><Appenders/><Loggers><Root level="OFF"/></Loggers></Configuration>')
+    $java=Join-Path $env:JAVA_HOME_17_X64 'bin/java.exe'
+    if(-not (Test-Path -LiteralPath $java -PathType Leaf)){throw 'The hosted Java 17 runtime is unavailable.'}
+    return @{directory=$scanner;java=$java}
+}
+function ScanCode($scanner,[string]$file) {
+    $before=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    $script:report.scan_requests++
+    RunQuiet $scanner.java @(
+        ('-Dlog4j2.configurationFile='+[Uri]::new((Join-Path $scanner.directory 'log4j2.xml')).AbsoluteUri),
+        '-jar',(Join-Path $scanner.directory 'jar/code_sign_tool-1.3.2.jar'),'scan_code',
+        ('-username='+$env:ESIGNER_USERNAME),('-password='+$env:ESIGNER_PASSWORD),
+        ('-credential_id='+$env:ESIGNER_CREDENTIAL_ID),('-input_file_path='+$file)
+    ) 90 $scanner.directory
+    $result=$script:report.vendor_exit_codes[-1]
+    if(-not $result.scan_permitted -or $result.reported_error -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -cne $before) {
+        throw 'The vendor scan did not confirm unchanged input as eligible for signing.'
+    }
 }
 function VerifySigned([string]$file) {
     $signature=Get-AuthenticodeSignature -LiteralPath $file
@@ -90,7 +135,7 @@ try {
     if(-not (Test-Path -LiteralPath $cka -PathType Leaf)){throw 'The vendor adapter is unavailable.'}
     $stage='configure-signing-access'
     RunQuiet $cka @('config','-mode','product','-user',$env:ESIGNER_USERNAME,'-pass',$env:ESIGNER_PASSWORD,'-totp',$env:ESIGNER_TOTP_SECRET,'-key',(Join-Path $work 'cka\master.key'),'-r')
-    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){[Environment]::SetEnvironmentVariable($name,$null)}
+    [Environment]::SetEnvironmentVariable('ESIGNER_TOTP_SECRET',$null)
     $stage='unload-cached-certificate'
     RunQuiet $cka @('unload')
     $stage='load-signing-certificate'
@@ -120,6 +165,11 @@ try {
     # SSL.com documents x86 SignTool for CKA's native provider compatibility.
     $signtool=$tools[0].FullName
     $report.signtool_architecture='x86'
+    $stage='prepare-vendor-scanner'
+    $scanner=PrepareScanner
+    $stage='scan-inert-executable'
+    ScanCode $scanner $installer
+    $report.checks+='inert-executable-scan-confirmed'
     $stage='sign-inert-executable'
     $report.signature_requests++
     $report.signing_outcome='unconfirmed'
@@ -130,6 +180,9 @@ try {
     $document=[ordered]@{schema='branespace.windows_download.v1';version='0.1.0rc1';architecture='x86_64';compatibility_sha256=('a'*64);archive_sha256=(Get-FileHash $archive).Hash.ToLowerInvariant();archive_bytes=(Get-Item $archive).Length;installer_sha256=(Get-FileHash $installer).Hash.ToLowerInvariant();installer_bytes=(Get-Item $installer).Length}
     [IO.File]::WriteAllText($manifest,($document|ConvertTo-Json -Compress)+"`n",[Text.UTF8Encoding]::new($false))
     $null=New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
+    $stage='scan-inert-catalog'
+    ScanCode $scanner $catalog
+    $report.checks+='inert-catalog-scan-confirmed'
     $stage='sign-inert-catalog'
     $report.signature_requests++
     $report.signing_outcome='unconfirmed'
@@ -188,12 +241,12 @@ try {
             }
         }
     } catch {$report.provider_diagnostics+=@{inspection_failed=$true}}
-    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET')){[Environment]::SetEnvironmentVariable($name,$null)}
+    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET','ESIGNER_CREDENTIAL_ID')){[Environment]::SetEnvironmentVariable($name,$null)}
     if($installed) {
         $stage='unload-signing-certificate'
         try {RunQuiet $cka @('unload') 30;$report.certificate_unloaded=$true} catch {$failure=$true}
     }
-    foreach($path in @((Join-Path $work 'cka'),(Join-Path $env:APPDATA 'eSignerCKA'))) {
+    foreach($path in @((Join-Path $work 'cka'),(Join-Path $env:APPDATA 'eSignerCKA'),(Join-Path $work 'scanner'),(Join-Path $work 'scanner.zip'))) {
         if(Test-Path -LiteralPath $path){try {Remove-Item -LiteralPath $path -Recurse -Force} catch {$failure=$true}}
     }
     if($failure){$report.passed=$false}

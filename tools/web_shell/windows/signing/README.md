@@ -9,8 +9,8 @@ existing complete-payload verifier and changed-payload refusal.
 It neither builds nor publishes a release. Successful authentication alone is
 not a successful signature or release qualification.
 
-The environment holds `ESIGNER_USERNAME`, `ESIGNER_PASSWORD` and
-`ESIGNER_TOTP_SECRET`; `WINDOWS_SIGNER_SHA256` holds the public certificate pin.
+The environment holds `ESIGNER_USERNAME`, `ESIGNER_PASSWORD`,
+`ESIGNER_TOTP_SECRET` and `ESIGNER_CREDENTIAL_ID`; `WINDOWS_SIGNER_SHA256` holds the public certificate pin.
 The signing secret is the complete, case-sensitive Base64 value displayed by
 eSigner, including any `+`, `/` and `=` characters. It is not the signing PIN or
 a current one-time code. Enter credentials directly into GitHub secrets; never
@@ -69,3 +69,13 @@ inert output files for a signature and timestamp after failure. Bounded provider
 log inspection exposes only closed error facts; raw logs are not retained as
 evidence. These observations do not turn an unconfirmed remote outcome into a
 successful signature or authorize an automatic retry.
+
+The provider's subsequent diagnostic required a pre-signing malware scan. The
+full rehearsal now uses pinned CodeSignTool 1.3.2 `scan_code` for each inert input
+before calling SignTool. It supplies the explicit Credential ID, uses direct
+process arguments, and disables vendor file logging. Signing requires the
+scanner's exact positive result, no reported error, and unchanged input bytes.
+The selected certificate's malware protection stays enabled. The scanner and
+its temporary files are removed with the adapter; access-only checks do not scan.
+
+Reference: [SSL.com pre-signing scan with CKA](https://www.ssl.com/guide/how-to-use-pre-signing-malware-scan-with-ssl-com-esigner/amp/).
