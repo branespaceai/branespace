@@ -293,10 +293,14 @@ class SelectedResumeAuthorityTests(unittest.TestCase):
         self.task.require_definition.assert_called_once_with(self.selected)
 
     def test_final_selection_waits_for_transient_native_storage_binding_contention(self):
+        from branespace.app.runtime.custody.registrations import _owner_preflight_temporary
         from branespace.app.runtime.storage.selection import initialize_selected_core
         from branespace.bootstrap.storage.files import _directory
         from branespace.bootstrap.storage.maintenance import capture_settled_binding
 
+        # CI's credentialed launch clears TEMP; use the native owner's private scratch.
+        if sys.platform == "win32":
+            self.enterContext(_owner_preflight_temporary(purpose="package-update"))
         self.paths.home = ensure_home(self.paths.home / "contended-home")
         initialize_selected_core(self.paths.home)
         binding = capture_settled_binding(self.paths.home)

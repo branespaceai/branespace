@@ -21556,3 +21556,19 @@ continuation job now runs the real contention regression under its ordinary
 account before the existing Core/Shell continuation checks. Its execution and
 the corrected full VM rehearsal remain pending. No uncertain update was retried,
 no backup restored and no task or certificate removed by these checks.
+
+
+The first focused Windows continuation run
+[39878784077](https://github.com/branespaceai/branespace/actions/runs/39878784077)
+failed while initializing the regression's fresh SQLite store, before the
+contention check. The CI harness deliberately clears inherited environment
+variables; this new test omitted the native owner's private temporary-directory
+context already used by the real Core/Shell test. The test now uses that same
+context on Windows. No product code changed for this harness correction.
+The failed log is retained at
+`/private/tmp/brane-completion-native-failure-20261023.log`.
+
+The owner removed only the failed schema fixture's idle task after checking the
+exact selected application, storage digest and retained backup directory. Its
+application, updated database, backup and `completing` private records remain.
+The old test signing identity still awaits Administrator Finish.
