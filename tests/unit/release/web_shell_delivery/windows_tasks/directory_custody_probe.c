@@ -217,6 +217,146 @@ done:
     return ok;
 }
 
+#ifdef BRANESPACE_PUBLICATION_TEST_FAULTS
+static const char *fault_step;
+static int fault_after;
+int bw_test_publication_step(const char *step, int after) {
+    if (fault_step && after == fault_after && !strcmp(step, fault_step)) {
+        fault_step = NULL; SetLastError(ERROR_OPERATION_ABORTED); return 0;
+    }
+    return 1;
+}
+
+static const char *recovery_steps[] = {
+    "reserve-retained-tree\n", "workspace\n", "retain-old-entry-0\n", "retain-old-entry-1\n",
+    "retain-new-entry-0\n", "retain-new-entry-1\n", "retain-old-tree\n", "place-new-tree\n",
+    "place-old-entry-0\n", "place-old-entry-1\n", "place-new-entry-0\n", "place-new-entry-1\n",
+    "files-published\n", "complete-files\n"
+};
+
+static int read_buffer(const wchar_t *path, char *bytes, DWORD *length) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    int ok = file != INVALID_HANDLE_VALUE && ReadFile(file, bytes, 4096, length, NULL);
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    return ok;
+}
+
+/* Fault only the flushed journal boundary, not the filesystem operation. Both
+ * sides of every move are therefore actual states left by the product writer. */
+static int recovery_case(const wchar_t *parent, unsigned phase, int after, unsigned damage) {
+    struct recovery_paths {
+        wchar_t app[PATH_CAPACITY], stage[PATH_CAPACITY], previous[PATH_CAPACITY], work[PATH_CAPACITY];
+        wchar_t journal[PATH_CAPACITY], archived[PATH_CAPACITY], path[PATH_CAPACITY], other[PATH_CAPACITY];
+    } *p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*p));
+    if (!p) return 0;
+    BranespaceWindowsUpdateGuard *old = NULL, *next = NULL, *duplicate_old = NULL, *duplicate_next = NULL;
+    HANDLE directory = INVALID_HANDLE_VALUE, blocker = INVALID_HANDLE_VALUE;
+    char before[4096], observed[4096]; DWORD before_size = 0, observed_size = 0;
+    int ok = 0;
+    if (FAILED(StringCchPrintfW(p->app, PATH_CAPACITY, L"%s\\recovery-%u-%d-%u", parent, phase, after, damage)) ||
+        FAILED(StringCchPrintfW(p->journal, PATH_CAPACITY, L"%s\\.recovery-%u-%d-%u.branespace-update-pending.files", parent, phase, after, damage)) ||
+        FAILED(StringCchPrintfW(p->archived, PATH_CAPACITY, L"%s.branespace-completed.%s.files", p->app, identity)) ||
+        FAILED(StringCchPrintfW(p->previous, PATH_CAPACITY, L"%s.branespace-previous.%s", p->app, identity)) ||
+        FAILED(StringCchPrintfW(p->work, PATH_CAPACITY, L"%s.branespace-exchange.%s", p->app, identity)) ||
+        !tree(p->app, "old") || branespace_windows_update_stage(p->app, reservation, sizeof(reservation)-1, &next) ||
+        FAILED(StringCchCopyW(p->stage, PATH_CAPACITY, branespace_windows_update_stage_path(next))) || !tree(p->stage, "new")) goto done;
+    directory = bw_open_path(p->stage, 1);
+    if (branespace_windows_update_stage_materialized(next, &directory) ||
+        branespace_windows_update_guard(p->app, reservation, sizeof(reservation)-1, BRANESPACE_GUARD_RESERVE, &old) ||
+        branespace_windows_update_guard_claim(old)) goto done;
+    if (phase == 13 && branespace_windows_update_guard_publish(old, next)) goto done;
+    fault_step = recovery_steps[phase]; fault_after = after;
+    int interrupted = phase == 13 ? branespace_windows_update_guard_complete(old, next)
+                                 : branespace_windows_update_guard_publish(old, next);
+    if (!check(interrupted == BRANESPACE_GUARD_REVIEW && !fault_step, "real-publication-interruption")) goto done;
+    branespace_windows_update_guard_close(old); old = NULL;
+    branespace_windows_update_guard_close(next); next = NULL;
+    if (damage == 1 || damage == 2 || damage == 6) {
+        if (FAILED(StringCchPrintfW(p->path, PATH_CAPACITY, L"%s\\new-Branespace.exe", p->work))) goto done;
+        if (damage == 1) {
+            /* Keep the removed object alive so equal bytes cannot reuse its ID. */
+            blocker = CreateFileW(p->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (blocker == INVALID_HANDLE_VALUE ||
+                FAILED(StringCchPrintfW(p->other, PATH_CAPACITY, L"%s\\original-new-entry", p->work)) ||
+                !MoveFileW(p->path, p->other) || !fixture_file(p->path, "new")) goto done;
+        } else if (damage == 2) {
+            HANDLE changed = CreateFileW(p->path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+            DWORD written = 0;
+            if (changed == INVALID_HANDLE_VALUE) goto done;
+            int appended = WriteFile(changed, "changed", 7, &written, NULL) && written == 7;
+            CloseHandle(changed); if (!appended) goto done;
+        } else {
+            blocker = CreateFileW(p->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (blocker == INVALID_HANDLE_VALUE) goto done;
+        }
+    } else if (damage == 3) {
+        HANDLE changed = CreateFileW(p->journal, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD written = 0;
+        if (changed == INVALID_HANDLE_VALUE) goto done;
+        int appended = WriteFile(changed, "files-published\n", 16, &written, NULL) && written == 16;
+        CloseHandle(changed); if (!appended) goto done;
+    } else if (damage == 4) {
+        if (FAILED(StringCchPrintfW(p->path, PATH_CAPACITY, L"%s\\old-Branespace.exe", p->work)) ||
+            FAILED(StringCchPrintfW(p->other, PATH_CAPACITY, L"%s\\bin\\Branespace.exe", p->app)) ||
+            !MoveFileW(p->path, p->other)) goto done;
+    } else if (damage == 8) {
+        /* Crash after archiving the completed file journal, before its receipt. */
+        if (!MoveFileW(p->journal, p->archived)) goto done;
+    } else if (damage == 9) {
+        if (!CopyFileW(p->journal, p->archived, TRUE)) goto done;
+    }
+    if (damage != 8 && !read_buffer(p->journal, before, &before_size)) goto done;
+    char changed_intent[sizeof(reservation)]; memcpy(changed_intent, reservation, sizeof(reservation));
+    if (damage == 5) changed_intent[sizeof(reservation)-3] = '0';
+    if (damage == 7) { fault_step = recovery_steps[10]; fault_after = 1; }
+    int recovered = branespace_windows_update_recover_files(p->app, changed_intent, sizeof(reservation)-1, &old, &next);
+    if (damage == 7) {
+        if (!check(recovered == BRANESPACE_GUARD_REVIEW && !old && !next && !fault_step,
+                   "interrupted-repair-retains-evidence")) goto done;
+        recovered = branespace_windows_update_recover_files(p->app, reservation, sizeof(reservation)-1, &old, &next);
+    }
+    if (damage && damage != 7 && damage != 8) {
+        if (!check(recovered == BRANESPACE_GUARD_REVIEW && !old && !next, "changed-recovery-refused") ||
+            !check(marker_matches(p->app) && marker_matches(p->stage), "refused-recovery-holds-retained") ||
+            !read_buffer(p->journal, observed, &observed_size) ||
+            !check(before_size == observed_size && !memcmp(before, observed, before_size), "refused-recovery-journal-unchanged")) goto done;
+    } else {
+        if (!check(recovered == 0 && old && next, "exact-object-recovery") ||
+            !check(marker_matches(p->app) && marker_matches(p->stage) && marker_matches(p->previous), "recovered-files-still-blocked") ||
+            !check(branespace_windows_update_recover_files(p->app, reservation, sizeof(reservation)-1,
+                &duplicate_old, &duplicate_next) != 0 && !duplicate_old && !duplicate_next, "concurrent-recovery-refused") ||
+            !check(branespace_windows_update_guard_complete(old, next) == 0, "recovered-completion") ||
+            !check(branespace_windows_update_guard_complete(old, next) == BRANESPACE_GUARD_INVALID, "recovered-completion-one-shot")) goto done;
+        branespace_windows_update_guard_close(old); old = NULL;
+        branespace_windows_update_guard_close(next); next = NULL;
+        if (!check(branespace_windows_update_recover_files(p->app, reservation, sizeof(reservation)-1,
+            &old, &next) != 0 && !old && !next, "completed-receipt-is-not-move-authority") ||
+            !check(marker_matches(p->previous) && marker_matches(p->stage), "retained-trees-remain-blocked") ||
+            !check(read_matches(p->archived, "complete-files\n", 1), "recovered-journal-complete")) goto done;
+        for (unsigned i = 0; i < 3; ++i) {
+            const wchar_t *name = i == 2 ? L"body.txt" : (i ? L"bin\\BranespaceService.exe" : L"bin\\Branespace.exe");
+            if (FAILED(StringCchPrintfW(p->path, PATH_CAPACITY, L"%s\\%s", p->app, name)) ||
+                !check(read_matches(p->path, "new", 0), "recovered-new-tree") ||
+                FAILED(StringCchPrintfW(p->path, PATH_CAPACITY, L"%s\\%s", p->previous, name)) ||
+                !check(read_matches(p->path, "old", 0), "recovered-old-tree-retained")) goto done;
+        }
+    }
+    printf("publication-recovery phase=%u after=%d damage=%u verified\n", phase, after, damage); ok = 1;
+done:
+    fault_step = NULL;
+    if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
+    if (blocker != INVALID_HANDLE_VALUE) CloseHandle(blocker);
+    if (duplicate_old) branespace_windows_update_guard_close(duplicate_old);
+    if (duplicate_next) branespace_windows_update_guard_close(duplicate_next);
+    if (old) branespace_windows_update_guard_close(old);
+    if (next) branespace_windows_update_guard_close(next);
+    HeapFree(GetProcessHeap(), 0, p); return ok;
+}
+#endif
+
 int wmain(int argc, wchar_t **argv) {
     setvbuf(stdout, NULL, _IONBF, 0); setvbuf(stderr, NULL, _IONBF, 0);
     if (argc != 2) return 2;
@@ -270,6 +410,13 @@ int wmain(int argc, wchar_t **argv) {
         printf("starting-file-completion-guard fault=%d\n", fault);
         if (!completion_case(argv[1], fault)) goto done;
     }
+#ifdef BRANESPACE_PUBLICATION_TEST_FAULTS
+    for (unsigned phase = 0; phase < 14; ++phase)
+        for (int after = 0; after <= 1; ++after)
+            if (!recovery_case(argv[1], phase, after, 0)) goto done;
+    for (unsigned damage = 1; damage <= 9; ++damage)
+        if (!recovery_case(argv[1], damage == 8 ? 13 : 6, 1, damage)) goto done;
+#endif
     result = 0;
 done:
     if (observed != INVALID_HANDLE_VALUE) CloseHandle(observed);

@@ -52,6 +52,15 @@ int branespace_windows_update_guard_publish(BranespaceWindowsUpdateGuard *instal
  * The retained old application stays blocked; no private record/task is changed. */
 int branespace_windows_update_guard_complete(BranespaceWindowsUpdateGuard *installed,
     BranespaceWindowsUpdateGuard *staged);
+/* Explicit installer recovery only, after the coordinator revalidates and
+ * settles every original consumer. Rejoin the exact retained publication and
+ * reconcile its recorded NTFS objects before any further move. Unknown layouts
+ * are refused. Return publication custody without clearing startup holds or
+ * performing private storage/selection work. Complete still requires all owner
+ * selections; a completed receipt belongs to the separate readback path. */
+int branespace_windows_update_recover_files(const wchar_t *application,
+    const void *intent, DWORD length, BranespaceWindowsUpdateGuard **installed,
+    BranespaceWindowsUpdateGuard **staged);
 /* Installer removal custody. Only the coordinated removal owner may create its
  * durable owners-settled record. Resume requires that retained record separately;
  * a generic update reservation alone is never removal authority. These helpers

@@ -23,7 +23,7 @@ $sources=@('launchers/BranespaceInstaller.c',
     'installation/owner_launch.c','installation/owner_inspection.c','installation/owner_preparation.c','installation/owner_group.c',
     'installation/candidate.c','installation/payload.c','installation/extract.c',
     'removal/files.c','removal/recovery.c','removal/tree.c',
-    'custody/owner_channel.c','custody/application_files.c','custody/application_lease.c',
+    'custody/owner_channel.c','custody/application_files.c','custody/application_lease.c','custody/application_recovery.c',
     'custody/consumer_registry.c','custody/consumer_record.c')
 $inputs=$sources+@('launchers/BranespaceInstaller.rc','launchers/BranespaceInstaller.manifest','launchers/arguments.h',
     'installation/extract.rc','installation/extract.ps1','installation/extract.h','installation/candidate.h',

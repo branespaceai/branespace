@@ -266,7 +266,7 @@ try {
         'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{3}" "{0}\consumer_record.c" "{1}\..\windows_tasks\owner_group_contract.c" advapi32.lib /Fe:"{2}\OwnerGroupContract.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work,$installation),
         'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" "{0}\application_lease.c" "{0}\application_files.c" "{1}\..\windows_tasks\directory_custody_probe.c" advapi32.lib /Fe:"{2}\DirectoryCustodyProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work),
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_PUBLICATION_TEST_FAULTS /I"{0}" "{0}\application_lease.c" "{0}\application_recovery.c" "{0}\application_files.c" "{1}\..\windows_tasks\directory_custody_probe.c" advapi32.lib /Fe:"{2}\DirectoryCustodyProbe.exe" /Fo:"{2}\\"' -f $custody,$fixtures,$work),
         'exit /b %errorlevel%'
     ) -join "`r`n"
     [IO.File]::WriteAllText($build,$commands,[Text.ASCIIEncoding]::new())

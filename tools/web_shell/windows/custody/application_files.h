@@ -33,4 +33,28 @@ struct bw_namespace {
 int bw_namespace_open(const wchar_t *application, const struct bw_principals *identities,
                       struct bw_namespace *space, int allow_absent);
 int bw_namespace_close(struct bw_namespace *space);
+/* Private installer custody implementation shared by publication and recovery.
+ * Runtime builds retain no mutation declarations or recovery implementation. */
+#ifdef BRANESPACE_WINDOWS_INSTALLER
+#include "application_guard.h"
+struct branespace_windows_update_guard {
+    struct bw_namespace space;
+    HANDLE images[2], record, journal;
+    BranespaceWindowsUpdateGuard *retained;
+    BY_HANDLE_FILE_INFORMATION root, entries[2];
+    enum branespace_windows_guard_mode mode;
+    int claimed, materialized, publishing;
+    int completion_started, journal_archived;
+    BYTE intent[4096];
+    DWORD length;
+    LONG claimable;
+};
+HANDLE bw_guard_open(const wchar_t *, DWORD, DWORD, DWORD, SECURITY_ATTRIBUTES *);
+int bw_guard_record(HANDLE, const struct bw_principals *, const void *, DWORD);
+int bw_publication_identity(const void *, DWORD, char [37]);
+int bw_publication_path(const wchar_t *, const char *, const wchar_t *, wchar_t [PATH_CAPACITY]);
+int bw_same_object(const BY_HANDLE_FILE_INFORMATION *, const BY_HANDLE_FILE_INFORMATION *);
+int bw_publication_step(HANDLE, const char *);
+int bw_publication_rename(HANDLE, const wchar_t *);
+#endif
 #endif
