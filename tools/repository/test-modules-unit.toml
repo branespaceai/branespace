@@ -327,6 +327,7 @@
 "tests.unit.release.web_shell_delivery.windows_runtime.test_python_runtime" = "unit"
 "tests.unit.release.web_shell_delivery.windows_runtime.test_starter" = "unit"
 "tests.unit.release.web_shell_delivery.windows_runtime.test_wheels" = "unit"
+"tests.unit.release.web_shell_delivery.windows_signing.test_credential_access" = "unit"
 "tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer" = "unit"
 "tests.unit.release.web_shell_delivery.windows_tasks.test_package_admission" = "unit"
 "tests.unit.release.web_shell_delivery.windows_tasks.test_package_preparation" = "unit"

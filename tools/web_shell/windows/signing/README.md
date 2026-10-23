@@ -38,3 +38,16 @@ that reported failure as a failure at configuration, before certificate loading.
 Use the SSL.com account username shown in the profile; it can differ from the
 website login email, or itself have email-address form. Do not reset the signing
 PIN or TOTP merely for this check.
+
+The separate `windows-signing-credential` focused check runs SSL.com's pinned
+CodeSignTool 1.3.2 `credential_info` command with `ESIGNER_CREDENTIAL_ID`,
+`ESIGNER_USERNAME` and `ESIGNER_PASSWORD`. Save the ID for the intended code
+signing certificate in the same environment. This diagnostic does not receive
+the TOTP secret, request a signature, or install a Windows key provider. It uses
+the hosted Java 17 runtime and the portable vendor archive; only the fixed JAR
+and production configuration are extracted. Credentials are direct process
+arguments, without a shell, and raw responses are discarded. The report records
+only closed error codes and whether certificate details were returned. That
+result alone does not verify a signature or the certificate fingerprint.
+
+Reference: [CodeSignTool commands](https://www.ssl.com/guide/esigner-codesigntool-command-guide/).

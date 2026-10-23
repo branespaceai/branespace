@@ -23,7 +23,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-signing, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-signing, windows-signing-credential, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -830,3 +830,33 @@ jobs:
           & ./tools/web_shell/windows/signing/probe.ps1
           -OutputDirectory (Join-Path $env:RUNNER_TEMP 'branespace-signing-probe')
           -InspectAccessOnly:([bool]::Parse($env:SIGNING_ACCESS_ONLY))
+
+  windows-signing-credential:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-signing-credential' &&
+      github.repository == 'branespaceai/branespace' && github.event.repository.private == true &&
+      github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
+    name: Windows / explicit signing certificate access (unqualified)
+    runs-on: windows-2025
+    timeout-minutes: 5
+    environment: windows-signing
+    steps:
+      - name: Check out the selected private R&D revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install the diagnostic Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+
+      - name: Inspect the explicitly selected certificate without signing
+        shell: pwsh
+        env:
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+        run: >-
+          python -B tools/web_shell/windows/signing/credential_access.py
+          --output (Join-Path $env:RUNNER_TEMP 'branespace-credential-access')
