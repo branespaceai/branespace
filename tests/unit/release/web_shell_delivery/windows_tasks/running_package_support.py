@@ -1,7 +1,7 @@
 """Disposable Windows package rehearsal hooks; never part of a release.
 
-Only release/catalog admission is synthetic. Native application custody, task
-identity, selected storage, update coordination, Core/Shell and shutdown are real.
+Release/catalog admission and one declared schema migration are synthetic. Native
+application custody, task identity, storage, backups, updates and Core/Shell are real.
 The copied test runtime opts in through its own .pth and fixture.json files.
 """
 
@@ -21,6 +21,84 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
+
+SCHEMA_PROBE = (
+    b"CREATE TABLE windows_backup_probe (value TEXT NOT NULL);\n"
+    b"INSERT INTO windows_backup_probe VALUES ('schema update completed');\n"
+)
+
+
+def prepare_schema_candidate(package):
+    """Add one declared migration only to the disposable candidate's trusted code."""
+    storage = package / "data_layer/sqlite"
+    migration = storage / "migrations/substrate/9999_windows_backup_probe.sql"
+    if migration.exists():
+        raise AssertionError("Schema fixture already prepared; do not replay it")
+    checksum = hashlib.sha256(SCHEMA_PROBE).hexdigest()
+    edits = []
+    for relative, declaration in (
+        ("runtime/provider_selection.py", "APPROVED_NORMAL_UPDATE_MIGRATIONS"),
+        ("database/recovery_catalog.py", "APPROVED_FORWARD_RECOVERY_MIGRATIONS"),
+    ):
+        path = storage / relative
+        original = path.read_text(encoding="utf-8")
+        if original.count(declaration + ": tuple[CoreStorageMigration, ...] = ()") != 1:
+            raise AssertionError("The copied fixture's migration declarations changed")
+        edits.append(
+            (
+                path,
+                original
+                + (
+                    "\n# Exact synthetic migration in this disposable rehearsal only.\n"
+                    f"{declaration} = (CoreStorageMigration('9999', 'windows_backup_probe', "
+                    f"'{checksum}'),)\n"
+                ),
+            )
+        )
+    migration.write_bytes(SCHEMA_PROBE)
+    for path, content in edits:
+        path.write_text(content, encoding="utf-8", newline="\n")
+    return {"qualified": False, "migration": "9999", "checksum": checksum}
+
+
+def verify_schema_backup(home, paths, prior_binding, installation_id, update_id):
+    """Verify the actual retained pre-update database after the new runtime stops."""
+    from contextlib import closing
+
+    from branespace.app.runtime.desktop.files import read_json
+    from branespace.app.services.backups.personal_restore import verify_personal_backup
+    from branespace.data_layer.sqlite.database.manager import (
+        connect_readonly_database,
+        database_path,
+    )
+    from branespace.data_layer.sqlite.runtime.provider_selection import migration_manifest_digest
+
+    attempt = paths.directory.parent.parent / "package-updates" / update_id
+    record = read_json(attempt / ("backup-" + installation_id + ".json"))
+    assert record["backup_required"] and record["manifest_digest"]
+    assert record["source_migration_digest"] != migration_manifest_digest()
+    archive = attempt / ("backup-" + installation_id)
+    manifest = verify_personal_backup(home=home, backup_directory=archive)
+    assert manifest.revision == prior_binding.admitted_revision
+    assert manifest.receipt().manifest_digest == record["manifest_digest"]
+    assert manifest.fingerprint.migration_digest == record["source_migration_digest"]
+    with closing(connect_readonly_database(database_path(home))) as connection:
+        assert [
+            tuple(row) for row in connection.execute("SELECT value FROM windows_backup_probe")
+        ] == [("schema update completed",)]
+    with closing(connect_readonly_database(archive / "core.dump")) as connection:
+        assert (
+            connection.execute(
+                "SELECT name FROM sqlite_schema WHERE name='windows_backup_probe'"
+            ).fetchone()
+            is None
+        )
+    return {
+        "required_backup_verified": True,
+        "backup_has_preupdate_schema": True,
+        "updated_schema_verified": True,
+        "backup_directory": str(archive),
+    }
 
 
 def coordinates():
@@ -309,3 +387,9 @@ def install():
         )
 
     runner.start_web_shell = observed_start
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "prepare-schema":
+        raise AssertionError("Choose prepare-schema and the copied candidate package")
+    print(json.dumps(prepare_schema_candidate(Path(sys.argv[2]))), flush=True)

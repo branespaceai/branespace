@@ -123,7 +123,11 @@ def verify(home, paths):
         and settled["result"] == 0
         and settled["child_exits"] == [0, 0]
     )
+    backup = fixture.verify_schema_backup(
+        home, paths, prior_binding, metadata.installation_id, journal["update_id"]
+    )
     return {
+        **backup,
         "qualified": False,
         "passed": True,
         "original_task_preserved_through_update": True,

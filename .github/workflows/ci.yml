@@ -267,6 +267,28 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Install Python for the schema rehearsal helper
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+      - name: Exercise candidate schema preparation without runtime hooks
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $core = Join-Path $env:RUNNER_TEMP ('schema candidate-' + [guid]::NewGuid().ToString() + '/branespace')
+          $storage = Join-Path $core 'data_layer/sqlite'
+          $null = New-Item -ItemType Directory -Path (Join-Path $storage 'migrations/substrate'),(Join-Path $storage 'runtime'),(Join-Path $storage 'database')
+          foreach ($name in @('runtime/provider_selection.py','database/recovery_catalog.py')) {
+            Copy-Item -LiteralPath (Join-Path './branespace/data_layer/sqlite' $name) -Destination (Join-Path $storage $name)
+          }
+          & python -I -S -B ./tests/unit/release/web_shell_delivery/windows_tasks/running_package_support.py prepare-schema $core
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated schema candidate preparation failed.' }
+          $migration = Join-Path $storage 'migrations/substrate/9999_windows_backup_probe.sql'
+          $digest = (Get-FileHash -LiteralPath $migration).Hash.ToLowerInvariant()
+          foreach ($name in @('runtime/provider_selection.py','database/recovery_catalog.py')) {
+            if (-not (Get-Content -LiteralPath (Join-Path $storage $name) -Raw).Contains($digest)) { throw 'Schema declaration differs from its actual script.' }
+          }
+          Write-Host 'ISOLATED_SCHEMA_CANDIDATE_PREPARATION_PASSED'
       - name: Parse the administrator fixture without executing it
         shell: powershell
         run: |

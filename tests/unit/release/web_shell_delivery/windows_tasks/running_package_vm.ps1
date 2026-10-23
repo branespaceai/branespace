@@ -154,6 +154,9 @@ if($Mode -ceq 'Prepare') {
     JsonFile (Join-Path $next 'runtime/Lib/site-packages/branespace/fixture_revision.json') @{generation='new'}
     [IO.File]::WriteAllText((Join-Path $next 'release/shell-compatibility.json'),"Synthetic new release $id`n",$utf8)
     JsonFile (Join-Path $next 'desktop.json') @{schema='branespace.desktop_app.v1';compatibility_sha256='sha256:'+(Get-FileHash (Join-Path $next 'release/shell-compatibility.json')).Hash.ToLowerInvariant()}
+    # -S avoids the ordinary-account runtime hooks during Administrator preparation.
+    & (Join-Path $runtime 'python.exe') -I -S -B (Join-Path $PSScriptRoot 'running_package_support.py') prepare-schema (Join-Path $next 'runtime/Lib/site-packages/branespace')
+    if($LASTEXITCODE -ne 0){throw 'Candidate schema preparation failed; retain this fixture.'}
     Write-Host 'PACKAGING_AUTHENTICATED_DISPOSABLE_CANDIDATE'
     $doc=Package $next (Join-Path $Work 'payload') (Join-Path $Work 'OwnerInspection.exe') $certificate
     $hash=[Security.Cryptography.SHA256]::Create()

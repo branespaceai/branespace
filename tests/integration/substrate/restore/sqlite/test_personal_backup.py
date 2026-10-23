@@ -672,6 +672,57 @@ class SQLiteUpdateBackupAdmissionTests(unittest.TestCase):
         self.prepare_candidate()
         return self.candidate(_UPDATE_BACKUP_JOURNAL + body)
 
+    def test_windows_vm_schema_fixture_requires_and_verifies_real_preupdate_backup(self):
+        from tests.unit.release.web_shell_delivery.windows_tasks import running_package_support
+
+        support = running_package_support
+        support.prepare_schema_candidate(self.source / "branespace")
+        with self.assertRaisesRegex(AssertionError, "already prepared"):
+            support.prepare_schema_candidate(self.source / "branespace")
+        journal = _UPDATE_BACKUP_JOURNAL.replace(
+            "attempt = home.parent/'attempt'",
+            "attempt = paths.directory.parent.parent/'package-updates'/plan.update_id\n"
+            "attempt.parent.mkdir(mode=0o700)",
+        )
+        self.candidate(
+            journal
+            + "\nimport importlib.util\nfixture_path = "
+            + repr(str(Path(support.__file__).resolve()))
+            + "\n"
+            + """
+spec = importlib.util.spec_from_file_location('vm_fixture', fixture_path)
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+assert expected.storage.database_backup_required
+assert [(item.version, item.name) for item in expected.storage.pending] == [
+    ('9999', 'windows_backup_probe')]
+with personal_storage_maintenance(home) as custody:
+    options = capture(custody)
+    assert capture_settled_binding(home) == before
+    result = storage.admit_selected_core_update(home, custody=custody, expected=expected, **options)
+    assert result.applied_count == 1
+assert capture_settled_binding(home) == after
+result = fixture.verify_schema_backup(home, paths, before, selection.installation_id, plan.update_id)
+assert result['required_backup_verified'] and result['backup_has_preupdate_schema']
+assert result['updated_schema_verified']
+record = read_json(record_path)
+write_bytes(record_path, json_bytes({**record, 'manifest_digest': '0'*64}), replace=True)
+try:
+    fixture.verify_schema_backup(home, paths, before, selection.installation_id, plan.update_id)
+except AssertionError:
+    pass
+else:
+    raise AssertionError('The fixture accepted a mismatched capture receipt')
+write_bytes(record_path, json_bytes(record), replace=True)
+with (archive/'core.dump').open('r+b') as stream:
+    stream.write(b'damaged disposable native backup')
+refuse(lambda: fixture.verify_schema_backup(
+    home, paths, before, selection.installation_id, plan.update_id),
+    'The fixture accepted a damaged native archive')
+assert capture_settled_binding(home) == after
+"""
+        )
+
     def test_package_participant_captures_before_admission_and_never_repeats_backup(self):
         self.exercise("""
 import os, threading

@@ -21461,3 +21461,30 @@ it. That recovery route, Windows pre-replacement recovery and its schema-changin
 native rehearsal remain open. No privileged macOS package rehearsal, other-provider
 rerun, integrated lifecycle qualification, production delivery, dependent-repository
 repin, main-checkout integration or dev-environment reset was performed here.
+
+
+### Windows schema-changing update rehearsal — R&D, 2026-10-23
+
+The disposable Windows running-update fixture now adds one synthetic, exact
+SQLite migration to its candidate. Its copied trusted adapter declares both the
+normal-update migration and the matching forward-recovery transformation. The
+installed application retains the old schema. These declarations live only in
+the disposable test package; the product's release catalogs are unchanged.
+
+The ordinary owner's final verification checks the automatic backup against its
+independently retained recovery receipt, verifies its complete native archive,
+confirms that it contains the old schema, and checks the new table and seed row
+in the updated instance. This runs after verifying the new quiet Core/Shell and
+cooperatively stopping/removing the test task. It restores nothing and retains
+the database, backup, application trees and diagnostics.
+
+Focused local validation passed the real SQLite capture/admission/verification
+scenario, including refusal of a mismatched receipt and a damaged archive, plus
+two runtime-observation checks. Two PowerShell archive checks were skipped on
+the Mac because PowerShell is absent. The existing focused Windows fixture CI
+also exercises the helper's `-I -S -B` preparation entrypoint; its execution and
+the actual interactive Windows VM update remain pending at this checkpoint.
+
+Repository structure remains within the enforced limits (7,387 source files,
+1,363 Git-owned directories; 486 existing warnings). This is fixture preparation
+and focused conformance evidence, not Windows release qualification.
