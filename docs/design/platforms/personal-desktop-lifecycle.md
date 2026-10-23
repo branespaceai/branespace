@@ -23078,3 +23078,73 @@ installed workflow remain outstanding. The complete source/freeze suite and
 final release gates were not run. No compatibility lock was repinned, no final
 application was rebuilt, and no hosted CI or public release was dispatched.
 Windows interrupted-update inspection still awaits SSH; its fixture is unchanged.
+
+
+### macOS computer verifier shared-source custody — R&D, 2026-10-23
+
+The macOS computer verifier now accepts a standalone checkout or the exact
+`agentic_computer_resource_local` direct child of the shared plugin repository.
+Tests, fixture compilation and lint retain the project directory; both source
+snapshots cover the entire containing Git repository, including sibling
+projects. Git worktree files, symlinked Git metadata, alternates, replacement
+refs and arbitrary ancestor searches remain refused. The private plugin commit
+is `78e62639ae88535a67511788002c92fb41c216f3`.
+
+The former 128-file cap and one Git process per tracked file could not serve the
+combined repository. Each snapshot now uses seven authenticated Git calls, with
+a 16,384-file bound: the full index must match the captured commit tree, and one
+`cat-file --batch` invocation supplies exact committed bytes for comparison.
+This retains mode, owner, index-flag, metadata-stability, dirty/untracked/ignored
+material and SHA-256 snapshot checks. A Git SHA-1 match alone does not replace
+byte comparison. Each Git call retains the existing five-second limit and
+closed environment. Runtime/native admission and process-custody predicates
+are unchanged.
+
+Tool-input checks now live in `scripts/computer_sources.py` (645 lines), and
+installed Core/catalog checks in `scripts/computer_core.py` (214 lines). The
+orchestrator is 819 lines instead of 1,528. Its moved Core manifest and supervisor
+imports now use the current module locations. Source discovery includes the
+existing 17 artifact-acquisition tests: 111 tests load with no loader errors.
+The separate 24-native and two-Core-integration inventories are unchanged.
+Existing macOS manifest assertions now reflect version 0.3.2 and its separately
+linked acquisition contract; source boundary checks recognize the existing
+Linux and Windows packages without claiming those platforms' readiness.
+
+Focused commands and results:
+
+- From `agentic_computer_resource_local`, development Python
+  `-I -B scripts/test_verify_project.py` passed ten real-Git checks in 13.383
+  seconds. These cover both layouts, a 142-file inventory with exactly fourteen
+  Git calls across two snapshots, sibling changes/ignored files, hidden flags,
+  mismatched index/tree, malformed blob output, changed bytes/modes, mutation
+  during reads and project-versus-repository orchestration. The last main-path
+  check was rerun after binding its loop variable; it also rejects a sibling
+  mutation made during the simulated nested phases. Logs:
+  `/private/tmp/brane-computer-project-final-20261023.log` and
+  `/private/tmp/brane-computer-main-final-20261023.log`.
+- From its `tests` directory, with the current development Core on `PYTHONPATH`,
+  `-B -m unittest -v verifier.test_reporting verifier.test_sources test_fixture_repository_boundaries test_current_documentation test_macos_artifact_acquisition`
+  passed 46 checks in 2.825 seconds. This includes actual disposable native file
+  acquisition, but is not the installed-artifact conformance gate. Log:
+  `/private/tmp/brane-computer-current-fixtures-final-20261023.log`.
+- A fresh independent clone passed both complete-repository snapshots at the
+  saved commit: 1,656 tracked files and 18,708,150 bytes, with no mutation.
+  Result: `/private/tmp/brane-computer-source-check-sn37p0ik/result.json`.
+- Ruff check/format, staged diff whitespace and the isolated verifier `--help`
+  pass. Default structure checks pass for `scripts` and `tests/verifier`.
+  Reporting tests were split by source-custody versus orchestration concerns;
+  their parent retains its pre-existing fifteen entries and mixed layout, which
+  is not declared compliant. Every affected Python file is below 1,000 lines.
+
+All 56 distinct focused checks pass. AST comparison after normalizing the
+module extraction found 46 unchanged definitions, eight intentionally changed
+definitions and no removed definitions. Earlier failures are retained in
+`/private/tmp/brane-computer-verifier-before-20261023.log`,
+`/private/tmp/brane-computer-reporting-check-20261023.log` and
+`/private/tmp/brane-computer-current-fixtures-20261023.log`.
+
+The full installed-runtime integration still needs the computer fixtures'
+current Core imports and selected-storage composition, followed by the combined
+disposable workflow. No exhaustive verifier, compatibility-lock repin, final
+application build, canonical receipt, hosted CI or public release ran here.
+Windows interrupted-update inspection remains untouched while SSH is pending.
