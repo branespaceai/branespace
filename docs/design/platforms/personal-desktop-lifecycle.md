@@ -22066,3 +22066,32 @@ not relaxed. Local log:
 `/private/tmp/brane-running-repair-fixture-tests-fixed-20261023.log`.
 Native compilation, hosted Windows fixture validation and the full real-VM
 running repair are separate checks; preparation does not close those gates.
+
+
+### Running-repair fixture preparation checked — 2026-10-23
+
+Source `49ada6949dae86601694aa930f45f829662a0332` passed the focused private
+[Windows fixture run](https://github.com/branespaceai/branespace/actions/runs/39900505631).
+It checked schema preparation, Windows PowerShell syntax, actual package
+verification, plugin/empty-TLS directory retention, malformed-catalog refusal and
+cleanup of a signing identity after interrupted fixture preparation. This is
+fixture validation, not execution of the running recovery itself.
+
+All four x64 executables were compiled from that source using the existing
+isolated MinGW container with `-Wall -Wextra -Werror -Wconversion -Wshadow`.
+The fixture uses a diagnostic build only for its deliberate interruption;
+`BranespaceInstaller.exe` uses the normal product entry without diagnostic hooks.
+The local immutable bundle is
+`/private/tmp/brane-windows-running-repair-20261023/prepare.txt`, with instructions
+in the adjacent `README.md`. Its 125 entries cover all 3,721 Core source hashes,
+including 116 replacements against the existing borrowed runtime. Every transfer
+entry and the final PowerShell script were verified. Archive SHA-256:
+`1edeb9c793c5bca512338fc079d0c11ed960d15a9d80b328883ec0adb0cef24c`.
+Script SHA-256:
+`29d9b8841c524993f64916d63593fc3c931e304b662c3aeabf8af12cc180efb1`.
+
+The earlier clean-update script remains byte-for-byte unchanged and is still the
+pending owner action. No clipboard replacement or additional VM request was made.
+The later running-repair fixture must wait until the earlier disposable task and
+signing identity have been cleaned up. No release artifact, compatibility lock,
+dependent repository coordinate, production setting or existing instance changed.
