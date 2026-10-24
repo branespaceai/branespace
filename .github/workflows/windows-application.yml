@@ -205,6 +205,7 @@ jobs:
           python -B -m unittest
           tests.unit.release.web_shell_delivery.windows_build.test_shell
           tests.unit.release.web_shell_delivery.windows_build.test_release_inputs
+          tests.unit.release.legal.test_web_shell_tree_custody
 
       - name: Build Shell from a fresh public dependency cache
         env:

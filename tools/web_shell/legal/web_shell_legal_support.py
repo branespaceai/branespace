@@ -370,13 +370,14 @@ def _require_named_state(
 
 
 def _validate_regular(value: os.stat_result, *, role: str, maximum: int) -> None:
-    if (
-        not stat.S_ISREG(value.st_mode)
-        or value.st_nlink != 1
-        or value.st_size < 0
-        or value.st_size > maximum
-    ):
-        raise LegalInputError(f"{role} contains a nonregular, aliased, or oversized file")
+    if not stat.S_ISREG(value.st_mode) or value.st_size < 0:
+        raise LegalInputError(f"{role} contains a nonregular file")
+    if value.st_nlink != 1:
+        raise LegalInputError(f"{role} contains an aliased file")
+    if value.st_size > maximum:
+        raise LegalInputError(
+            f"{role} contains an oversized file ({value.st_size} bytes; limit {maximum})"
+        )
 
 
 def _validate_directory(value: os.stat_result, *, role: str, root_device: int) -> None:

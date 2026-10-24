@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from tools.web_shell.legal.web_shell_legal_cache import (
+    MAX_PACKAGE_BYTES,
     AuthenticatedTarball,
     capture_authenticated_tarball,
     integrity_bytes,
@@ -476,6 +477,9 @@ def _validate_installed_package(
         skip_root_node_modules=True,
         budget=budget,
         seen_inodes=seen_inodes,
+        # Installed native dependencies obey the same package bound as the
+        # authenticated archive; the default bound is for input documents.
+        maximum_file_bytes=MAX_PACKAGE_BYTES,
     )
     if capture.files != tarball.files:
         raise LegalInputError(

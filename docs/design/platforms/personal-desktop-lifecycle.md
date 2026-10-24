@@ -24480,3 +24480,46 @@ Test inventory discovery is updated without running the exhaustive suites.
 The final review caught and corrected the copy-inside-input case. The optional
 signing integration and a complete hosted application build remain unverified.
 Local evidence is retained under `/private/tmp/brane-build-host-check-20261024`.
+
+
+### 2026-10-24 — installed Linux x64 native dependency inventory
+
+R&D only. The approved unsigned run
+[40090571978](https://github.com/branespaceai/branespace/actions/runs/40090571978)
+at `944d99b8` passed source capture, Windows runtime preparation and Linux x64
+Shell type checking and compilation. Dependency inventory then refused
+`@napi-rs/canvas-linux-x64-gnu` 1.0.8: its native binary is 33,974,784 bytes,
+slightly above the filesystem reader's 32 MiB document default. Its authenticated
+archive already passed the existing 256 MiB package bound. Assembly was skipped;
+the run requested no signatures and installed or published nothing.
+
+Installed package capture now uses that same existing package bound. Exact file
+inventory, SHA-512 archive authentication, file hashes, alias checks and aggregate
+capture limits remain enforced; ordinary document reads retain their smaller
+limit. Refusals now distinguish nonregular, aliased and oversized files and
+include the observed and allowed sizes for the last case.
+
+The exact public npm archive was downloaded once, verified against the existing
+lock's SHA-512, and reproduced the refusal. The correction passes its real
+installed inventory. Eighteen focused legal/tree tests pass, including an
+authenticated native member above 32 MiB, same-size byte substitution, aggregate
+budget refusal and a member above the package limit. The hosted Shell job now
+runs this regression before compilation. A separate local Linux probe selected
+the x64 dependencies with npm's CPU/OS/libc options and passed all 290 installed
+package inventories against authenticated archives. It executed no x64 binary
+and reused the already-built Shell only for the inventory input; it is not a
+second Shell compilation or complete hosted-build claim. Failure and corrected
+results remain under `/private/tmp/brane-linux-x64-inventory-20261024` and
+`/private/tmp/brane-build-host-check-20261024/linux-x64-inventory`.
+
+Test inventory discovery validates 22,671 tests in 1,846 modules without running
+the exhaustive suites. Complete hosted application assembly remains pending.
+
+The independent Windows browser probe also reached its short-lived local page
+from inside the native launcher's process job. Edge displayed another New Tab
+window in front; selecting its separate test window showed the received page.
+This rules out that job constraint as the cause of the missing navigation in
+this experiment. Both test browser windows were closed and the exact idle test
+task was removed. Its files remain under
+`C:\Users\CodexBuddy\brane-browser-job-1024`; no instance or database was created.
+The actual corrected first-run desktop workflow remains to be exercised.
