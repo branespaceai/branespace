@@ -2,6 +2,7 @@
 param([Parameter(Mandatory=$true)][string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 . (Join-Path $PSScriptRoot '../../../../../tools/web_shell/windows/signing/nuget_package.ps1')
 $root=[IO.Path]::GetFullPath($OutputDirectory)
@@ -19,9 +20,20 @@ $checks=@()
 $accepted=InspectNugetSignature $verifier $package $author $config
 if(-not $accepted.accepted){throw 'The exact author and timestamp were not accepted.'}
 $checks+=@{case='exact-author-and-timestamp';observation=$accepted}
-$wrong=InspectNugetSignature $verifier $package ('0'*64) $config
-if($wrong.accepted -or $wrong.exit_code -eq 0){throw 'The wrong signer was not refused.'}
-$checks+=@{case='wrong-signer';observation=$wrong}
+$selected=InspectNugetSignature $verifier $package @(('0'*64),$author) $config
+if(-not $selected.accepted){throw 'The exact author in a bounded allowlist was not accepted.'}
+$checks+=@{case='author-in-explicit-allowlist';observation=$selected}
+# These are the fixed public package's timestamp and repository certificates.
+# Their signatures must not stand in for its Microsoft author signature.
+foreach($policy in @(
+    @{name='wrong-signer';pin=('0'*64)},
+    @{name='timestamp-is-not-author';pin='4aa03fa22cd75c84c55c938f828e676b9caecab33fe36d269aa334f146110a33'},
+    @{name='repository-is-not-author';pin='1f4b311d9acc115c8dc8018b5a49e00fce6da8e2855f9f014ca6f34570bc482d'}
+)) {
+    $wrong=InspectNugetSignature $verifier $package @($policy.pin) $config
+    if($wrong.accepted -or $wrong.exit_code -eq 0){throw 'A different signing role was not refused.'}
+    $checks+=@{case=$policy.name;observation=$wrong}
+}
 foreach($case in @('unsigned','changed-content')) {
     $copy=Join-Path $root ($case+'.nupkg')
     [IO.File]::Copy($package,$copy,$false)

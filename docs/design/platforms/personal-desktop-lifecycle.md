@@ -24137,3 +24137,38 @@ recipes. Product bundling, exact proposal matching and delegation to Chocolatey
 from in-app Update are still unfinished; no unsupported claim of automatic
 Chocolatey signer-pin verification is made. The full application package-manager
 rehearsal, maintained Homebrew integration and qualification also remain open.
+
+
+### 2026-10-24 — Chocolatey signed recipe admission (R&D checkpoint)
+
+This is implementation evidence, not architecture authority or release
+qualification. Private Core source `80a6a74c0745f4adcf78d43409d5fbe6c6916f47`
+passed [focused Windows run 40057463127](https://github.com/branespaceai/branespace/actions/runs/40057463127)
+in 3 minutes 24 seconds. The recipe now contains the existing canonical
+`payload.json`, compared against independently selected release coordinates.
+No additional release manifest or signature format was introduced.
+
+The internal admission helper requires the reviewed package bytes, native NuGet
+publisher signature and timestamp, exact Chocolatey revision, Core version and
+compatibility selection. It reads bounded inert metadata and retains the package
+handle; it executes no recipe. Additional scripts/dependencies and ambiguous
+metadata are refused. Its caller must protect verifier/configuration/staging
+paths. The verifier receives an explicit environment without inherited CLR hooks
+or credentials. A standard-user native check confirmed that a valid primary
+author may appear in the configured allowlist, while a timestamp or repository
+certificate cannot substitute for it.
+
+The disposable CI identity signed one real Chocolatey-packed recipe. Native
+admission and input custody passed; wrong signer, bytes, unsigned package,
+revision and compatibility were refused. The existing actual Chocolatey
+install/download-refusal/upgrade/revision-upgrade/remove/reinstall lifecycle also
+passed with inert applications. Local focused Python checks: 35 run, one expected
+PowerShell-dependent skip; Ruff and repository structure checks passed. Detailed R&D
+records remain under `/private/tmp/brane-chocolatey-admission-20261024`.
+
+This helper is not yet connected to the installed Update command. Bundling its
+fixed verifier, protected package-manager delegation, distinct authenticated
+Chocolatey application ownership, and the complete publisher-signed application
+lifecycle remain open. Nothing was publicly published or qualified. The hosted
+full application build still awaits `STARTER_SOURCE_TOKEN`; Administrator SSH
+still resets connections, while standard-user SSH works.

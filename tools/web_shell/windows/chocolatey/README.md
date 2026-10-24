@@ -99,3 +99,26 @@ not reach it.
 This is an internal R&D building block. It is not yet connected to the installed
 Update command or bundled with the application. The full application/package
 manager handoff and its preserved running-instance lifecycle remain required.
+
+The combined admission and existing Chocolatey lifecycle passed on 2026-10-24 at
+`80a6a74c0745f4adcf78d43409d5fbe6c6916f47` in
+[private Actions run 40057463127](https://github.com/branespaceai/branespace/actions/runs/40057463127).
+The Windows job took 3 minutes 24 seconds. One recipe signed with the existing
+disposable CI identity passed native author/timestamp verification and exact
+release admission while its input handle prevented writes. Wrong digest, signer,
+unsigned input, revision and compatibility were refused. The actual Chocolatey
+lifecycle then passed installation, download refusal, both version/revision
+upgrades, removal and reinstallation with inert application fixtures.
+
+The local Python run completed 35 focused tests with one expected PowerShell-dependent
+skip. Native metadata checks independently rejected dependencies, extra scripts,
+case aliases, mismatched release fields, duplicate JSON keys and XML DTDs. The
+fixed public Microsoft package also confirmed that its repository and timestamp
+certificates cannot satisfy the author pin. No production signature was requested
+by these checks. These results establish this admission slice, not the remaining
+installed Update handoff or full publisher-signed application rehearsal.
+
+All seven standalone native NuGet regression cases passed on the standard-user
+Windows VM, including the author allowlist, timestamp/repository substitutions,
+unsigned bytes and modified package contents. The fixture explicitly loads the
+framework compression assemblies so it also works in a fresh PowerShell process.
