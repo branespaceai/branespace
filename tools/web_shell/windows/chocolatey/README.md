@@ -46,7 +46,6 @@ installation. The package-manager upgrade rehearsal is recorded separately below
 
 The package carries scripts, not application binaries. The initial recipe is a
 trust input. Neither a release server nor its manifest selects signing trust.
-The complete publisher-signed application still needs its Chocolatey rehearsal.
 The complete publisher-signed application, running instances and public publication
 remain separate from the focused installed-Update implementation described below.
 
@@ -150,3 +149,27 @@ All seven standalone native NuGet regression cases passed on the standard-user
 Windows VM, including the author allowlist, timestamp/repository substitutions,
 unsigned bytes and modified package contents. The fixture explicitly loads the
 framework compression assemblies so it also works in a fresh PowerShell process.
+
+The installed Update connection passed on 2026-10-24 at
+`5e2fd400bf6fd1491c3e66e19427d1a9b5c980c2` in
+[private Actions run 40062597198](https://github.com/branespaceai/branespace/actions/runs/40062597198).
+The Windows job took 3 minutes 27 seconds. It installed the first inert application,
+refused a truncated manual upgrade while retaining the old version, refused a
+changed reviewed recipe before manager dispatch, then completed both Core-version
+and package-revision updates through the installed updater. The fixture confirmed
+that each update downloaded the native payload only once. Exact manager inventory,
+installed distribution, previous-release retention, removal and reinstallation
+all passed. Nine native manager permission/path checks passed as well.
+
+Two focused probes resolved the integration refusals before that successful run:
+normal `ProgramData` ancestor permissions are compatible with the retained
+nonempty directory chain, and the cleared child environment needs a native-derived
+`SystemDrive` so Windows can resolve the shared application-data directory. The
+hosted preflight now compares the fixed child inventory query with Chocolatey's
+normal query and refuses a mismatch. No inherited credentials or startup hooks
+were restored. Local checks ran 52 focused Python tests with two expected native
+platform skips; Ruff and repository structure checks passed. No production
+signature, user instance, database, public upload or release qualification was
+part of this rehearsal. Hosted owner-specific delivery, the full signed application
+and running-instance repair across the native installer and Chocolatey inventory
+remain separate work.

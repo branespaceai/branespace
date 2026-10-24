@@ -24172,3 +24172,32 @@ Chocolatey application ownership, and the complete publisher-signed application
 lifecycle remain open. Nothing was publicly published or qualified. The hosted
 full application build still awaits `STARTER_SOURCE_TOKEN`; Administrator SSH
 still resets connections, while standard-user SSH works.
+
+
+### 2026-10-24 — installed Chocolatey Update connection (R&D checkpoint)
+
+Private Core source `5e2fd400bf6fd1491c3e66e19427d1a9b5c980c2` passed
+[Windows run 40062597198](https://github.com/branespaceai/branespace/actions/runs/40062597198)
+in 3 minutes 27 seconds. The installed updater now admits the exact signed recipe,
+verifies its existing native payload and unchanged distribution policy, then
+invokes the protected machine-selected Chocolatey manager with one exact local
+source/version. The recipe reuses and reauthenticates the downloaded payload.
+Both manager inventory and installed distribution must match before success.
+
+The disposable rehearsal passed initial installation, failed-download retention,
+changed-recipe refusal, installed Core-version update, package-revision update,
+previous-release retention, removal, reinstall and removal again. Nine real
+Windows permission/path cases passed. Native probes isolated and corrected the
+ordinary `ProgramData` ancestor ACL interpretation and missing `SystemDrive` in
+the cleared manager environment; the hosted preflight now checks actual inventory
+query parity. Local verification ran 52 focused Python tests, with two expected
+native-platform skips, plus Ruff and the repository structure check. Failure and
+success diagnostics are retained under `/private/tmp/brane-chocolatey-update-20261024`.
+
+This is focused R&D evidence, not architecture authority or qualification. The
+applications were inert fixtures with disposable signatures; no instance or
+database was opened. Full publisher-signed Chocolatey delivery, running-instance
+update/repair consistency and owner-specific hosted payload/advisory preparation
+remain. `STARTER_SOURCE_TOKEN` is still absent from `application-build`. Both
+standard-user and Administrator SSH now work; the earlier access blockage no
+longer applies. No public publication or production signature occurred here.
