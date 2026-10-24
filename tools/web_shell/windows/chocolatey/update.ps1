@@ -36,7 +36,7 @@ function Assert-ChocolateyInventory([string]$version) {
     $query=[Diagnostics.Process]::Start((New-ChocolateyProcess @('list','--exact','branespace','--limit-output','--no-color')))
     try {
         $text=$query.StandardOutput.ReadToEndAsync();$errors=$query.StandardError.ReadToEndAsync()
-        if(-not $query.WaitForExit(60000)) {throw 'Chocolatey inventory inspection did not finish; no update was started.'}
+        if(-not $query.WaitForExit(60000)) {throw 'Chocolatey inventory inspection did not finish; retain this attempt for inspection.'}
         if(-not $text.Wait(2000) -or -not $errors.Wait(2000) -or $query.ExitCode -ne 0 -or
             $text.Result.Trim() -cne ('branespace|'+$version)) {throw 'Chocolatey no longer owns the selected installed package.'}
     } finally {$query.Dispose()}
