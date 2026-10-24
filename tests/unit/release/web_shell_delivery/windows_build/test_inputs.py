@@ -5,12 +5,13 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path, PurePosixPath
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.distribution.starter_plugins import _manifests
@@ -234,3 +235,39 @@ class BuildInputTests(unittest.TestCase):
         ]
         self.assertEqual(observed.count(windows), 1)
         self.assertEqual(observed.count(PurePosixPath("provider.openai/plugin.json")), 1)
+
+
+class BuilderSystemToolTests(unittest.TestCase):
+    def test_powershell_uses_os_directory_without_desktop_or_environment_authority(self):
+        kernel = Mock()
+
+        def system_directory(value, _capacity):
+            value.value = r"C:\Windows\System32"
+            return len(value.value)
+
+        kernel.GetSystemDirectoryW.side_effect = system_directory
+        with (
+            patch.object(native.c, "WinDLL", return_value=kernel, create=True) as library,
+            patch.dict(os.environ, {"SYSTEMROOT": r"D:\untrusted", "PATH": r"D:\untrusted"}),
+        ):
+            selected = native._powershell()
+        self.assertEqual(
+            str(selected), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        )
+        library.assert_called_once_with("kernel32", use_last_error=True)
+
+    def test_system_directory_failure_does_not_fall_back_to_environment(self):
+        for status, spelling in ((0, ""), (32768, ""), (6, "System")):
+            with self.subTest(status=status, spelling=spelling):
+                kernel = Mock()
+
+                def system_directory(value, _capacity, spelling=spelling, status=status):
+                    value.value = spelling
+                    return status
+
+                kernel.GetSystemDirectoryW.side_effect = system_directory
+                with (
+                    patch.object(native.c, "WinDLL", return_value=kernel, create=True),
+                    self.assertRaises(ReleaseValidationError),
+                ):
+                    native._powershell()

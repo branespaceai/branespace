@@ -24403,3 +24403,32 @@ probably the following week, and cannot prevent closing this implementation
 goal. This scope change does not assert production qualification or authorize
 public publication. Routine fixes should use affected checks and the automated
 release path, with broader qualification handled separately.
+
+
+### 2026-10-24 — first hosted application build and builder account correction
+
+The approved private build at `b244116c` ran as
+[40087990658](https://github.com/branespaceai/branespace/actions/runs/40087990658).
+The restricted starter-source token worked and the source job completed in under
+one minute. The native job stopped at its first signature-verification command:
+the builder reused `_native_paths`, whose intentional desktop-account check
+refuses an elevated process. The hosted Windows runner is elevated. No runtime
+was prepared, signing requested, application installed or release published.
+The failure log is retained under
+`/private/tmp/brane-hosted-windows-build-20261024/hosted-native-40087990658.log`.
+
+Only the builder now resolves PowerShell through `GetSystemDirectoryW`.
+It does not take the executable from PATH or SYSTEMROOT, and unavailable or
+truncated OS results refuse. Desktop account policy remains unchanged. The
+22 focused build-input/selection tests pass; on the Windows VM, the exact new
+function and existing bounded command runner verified all three pinned native
+signatures under both Administrator and CodexBuddy. Neither check requested a
+signature or created an instance. Results are retained under
+`/private/tmp/brane-hosted-builder-fix-20261024`. The test inventory validates
+22,655 tests in 1,846 modules (discovery only). Hosted completion remains pending.
+
+The failed empty setup fixture was also settled without claiming product Stop
+success. After its exact test Shell exited, its supervisor released custody;
+the desktop window closed and the unchanged idle launcher task was removed.
+Its instance files and original failure diagnostics remain. The corrected
+signed desktop workflow and initial browser launch still need verification.

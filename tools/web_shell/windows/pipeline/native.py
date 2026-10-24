@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import ctypes as c
 import hashlib
 import json
 import os
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-from branespace.app.runtime.desktop.windows import _native_paths
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.delivery.payload import write_archive
@@ -90,6 +90,18 @@ def capture_inputs(
     return files, record
 
 
+def _powershell() -> Path:
+    """Resolve the builder tool without requiring an unelevated desktop owner."""
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    kernel.GetSystemDirectoryW.argtypes = [c.c_wchar_p, c.c_uint32]
+    kernel.GetSystemDirectoryW.restype = c.c_uint32
+    value = c.create_unicode_buffer(32768)
+    length = kernel.GetSystemDirectoryW(value, len(value))
+    if not 0 < length < len(value) or not PureWindowsPath(value.value).is_absolute():
+        raise ReleaseValidationError("Windows system directory is unavailable")
+    return Path(str(PureWindowsPath(value.value) / "WindowsPowerShell/v1.0/powershell.exe"))
+
+
 def prepare(
     *,
     repository: Path,
@@ -117,7 +129,7 @@ def prepare(
     verify = repository / "tools/web_shell/windows/pipeline/verify_native.ps1"
     commands.run_step(
         [
-            str(_native_paths()[2] / "WindowsPowerShell/v1.0/powershell.exe"),
+            str(_powershell()),
             "-NoProfile",
             "-NonInteractive",
             "-File",

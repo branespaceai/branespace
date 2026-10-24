@@ -94,9 +94,15 @@ readback establish the output, not a successful wrapper exit. No test applicatio
 or instance was installed. Evidence is retained locally under
 `/private/tmp/brane-hosted-windows-build-20261024`.
 
-The restricted source credential was saved on 2026-10-24; the first hosted
-execution remains pending. Catalog signing and staging publication are separate
-steps. The earlier complete signed
+The restricted source credential was saved on 2026-10-24. The first
+[hosted attempt](https://github.com/branespaceai/branespace/actions/runs/40087990658)
+captured and transferred its exact sources successfully, then refused native
+preparation because the builder had reused a desktop-only, unelevated-account
+path helper. The builder now resolves PowerShell directly from the Windows
+system directory. Its real signature-verification step passes under both the
+ordinary and elevated Windows accounts; the desktop account restriction is
+unchanged. The four-job hosted workflow still needs a successful complete run.
+Catalog signing and staging publication are separate steps. The earlier complete signed
 package installation, same-package update and removal rehearsal passed on the
 Windows VM through local orchestration; it does not qualify this hosted build.
 
