@@ -111,6 +111,7 @@ class WindowsRetirementOfferTests(unittest.TestCase):
 
 class WindowsRetirementReceiptTests(unittest.TestCase):
     def setUp(self):
+        self.clock = self.enterContext(patch.object(handoff.time, "monotonic", return_value=100))
         self.metadata = object()
         self.observation = SimpleNamespace(home=Path.cwd() / "inert-home")
         self.transfer, self.listeners, self.channel, self.stack = Mock(), Mock(), Mock(), Mock()
@@ -143,19 +144,56 @@ class WindowsRetirementReceiptTests(unittest.TestCase):
         )
 
     def test_confirmed_exit_keeps_listeners_and_admission_for_later_storage_claim(self):
-        self.receipt.retire()
+        self.receipt.retire(deadline=130)
         self.assertEqual(self.receipt.state, "retired")
-        self.wait.assert_called_once_with(5)
+        self.wait.assert_called_once_with(30)
         self.channel.close.assert_called_once()
         self.listeners.close.assert_not_called()
         self.transfer.claim.assert_not_called()
         self.stack.close.assert_not_called()
         with self.assertRaises(control.WebShellControlError):
-            self.receipt.retire()
+            self.receipt.retire(deadline=130)
         self.send.assert_called_once()
         self.receipt.close()
         self.stack.close.assert_called_once()
         self.listeners.close.assert_called_once()
+
+    def test_clean_exit_after_five_seconds_uses_the_shutdown_budget(self):
+        self.wait.side_effect = lambda seconds: seconds >= 7
+        self.receipt.retire(deadline=130)
+        self.assertEqual(self.receipt.state, "retired")
+        self.send.assert_called_once()
+        self.transfer.claim.assert_not_called()
+
+    def test_expired_shutdown_budget_cannot_acknowledge_retirement(self):
+        self.clock.return_value = 131
+        with self.assertRaises(control.WebShellControlError):
+            self.receipt.retire(deadline=130)
+        self.send.assert_not_called()
+        self.wait.assert_not_called()
+        self.assertEqual(self.receipt.state, "received")
+
+    def test_receipt_exchange_cannot_refresh_the_shared_shutdown_deadline(self):
+        def receive(_channel):
+            self.clock.return_value = 112
+            return self.request | {"phase": "retiring"}
+
+        self.receive.side_effect = receive
+        self.receipt.retire(deadline=130)
+        self.wait.assert_called_once_with(18)
+
+    def test_budget_expiring_after_acknowledgement_keeps_uncertain_custody(self):
+        def receive(_channel):
+            self.clock.return_value = 131
+            return self.request | {"phase": "retiring"}
+
+        self.receive.side_effect = receive
+        with self.assertRaises(control.WebShellControlError):
+            self.receipt.retire(deadline=130)
+        self.wait.assert_not_called()
+        self.assertEqual(self.receipt.state, "retirement_requested")
+        self.listeners.close.assert_not_called()
+        self.transfer.claim.assert_not_called()
 
     def test_uncertain_reply_or_live_process_retains_custody_and_cannot_retry(self):
         for scenario in ("lost", "wrong", "alive"):
@@ -167,24 +205,24 @@ class WindowsRetirementReceiptTests(unittest.TestCase):
                 }
                 self.wait.return_value = False
                 with self.assertRaises((OSError, control.WebShellControlError)):
-                    self.receipt.retire()
+                    self.receipt.retire(deadline=130)
                 self.assertEqual(self.receipt.state, "retirement_requested")
                 self.stack.close.assert_not_called()
                 self.listeners.close.assert_not_called()
                 self.transfer.close.assert_not_called()
                 with self.assertRaises(control.WebShellControlError):
-                    self.receipt.retire()
+                    self.receipt.retire(deadline=130)
 
     def test_changed_origin_or_unreserved_admission_cannot_acknowledge(self):
         self.load.return_value = object()
         with self.assertRaises(control.WebShellControlError):
-            self.receipt.retire()
+            self.receipt.retire(deadline=130)
         self.send.assert_not_called()
         self.assertEqual(self.receipt.state, "received")
         self.load.return_value = self.metadata
         self.transfer.require_reserved.side_effect = OSError("fixture")
         with self.assertRaises(OSError):
-            self.receipt.retire()
+            self.receipt.retire(deadline=130)
         self.send.assert_not_called()
 
 
@@ -231,7 +269,7 @@ class WindowsRetirementIdentityTests(unittest.TestCase):
                     wait(seconds)
 
 
-def native_source(home, app, digest):
+def native_source(home, app, digest, cleanup_seconds=0):
     """Real supervisor lifetime/locks, inert settled children, no Core or database."""
     from branespace.app.runtime.web_shell.supervisor import WebShellSession
     from branespace.bootstrap.home.paths import ensure_home
@@ -256,7 +294,7 @@ def native_source(home, app, digest):
         setup.callback(listener.close)
         session = WebShellSession(
             children=[],
-            materialized=SimpleNamespace(close=lambda: None),
+            materialized=SimpleNamespace(close=lambda: time.sleep(cleanup_seconds)),
             runtime_parent=runtime_parent,
             core_listener=core,
             shell_listener=shell,
@@ -312,12 +350,12 @@ class NativeRetirementFixture(unittest.TestCase):
         self.home = self.directory / "instance"
 
     @contextmanager
-    def source(self, digest=SELECTION_DIGEST):
+    def source(self, digest=SELECTION_DIGEST, *, cleanup_seconds=0):
         root = str(Path(branespace.__file__).resolve().parent.parent)
         code = (
             "import sys;sys.path.insert(0,sys.argv[1]);"
             "from tests.unit.release.web_shell_delivery.windows_tasks.test_update_retirement "
-            "import native_source;native_source(sys.argv[2],sys.argv[3],sys.argv[4])"
+            "import native_source;native_source(sys.argv[2],sys.argv[3],sys.argv[4],float(sys.argv[5]))"
         )
         source = subprocess.Popen(
             [
@@ -330,6 +368,7 @@ class NativeRetirementFixture(unittest.TestCase):
                 str(self.home),
                 str(self.application),
                 digest,
+                str(cleanup_seconds),
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -377,7 +416,7 @@ class WindowsRetirementNativeTests(NativeRetirementFixture):
         ):
             receipt = handoff.prepare_windows_update_retirement(observation, transfer)
             try:
-                receipt.retire()
+                receipt.retire(deadline=time.monotonic() + 30)
                 self.assertEqual(receipt.state, "retired")
                 output, error = source.communicate(timeout=3)
                 self.assertEqual(
@@ -472,6 +511,22 @@ class WindowsRetirementNativeTests(NativeRetirementFixture):
                 participant.close()
             self.assertFalse(is_locked(directory / "runner.lock"))
             self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
+
+    def test_clean_supervisor_cleanup_beyond_five_seconds_is_observed(self):
+        with (
+            self.source(cleanup_seconds=6.5) as (source, observation, _ports),
+            runtime.windows_storage_transfer(self.home) as transfer,
+        ):
+            receipt = handoff.prepare_windows_update_retirement(observation, transfer)
+            try:
+                started = time.monotonic()
+                receipt.retire(deadline=started + 15)
+                self.assertGreater(time.monotonic() - started, 5)
+                self.assertEqual(receipt.state, "retired")
+                self.assertEqual(source.wait(timeout=3), 0)
+                runtime.require_storage_maintenance(transfer.claim(), self.home)
+            finally:
+                receipt.close()
 
     def test_missing_receipt_does_not_retire_original_supervisor(self):
         with (

@@ -672,7 +672,7 @@ class WindowsUpdateRetirement:
         self.channel, self.stack, self.wait, self.request = channel, stack, wait, request
         self.state = "received"
 
-    def retire(self):
+    def retire(self, *, deadline):
         from branespace.app.runtime.web_shell.control import (
             WebShellControlError,
             receive_control_payload,
@@ -685,6 +685,7 @@ class WindowsUpdateRetirement:
         self.transfer.require_reserved(home)
         if (
             self.state != "received"
+            or time.monotonic() >= deadline
             or load_installed_runtime_metadata(home) != self.listeners.metadata
         ):
             raise WebShellControlError("Windows update retirement is unavailable.")
@@ -693,7 +694,11 @@ class WindowsUpdateRetirement:
         if receive_control_payload(self.channel) != self.request | {"phase": "retiring"}:
             raise WebShellControlError("Windows update retirement is unconfirmed.")
         self.channel.close()
-        if not self.wait(5):
+        # The acknowledgement precedes final supervisor cleanup. Observe the
+        # retained process within the caller's shared shutdown deadline; a
+        # handshake-sized wait must not abandon an otherwise clean exit.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not self.wait(min(30, remaining)):
             raise WebShellControlError("Windows update supervisor has not exited.")
         self.listeners.require(home)
         self.transfer.require_reserved(home)

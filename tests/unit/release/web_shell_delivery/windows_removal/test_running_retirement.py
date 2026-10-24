@@ -125,7 +125,8 @@ class RunningRetirementTests(unittest.TestCase):
         with self.scope("reservation"):
             yield
 
-    def acknowledge(self):
+    def acknowledge(self, *, deadline):
+        self.assertGreater(deadline, updates.time.monotonic())
         self.assertIs(self.owner.received[self.home], self.receipt)
         self.events.append("acknowledge")
 

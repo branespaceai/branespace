@@ -268,13 +268,14 @@ class _WindowsPackagePreparation:
                     or {item.home for item in observations} != running
                 ):
                     raise DesktopServiceError("update_incomplete")
+                retirement_deadline = time.monotonic() + 30
                 for observation in observations:
                     home = observation.home
                     transfer = preparation.transfers[home]
                     receipt = prepare_windows_update_retirement(observation, transfer)
                     self.received[home] = receipt  # Retain before dispatching the acknowledgement.
                     self.custody.callback(receipt.close)
-                    receipt.retire()
+                    receipt.retire(deadline=retirement_deadline)
                     preparation.storage[home] = transfer.claim()
                     consumer = next(
                         item for item in preparation.snapshot.consumers if item.paths.home == home
@@ -828,12 +829,13 @@ class _PackageOwnerRetirement:
         from .handoff import prepare_windows_update_retirement
 
         consumers = {item.paths.home: item for item in self.snapshot.consumers}
+        deadline = time.monotonic() + 30
         for observation in observations:
             home = observation.home
             receipt = prepare_windows_update_retirement(observation, self.transfers[home])
             self.received[home] = receipt
             self.custody.callback(receipt.close)  # Retain before acknowledgement dispatch.
-            receipt.retire()  # Waits for the verified native peer process to exit.
+            receipt.retire(deadline=deadline)  # Observe the retained native peer process.
             self.storage[home] = self.transfers[home].claim()
             self.custody.enter_context(locked(consumers[home].paths.directory / "runner.lock"))
             self.custody.enter_context(_acquire_installed_runtime_lock(home))

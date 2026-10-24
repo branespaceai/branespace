@@ -5,18 +5,18 @@ the bounded personal desktop startup amendment; ADR-164 retains child recovery
 and settlement, and ADR-174 retains managed-service authority. This document is
 an implementation plan, not additional architecture authority.
 
-## Current goal status — 2026-10-23
+## Current goal status — 2026-10-24
 
 The five-part goal remains active in R&D. The implementation is on private
 branches; the main development checkout has not received the completed integration.
 The dated checkpoints below record their source, scope and fixture substitutions.
 A focused pass is not a qualified distributable release.
 
-SSL.com issued the owner's IV code-signing certificate on 2026-10-23. The
-public certificate and supplied chain verify. The owner saved automation credentials
-in the branch-restricted GitHub `windows-signing` environment. A manual access-only
-check reports authentication failure during vendor configuration; the exact certificate
-has not loaded and no signature has been requested. Signing remains unverified.
+SSL.com issued the owner's IV code-signing certificate on 2026-10-23. After
+correcting the saved account password, the restricted GitHub signing jobs now
+produce verified publisher signatures for native entries, application catalogs
+and Chocolatey recipes. Local and hosted access both work. The signing dependency
+is resolved; complete application delivery and release qualification remain separate.
 Chocolatey remains optional for this launch.
 The standalone Windows PowerShell route still requires the approved Authenticode
 signer before public delivery; this scheduling change authorizes no unsigned fallback.
@@ -26,7 +26,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | --- | --- | --- |
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Windows native Update acquisition/elevation/handoff and complete desktop/setup composition, production signing and signed application-release automation |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Complete signed running-instance Update and repair, installed desktop/setup composition, and hosted build/sign/upload orchestration |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
 | Updates, backup and recovery | The real two-account Windows running update and a fresh schema-changing update both complete normally, including final acknowledgement and verified pre-update backup; both preserve task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance and two-account running-instance Windows repair complete original-attempt recovery and reuse the required backup; shared macOS GUI approval and cancellation both pass with a signed disposable app | Complete install/update/remove rehearsals |
 
@@ -55,8 +55,8 @@ Windows public-signing route and deferred Chocolatey as optional for this goal's
 closeout. Standalone PowerShell delivery remains required. Both channels use the
 same authenticated application; deferring Chocolatey does not remove signature
 verification or authorize an unsigned public release. Certificate issuance and
-GitHub credential setup are complete; authentication and signing verification
-remain open. The owner purchased the certificate and entered the credentials
+GitHub credential setup, authentication and focused signing verification are
+complete. The owner purchased the certificate and entered the credentials
 privately; no credential values are recorded here.
 
 The remaining completion checklist, in dependency order, is:
@@ -24201,3 +24201,57 @@ update/repair consistency and owner-specific hosted payload/advisory preparation
 remain. `STARTER_SOURCE_TOKEN` is still absent from `application-build`. Both
 standard-user and Administrator SSH now work; the earlier access blockage no
 longer applies. No public publication or production signature occurred here.
+
+
+### 2026-10-24 — full Windows running update exposes bounded-wait defects
+
+The real publisher-signed Chocolatey application installed and started a fresh
+CodexBuddy instance. Its first full upgrade stopped before file publication;
+the original request, private stopping record, native reservation, unchanged
+installed application and database binding remain available for inspection.
+It is not a passed Chocolatey upgrade, and the operation was not replayed.
+
+A separate native update advanced through file replacement, compatible storage
+admission and registration, then outlived a thirty-second final reply read. The
+new Core/Shell and completed registration were healthy. Explicit completion
+readback reconciled that exact attempt without restarting or replaying it;
+cooperative removal of that diagnostic task then passed. The correction at
+`7987f0ae32e2d0ae9f619e33989a0890d081c4fd` makes the final read use the existing
+whole restart deadline. A real Windows pipe probe accepted readiness at 33 seconds
+inside a 45-second budget; the old read failed at 30 seconds. Expired budgets,
+partial frames and lost observers retain the existing uncertain-outcome behavior.
+
+The first candidate prepared for that correction changed installed Python modules
+without rebuilding its bundled Core wheel. The product correctly refused it during
+read-only preflight. Its files remain. A fresh complete source/wheel/runtime/Shell
+assembly then passed exact installed-wheel binding and relocation checks. Private
+[run 40078806762](https://github.com/branespaceai/branespace/actions/runs/40078806762)
+signed its catalog once. Native Windows verification accepted the manifest,
+catalog, archive and pinned publisher before a new disposable attempt.
+
+That attempt, `e66642be-8f50-46d8-8544-df4dd59ec133`, exposed the earlier shutdown
+failure precisely: the retained peer-process wait in `WindowsUpdateRetirement`
+expired after five seconds. The supervisor recorded a clean stop about two seconds
+later. No file-publication journal or registration update was created. The private
+failure record contains only phase, exception class and bounded source locations;
+it contains no exception message, request material or credentials.
+
+Update and removal now share one bounded thirty-second deadline across their
+supervisor-exit observations. Receipt exchange consumes that same budget; an
+expired deadline cannot dispatch an acknowledgement or manufacture exit proof.
+The retained OS process handle, listener custody, storage admission and no-retry
+rules are unchanged. Forty-nine focused local checks ran, with three expected
+PowerShell-only skips. Five real Windows retirement checks passed, including a
+supervisor whose cleanup deliberately takes 6.5 seconds, retained listener/storage
+custody, participant lock acquisition and refusal of an incorrect reservation.
+Ruff and the repository architecture check passed; the latter reports its existing
+size warnings. This is focused R&D evidence, not another completed full update.
+
+The signed candidate and original failure evidence are retained under
+`/private/tmp/brane-chocolatey-build-20261024/completion-consistent` and
+`C:\Program Files\BranespaceCompletionRnD-1024`. The native focused results are
+under `/private/tmp/brane-retirement-deadline-20261024`. The failed real update's
+idle task, application reservation and private instance remain untouched. A fresh
+full update with both wait corrections, explicit recovery before the first file
+publication, and final package-manager inventory/removal checks remain open.
+No production release, public publication or qualification was performed.
