@@ -1,24 +1,53 @@
 # Hosted Windows application preparation
 
-The private `windows-application` CI selection captures exact Core and starter
-plugin commits on Ubuntu, then prepares the actual Windows runtime on a native
-Windows runner. It uses the same offline runtime preparer as the complete signed
-package rehearsal. This workflow is R&D: it creates no instance, installs no
-application, requests no signatures and publishes no release.
+The private `windows-application` CI selection prepares the complete Windows
+application payload from exact Core and starter-plugin commits. It composes the
+existing runtime, Shell, application and payload builders. This is R&D: it
+creates no instance, installs no application, requests no signatures and
+publishes no release. The final manifest still needs its separate authenticated
+catalog before the installer can accept the payload.
 
-The source job builds Core from its selected Git archive, captures the starter
-catalog through the existing source reader, and downloads only the exact public
-wheel and Python hashes. `dependencies.toml` retains the versions already tested
-on Windows. Core is built separately; the resulting lock includes its observed
-wheel hash. Native dependency closure, installed file ownership, imports, TLS,
-SQLite, ANN and relocation are checked by the existing preparer.
+## Build stages
+
+1. **Capture sources on Ubuntu.** Build Core from its selected Git archive,
+   capture all selected starter catalogs, and download only the exact public
+   wheel and Python hashes. `dependencies.toml` retains the versions already
+   tested on Windows. The resulting dependency lock includes the observed Core
+   wheel hash.
+2. **Prepare the runtime on Windows.** Verify the selected native signatures,
+   then use the offline runtime preparer to check dependency closure, installed
+   file ownership, imports, TLS, SQLite, ANN and relocation. Capture the desktop
+   input record with the prepared interpreter.
+3. **Build Shell on Ubuntu.** Fill a fresh cache from the locked public npm
+   graph with lifecycle scripts disabled. The existing offline builder then
+   verifies dependencies, type-checks, builds and captures license inputs. Bind
+   those outputs to the exact native desktop record and Core wheel.
+4. **Assemble on Windows.** Verify each upstream archive hash and the complete
+   runtime/release binding before executing the bundled interpreter. Preserve
+   empty directories, prepare the staging updater, verify the assembled and
+   relocated application, and produce the application ZIP, installer and
+   manifest for separate catalog signing.
+
+Each job passes its exact output hashes to its consumers. A partial result
+cannot become a complete application. Input archives reject path aliases,
+links, traversal, conflicting files/directories and excessive expansion before
+materialization. These bounds apply to build inputs, not users' instance files.
 
 `native-inputs.json` selects an already-signed private Actions artifact. Its exact
 entry hashes and normalized build-source hashes are checked before reuse. A
 native source change requires an explicitly selected new signed build; the
 preparer never signs or silently substitutes another artifact. The selected
-artifact has seven-day R&D retention, so this selection is not a permanent
-production distribution source.
+artifact has seven-day R&D retention, so this is not a permanent production
+distribution source.
+
+## Scope and access
+
+`rnd-target.json` retains the Windows Server 2025 / Edge R&D target and its
+earlier disposable browser observation. Building a fresh Shell does not rerun
+that browser check. This target does not establish Windows client support,
+current-browser interoperability or release qualification. Its distribution
+configuration selects the existing staging website and direct installation
+owner; the signer comes from the separately selected native inputs.
 
 The `application-build` environment is limited to
 `codex/macos-package-coordinator-rnd`. `STARTER_SOURCE_TOKEN` is a fine-grained
@@ -28,12 +57,34 @@ Contents and Actions read access. No signing environment secrets are inherited.
 Repository deploy keys are disabled, so this path preserves that setting.
 
 Dispatch `ci.yml` on the selected R&D branch with `focused_check` set to
-`windows-application`. Input and prepared-runtime artifacts remain private for
-seven days. A failed attempt retains build logs and native progress records.
-The source job passes its exact archive hash to Windows; partial results cannot
-become a prepared runtime. Inspect failures before starting a fresh attempt.
+`windows-application`. Source inputs, prepared runtime, release inputs and final
+payload remain separate private artifacts for seven days. Failed attempts retain
+bounded build logs and native progress records. Inspect a failure before starting
+a fresh attempt; the workflow does not replay an uncertain installation or
+signature request.
 
-This slice ends at the prepared runtime and desktop input record. Hosted Shell
-assembly, catalog signing, publication and the complete installed-application
-rehearsal remain separate steps. The existing complete signed package lifecycle
-has been exercised on the Windows VM through local orchestration.
+## Current evidence
+
+The local source stage captured Core `1a069ba93f7a82bb71ce7dbc26769b2a1170bde1`
+and plugins `d5e3a10e1eb29919e884d53e0f667bdda2a43645`, including the nested
+computer-resource catalog. The Windows VM completed all 14 native preparation
+stages for 39 packages. Readback independently verified the final runtime and
+desktop-record hashes. The long SSH wrapper timed out after those outputs were
+created; its process exit is not successful hosted-run evidence.
+
+The real Shell stage passed both with an existing cache and with a fresh public
+cache, producing the same disposable build receipt. The exact native record,
+Core wheel, Shell output and retained R&D profile also passed release-input
+composition. The assembly stage then produced the complete 92,442,383-byte
+application ZIP (9,125 files and 1,282 directories). All three bundled-Core
+assembly, relocation and payload checks passed. Readback verified the archive,
+installer and manifest hashes without replaying the build. Its five-minute SSH
+wrapper also lacked a clean completion; the saved native results and independent
+readback establish the output, not a successful wrapper exit. No test application
+or instance was installed. Evidence is retained locally under
+`/private/tmp/brane-hosted-windows-build-20261024`.
+
+Hosted execution remains pending the restricted source credential. Catalog
+signing and staging publication are separate steps. The earlier complete signed
+package installation, same-package update and removal rehearsal passed on the
+Windows VM through local orchestration; it does not qualify this hosted build.

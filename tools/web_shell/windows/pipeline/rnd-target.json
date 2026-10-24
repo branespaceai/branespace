@@ -1,0 +1,67 @@
+{
+  "qualified": false,
+  "profile": {
+    "architecture": "x86_64",
+    "python": {
+      "implementation": "cpython",
+      "version": "3.14.8"
+    },
+    "operating_system": {
+      "name": "windows",
+      "kind": "server",
+      "versions": {
+        "minimum": "10.0.26100",
+        "maximum_exclusive": "10.0.26101"
+      }
+    },
+    "service": {
+      "manager": "task-scheduler",
+      "scope": "user-login"
+    },
+    "browser": {
+      "name": "edge",
+      "versions": {
+        "minimum": "155.0",
+        "maximum_exclusive": "156.0"
+      },
+      "required_features": [
+        "eventsource",
+        "indexeddb",
+        "same-origin-fetch",
+        "webcrypto-ecdsa-p256"
+      ]
+    }
+  },
+  "browser_observation": {
+    "qualified": false,
+    "passed": true,
+    "identity": {
+      "name": "edge",
+      "version": "155.0.4283.62",
+      "platform": "win32",
+      "architecture": "x86_64",
+      "edge_binary_sha256": "sha256:c2451a012ff88e82449834de5b526ebb42b5a3fc25958d795910d2b172c975b6",
+      "msedgedriver_version": "155.0.4283.62",
+      "msedgedriver_binary_sha256": "sha256:01ce0daa683e5ea874e2e2439e4a162db11b0d40228d37cce1efc990294464f6",
+      "msedgedriver_version_output_sha256": "sha256:d526f565d3d9be55f8d771625f6be2633def04d7948193fd984ed2f40550bcf1"
+    },
+    "features": {
+      "eventsource": true,
+      "indexeddb_write": true,
+      "same_origin_fetch": true,
+      "secure_context": true,
+      "webcrypto_ecdsa_p256": true
+    },
+    "indexeddb_survived_reload": true,
+    "session_closed": true,
+    "native_images_unchanged": true,
+    "existing_profile_used": false
+  },
+  "distribution": {
+    "origin": "https://branespace-site-staging.ivansivak.workers.dev",
+    "channel": "staging",
+    "track": "preview",
+    "installation_owner": "direct",
+    "revision": 1
+  }
+}

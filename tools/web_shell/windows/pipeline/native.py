@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -152,7 +153,12 @@ def main() -> None:
         parser.add_argument("--" + name, required=True)
     if sys.platform != "win32":
         parser.error("Native Windows preparation is required")
-    print(json.dumps(prepare(**vars(parser.parse_args()))))
+    result = prepare(**vars(parser.parse_args()))
+    if os.environ.get("GITHUB_OUTPUT"):
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as sink:
+            sink.write("sha256=" + result["prepared_archive"]["sha256"] + "\n")
+            sink.write("desktop_inputs_sha256=" + result["desktop_inputs_sha256"] + "\n")
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

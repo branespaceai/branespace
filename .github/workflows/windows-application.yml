@@ -91,6 +91,9 @@ jobs:
     name: Prepare and verify native Windows runtime
     runs-on: windows-2025
     timeout-minutes: 8
+    outputs:
+      sha256: ${{ steps.prepare.outputs.sha256 }}
+      desktop_inputs_sha256: ${{ steps.prepare.outputs.desktop_inputs_sha256 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -111,6 +114,7 @@ jobs:
           python -m pip install --only-binary=:all: cryptography==46.0.7
 
       - name: Prepare, relocate and verify the actual runtime
+        id: prepare
         env:
           SOURCE_SHA256: ${{ needs.sources.outputs.sha256 }}
           PYTHONDONTWRITEBYTECODE: "1"
@@ -136,3 +140,161 @@ jobs:
             ${{ runner.temp }}/prepared-application/**/stderr.log
             ${{ runner.temp }}/prepared-application/**/progress.json
             ${{ runner.temp }}/prepared-application/runtime-build/failure.json
+
+  release-inputs:
+    needs: [sources, native]
+    name: Build Shell and bind the native runtime inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      sha256: ${{ steps.join.outputs.sha256 }}
+      compatibility_sha256: ${{ steps.join.outputs.compatibility_sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.16.0"
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-build-inputs-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/selected-inputs
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-prepared-runtime-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/selected-runtime
+
+      - name: Install only build orchestration dependencies
+        run: >-
+          python -m pip install --only-binary=:all: cryptography==46.0.7
+
+      - name: Verify Shell and cross-job input refusal paths
+        run: >-
+          python -B -m unittest
+          tests.unit.release.web_shell_delivery.windows_build.test_shell
+          tests.unit.release.web_shell_delivery.windows_build.test_release_inputs
+
+      - name: Build Shell from a fresh public dependency cache
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python -B - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          from tools.web_shell.windows.pipeline.shell import prepare
+          node = Path(shutil.which('node')).resolve(strict=True)
+          prepare(repository=Path(os.environ['GITHUB_WORKSPACE']), core_commit=os.environ['GITHUB_SHA'],
+                  node=node, npm_cli=node.parent.parent/'lib/node_modules/npm/bin/npm-cli.js',
+                  npm_cache=None, output=Path(os.environ['RUNNER_TEMP'])/'shell-build')
+          PY
+
+      - name: Join exact runtime and Shell inputs for the disposable Windows target
+        id: join
+        env:
+          SOURCE_SHA256: ${{ needs.sources.outputs.sha256 }}
+          DESKTOP_INPUTS_SHA256: ${{ needs.native.outputs.desktop_inputs_sha256 }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python -B -m tools.web_shell.windows.pipeline.release_inputs
+          --shell-output "$RUNNER_TEMP/shell-build"
+          --desktop-inputs "$RUNNER_TEMP/selected-runtime/records/desktop-inputs.json"
+          --desktop-inputs-sha256 "$DESKTOP_INPUTS_SHA256"
+          --source-archive "$RUNNER_TEMP/selected-inputs/windows-inputs.zip" --source-sha256 "$SOURCE_SHA256"
+          --core-commit "$GITHUB_SHA" --output "$RUNNER_TEMP/release-inputs"
+
+      - name: Retain disposable release inputs and Shell diagnostics privately
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release-inputs-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: ignore
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/release-inputs/release-inputs.zip
+            ${{ runner.temp }}/release-inputs/result.json
+            ${{ runner.temp }}/shell-build/result.json
+            ${{ runner.temp }}/shell-build/failure.json
+            ${{ runner.temp }}/shell-build/disposable-build-receipt.json
+            ${{ runner.temp }}/shell-build/*.log
+
+  assemble:
+    needs: [sources, native, release-inputs]
+    name: Assemble and verify the complete Windows payload
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          architecture: x64
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-build-inputs-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/selected-inputs
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-prepared-runtime-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/selected-runtime
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-release-inputs-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/selected-release
+
+      - name: Install only build orchestration dependencies
+        run: >-
+          python -m pip install --only-binary=:all: cryptography==46.0.7
+
+      - name: Verify archive refusal before native materialization
+        run: python -B -m unittest tests.unit.release.web_shell_delivery.windows_build.test_assemble
+
+      - name: Assemble, relocate and prepare the exact application payload
+        env:
+          SOURCE_SHA256: ${{ needs.sources.outputs.sha256 }}
+          PREPARED_SHA256: ${{ needs.native.outputs.sha256 }}
+          RELEASE_SHA256: ${{ needs.release-inputs.outputs.sha256 }}
+          COMPATIBILITY_SHA256: ${{ needs.release-inputs.outputs.compatibility_sha256 }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python -B -m tools.web_shell.windows.pipeline.assemble
+          --repository "$env:GITHUB_WORKSPACE" --core-commit "$env:GITHUB_SHA"
+          --source-archive "$env:RUNNER_TEMP/selected-inputs/windows-inputs.zip" --source-sha256 "$env:SOURCE_SHA256"
+          --prepared-archive "$env:RUNNER_TEMP/selected-runtime/prepared-runtime.zip" --prepared-sha256 "$env:PREPARED_SHA256"
+          --release-archive "$env:RUNNER_TEMP/selected-release/release-inputs/release-inputs.zip" --release-sha256 "$env:RELEASE_SHA256"
+          --compatibility-sha256 "$env:COMPATIBILITY_SHA256" --output "$env:RUNNER_TEMP/assembled-application"
+
+      - name: Retain the unsigned-catalog payload and diagnostics privately
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-application-payload-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: ignore
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/assembled-application/payload/
+            ${{ runner.temp }}/assembled-application/result.json
+            ${{ runner.temp }}/assembled-application/assembly-check/**/stdout.log
+            ${{ runner.temp }}/assembled-application/assembly-check/**/stderr.log
+            ${{ runner.temp }}/assembled-application/assembly-check/**/progress.json
+            ${{ runner.temp }}/assembled-application/assembly-check/failure.json
+            ${{ runner.temp }}/assembled-application/payload-check/**/stdout.log
+            ${{ runner.temp }}/assembled-application/payload-check/**/stderr.log
+            ${{ runner.temp }}/assembled-application/payload-check/**/progress.json
+            ${{ runner.temp }}/assembled-application/payload-check/failure.json

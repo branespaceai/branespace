@@ -1,0 +1,161 @@
+"""Assemble exact hosted inputs into an unsigned-catalog Windows R&D payload."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+import zipfile
+from pathlib import Path
+
+from branespace.app.runtime.desktop.application import RELEASE_FILES
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.delivery.payload import prepare_payload
+from tools.web_shell.windows.pipeline.inputs import HERE, native_selection
+from tools.web_shell.windows.pipeline.native import capture_inputs
+from tools.web_shell.windows.preparation import application_bundle, tree
+
+
+def capture_archive(path: Path, expected_sha256: str) -> dict[str, bytes | None]:
+    """Read only the selected bytes; retain empty directories and reject aliases."""
+    if re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
+        raise ReleaseValidationError("An exact archive SHA-256 is required")
+    with path.open("rb") as source:
+        if (
+            os.fstat(source.fileno()).st_size > tree.MAX_TREE_BYTES
+            or hashlib.file_digest(source, "sha256").hexdigest() != expected_sha256
+        ):
+            raise ReleaseValidationError("Assembly archive differs from its selected job output")
+        source.seek(0)
+        with zipfile.ZipFile(source) as archive:
+            entries = archive.infolist()
+            if not 1 <= len(entries) <= tree.MAX_ENTRIES:
+                raise ReleaseValidationError("Assembly archive inventory exceeds its bound")
+            names, size = {}, 0
+            for entry in entries:
+                directory = entry.is_dir()
+                name = entry.filename[:-1] if directory else entry.filename
+                kind = stat.S_IFMT(entry.external_attr >> 16)
+                size += entry.file_size
+                if (
+                    name in names
+                    or kind not in (0, stat.S_IFDIR if directory else stat.S_IFREG)
+                    or entry.flag_bits & 1
+                    or entry.file_size > tree.MAX_FILE_BYTES
+                    or size > tree.MAX_TREE_BYTES
+                    or (directory and entry.file_size)
+                ):
+                    raise ReleaseValidationError("Assembly archive contains an invalid entry")
+                names[name] = None if directory else b""
+            tree.tree_paths(names)
+            return {
+                entry.filename[:-1] if entry.is_dir() else entry.filename: (
+                    None if entry.is_dir() else archive.read(entry)
+                )
+                for entry in entries
+            }
+
+
+def prepare(
+    *,
+    repository: Path,
+    core_commit: str,
+    source_archive: Path,
+    source_sha256: str,
+    prepared_archive: Path,
+    prepared_sha256: str,
+    release_archive: Path,
+    release_sha256: str,
+    compatibility_sha256: str,
+    output: Path,
+) -> dict:
+    prepared = capture_archive(prepared_archive, prepared_sha256)
+    release = capture_archive(release_archive, release_sha256)
+    if set(release) != set(RELEASE_FILES.values()) or any(v is None for v in release.values()):
+        raise ReleaseValidationError("Assembly requires the complete closed release inventory")
+    if (
+        "sha256:" + hashlib.sha256(release["shell-compatibility.json"]).hexdigest()
+        != compatibility_sha256
+    ):
+        raise ReleaseValidationError("Assembly release differs from its selected compatibility")
+    application_bundle.validate_prepared_release(prepared, release)
+    sources, source_record = capture_inputs(source_archive, source_sha256, core_commit)
+    selection = native_selection(repository)
+    if release["core.whl"] != sources["wheels/" + source_record["core_wheel"]]:
+        raise ReleaseValidationError("Assembly Core differs from its selected source job")
+    for name, claim in selection["entries"].items():
+        if hashlib.sha256(sources["native/" + name]).hexdigest() != claim["sha256"]:
+            raise ReleaseValidationError(
+                "Assembly installer differs from its selected signed input"
+            )
+        if (
+            name != "BranespaceInstaller.exe"
+            and prepared["bin/" + name] != sources["native/" + name]
+        ):
+            raise ReleaseValidationError("Assembly launcher differs from its selected signed input")
+    target = json.loads((HERE / "rnd-target.json").read_bytes())
+    if target["qualified"] is not False:
+        raise ReleaseValidationError("Assembly accepts only the selected R&D target")
+    distribution = {**target["distribution"], "signer_sha256": [selection["signer_sha256"]]}
+    tree.write_tree(output, {})
+    for name, contents in (("prepared", prepared), ("release", release)):
+        tree.write_tree(output / name, contents)
+    tree.write_tree(
+        output / "native", {"BranespaceInstaller.exe": sources["native/BranespaceInstaller.exe"]}
+    )
+    del prepared, release, sources
+    assembly = application_bundle.assemble_application(
+        prepared=output / "prepared",
+        release=output / "release",
+        expected_digest=compatibility_sha256,
+        workspace=output / "assembly-check",
+        output=output / "application",
+        distribution=distribution,
+    )
+    print("ASSEMBLED_APPLICATION_AND_RELOCATION_VERIFIED", flush=True)
+    payload = prepare_payload(
+        application=output / "application",
+        installer=output / "native/BranespaceInstaller.exe",
+        installer_sha256=selection["entries"]["BranespaceInstaller.exe"]["sha256"],
+        expected_digest=compatibility_sha256,
+        workspace=output / "payload-check",
+        output=output / "payload",
+    )
+    result = {
+        "qualified": False,
+        "passed": True,
+        "source_commit": core_commit,
+        "instance_created": False,
+        "application_installed": False,
+        "new_signatures": 0,
+        "catalog_signature_required": True,
+        "assembly": assembly,
+        "payload": payload,
+    }
+    (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("repository", "source-archive", "prepared-archive", "release-archive", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    for name in (
+        "core-commit",
+        "source-sha256",
+        "prepared-sha256",
+        "release-sha256",
+        "compatibility-sha256",
+    ):
+        parser.add_argument("--" + name, required=True)
+    if sys.platform != "win32":
+        parser.error("Native Windows assembly is required")
+    print(json.dumps(prepare(**vars(parser.parse_args()))))
+
+
+if __name__ == "__main__":
+    main()
