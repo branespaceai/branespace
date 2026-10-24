@@ -208,3 +208,32 @@ payload, then retains only those inputs and non-secret observations as a private
 seven-day artifact. It requests no publisher signature or public upload. The
 POSIX publisher can use those bytes to rehearse its actual CLI independently of
 native application execution.
+
+
+The native publishing-observation rehearsal passed at Core
+`db31d98dac39d6decba669ecea09365400f2fdeb` in
+[private Actions run 40064427758](https://github.com/branespaceai/branespace/actions/runs/40064427758).
+The Windows job took 5 minutes 34 seconds, including the existing Chocolatey
+installation/update/removal rehearsal. The observation check verified the signed
+recipe and embedded inputs and refused changed package digest/size, another
+verifier and changed configuration. It used disposable CI identities, with no
+publisher signatures requested.
+
+Web source `8b6665b7aeb955e8717ebcb2b6f7826a72d49620` consumed those actual
+native observations and signed files through its preparation CLI. Its resulting
+five-file plan passed the batch planner and local R2 GET/HEAD delivery, with no
+standalone Chocolatey bootstrap route. All 76 focused preparation/advisory tests,
+Site typecheck, three native PowerShell parses and Core repository structure
+checks passed. A separate Web-producer/Core-selector check preserved owner
+selection and signing policy, rejected the wrong Windows host kind, and offered
+no update for an equal release.
+
+The first observation fixture incorrectly used Microsoft's NuGet packer for a
+Chocolatey nuspec. The native refusal was retained; Chocolatey's own packer
+succeeded on the same retained recipe before the corrected integrated run.
+This correction affects the fixture only. Evidence is retained under
+`/private/tmp/brane-chocolatey-update-20261024`, including
+`native-hosting-composition.json`, `native-hosting-r2-result.json` and
+`index-composition-result.json`. No Worker was deployed, and no release map or payload was uploaded to
+Cloudflare. The full publisher-signed application, running-instance recovery
+and release qualification remain separate.
