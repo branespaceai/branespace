@@ -454,3 +454,29 @@ def _windows_owner_io(source, destination):
         destination.flush()
 
     return frame, reply
+
+
+def _record_windows_owner_failure(attempt, phase, error):
+    """Retain private source locations without exception messages or request data."""
+    import traceback
+    from uuid import uuid4
+
+    from branespace.app.runtime.desktop.files import json_bytes, write_bytes
+
+    # Diagnostic failure cannot replace the original failure or imply completion.
+    with suppress(Exception):
+        frames = traceback.extract_tb(error.__traceback__, limit=-8)
+        write_bytes(
+            attempt / f"failure-{uuid4()}.json",
+            json_bytes(
+                {
+                    "schema": "branespace.windows_owner_failure.v1",
+                    "phase": phase,
+                    "exception": type(error).__name__,
+                    "frames": [
+                        {"file": Path(frame.filename).name, "line": frame.lineno}
+                        for frame in frames
+                    ],
+                }
+            ),
+        )

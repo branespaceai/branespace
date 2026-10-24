@@ -289,7 +289,14 @@ def _resume_message(channel, request, phase, *, deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise DesktopServiceError("update_incomplete")
-    channel.settimeout(min(30, remaining))
+    if phase == "running":
+        # This final read observes an already-dispatched startup. It shares the
+        # existing whole restart deadline; a handshake's 30-second I/O window
+        # must not disconnect a healthy startup that is still within that budget.
+        # WindowsControlChannel carries one absolute deadline across all chunks.
+        channel.deadline = deadline
+    else:
+        channel.settimeout(min(30, remaining))
     value = receive_control_payload(channel)
     if value != request | {"phase": phase}:
         raise DesktopServiceError("update_incomplete")

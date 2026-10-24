@@ -76,6 +76,52 @@ class PendingWindowsParticipantFixture(PendingWindowsRecoveryFixture):
 
 
 class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
+    def test_protocol_failure_records_source_locations_without_private_error_text(self):
+        with patch.object(
+            native_resume.WindowsPackageRepair,
+            "stop",
+            side_effect=DesktopServiceError("synthetic-private-credential"),
+        ):
+            self.assertEqual(
+                self.protocol(("prepare", "stop")),
+                (1, ["inspected", "ready", "unavailable"]),
+            )
+        failures = tuple(self.attempt.glob("failure-*.json"))
+        self.assertEqual(len(failures), 1)
+        raw = failures[0].read_bytes()
+        self.assertNotIn(b"synthetic-private-credential", raw)
+        self.assertNotIn(str(self.root).encode(), raw)
+        record = json.loads(raw)
+        self.assertEqual(record["exception"], "DesktopServiceError")
+        self.assertEqual(record["phase"], "prepared")
+        self.assertLessEqual(len(record["frames"]), 8)
+        self.assertTrue(all(set(frame) == {"file", "line"} for frame in record["frames"]))
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "repairing")
+        self.start.assert_not_called()
+        self.admit.assert_not_called()
+
+    def test_unwritable_failure_record_preserves_closed_protocol_and_original_state(self):
+        from branespace.app.runtime.desktop import files
+
+        original = files.write_bytes
+
+        def write(path, value, **options):
+            if path.name.startswith("failure-"):
+                raise PermissionError("diagnostic unavailable")
+            return original(path, value, **options)
+
+        with (
+            patch.object(files, "write_bytes", side_effect=write),
+            patch.object(native_resume.WindowsPackageRepair, "stop", side_effect=ValueError),
+        ):
+            self.assertEqual(
+                self.protocol(("prepare", "stop")),
+                (1, ["inspected", "ready", "unavailable"]),
+            )
+        self.assertEqual(tuple(self.attempt.glob("failure-*.json")), ())
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "repairing")
+        self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
+
     def test_complete_stopped_repair_keeps_original_intent_and_database_bytes(self):
         original = (
             database_path(self.home).read_bytes(),

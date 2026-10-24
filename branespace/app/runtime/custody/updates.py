@@ -22,7 +22,7 @@ from branespace.app.runtime.web_shell.control import (
     WebShellUpdateRequest,
 )
 
-from .application_guard import _windows_owner_io
+from .application_guard import _record_windows_owner_failure, _windows_owner_io
 from .handoff import InstanceUpdateGroup
 
 
@@ -518,6 +518,7 @@ def _windows_preparation_session(source, destination, candidate, update_id, *, r
     frame, reply = _windows_owner_io(source, destination)
 
     digest = b"0" * 64
+    participant = None
     try:
         windows.user_sid()
         raw = frame(64 * 1024)
@@ -581,7 +582,9 @@ def _windows_preparation_session(source, destination, candidate, update_id, *, r
         # Exact terminal success follows both private custody and snapshot exit.
         reply(terminal, digest)
         return 0
-    except Exception:
+    except Exception as error:
+        if participant is not None:
+            _record_windows_owner_failure(participant.attempt, participant.state, error)
         with suppress(OSError, DesktopServiceError):
             reply("unavailable", digest)
         return 1
