@@ -24665,3 +24665,39 @@ compatibility request private. Signed direct macOS installation remains in scope
 alongside Windows direct/Chocolatey and Linux APT/DNF delivery. This does not
 claim maintained Homebrew upgrade support or authorize a public upstream post.
 Final release qualification remains deferred under the earlier scope decision.
+
+
+### 2026-10-24 — staging Windows script installation and removal
+
+The five-file Windows download map is now active on the staging Site. The owner
+activated the previously uploaded version `3fc7419c-fba3-448a-9976-77e619482791`
+at 100%; deployment `00755e7c-19e4-4f97-a145-8f474615f309` passed live readback.
+No files or Worker version were uploaded again. The original uploaded-only
+failure receipt remains byte-identical. Web source `894d645` corrects the
+deployment operator to read bindings from the actively deployed version rather
+than the mutable script settings endpoint; all 55 focused staging checks passed.
+
+Windows Server 2025 then downloaded the exact prepared bootstrap over HTTPS
+from the staging Site. Its 28,653 bytes matched the independently selected
+SHA-256 before execution. The unchanged product script acquired all four
+payload files through their real download routes, retained native verification,
+and installed into the fresh `C:\Program Files\BranespaceHostedRnD-40096528681`
+directory in 50.777 seconds. The installed native entry had a valid signature,
+and the runtime trust directory was present. Initial request:
+`4f0a2866-86b7-4786-9f2f-a36664af065f`.
+
+After confirming the direct ownership and empty consumer inventory, the same
+downloaded script acquired and verified its installer-only inputs and removed
+that disposable application in 6.611 seconds. Removal request:
+`cf851480-a1b0-4259-b434-c4225c6fad13`. Both the application and pending hold
+were absent afterward. Neither operation created an instance or opened a
+database. The existing failed Chocolatey installation was outside this scope.
+
+Commands and SSH output are retained under
+`/private/tmp/brane-hosted-download-40096528681`; activation records are under
+`/private/tmp/brane-staging-active-version-20261024`. This completes the focused
+hosted build, signing, staging download, initial installation and removal path
+for this direct Windows artifact. It is R&D evidence, not final release
+qualification or a passed full Chocolatey running-update cycle. Production
+Workers, repository visibility and public package-manager publication remain
+unchanged.
