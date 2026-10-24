@@ -98,3 +98,14 @@ Hosted execution remains pending the restricted source credential. Catalog
 signing and staging publication are separate steps. The earlier complete signed
 package installation, same-package update and removal rehearsal passed on the
 Windows VM through local orchestration; it does not qualify this hosted build.
+
+The Chocolatey-owned build passed all four stages on 2026-10-24 from Core
+`69506606268437c13c51ad0a052d3662d5fc79e6` and the same plugin selection.
+Both native runtime preparation and final assembly returned clean successful
+process exits. The 95,467,332-byte archive contains 9,128 files and 1,282
+directories; independent readback checked ownership/revision, native verifier
+and notices, source/version binding, and the empty TLS directory. All three
+assembly, relocation and payload Core checks passed. The 34 focused pipeline
+tests and source checks also passed. This was local orchestration using the
+same builder entrypoints, not hosted execution or release qualification.
+Evidence is under `/private/tmp/brane-chocolatey-build-20261024`.

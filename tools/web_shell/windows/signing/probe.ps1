@@ -1,11 +1,11 @@
 #Requires -Version 7.0
 <# Manual hosted eSigner work: access inspection, two inert inputs, or the
 three fixed native application entries, one exact payload catalog, or one inert
-NuGet package. Never publication or qualification. Raw vendor output, credentials and generated keys are not evidence. #>
+NuGet package or generated Chocolatey recipe. Never publication or qualification. Raw vendor output, credentials and generated keys are not evidence. #>
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$InspectAccessOnly,
     [string]$ApplicationInputs='',[string]$PayloadManifest='',[string]$PayloadManifestSha256='',
-    [switch]$NugetPackageProbe)
+    [switch]$NugetPackageProbe,[string]$NugetRecipe='',[string]$NugetRecipeSha256='',[int]$RecipeRevision=0)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -17,17 +17,23 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
 . (Join-Path $PSScriptRoot 'application_inputs.ps1')
 . (Join-Path $PSScriptRoot 'payload_catalog.ps1')
 . (Join-Path $PSScriptRoot 'nuget_package.ps1')
-if($NugetPackageProbe -and ($ApplicationInputs -or $PayloadManifest -or $InspectAccessOnly)) {
+if($NugetPackageProbe -and ($ApplicationInputs -or $PayloadManifest -or $InspectAccessOnly -or $NugetRecipe)) {
     throw 'Select only the explicit inert NuGet signing operation.'
 }
 if(($PayloadManifest -and ($ApplicationInputs -or $InspectAccessOnly)) -or
     ([bool]$PayloadManifest -ne [bool]$PayloadManifestSha256)) {
     throw 'Select exactly one explicit signing operation.'
 }
+if(([bool]$NugetRecipe -ne [bool]$NugetRecipeSha256) -or
+    ($NugetRecipe -and (-not $PayloadManifest -or $ApplicationInputs -or $InspectAccessOnly)) -or
+    (-not $NugetRecipe -and $RecipeRevision -ne 0)) {
+    throw 'Select one exact generated Chocolatey recipe and its payload.'
+}
 $manifest=if($PayloadManifest){CapturePayloadManifest $PayloadManifest $PayloadManifestSha256}else{$null}
 if(($ApplicationInputs -or $PayloadManifest -or $NugetPackageProbe) -and ($InspectAccessOnly -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$')) {
     throw 'Application signing requires an exact source revision and an explicit signing operation.'
 }
+$recipe=if($NugetRecipe){CaptureNugetRecipe $NugetRecipe $NugetRecipeSha256 $manifest $RecipeRevision}else{$null}
 $captured=if($ApplicationInputs){CaptureApplicationInputs $ApplicationInputs}else{$null}
 $pin=$env:WINDOWS_SIGNER_SHA256
 if ($pin -cne 'c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af') {throw 'The owner-pinned signing certificate differs.'}
@@ -41,8 +47,9 @@ $report=[ordered]@{qualified=$false;access_inspection_only=[bool]$InspectAccessO
 $cka=Join-Path $work 'cka\eSignerCKATool.exe'
 $stage='starting';$installed=$false;$failure=$false
 $report.application_entries=[bool]$ApplicationInputs
-$report.application_catalog=[bool]$PayloadManifest
-$report.nuget_package=[bool]$NugetPackageProbe
+$report.application_catalog=([bool]$PayloadManifest -and -not $NugetRecipe)
+$report.nuget_package=([bool]$NugetPackageProbe -or [bool]$NugetRecipe)
+$report.chocolatey_recipe=[bool]$NugetRecipe
 $report.source_revision=$env:GITHUB_SHA
 $report.signature_requests=0
 $report.scan_requests=0
@@ -171,14 +178,21 @@ function VerifySigned([string]$file) {
     }
 }
 try {
-    if($NugetPackageProbe) {
+    if($NugetRecipe) {
+        $stage='prepare-native-nuget-verifier'
+        $verifier=PrepareNugetVerifier $work
+        $stage='prepare-vendor-scanner'
+        $scanner=PrepareScanner
+        SignChocolateyRecipe $recipe $scanner $verifier
+        $report.passed=$true;$stage='complete'
+    } elseif($NugetPackageProbe) {
         $stage='prepare-native-nuget-verifier'
         $verifier=PrepareNugetVerifier $work
         $stage='construct-inert-nuget-package'
         $nugetInput=NewNugetProbe $verifier
         $stage='prepare-vendor-scanner'
         $scanner=PrepareScanner
-        SignNugetProbe $scanner $verifier $nugetInput
+        $null=SignNugetPackage $scanner $verifier $nugetInput
         $report.passed=$true;$stage='complete'
     } elseif($PayloadManifest) {
         $stage='prepare-vendor-scanner'

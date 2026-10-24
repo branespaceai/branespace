@@ -218,3 +218,32 @@ The combined local result is
 focused signing tests, four native signature acceptance/refusal cases, native
 package construction, Ruff, YAML checks and repository structure checks passed.
 The full Chocolatey application and in-app Update integration remain open.
+
+
+## Complete Chocolatey recipe signing
+
+The private `windows-signing-chocolatey` selection uses the manifest and hash
+from a completed Chocolatey-owned application build, plus its explicit
+`windows_package_revision`. Select `signing_access_only=false`. The trusted
+source supplies the staging origin and certificate pin; dispatch inputs cannot
+supply another server, script or package URL.
+
+Before signing credentials enter the process, the existing renderer prepares the
+recipe and Chocolatey 2.7.4 packs it. A readback compares its inventory, metadata,
+scripts and manifest with the generated source. The signing step captures that
+exact package hash and rechecks it before one scan/signing request. It then uses
+the native NuGet author/timestamp verifier and the existing installed-package
+admission checks, including the unchanged payload manifest and package revision.
+The signer does not execute or install the recipe. The original unsigned package
+is preserved in the runner workspace; only the signed recipe and sanitized
+result join the seven-day private artifact. A partial or unconfirmed result is
+never retried automatically.
+
+The focused VM check passed 22 signing/recipe tests and real Chocolatey packing,
+without signing requests. The complete 95,467,332-byte Chocolatey application
+also passed independent Windows verification after catalog signing in
+[private run 40067547652](https://github.com/branespaceai/branespace/actions/runs/40067547652),
+at Core `69506606268437c13c51ad0a052d3662d5fc79e6`. The catalog job requested one
+signature and passed. These are R&D checks; the complete recipe's issued signature,
+installation, running-instance update and interrupted repair remain separate
+until their results are recorded.
