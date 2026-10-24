@@ -37,6 +37,16 @@ def command(arguments: list[str], *, cwd: Path, report: Path) -> None:
         raise ReleaseValidationError(f"Build command failed; inspect {report.name}")
 
 
+def _starter_sources(
+    repository: Path, core_commit: str, plugins: Path, plugins_commit: str
+) -> tuple[PluginSource, ...]:
+    return (
+        PluginSource(repository, core_commit, "plugins"),
+        PluginSource(plugins, plugins_commit, "."),
+        PluginSource(plugins, plugins_commit, "agentic_computer_resource_local/plugins"),
+    )
+
+
 def prepare(
     *,
     repository: Path,
@@ -92,11 +102,7 @@ def prepare(
     version = core.name.split("-")[1]
     print("EXACT_CORE_WHEEL_BUILT", flush=True)
     captured = starter.capture_starter(
-        (
-            PluginSource(repository, core_commit, "plugins"),
-            PluginSource(plugins, plugins_commit, "."),
-        ),
-        output / "starter",
+        _starter_sources(repository, core_commit, plugins, plugins_commit), output / "starter"
     )
     (payload / "windows-starter.zip").write_bytes(
         (output / "starter/windows-starter.zip").read_bytes()

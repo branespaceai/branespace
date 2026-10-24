@@ -9,10 +9,11 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.distribution.starter_plugins import _manifests
 from tools.web_shell.windows.pipeline import inputs, native, sources
 
 COMMIT = "a" * 40
@@ -213,3 +214,19 @@ class BuildInputTests(unittest.TestCase):
                 )
             self.assertEqual(report.read_text(), "prior attempt")
             self.assertFalse(marker.exists())
+
+    def test_source_selection_reaches_nested_windows_manifest_exactly_once(self):
+        windows = PurePosixPath(
+            "agentic_computer_resource_local/plugins/provider.computer.local_windows/plugin.json"
+        )
+        files = {windows, PurePosixPath("provider.openai/plugin.json")}
+        root = Path("/selected-plugins")
+        selected = sources._starter_sources(Path("/selected-core"), COMMIT, root, "b" * 40)
+        observed = [
+            manifest
+            for source in selected
+            if source.root == root
+            for manifest in _manifests(source, files)
+        ]
+        self.assertEqual(observed.count(windows), 1)
+        self.assertEqual(observed.count(PurePosixPath("provider.openai/plugin.json")), 1)
