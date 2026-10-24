@@ -32,8 +32,11 @@ if($report.accepted) {
         if(-not $process.WaitForExit(30000) -or -not $output.Wait(2000) -or -not $errors.Wait(2000)){throw 'The read-only inventory query did not settle.'}
         $report.query=@{exit_code=$process.ExitCode;output=$output.Result;errors=$errors.Result;arguments=$start.Arguments}
         $report.direct_query=@(& (Join-Path $root 'choco.exe') list --exact chocolatey --limit-output --no-color)
+        $report.query.passed=($LASTEXITCODE -eq 0 -and $report.direct_query.Count -eq 1 -and
+            $process.ExitCode -eq 0 -and $output.Result.Trim() -ceq $report.direct_query[0])
     } finally {$process.Dispose()}
 }
 $report|ConvertTo-Json -Depth 4
 
 if(-not $report.accepted){throw 'Native manager custody was refused before installation preparation.'}
+if(-not $report.query.passed){throw 'The fixed manager environment differs from native inventory inspection.'}

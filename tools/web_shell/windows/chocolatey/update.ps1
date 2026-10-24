@@ -17,6 +17,8 @@ function New-ChocolateyProcess([string[]]$arguments,[string]$handoff='') {
     $system=[Environment]::SystemDirectory
     $start.EnvironmentVariables['SystemRoot']=[IO.Directory]::GetParent($system).FullName
     $start.EnvironmentVariables['WINDIR']=$start.EnvironmentVariables['SystemRoot']
+    # Windows expands this native drive when resolving ProgramData for Chocolatey's cache.
+    $start.EnvironmentVariables['SystemDrive']=[IO.Path]::GetPathRoot($system).TrimEnd('\')
     $start.EnvironmentVariables['PATH']=$system+';'+$PSHOME
     $start.EnvironmentVariables['PSModulePath']=Join-Path $PSHOME 'Modules'
     $start.EnvironmentVariables['OS']='Windows_NT'
