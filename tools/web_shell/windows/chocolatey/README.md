@@ -11,8 +11,12 @@ python -B -m tools.web_shell.windows.chocolatey.render --help
 
 Supply the selected channel, immutable HTTPS release directory, Core version,
 package `--revision`, architecture, compatibility hash, archive hash/size and
-owner-selected certificate pins. The output directory must be new. Then use Chocolatey's normal `choco pack
-<output>/branespace.nuspec --outputdirectory <private-feed>` command.
+owner-selected certificate pins, and `--payload-manifest` pointing to the exact
+existing `payload.json`. The renderer compares that canonical manifest with the
+independently supplied release coordinates and includes its unchanged bytes as
+inert package metadata. The output directory must be new. Then use Chocolatey's
+normal `choco pack <output>/branespace.nuspec --outputdirectory <private-feed>`
+command.
 
 The recipe installs into `Program Files/Branespace`, outside Chocolatey's recipe
 directory. Both installation and upgrade call the shared authenticated bootstrap.
@@ -80,3 +84,18 @@ input. See [the signing record](../signing/README.md#native-nuget-feasibility).
 This does not establish automatic Chocolatey verification of signer pins or
 complete the application Update path. The verifier is not bundled in product
 applications yet.
+
+The package-admission helper reads no recipe code. It requires the reviewed
+package digest/size, a native NuGet author signature with an allowed certificate
+and timestamp, the exact package version, and the existing payload manifest's
+Core version and compatibility selection. It rejects additional scripts,
+dependencies, ambiguous ZIP names/JSON/XML and changed contents. It retains a
+read-only file handle for the caller through subsequent package use. The caller
+must protect the verifier, its configuration and staging directory; this helper
+is not a filesystem or administrator isolation boundary. The fixed verifier runs
+with an explicit environment so inherited CLR startup hooks and credentials do
+not reach it.
+
+This is an internal R&D building block. It is not yet connected to the installed
+Update command or bundled with the application. The full application/package
+manager handoff and its preserved running-instance lifecycle remain required.

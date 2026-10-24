@@ -129,7 +129,7 @@ try {
         $arguments=@('-B','-m','tools.web_shell.windows.chocolatey.render','--channel','staging',
             '--base-url',('https://localhost:'+$server.Port+'/release'),'--version',$version,'--revision',[string]$revision,'--architecture','x86_64',
             '--compatibility-sha256',$document.compatibility_sha256,'--archive-sha256',$document.archive_sha256,
-            '--archive-bytes',[string]$document.archive_bytes,'--signer-sha256',$pin,'--output',$recipe)
+            '--archive-bytes',[string]$document.archive_bytes,'--payload-manifest',$manifest,'--signer-sha256',$pin,'--output',$recipe)
         $packageVersion=& python.exe @arguments
         if ($LASTEXITCODE -ne 0 -or $packageVersion -cne $expectedPackage) {throw 'Recipe rendering failed.'}
         foreach ($script in Get-ChildItem -LiteralPath (Join-Path $recipe 'tools') -Filter '*.ps1') {
@@ -138,6 +138,12 @@ try {
             if ($errors.Count) {throw ('Recipe PowerShell syntax: '+($errors.Message -join '; '))}
         }
         InvokeChoco ('pack-'+$number) @('pack',(Join-Path $recipe 'branespace.nuspec'),'--outputdirectory',$feed,'--no-progress')
+        if($number -eq 1){
+            $package=Join-Path $feed ('branespace.'+$packageVersion+'.nupkg')
+            & (Join-Path $PSScriptRoot 'admission_probe.ps1') -Package $package -Work (Join-Path $work 'metadata-check') -ExpectedVersion $version -ExpectedRevision $revision -ExpectedCompatibility $document.compatibility_sha256
+            & (Join-Path $PSScriptRoot 'admission_native.ps1') -Package $package -Work (Join-Path $work 'admission-check') -Version $version -Revision $revision -Compatibility $document.compatibility_sha256 -Certificate $certificate
+            Record 'signed-package-admission'
+        }
     }
     InvokeChoco 'first-install' @('install','branespace','--version','0.1.0-rc0001r0001','--pre','--source',$feed,'--yes','--no-progress')
     AssertInstalled '0.1.0rc1' '0.1.0-rc0001r0001'

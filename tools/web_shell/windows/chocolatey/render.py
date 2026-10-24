@@ -9,11 +9,16 @@ from xml.etree import ElementTree as ET
 from branespace.app.runtime.inspection.chocolatey_version import package_version
 from tools.web_shell.windows.delivery.render import render_installer
 
+from .manifest import capture_manifest
 
-def render_package(*, output: Path, revision: int, **selection: object) -> str:
+
+def render_package(
+    *, output: Path, revision: int, payload_manifest: Path, **selection: object
+) -> str:
     """Use the same authenticated bootstrap as direct PowerShell installation."""
     version = package_version(selection["version"], revision)
     bootstrap = render_installer(**selection)
+    manifest = capture_manifest(payload_manifest, selection)
     package = ET.Element(
         "package", xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd"
     )
@@ -49,6 +54,7 @@ def render_package(*, output: Path, revision: int, **selection: object) -> str:
         ET.tostring(package, encoding="utf-8", xml_declaration=True)
     )
     (tools / "branespace.ps1").write_text(bootstrap, encoding="utf-8", newline="\n")
+    (tools / "payload.json").write_bytes(manifest)
     source = Path(__file__).parent
     for name in ("chocolateyInstall.ps1", "chocolateyUninstall.ps1"):
         (tools / name).write_text((source / name).read_text(), encoding="utf-8", newline="\n")
@@ -66,6 +72,7 @@ def main() -> int:
         "archive-sha256",
     ):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--payload-manifest", type=Path, required=True)
     parser.add_argument("--revision", type=int, required=True)
     parser.add_argument("--archive-bytes", type=int, required=True)
     parser.add_argument("--signer-sha256", action="append", required=True)

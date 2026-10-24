@@ -14,38 +14,7 @@ function PrepareNugetVerifier([string]$directory) {
     }
     return $file
 }
-function InvokeNuget([string]$file,[string[]]$arguments) {
-    $start=[Diagnostics.ProcessStartInfo]::new($file)
-    $start.UseShellExecute=$false;$start.CreateNoWindow=$true
-    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    # Fixed filenames, commands and fingerprints only. This also works on PS5.1.
-    foreach($argument in $arguments){if($argument -match '["\r\n]' -or $argument.EndsWith('\')){throw 'Unsupported native argument.'}}
-    $start.Arguments=($arguments | ForEach-Object {'"'+$_+'"'}) -join ' '
-    foreach($name in @('ESIGNER_USERNAME','ESIGNER_PASSWORD','ESIGNER_TOTP_SECRET','ESIGNER_CREDENTIAL_ID')){$start.EnvironmentVariables.Remove($name)}
-    $start.EnvironmentVariables['NUGET_CERT_REVOCATION_MODE']='online'
-    $process=[Diagnostics.Process]::Start($start)
-    try {
-        $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
-        if(-not $process.WaitForExit(60000)) {
-            $process.Kill();$process.WaitForExit(5000)|Out-Null
-            throw 'Native NuGet verification exceeded its wait budget.'
-        }
-        $diagnostic=$output.GetAwaiter().GetResult()+$errors.GetAwaiter().GetResult()
-        return @{exit_code=$process.ExitCode
-            codes=@([regex]::Matches($diagnostic,'\bNU[0-9]{4}\b')|ForEach-Object {$_.Value}|Select-Object -Unique)
-            author_count=[regex]::Matches($diagnostic,'(?m)^Signature type: Author\r?$').Count
-            timestamp_count=[regex]::Matches($diagnostic,'(?m)^Timestamp: \S').Count
-            verified=($diagnostic -cmatch '(?m)^Successfully verified package ')}
-    } finally {$process.Dispose()}
-}
-function InspectNugetSignature([string]$verifier,[string]$file,[string]$signer,[string]$config) {
-    if($signer -cnotmatch '\A[0-9a-f]{64}\z'){throw 'An exact certificate SHA-256 is required.'}
-    $observed=InvokeNuget $verifier @('verify','-All',$file,'-CertificateFingerprint',$signer,
-        '-ConfigFile',$config,'-NonInteractive','-ForceEnglishOutput')
-    $observed.accepted=($observed.exit_code -eq 0 -and $observed.codes.Count -eq 0 -and
-        $observed.author_count -eq 1 -and $observed.timestamp_count -ge 1 -and $observed.verified)
-    return $observed
-}
+. (Join-Path $PSScriptRoot '../chocolatey/nuget.ps1')
 function NewNugetProbe([string]$verifier) {
     $directory=Join-Path $work 'nuget-input'
     $null=New-Item -ItemType Directory -Path $directory
