@@ -1,7 +1,7 @@
 # Native package observation plus inert publishing inputs. Never installs this recipe.
 param([Parameter(Mandatory=$true)][string]$Payload,[Parameter(Mandatory=$true)][string]$Work,
     [Parameter(Mandatory=$true)][string]$Verifier,[Parameter(Mandatory=$true)][string]$Config,
-    [Parameter(Mandatory=$true)][string]$Pin)
+    [Parameter(Mandatory=$true)][string]$Pin,[Parameter(Mandatory=$true)][string]$Chocolatey)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST -cne '1' -or $env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable CI only.'}
@@ -17,9 +17,12 @@ $label=& python.exe -B -m tools.web_shell.windows.chocolatey.render --channel st
     --payload-manifest (Join-Path $Payload 'payload.json') --output $recipe
 if($LASTEXITCODE -ne 0){throw 'Publishing recipe preparation failed.'}
 . ./tools/web_shell/windows/chocolatey/nuget.ps1
-$packed=InvokeNuget $Verifier @('pack',(Join-Path $recipe 'branespace.nuspec'),'-OutputDirectory',$Work,
-    '-ConfigFile',$Config,'-NonInteractive','-NoPackageAnalysis','-ForceEnglishOutput')
-if($packed.exit_code -ne 0){throw 'Publishing recipe packing failed.'}
+# Chocolatey's nuspec fields are intentionally packed by Chocolatey. The pinned
+# Microsoft NuGet tool owns signature verification, not this recipe schema.
+$packed=& $Chocolatey pack (Join-Path $recipe 'branespace.nuspec') --outputdirectory $Work --no-progress 2>&1
+$packExit=$LASTEXITCODE
+[IO.File]::WriteAllText((Join-Path $Work 'pack.log'),($packed -join "`n"),$utf8)
+if($packExit -ne 0){throw 'Publishing recipe packing failed; retained pack.log records the native refusal.'}
 $packageName='branespace.'+$label+'.nupkg'
 $signature=InvokeNuget $Verifier @('sign',(Join-Path $Work $packageName),'-CertificateFingerprint',$Pin,
     '-CertificateStoreLocation','CurrentUser','-CertificateStoreName','My','-Timestamper','http://timestamp.digicert.com',

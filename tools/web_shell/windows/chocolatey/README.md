@@ -173,3 +173,38 @@ signature, user instance, database, public upload or release qualification was
 part of this rehearsal. Hosted owner-specific delivery, the full signed application
 and running-instance repair across the native installer and Chocolatey inventory
 remain separate work.
+
+
+## Preparing hosted package bytes
+
+`observe.ps1` supplies a bounded native observation for the website's offline
+release preparer. Run it in an operator-controlled Windows release workspace:
+
+```powershell
+./tools/web_shell/windows/chocolatey/observe.ps1 `
+  -Package $SignedPackage -ExpectedSha256 $SelectedPackageSha256 `
+  -ExpectedBytes $SelectedPackageBytes -ExpectedVersion $CoreVersion `
+  -ExpectedRevision $Revision -ExpectedCompatibilitySha256 $CompatibilitySha256 `
+  -AllowedSignerSha256 $AllowedPins -Verifier $PinnedNugetExe -Config $EmptyNugetConfig
+```
+
+The verifier must be the fixed NuGet.CommandLine 7.9.0 executable already used
+by package admission. The configuration is the exact UTF-8, no-BOM text used by
+the updater: `<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><clear /></packageSources></configuration>`.
+The caller protects these paths throughout the check. The tool holds the verifier,
+configuration and package read-only, checks native author/timestamp admission, and
+returns the hashes of the embedded manifest and bootstrap while retaining the
+package handle. It never runs a recipe or installs an application.
+
+Save its result as UTF-8 JSON without a BOM. The web preparer requires that result
+and the full payload observation from `tools/web_shell/delivery/verify_windows.ps1`,
+with the same owner-selected certificate pins. It matches final bytes and checks
+that the embedded bootstrap points to the exact staging `/chocolatey` directory.
+It publishes no standalone bootstrap for that owner. JSON observations do not
+replace native verification when an installer later acquires the package.
+
+The CI observation probe uses a disposable signed recipe and inert application
+payload, then retains only those inputs and non-secret observations as a private
+seven-day artifact. It requests no publisher signature or public upload. The
+POSIX publisher can use those bytes to rehearse its actual CLI independently of
+native application execution.

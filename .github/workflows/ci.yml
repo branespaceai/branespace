@@ -291,18 +291,19 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows_bootstrap/chocolatey_probe.ps1
 
       - name: Retain inert native hosting inputs privately
-        if: ${{ success() && inputs.focused_check == 'windows-chocolatey' }}
+        if: ${{ always() && inputs.focused_check == 'windows-chocolatey' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chocolatey-hosting-${{ github.sha }}-${{ github.run_attempt }}
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
           path: |
             ${{ runner.temp }}/chocolatey-hosting/payload/
             ${{ runner.temp }}/chocolatey-hosting/signed/
             ${{ runner.temp }}/chocolatey-hosting/bootstrap.ps1
             ${{ runner.temp }}/chocolatey-hosting/*-observation.json
             ${{ runner.temp }}/chocolatey-hosting/result.json
+            ${{ runner.temp }}/chocolatey-hosting/pack.log
 
   windows-owner:
     needs: change-scope
