@@ -393,6 +393,102 @@ else:
             wait.assert_called_once_with((root / "home").resolve())
             self.assertTrue(observed_specs[0].rebind_origin)
 
+    def test_windows_default_browser_is_delegated_without_a_child_browser(self):
+        from branespace.app.runtime.desktop import windows
+
+        with (
+            patch("branespace.app.cli.commands.common.web_shell.sys.platform", "win32"),
+            patch.object(windows, "open_default_browser") as open_url,
+            patch("webbrowser.get", side_effect=AssertionError("child browser")),
+        ):
+            _open_browser_url(TRUSTED_URL, browser="default")
+            open_url.assert_called_once_with(TRUSTED_URL)
+            open_url.side_effect = OSError("unconfirmed")
+            with self.assertRaisesRegex(OSError, "unconfirmed"):
+                _open_browser_url(TRUSTED_URL, browser="default")
+            self.assertEqual(open_url.call_count, 2)
+
+    def test_windows_browser_handoff_is_stdin_data_in_a_closed_environment(self):
+        import base64
+
+        from branespace.app.runtime.desktop import windows
+
+        context = (Path("/profile"), Path("/local"), Path("/system"))
+        url = TRUSTED_URL + "&opaque='$(&not-code)'"
+        with (
+            patch.object(windows, "desktop_context", return_value=context),
+            patch(
+                "subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"opened")
+            ) as run,
+            patch.dict("os.environ", {"UNRELATED_SECRET": "not-for-browser-helper"}),
+        ):
+            windows.open_default_browser(url)
+        args, options = run.call_args
+        command = args[0]
+        self.assertEqual(command[0], str(context[2] / "WindowsPowerShell/v1.0/powershell.exe"))
+        self.assertIn("-Sta", command)
+        script = base64.b64decode(command[-1]).decode("utf-16-le")
+        self.assertIn("$desktop.Document.Application", script)
+        self.assertNotIn(url, script)
+        self.assertEqual(options["input"], url.encode())
+        self.assertEqual(options["env"], windows.desktop_environment(context))
+        self.assertNotIn("UNRELATED_SECRET", options["env"])
+        self.assertEqual(options["stderr"], subprocess.DEVNULL)
+        self.assertTrue(options["close_fds"])
+        self.assertEqual(options["timeout"], 15)
+
+    def test_windows_browser_rejects_nonlocal_and_malformed_urls_before_launch(self):
+        from branespace.app.runtime.desktop import windows
+
+        with patch.object(windows, "desktop_context") as context, patch("subprocess.run") as run:
+            for url in (
+                "",
+                None,
+                "file:///C:/Windows/notepad.exe",
+                "https://example.com/",
+                "http://localhost:49152/",
+                "http://127.0.0.1:0/",
+                "http://127.0.0.1:99999/",
+                "http://user@127.0.0.1:49152/",
+                "http://127.0.0.1:49152.evil/",
+                TRUSTED_URL + "\nsecret",
+                TRUSTED_URL + "\0secret",
+                TRUSTED_URL + "x" * 16384,
+            ):
+                with (
+                    self.subTest(url_type=type(url).__name__),
+                    self.assertRaisesRegex(ValueError, "^Windows browser URL is invalid$"),
+                ):
+                    windows.open_default_browser(url)
+            context.assert_not_called()
+            run.assert_not_called()
+
+    def test_windows_browser_uncertainty_is_redacted_and_never_retried(self):
+        from branespace.app.runtime.desktop import windows
+
+        context = (Path("/profile"), Path("/local"), Path("/system"))
+        cases = (
+            subprocess.CompletedProcess([], 75, b"private failure"),
+            subprocess.CompletedProcess([], 0, b"opened but unexpected"),
+            OSError(TRUSTED_URL),
+            subprocess.TimeoutExpired([TRUSTED_URL], 15, output=b"private failure"),
+        )
+        for case in cases:
+            with (
+                patch.object(windows, "desktop_context", return_value=context),
+                patch("subprocess.run") as run,
+                self.assertRaisesRegex(
+                    OSError, "^Windows browser launch was not confirmed$"
+                ) as caught,
+            ):
+                if isinstance(case, Exception):
+                    run.side_effect = case
+                else:
+                    run.return_value = case
+                windows.open_default_browser(TRUSTED_URL)
+            run.assert_called_once()
+            self.assertTrue(caught.exception.__suppress_context__)
+
     def test_edge_uses_the_named_macos_controller(self) -> None:
         with (
             patch("branespace.app.cli.commands.common.web_shell.sys.platform", "darwin"),

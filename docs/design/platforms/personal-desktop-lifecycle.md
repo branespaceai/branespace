@@ -24571,3 +24571,45 @@ cleanup evidence: `/private/tmp/brane-windows-assembly-20261024`. Closing the na
 window also appeared to close the test browser window; browser lifetime is an
 open focused investigation, so this is not a claim that the complete desktop
 workflow has passed. No release qualification or real-instance change occurred.
+
+
+### 2026-10-24 — browser lifetime after the Windows desktop closes
+
+R&D only. The earlier navigation probe established that a browser could open
+inside the launcher's process job; it did not establish the browser's lifetime
+after that job closed. A separate observer retained real process handles and
+confirmed that all seven Edge processes created by the old path terminated when
+the disposable launcher exited. This reproduced the visible desktop failure.
+Evidence remains under `/private/tmp/brane-browser-lifetime-20261024`.
+
+The Windows default-browser path now asks the existing Explorer desktop's
+automation object to open the local Shell URL. The browser consequently belongs
+to the user's desktop. Branespace's native launcher retains its existing
+kill-on-close job for its own children. The helper uses an OS-selected PowerShell
+path, fixed code, a closed environment and the unchanged URL over stdin; the URL
+is absent from the helper command line and diagnostic output. Invalid/nonlocal
+URLs refuse before launch. A timeout or unconfirmed response is redacted and
+does not trigger another launch. Named browser CLI choices and other platforms
+retain their existing behavior; the native desktop uses the default browser.
+
+The exact corrected product functions were hash-checked and loaded only in a
+fresh diagnostic process on the Windows VM. With no browser process initially
+running in CodexBuddy's session, the probe created a private kill-on-close job,
+opened its short-lived loopback page, and exited. Navigation succeeded, no
+browser process belonged to that job, the probe and task exited zero, and Edge
+remained visibly open afterward. The test browser was then closed normally and
+the unchanged idle temporary task removed. No instance or database was opened.
+The application bundle was not modified. Evidence is under
+`/private/tmp/brane-browser-product-20261024`; the post-exit screenshot is
+`/private/tmp/brane-browser-product-survived-20261024.png`.
+
+Validation: `python -B -m unittest tests.unit.app.cli.test_web_shell_cli` passed
+all 15 tests locally. The four new Windows cases also passed using the bundled
+interpreter on the VM. They cover delegation, URL-as-data handling, closed
+environment, invalid URLs and redacted uncertainty without fallback. Inventory
+discovery validates 22,676 test IDs in 1,846 modules without executing those
+suites. Ruff, `git diff --check` and `architecture_guard.py --check` pass; the
+guard reports its existing 493 advisory warnings. Review confirmed no native
+source/signature change or weakened process cleanup. A fresh complete hosted
+application build remains pending; these observations are focused evidence,
+not final release qualification.

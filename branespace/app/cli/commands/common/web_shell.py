@@ -285,6 +285,11 @@ def _open_trusted_launch(launch: TrustedWebShellLaunch, *, browser: str) -> None
 def _open_browser_url(url: str, *, browser: str) -> None:
     if type(url) is not str or not url or browser not in WEB_SHELL_CONTROL_BROWSER_TARGETS:
         raise ValueError("browser launch is invalid")
+    if browser == "default" and sys.platform == "win32":
+        from branespace.app.runtime.desktop.windows import open_default_browser
+
+        open_default_browser(url)
+        return
     if browser == "default":
         controller = webbrowser.get()
     elif browser == "edge" and sys.platform == "darwin":

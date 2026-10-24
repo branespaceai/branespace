@@ -681,6 +681,77 @@ def desktop_environment(context: tuple[Path, Path, Path]) -> dict[str, str]:
     }
 
 
+# Resolve the existing Explorer desktop's automation object. A newly created
+# Shell.Application alone need not live in Explorer. The browser belongs to the
+# user's desktop, not the native launcher's kill-on-close process job.
+_BROWSER_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+try {
+  $url = [Console]::In.ReadToEnd()
+  $shell = [Activator]::CreateInstance([type]::GetTypeFromProgID('Shell.Application'))
+  $windows = $shell.Windows()
+  $window = 0
+  $desktop = $windows.FindWindowSW(0, 0, 8, [ref]$window, 1)
+  $application = $desktop.Document.Application
+  $application.ShellExecute($url, '', '', 'open', 1)
+  [Console]::Out.Write('opened')
+  exit 0
+} catch { exit 75 }
+"""
+
+
+def open_default_browser(url: str) -> None:
+    """Open one local Shell URL through Explorer without owning the browser.
+
+    Only fixed code goes on the command line; transient launch authority goes
+    unchanged over stdin. An uncertain response never falls back or retries.
+    """
+    import base64
+    import subprocess
+    from urllib.parse import urlsplit
+
+    try:
+        if (
+            type(url) is not str
+            or not 0 < len(url) <= 16 * 1024
+            or any(ord(character) < 32 or ord(character) == 127 for character in url)
+        ):
+            raise ValueError
+        parts = urlsplit(url)
+        if parts.scheme != "http" or not parts.port or parts.netloc != f"127.0.0.1:{parts.port}":
+            raise ValueError
+    except ValueError:
+        raise ValueError("Windows browser URL is invalid") from None
+    context = desktop_context()
+    command = [
+        str(context[2] / "WindowsPowerShell/v1.0/powershell.exe"),
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Sta",
+        "-EncodedCommand",
+        base64.b64encode(_BROWSER_SCRIPT.encode("utf-16-le")).decode("ascii"),
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            input=url.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            check=False,
+            close_fds=True,
+            creationflags=0x08000000,
+            env=desktop_environment(context),
+        )
+        if result.returncode != 0 or result.stdout != b"opened":
+            raise OSError
+    except OSError, subprocess.TimeoutExpired:
+        raise OSError("Windows browser launch was not confirmed") from None
+
+
 def _application_update_selection(resources: Path, expected_proposal: str | None) -> str:
     """Recheck one offer; pass only closed inert coordinates to the protected updater."""
     import base64
