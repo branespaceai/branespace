@@ -94,8 +94,9 @@ readback establish the output, not a successful wrapper exit. No test applicatio
 or instance was installed. Evidence is retained locally under
 `/private/tmp/brane-hosted-windows-build-20261024`.
 
-Hosted execution remains pending the restricted source credential. Catalog
-signing and staging publication are separate steps. The earlier complete signed
+The restricted source credential was saved on 2026-10-24; the first hosted
+execution remains pending. Catalog signing and staging publication are separate
+steps. The earlier complete signed
 package installation, same-package update and removal rehearsal passed on the
 Windows VM through local orchestration; it does not qualify this hosted build.
 

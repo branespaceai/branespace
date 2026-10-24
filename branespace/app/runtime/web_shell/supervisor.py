@@ -754,17 +754,22 @@ def start_web_shell(
                 expected_shell_origin=shell_origin,
                 timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
             )
+            from branespace.app.runtime.storage_setup.native_control import (
+                storage_setup_control,
+            )
+
             try:
-                continued = run_storage_setup_server(
-                    home=spec.app_home,
-                    listener=core_listener,
-                    shell_origin=shell_origin,
-                    launch_sink=setup_launch_sink,
-                    is_alive=lambda: shell.process.poll() is None,
-                )
+                with storage_setup_control(control_listener, shell_origin) as cancelled:
+                    continued = run_storage_setup_server(
+                        home=spec.app_home,
+                        listener=core_listener,
+                        shell_origin=shell_origin,
+                        launch_sink=setup_launch_sink,
+                        is_alive=lambda: not cancelled.is_set() and shell.process.poll() is None,
+                    )
             except RuntimeError:
                 raise WebShellLaunchError("Web Shell storage setup failed.") from None
-            if not continued:
+            if not continued or cancelled.is_set():
                 return None
             storage_runtime_gate = personal_storage_runtime(spec.app_home)
             native_storage_custody = storage_runtime_gate.__enter__()

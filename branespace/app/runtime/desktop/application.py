@@ -310,13 +310,15 @@ def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
 
 
 def stop_foreground(paths: ServicePaths) -> None:
-    if running_origin(paths) is None:
-        # A ready endpoint can disappear before the runtime lock is released.
+    try:
+        result = request_installed_runtime_control(
+            paths.home, WebShellControlRequest.create("shutdown")
+        )
+    except WebShellControlUnavailableError:
+        # An absent endpoint is not settlement: retain the runtime-lock check.
+        # Setup accepts shutdown before it can report normal Core readiness.
         wait_for_web_shell_runtime_exit(paths.home)
         return
-    result = request_installed_runtime_control(
-        paths.home, WebShellControlRequest.create("shutdown")
-    )
     if result.state != "ok":
         raise DesktopServiceError("service_stop_unverified")
     wait_for_web_shell_runtime_exit(paths.home)

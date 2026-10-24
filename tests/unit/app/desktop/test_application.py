@@ -26,6 +26,55 @@ from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopApplicationTests(unittest.TestCase):
+    def test_foreground_shutdown_does_not_require_ready_core_status(self):
+        paths = SimpleNamespace(home=Path("unused-fixture-home"))
+        with (
+            patch.object(
+                application,
+                "request_installed_runtime_control",
+                return_value=SimpleNamespace(state="ok"),
+            ) as request,
+            patch.object(application, "running_origin") as ready,
+            patch.object(application, "wait_for_web_shell_runtime_exit") as settled,
+        ):
+            application.stop_foreground(paths)
+        ready.assert_not_called()
+        self.assertEqual(request.call_args.args[1].operation, "shutdown")
+        settled.assert_called_once_with(paths.home)
+
+    def test_absent_control_endpoint_still_requires_runtime_settlement(self):
+        paths = SimpleNamespace(home=Path("unused-fixture-home"))
+        with (
+            patch.object(
+                application,
+                "request_installed_runtime_control",
+                side_effect=application.WebShellControlUnavailableError,
+            ),
+            patch.object(
+                application,
+                "wait_for_web_shell_runtime_exit",
+                side_effect=RuntimeError("not settled"),
+            ) as settled,
+            self.assertRaisesRegex(RuntimeError, "not settled"),
+        ):
+            application.stop_foreground(paths)
+        settled.assert_called_once_with(paths.home)
+
+    def test_refused_foreground_shutdown_is_not_repeated_or_reported_stopped(self):
+        paths = SimpleNamespace(home=Path("unused-fixture-home"))
+        with (
+            patch.object(
+                application,
+                "request_installed_runtime_control",
+                return_value=SimpleNamespace(state="error"),
+            ) as request,
+            patch.object(application, "wait_for_web_shell_runtime_exit") as settled,
+            self.assertRaisesRegex(DesktopServiceError, "service_stop_unverified"),
+        ):
+            application.stop_foreground(paths)
+        request.assert_called_once()
+        settled.assert_not_called()
+
     def test_update_control_import_does_not_load_the_http_server(self):
         result = subprocess.run(
             [

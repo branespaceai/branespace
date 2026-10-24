@@ -10,6 +10,7 @@ from branespace.bootstrap.home.installed_runtime import (
     load_installed_runtime_metadata,
 )
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 # These empty locks are created by the launcher and read-only setup inspection,
 # before a provider is selected. They are bookkeeping, not storage evidence.
@@ -17,6 +18,7 @@ _LAUNCHER_LOCKS = frozenset(
     Path("config") / name
     for name in (
         "installed-runtime.lock",
+        "installed-runtime-metadata.lock",
         "core-runtime.lock",
         "core-runtime-admission.lock",
         "core-storage.lock",
@@ -51,12 +53,7 @@ def is_storage_setup_launch(home: Path, *, explicit: bool = False) -> bool:
                 if relative in allowed and stat.S_ISDIR(status.st_mode):
                     pending.append(entry)
                     continue
-                if (
-                    not stat.S_ISREG(status.st_mode)
-                    or stat.S_IMODE(status.st_mode) != 0o600
-                    or status.st_nlink != 1
-                    or (hasattr(os, "getuid") and status.st_uid != os.getuid())
-                ):
+                if not _private_file(entry, status):
                     return False
                 if relative in _LAUNCHER_LOCKS and status.st_size == 0:
                     continue
@@ -65,6 +62,31 @@ def is_storage_setup_launch(home: Path, *, explicit: bool = False) -> bool:
                     if metadata is not None and not metadata.initial_pairing_issued:
                         continue
                 return False
-    except OSError, InstalledRuntimeMetadataError:
+    except OSError, InstalledRuntimeMetadataError, CoreStorageUnavailable:
         return False
     return True
+
+
+def _private_file(path: Path, status: os.stat_result) -> bool:
+    if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1:
+        return False
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import private_directory
+
+        # Windows chmod bits do not describe ACL custody. Use the same native
+        # handle checks as the launcher that created these private records.
+        with private_directory(path.parent) as directory:
+            api = directory.api
+            with api.opened(directory.handle, path.name, directory=False) as handle:
+                facts = api.facts(handle)
+                api.no_named_streams(handle, facts)
+                return (
+                    not facts.directory
+                    and facts.size == status.st_size
+                    and api.security.inspect(handle) == "mutable"
+                )
+    return (
+        os.name == "posix"
+        and stat.S_IMODE(status.st_mode) == 0o600
+        and status.st_uid == os.getuid()
+    )

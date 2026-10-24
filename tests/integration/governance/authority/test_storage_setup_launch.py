@@ -3,6 +3,7 @@
 import asyncio
 import http.client
 import json
+import os
 import queue
 import signal
 import socket
@@ -10,12 +11,24 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.storage_setup.admission import is_storage_setup_launch
+from branespace.app.runtime.storage_setup.native_control import storage_setup_control
+from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlRequest,
+    bind_installed_runtime_control,
+    request_installed_runtime_control,
+)
+from branespace.app.runtime.web_shell.supervisor import (
+    WebShellRuntimeAlreadyActiveError,
+    _acquire_installed_runtime_lock,
+)
 from branespace.app.server.application.storage_setup import run_storage_setup_server
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
@@ -41,18 +54,26 @@ class StorageSetupLaunchTests(unittest.TestCase):
         self.launched = queue.Queue()
         self.results = queue.Queue()
 
-    def start(self, sink=None):
+    def start(self, sink=None, *, native_control=False):
         def run():
             try:
-                self.results.put(
-                    run_storage_setup_server(
-                        home=self.home,
-                        listener=self.listener,
-                        shell_origin=ORIGIN,
-                        launch_sink=sink or self.launched.put,
-                        is_alive=self.live.is_set,
+                with ExitStack() as stack:
+                    cancelled = threading.Event()
+                    if native_control:
+                        ensure_home(self.home)
+                        stack.callback(_acquire_installed_runtime_lock(self.home).close)
+                        control = bind_installed_runtime_control(self.home)
+                        stack.callback(control.close)
+                        cancelled = stack.enter_context(storage_setup_control(control, ORIGIN))
+                    self.results.put(
+                        run_storage_setup_server(
+                            home=self.home,
+                            listener=self.listener,
+                            shell_origin=ORIGIN,
+                            launch_sink=sink or self.launched.put,
+                            is_alive=lambda: self.live.is_set() and not cancelled.is_set(),
+                        )
                     )
-                )
             except BaseException as error:
                 self.results.put(error)
 
@@ -165,6 +186,83 @@ class StorageSetupLaunchTests(unittest.TestCase):
         self.assert_reusable_listener()
         with personal_storage_maintenance(self.home):
             select_core_storage(self.home)
+
+    def test_private_shutdown_closes_setup_without_database_or_runtime_authority(self):
+        self.start(native_control=True)
+        self.launched.get(timeout=10)
+        for operation in ("status", "open", "pair"):
+            with self.subTest(operation=operation):
+                result = request_installed_runtime_control(
+                    self.home,
+                    WebShellControlRequest.create(
+                        operation, target_browser="default" if operation == "pair" else ""
+                    ),
+                )
+                self.assertEqual(
+                    (result.state, result.error_code), ("error", "operation_unavailable")
+                )
+        result = request_installed_runtime_control(
+            self.home, WebShellControlRequest.create("shutdown")
+        )
+        self.assertEqual(result.state, "ok")
+        self.thread.join(10)
+        self.assertFalse(self.thread.is_alive())
+        self.assertIs(self.results.get(timeout=1), False)
+        self.assertFalse(any((self.home / "data").iterdir()))
+        _acquire_installed_runtime_lock(self.home).close()
+
+    def test_private_shutdown_retains_custody_until_entered_operation_settles(self):
+        entered, release, closing = threading.Event(), threading.Event(), threading.Event()
+        original_close = StorageSetupOwner.close
+
+        def perform(*args):
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("fixture operation did not settle")
+
+        def close(owner):
+            closing.set()
+            original_close(owner)
+
+        with (
+            patch.object(StorageSetupOwner, "_perform", side_effect=perform),
+            patch.object(StorageSetupOwner, "close", close),
+        ):
+            self.start(native_control=True)
+            launch = self.launched.get(timeout=10)
+            grant = urlsplit(launch).fragment.split("=", 1)[1]
+            status, authority = self.post("authority-handoff", {"handoff_code": grant})
+            self.assertEqual(status, 200)
+            token = authority["authority_token"]
+            choice = next(item for item in self.snapshot(token)["profiles"] if item["is_default"])
+            try:
+                self.assertEqual(
+                    self.post(
+                        "prepare",
+                        {
+                            "profile": choice["id"],
+                            "provider_id": choice["provider_id"],
+                            "artifact_digest": choice["artifact_digest"],
+                            "destination": None,
+                        },
+                        token,
+                    )[0],
+                    200,
+                )
+                self.assertTrue(entered.wait(5))
+                result = request_installed_runtime_control(
+                    self.home, WebShellControlRequest.create("shutdown")
+                )
+                self.assertEqual(result.state, "ok")
+                self.assertTrue(closing.wait(5))
+                self.assertTrue(self.thread.is_alive())
+                with self.assertRaises(WebShellRuntimeAlreadyActiveError):
+                    _acquire_installed_runtime_lock(self.home)
+            finally:
+                release.set()
+                self.stop()
+        self.assertIs(self.results.get(timeout=1), False)
+        _acquire_installed_runtime_lock(self.home).close()
 
     def test_closed_native_launch_does_not_initialize_or_enter_core(self):
         self.start()
@@ -325,14 +423,11 @@ class StorageSetupRoutingTests(unittest.TestCase):
             persist_installed_runtime_metadata(
                 home, InstalledRuntimeMetadata.create(shell_port=5173)
             )
-            for name in (
-                "installed-runtime.lock",
-                "core-runtime.lock",
-                "core-runtime-admission.lock",
-                "core-storage.lock",
-            ):
-                path = home / "config" / name
-                path.touch(mode=0o600)
+            # Use the actual launcher/storage lock publishers. On Windows,
+            # Path.touch inherits a different ACL instead of private custody.
+            _acquire_installed_runtime_lock(home).close()
+            with personal_storage_maintenance(home):
+                pass
             self.assertTrue(is_storage_setup_launch(home))
             for relative in (
                 "data/existing-database",
@@ -347,6 +442,13 @@ class StorageSetupRoutingTests(unittest.TestCase):
                     path.touch(mode=0o600)
                     self.assertFalse(is_storage_setup_launch(home))
                     path.unlink()
+
+    @unittest.skipUnless(os.name == "nt", "Windows private file ACLs")
+    def test_windows_inherited_lock_acl_does_not_qualify_as_launcher_custody(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = ensure_home(Path(temporary).resolve() / "home")
+            (home / "config" / "installed-runtime.lock").touch(mode=0o600)
+            self.assertFalse(is_storage_setup_launch(home))
 
     def test_nonempty_or_indirect_launcher_lock_requires_explicit_recovery(self):
         with tempfile.TemporaryDirectory() as temporary:

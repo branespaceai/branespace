@@ -9,6 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlRequest,
+    request_installed_runtime_control,
+)
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
 from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
 from branespace.app.runtime.web_shell.supervisor import (
@@ -458,7 +462,6 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
         for name, value in (
             ("verify_web_shell_release", Mock()),
             ("materialize_verified_web_shell", self.materialized),
-            ("bind_installed_runtime_control", _FakeControlListener()),
         ):
             self.enterContext(patch(prefix + name, return_value=value))
         self.enterContext(
@@ -559,6 +562,32 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
         self.assertFalse(self.materialized.root.exists())
         with personal_storage_maintenance(self.spec.app_home):
             pass
+
+    def test_shutdown_during_continue_prevents_core_and_releases_runtime(self):
+        def cancelled_continue(**kwargs):
+            self.assertTrue(kwargs["is_alive"]())
+            result = request_installed_runtime_control(
+                self.spec.app_home, WebShellControlRequest.create("shutdown")
+            )
+            self.assertEqual(result.state, "ok")
+            self.assertFalse(kwargs["is_alive"]())
+            # Continue may have already been acknowledged by the HTTP server.
+            return True
+
+        with patch(
+            "branespace.app.server.application.storage_setup.run_storage_setup_server",
+            side_effect=cancelled_continue,
+        ):
+            self.assertIsNone(
+                start_web_shell(
+                    self.spec,
+                    trusted_launch_sink=self.trusted.append,
+                    setup_launch_sink=self.setup.append,
+                )
+            )
+        self.spawn_core.assert_not_called()
+        self.assertEqual(self.trusted, [])
+        _acquire_installed_runtime_lock(self.spec.app_home).close()
 
     def test_recovery_requires_explicit_setup_and_never_uses_trusted_sink(self):
         (self.spec.app_home / "config" / "interrupted-setup").write_text("retained")

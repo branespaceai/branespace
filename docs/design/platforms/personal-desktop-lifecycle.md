@@ -24346,3 +24346,60 @@ early-repair behavior check, while the combined installed desktop workflow remai
 open. The native job completed in under four minutes. Its diagnostic log is retained
 at `/private/tmp/brane-retirement-deadline-20261024/early-recovery-ci.log`.
 No production publication, qualification or historical failure replay occurred.
+
+
+### 2026-10-24 — shutdown during first-run storage setup
+
+The visible Windows desktop rehearsal exposed a pre-Core shutdown gap. The
+launcher had bound its private runtime control endpoint but did not serve it
+until setup continued into Core. The desktop Stop action therefore waited for a
+runtime that had never received a shutdown request. The original empty fixture
+and failed Stop observation are retained under
+`C:\Users\CodexBuddy\brane-desktop-flow-fixed-1024`.
+
+Setup now serves the existing private shutdown request while retaining the
+same runtime lock. It refuses ordinary Core operations, fences new setup work,
+and waits for entered native operations to settle. The setup control reader
+joins before normal runtime control takes the listener. A concurrent shutdown
+also prevents Core startup after an already-acknowledged Continue. The desktop
+Stop action no longer requires normal Core readiness before sending shutdown;
+it still requires actual runtime-lock release before reporting settlement.
+
+Windows setup routing additionally recognizes the launcher's empty metadata
+lock and checks real NTFS custody rather than Unix permission bits. Unknown
+files, existing storage, nonempty locks and unsuitable ACLs remain insufficient
+for implicit first-run routing. This wires the accepted setup shutdown and
+custody contracts; it adds no transport, storage fallback or mutation authority.
+
+The 20 focused local setup/transition/Stop checks passed. The affected desktop
+and build-selection checks passed 45 tests. Windows independently passed the
+real private shutdown, entered-operation settlement and explicit SQLite Continue
+scenarios. An initial Windows routing fixture failed because `Path.touch`
+created inherited ACLs; after using actual product lock publication, both valid
+unfinished-setup recognition and inherited-ACL refusal passed. These tests use
+source overlays in fresh private test directories, without modifying the
+installed application. The inventory validates 22,653 tests in 1,846 modules
+(discovery only). Ruff and the architecture guard pass; the guard retains its
+existing advisory warnings. Logs are under
+`/private/tmp/brane-retirement-deadline-20261024`.
+
+The signed GUI workflow still needs to exercise these source corrections. The
+first browser launch did not visibly present setup, so browser launch remains
+an open observation rather than a claimed pass. No release qualification or
+public publication occurred. The restricted hosted-build source token is now
+present; its user-selected expiration is one year.
+
+
+### 2026-10-24 — owner narrows this goal's completion scope
+
+The owner explicitly removed final release qualification from this active goal.
+Finish remaining implementation, focused disposable integrated rehearsals, and
+the usable private build/sign/publish path. Prepare a comprehensive new-chat
+handoff, then leave space for the owner's fresh local-environment testing.
+The earlier sequence remains: owner testing; accurate documentation and README
+updates across the three main repositories; then separately authorized public
+launch preparation. Final qualification is deferred for a later discussion,
+probably the following week, and cannot prevent closing this implementation
+goal. This scope change does not assert production qualification or authorize
+public publication. Routine fixes should use affected checks and the automated
+release path, with broader qualification handled separately.
