@@ -80,7 +80,9 @@ public sealed class BootstrapStaging : IDisposable {
     }
     public FileStream Create(string name) {
         if (held.Count == 0 || (name != "payload.json" && name != "payload.cat" &&
-            name != "application.zip" && name != "BranespaceInstaller.exe"))
+            name != "application.zip" && name != "BranespaceInstaller.exe" && name != "nuget.exe" &&
+            name != "NuGet.Config" && !System.Text.RegularExpressions.Regex.IsMatch(name,
+            @"\Abranespace\.[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:\.[1-9][0-9]{0,3}|-(?:alpha|beta|rc)[0-9]{4}r[0-9]{4})\.nupkg\z")))
             throw new IOException("Unsupported installer file.");
         Security security=SecurityDescriptor();
         SafeFileHandle handle=null;

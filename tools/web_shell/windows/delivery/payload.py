@@ -23,6 +23,7 @@ from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 from branespace.bootstrap.windows.custody import create_private_directory, private_directory
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.preparation import application_bundle, tree
 from tools.web_shell.windows.preparation.application_runtime import _fresh_paths
 
@@ -49,6 +50,10 @@ def validate_application(contents: dict[str, bytes | None], expected_digest: str
             "release",
             *("release/" + name for name in RELEASE_FILES.values()),
         }
+        distribution = json.loads(contents.get("distribution.json", b"{}"))
+        if distribution.get("installation_owner") == "chocolatey":
+            verifier.validate(contents)
+            assembled.update(verifier.FILES)
         prepared = {name: raw for name, raw in contents.items() if name not in assembled}
         application_bundle.validate_prepared_release(prepared, release)
         version = json.loads(release["compatibility-lock.json"])["release"]["version"]

@@ -77,10 +77,14 @@ def render_installer(
     return _render(parameters, pins)
 
 
-def _render(parameters: str, pins: str, *, manifest="", verified="", finish="") -> str:
+def _render(
+    parameters: str, pins: str, *, manifest="", verified="", finish="", acquire=None, operation=None
+) -> str:
     directory = Path(__file__).parent
     replacements = {
         "# COMMAND_PARAMETERS": parameters,
+        "# ACQUIRE_MANIFEST": acquire or "    Copy-BranespaceInput 'payload.json' 4096",
+        "# INSTALL_OPERATION": operation or (directory / "operation.ps1").read_text(),
         "# RELEASE_PINS": pins,
         "# MANIFEST_SELECTION": manifest,
         "# VERIFIED_SELECTION": verified,
@@ -136,11 +140,28 @@ def render_updater(application: Path) -> str:
         "[long]$DesktopStarted=0, [switch]$Interactive)\n"
         "$Action='Install';$PayloadDirectory='';$RepairRequestId='';$ApplicationDirectory=''"
     )
+    options = {}
+    extra = ""
+    if distribution.installation_owner == "chocolatey":
+        from tools.web_shell.windows.chocolatey.verifier import EXECUTABLE_SHA256
+
+        chocolatey = directory.parent / "chocolatey"
+        extra = "\n".join(
+            (chocolatey / name).read_text() for name in ("nuget.ps1", "admission.ps1", "update.ps1")
+        ).replace("# PINNED_VERIFIER", EXECUTABLE_SHA256)
+        extra = extra.replace("# PROTECTED_MANAGER", (chocolatey / "protected.cs").read_text())
+        options = {
+            "acquire": (chocolatey / "acquire.ps1")
+            .read_text()
+            .replace("# PINNED_VERIFIER", EXECUTABLE_SHA256),
+            "operation": (chocolatey / "operation.ps1").read_text(),
+        }
     script = _render(
         parameters,
-        constants + (directory / "update.ps1").read_text(),
+        constants + (directory / "update.ps1").read_text() + "\n" + extra,
         manifest=(directory / "update_manifest.ps1").read_text(),
         verified=(directory / "update_policy.ps1").read_text(),
+        **options,
     )
     script = script.replace(
         "Set-StrictMode -Version Latest", "try {\nSet-StrictMode -Version Latest", 1

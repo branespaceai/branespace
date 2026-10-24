@@ -28,6 +28,7 @@ from branespace.bootstrap.windows.custody import create_private_directory
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.delivery.render import render_updater
 from tools.web_shell.windows.preparation import commands, starter, tree
 from tools.web_shell.windows.preparation.application_runtime import _fresh_paths
@@ -191,13 +192,22 @@ def assemble_application(
     workspace: Path,
     output: Path,
     distribution: dict | None = None,
+    nuget_package: Path | None = None,
 ) -> dict:
     if sys.platform != "win32" or sysconfig.get_platform() != "win-amd64":
         raise ReleaseValidationError("Assemble the application on native x64 Windows")
     _fresh_paths(workspace, output, (prepared, release))
+    manager_inputs = {}
+    if distribution is not None and distribution.get("installation_owner") == "chocolatey":
+        if nuget_package is None:
+            raise ReleaseValidationError("Chocolatey assembly requires the fixed NuGet package")
+        manager_inputs = verifier.capture(nuget_package)
+    elif nuget_package is not None:
+        raise ReleaseValidationError("NuGet belongs only to Chocolatey application assembly")
     contents = tree.read_tree(prepared)
     release_inputs = capture_release_inputs(release, expected_digest)
     validate_prepared_release(contents, release_inputs)
+    contents.update(manager_inputs)
     contents.update({"release/" + name: raw for name, raw in release_inputs.items()})
     contents["desktop.json"] = json_bytes(
         {"schema": APP_SCHEMA, "compatibility_sha256": expected_digest}
@@ -245,6 +255,7 @@ def main() -> int:
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--expected-compatibility-sha256", required=True)
     parser.add_argument("--distribution", type=Path)
+    parser.add_argument("--nuget-package", type=Path)
     args = parser.parse_args()
     try:
         distribution = None
@@ -260,6 +271,7 @@ def main() -> int:
             workspace=args.workspace,
             output=args.output,
             distribution=distribution,
+            nuget_package=args.nuget_package,
         )
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Windows application assembly failed: {error}\n")

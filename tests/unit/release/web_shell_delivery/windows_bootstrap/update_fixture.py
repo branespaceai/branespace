@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 from branespace.app.runtime.desktop import files
+from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.delivery.render import render_updater
 from tools.web_shell.windows.preparation.distribution import write_distribution
 
@@ -21,7 +22,7 @@ def encode(value):
     return (json.dumps(value, sort_keys=True) + "\n").encode()
 
 
-def prepare(root, source, origin, pin, version, revision):
+def prepare(root, source, origin, pin, version, revision, owner="direct", nuget_package=None):
     content = root / "content"
     files.directory(root, private=True, create=True)
     files.directory(content, private=True, create=True)
@@ -65,11 +66,15 @@ def prepare(root, source, origin, pin, version, revision):
             "origin": origin,
             "channel": "staging",
             "track": "preview",
-            "installation_owner": "direct",
+            "installation_owner": owner,
             "revision": revision,
             "signer_sha256": [pin],
         },
     )
+    if owner == "chocolatey":
+        for name, raw in verifier.capture(nuget_package).items():
+            (content / name).write_bytes(raw)
+    (content / "release/fixture-version.txt").write_text(version)
     files.write_bytes(content / "desktop/update.ps1", render_updater(content).encode())
     archive = root / "application.zip"
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as output:
@@ -97,8 +102,25 @@ def main():
     parser = argparse.ArgumentParser()
     for name in ("work", "source", "origin", "pin"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--single", action="store_true")
+    parser.add_argument("--version")
+    parser.add_argument("--revision", type=int)
+    parser.add_argument("--owner", default="direct")
+    parser.add_argument("--nuget-package", type=Path)
     args = parser.parse_args()
     root, source = Path(args.work), Path(args.source)
+    if args.single:
+        prepare(
+            root,
+            source,
+            args.origin,
+            args.pin,
+            args.version,
+            args.revision,
+            args.owner,
+            args.nuget_package,
+        )
+        return
     old = prepare(root / "old", source, args.origin, args.pin, "0.0.1", 1)
     new = prepare(root / "new", source, args.origin, args.pin, "0.1.0rc1", 2)
     raw = (root / "new/payload.json").read_bytes()

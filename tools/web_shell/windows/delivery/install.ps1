@@ -40,6 +40,8 @@ if ($ApplicationDirectory -cne [IO.Path]::GetFullPath($ApplicationDirectory) -or
 if ($PayloadDirectory) {$PayloadDirectory=[IO.Path]::GetFullPath($PayloadDirectory)}
 $staging=$null;$verified=$null;$process=$null;$client=$null;$handler=$null
 $nativeCompleted=$false;$workspace=''
+$deliveryInputs=[Collections.Generic.List[IDisposable]]::new()
+$temporaryNames=[Collections.Generic.List[string]]::new()
 $request=if ($repair) {$RepairRequestId} else {[guid]::NewGuid().ToString()}
 function Copy-BranespaceInput([string]$name,[long]$maximum,[long]$exact=0) {
     $source=$null;$output=$null;$response=$null;$cancel=[Threading.CancellationTokenSource]::new()
@@ -82,7 +84,7 @@ try {
         $client.Timeout=[TimeSpan]::FromSeconds(30)
     }
     Write-Host ('Acquiring Branespace '+$ExpectedVersion+' ('+$Channel+').')
-    Copy-BranespaceInput 'payload.json' 4096
+# ACQUIRE_MANIFEST
 # MANIFEST_SELECTION
     Copy-BranespaceInput 'payload.cat' 16777216
     Copy-BranespaceInput 'BranespaceInstaller.exe' 67108864
@@ -94,36 +96,7 @@ try {
     $scope=if ($uninstall) {'installer'} else {'payload'}
     if (-not $verified.verified -or $verified.scope -cne $scope -or $null -eq $verified.custody) {throw 'Native verification did not retain the selected inputs.'}
 # VERIFIED_SELECTION
-    $operation=if ($uninstall) {'remove'} elseif ($repair) {'repair'} elseif ([IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
-    $arguments=@($operation,$ApplicationDirectory,$request)
-    if (-not $uninstall) {$arguments+=@($ExpectedVersion,$ExpectedArchitecture,
-        $ExpectedCompatibilitySha256,$ExpectedArchiveSha256,[string]$ExpectedArchiveBytes)+$AllowedSignerSha256}
-    # Only the application path needs quoting beyond inert ASCII coordinates;
-    # its trailing slash and quote/control characters were rejected above.
-    $start=[Diagnostics.ProcessStartInfo]::new()
-    $start.FileName=Join-Path $workspace 'BranespaceInstaller.exe'
-    $start.Arguments=($arguments | ForEach-Object {'"'+$_+'"'}) -join ' '
-    $start.WorkingDirectory=[Environment]::SystemDirectory
-    $start.UseShellExecute=$false;$start.CreateNoWindow=$true
-    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    Write-Host ('Running authenticated Branespace '+$operation+'.')
-    $process=[Diagnostics.Process]::Start($start)
-    # The native command emits only fixed phase/status lines and a request UUID;
-    # ordinary participants never forward private data through these streams.
-    $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
-    # Native phase waits remain bounded. A verified backup can legitimately take
-    # longer than ten minutes; observing it must not impose a total file-size limit.
-    # Cancelling this observer never kills or retries an uncertain native update.
-    while (-not $process.WaitForExit(10000)) {
-        Write-Progress -Id 1 -Activity ('Branespace '+$operation) -Status 'Waiting for the authenticated installer to finish.'
-    }
-    if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) {throw 'Installer output did not settle; retain this attempt for inspection.'}
-    if ($process.ExitCode -ne 0) {throw ('Native installer exit '+$process.ExitCode+': '+$errors.Result.Trim())}
-    $expected=if ($uninstall) {'removal-complete-instance-data-retained'} elseif ($repair) {'update-repair-complete'} elseif ($operation -ceq 'install') {'installation-complete'} else {'update-complete'}
-    if (($output.Result -split '\r?\n') -cnotcontains $expected) {throw 'Installer did not confirm completion; retain this attempt for inspection.'}
-    $nativeCompleted=$true
-    Write-Host ('Branespace '+$ExpectedVersion+' '+$(if ($uninstall) {'removed; instance data retained.'} elseif ($repair) {'repaired.'} elseif ($operation -ceq 'install') {'installed.'} else {'updated.'}))
-    [pscustomobject]@{completed=$true;operation=$operation;request_id=$request;version=$ExpectedVersion;architecture=$ExpectedArchitecture;application=$ApplicationDirectory}
+# INSTALL_OPERATION
 } catch {
     if ($workspace) {Write-Warning ('Installer files retained at '+$workspace+'. Request '+$request+'.')}
     throw
@@ -132,12 +105,14 @@ try {
     # Closing observation handles must never terminate an uncertain native update.
     if ($null -ne $process) {$process.Dispose()}
     if ($null -ne $verified -and $null -ne $verified.custody) {$verified.custody.Dispose()}
+    for ($i=$deliveryInputs.Count-1;$i -ge 0;--$i) {$deliveryInputs[$i].Dispose()}
     if ($null -ne $staging) {$staging.Dispose()}
     if ($null -ne $client) {$client.Dispose()}
     if ($null -ne $handler) {$handler.Dispose()}
     if ($nativeCompleted) {
         try {
             foreach ($name in @('payload.json','payload.cat','BranespaceInstaller.exe','application.zip')) {[IO.File]::Delete((Join-Path $workspace $name))}
+            foreach ($name in $temporaryNames) {[IO.File]::Delete((Join-Path $workspace $name))}
             [IO.Directory]::Delete($workspace)
         } catch {Write-Warning ('Installation completed; temporary installer files remain at '+$workspace+'.')}
     }

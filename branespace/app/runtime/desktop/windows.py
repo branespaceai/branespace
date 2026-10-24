@@ -704,17 +704,27 @@ def _application_update_selection(resources: Path, expected_proposal: str | None
         or distribution is None
         or distribution.platform != "windows"
         or distribution.architecture != "x86_64"
-        or distribution.installation_owner != "direct"
+        or distribution.installation_owner not in {"direct", "chocolatey"}
         or observation["configuration_sha256"] != distribution.configuration_sha256
     ):
         raise DesktopServiceError("update_selection_changed")
     candidate = observation["candidate"]
+    from branespace.app.runtime.inspection.chocolatey_version import package_version
+
+    suffix = "payload.json"
+    maximum = 4096
+    if distribution.installation_owner == "chocolatey":
+        version = package_version(candidate["version"], candidate["revision"])
+        if candidate["package_version"] != version:
+            raise DesktopServiceError("update_selection_changed")
+        suffix = f"chocolatey/branespace.{version}.nupkg"
+        maximum = 16 * 1024 * 1024
     expected = (
         f"/downloads/windows/{distribution.channel}/{candidate['version']}/x86_64/"
-        f"{candidate['revision']}/payload.json"
+        f"{candidate['revision']}/{suffix}"
     )
     delivery = candidate["delivery"]
-    if delivery["path"] != expected or not 0 < delivery["bytes"] <= 4096:
+    if delivery["path"] != expected or not 0 < delivery["bytes"] <= maximum:
         raise DesktopServiceError("update_selection_changed")
     coordinates = [
         distribution.configuration_sha256,

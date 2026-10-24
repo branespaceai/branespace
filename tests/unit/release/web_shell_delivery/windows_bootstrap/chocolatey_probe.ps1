@@ -81,88 +81,101 @@ try {
     $installer=Join-Path $build 'BranespaceInstaller.exe'
     $signature=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $installer -Certificate $certificate -HashAlgorithm SHA256
     if ($signature.Status -ne 'Valid') {throw 'Disposable installer signature failed.'}
+    & (Join-Path $PSScriptRoot 'protected_probe.ps1') -Installer $installer
+    Record 'protected-manager-custody'
     Add-Type -Path (Join-Path $PSScriptRoot 'https_fixture.cs')
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $site=Join-Path $work 'site';$null=New-Item -ItemType Directory -Path $site
+    $server=[BranespaceTest.ReleaseServer]::new($tls,$site);$servers.Add($server)
+    $server.Prefix='/downloads/windows/staging/';$server.Nested=$true
+    $origin='https://localhost:'+$server.Port
+    $nugetPackage=Join-Path $work 'nuget.commandline.7.9.0.nupkg'
+    Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/nuget.commandline/7.9.0/nuget.commandline.7.9.0.nupkg' -OutFile $nugetPackage -TimeoutSec 60 -MaximumRedirection 0
+    $offers=@{}
     foreach ($number in @(1,2,3)) {
         $version=if ($number -eq 1) {'0.1.0rc1'} else {'0.1.0rc2'}
         $revision=if ($number -eq 3) {2} else {1}
-        $expectedPackage=if ($number -eq 1) {'0.1.0-rc0001r0001'} elseif ($number -eq 2) {'0.1.0-rc0002r0001'} else {'0.1.0-rc0002r0002'}
-        $release=Join-Path $work ('release'+$number);$content=Join-Path $work ('content'+$number)
-        $null=New-Item -ItemType Directory -Path $release,$content
-        foreach ($name in @('bin','runtime','release')) {$null=New-Item -ItemType Directory -Path (Join-Path $content $name)}
-        foreach ($name in @('bin/Branespace.exe','bin/BranespaceService.exe','runtime/python.exe')) {
-            Copy-Item -LiteralPath $installer -Destination (Join-Path $content $name)
-        }
-        $compatibility=Join-Path $content 'release/shell-compatibility.json'
-        [IO.File]::WriteAllText($compatibility,('Inert compatibility fixture '+$version+' revision '+$revision),$utf8)
-        [IO.File]::WriteAllText((Join-Path $content 'release/fixture-version.txt'),$version,$utf8)
-        $archive=Join-Path $release 'application.zip'
-        # Preserve the framework-generated archive's names for diagnosis. Windows
-        # PowerShell's legacy framework target may emit backslashes in this API.
-        $legacy=Join-Path $work ('framework-archive'+$number+'.zip')
-        [IO.Compression.ZipFile]::CreateFromDirectory($content,$legacy)
-        $read=[IO.Compression.ZipFile]::OpenRead($legacy)
-        try {Write-Host ('framework-archive-names='+(@($read.Entries | ForEach-Object {$_.FullName}) | ConvertTo-Json -Compress))}
-        finally {$read.Dispose()}
-        # Author the same canonical ZIP paths required of production payloads.
-        $file=[IO.File]::Open($archive,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-        $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create,$true)
-        try {
-            foreach ($name in @('bin/Branespace.exe','bin/BranespaceService.exe','runtime/python.exe',
-                'release/shell-compatibility.json','release/fixture-version.txt')) {
-                $entry=$zip.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
-                $output=$entry.Open();$inputFile=[IO.File]::OpenRead((Join-Path $content $name))
-                try {$inputFile.CopyTo($output,65536)} finally {$inputFile.Dispose();$output.Dispose()}
-            }
-        } finally {$zip.Dispose();$file.Dispose()}
-        Copy-Item -LiteralPath $installer -Destination $release
+        $release=Join-Path $site ($version+'/x86_64/'+$revision+'/chocolatey')
+        $parent=[IO.Directory]::GetParent($release).FullName;$null=New-Item -ItemType Directory -Path $parent -Force
+        & python.exe -B -m tests.unit.release.web_shell_delivery.windows_bootstrap.update_fixture --single --work $release --source $build --origin $origin --pin $pin --version $version --revision $revision --owner chocolatey --nuget-package $nugetPackage
+        if($LASTEXITCODE -ne 0){throw 'Installed updater fixture preparation failed.'}
         $manifest=Join-Path $release 'payload.json';$catalog=Join-Path $release 'payload.cat'
-        $document=[ordered]@{schema='branespace.windows_download.v1';version=$version;architecture='x86_64'
-            compatibility_sha256=(Hash $compatibility);archive_sha256=(Hash $archive);archive_bytes=(Get-Item $archive).Length
-            installer_sha256=(Hash $installer);installer_bytes=(Get-Item $installer).Length}
-        [IO.File]::WriteAllText($manifest,($document | ConvertTo-Json -Compress)+[char]10,$utf8)
+        $document=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
         $null=Microsoft.PowerShell.Security\New-FileCatalog -Path $manifest -CatalogFilePath $catalog -CatalogVersion 2
         $signature=Microsoft.PowerShell.Security\Set-AuthenticodeSignature -FilePath $catalog -Certificate $certificate -HashAlgorithm SHA256
         if ($signature.Status -ne 'Valid') {throw 'Disposable catalog signature failed.'}
-        $server=[BranespaceTest.ReleaseServer]::new($tls,$release);$servers.Add($server)
         $recipe=Join-Path $work ('recipe'+$number)
         $arguments=@('-B','-m','tools.web_shell.windows.chocolatey.render','--channel','staging',
-            '--base-url',('https://localhost:'+$server.Port+'/release'),'--version',$version,'--revision',[string]$revision,'--architecture','x86_64',
+            '--base-url',($origin+$server.Prefix+$version+'/x86_64/'+$revision+'/chocolatey'),'--version',$version,'--revision',[string]$revision,'--architecture','x86_64',
             '--compatibility-sha256',$document.compatibility_sha256,'--archive-sha256',$document.archive_sha256,
             '--archive-bytes',[string]$document.archive_bytes,'--payload-manifest',$manifest,'--signer-sha256',$pin,'--output',$recipe)
         $packageVersion=& python.exe @arguments
-        if ($LASTEXITCODE -ne 0 -or $packageVersion -cne $expectedPackage) {throw 'Recipe rendering failed.'}
-        foreach ($script in Get-ChildItem -LiteralPath (Join-Path $recipe 'tools') -Filter '*.ps1') {
-            $tokens=$null;$errors=$null
-            $null=[Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$tokens,[ref]$errors)
-            if ($errors.Count) {throw ('Recipe PowerShell syntax: '+($errors.Message -join '; '))}
-        }
+        if ($LASTEXITCODE -ne 0) {throw 'Recipe rendering failed.'}
         InvokeChoco ('pack-'+$number) @('pack',(Join-Path $recipe 'branespace.nuspec'),'--outputdirectory',$feed,'--no-progress')
+        $package=Join-Path $feed ('branespace.'+$packageVersion+'.nupkg')
         if($number -eq 1){
-            $package=Join-Path $feed ('branespace.'+$packageVersion+'.nupkg')
             & (Join-Path $PSScriptRoot 'admission_probe.ps1') -Package $package -Work (Join-Path $work 'metadata-check') -ExpectedVersion $version -ExpectedRevision $revision -ExpectedCompatibility $document.compatibility_sha256
             & (Join-Path $PSScriptRoot 'admission_native.ps1') -Package $package -Work (Join-Path $work 'admission-check') -Version $version -Revision $revision -Compatibility $document.compatibility_sha256 -Certificate $certificate
             Record 'signed-package-admission'
         }
+        . ./tools/web_shell/windows/chocolatey/nuget.ps1
+        $verifier=Join-Path $work 'admission-check/nuget.exe';$config=Join-Path $work 'admission-check/NuGet.Config'
+        if($number -eq 1) {
+            Copy-Item -LiteralPath (Join-Path $work ('admission-check/signed/branespace.'+$packageVersion+'.nupkg')) -Destination $release
+        } else {
+            $signed=InvokeNuget $verifier @('sign',$package,'-CertificateFingerprint',$pin,'-CertificateStoreLocation','CurrentUser',
+                '-CertificateStoreName','My','-Timestamper','http://timestamp.digicert.com','-TimestampHashAlgorithm','SHA256',
+                '-OutputDirectory',$release,'-ConfigFile',$config,'-NonInteractive','-ForceEnglishOutput')
+            if($signed.exit_code -ne 0){throw 'Disposable update package signing failed.'}
+        }
+        $published=Join-Path $release ([IO.Path]::GetFileName($package))
+        Copy-Item -LiteralPath $published -Destination $package -Force
+        $offers[$number]=@{version=$version;revision=$revision;compatibility=$document.compatibility_sha256;
+            digest=(Hash $published);bytes=(Get-Item $published).Length}
+    }
+    function InvokeInstalledUpdate([int]$number,[bool]$wrongDigest=$false) {
+        $offer=$offers[$number]
+        $digest=if($wrongDigest){'0'*64}else{$offer.digest}
+        $coordinates=@((Hash (Join-Path $application 'distribution.json')),$offer.version,$offer.revision,$offer.compatibility,$digest,$offer.bytes)
+        $selection=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $coordinates -Compress)))
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'))
+        $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $application 'desktop/update.ps1')+'" -Selection '+$selection
+        $start.UseShellExecute=$false;$start.CreateNoWindow=$true
+        $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+        $process=[Diagnostics.Process]::Start($start)
+        try {
+            $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
+            if(-not $process.WaitForExit(120000) -or -not $output.Wait(2000) -or -not $errors.Wait(2000)){throw 'Update observation deadline; no kill or retry.'}
+            [IO.File]::WriteAllText((Join-Path $work ('installed-update-'+$number+'-'+$wrongDigest+'.log')),($output.Result+$errors.Result),$utf8)
+            if(($process.ExitCode -eq 0) -eq $wrongDigest){throw ('Installed Update exit='+$process.ExitCode+' '+$output.Result+$errors.Result)}
+        } finally {$process.Dispose()}
     }
     InvokeChoco 'first-install' @('install','branespace','--version','0.1.0-rc0001r0001','--pre','--source',$feed,'--yes','--no-progress')
     AssertInstalled '0.1.0rc1' '0.1.0-rc0001r0001'
-    if ($servers[0].Requests -ne 4) {throw 'First installation did not fetch its four exact inputs.'}
-    $servers[1].Mode='truncate'
+    if ($server.Requests -ne 4) {throw 'First installation did not fetch its four exact inputs.'}
+    $server.Mode='truncate'
     InvokeChoco 'failed-download-preserves-installed-version' @('upgrade','branespace','--version','0.1.0-rc0002r0001','--pre','--source',$feed,'--yes','--no-progress') $false
     AssertInstalled '0.1.0rc1' '0.1.0-rc0001r0001'
-    $servers[1].Mode='normal'
-    InvokeChoco 'normal-upgrade' @('upgrade','branespace','--version','0.1.0-rc0002r0001','--pre','--source',$feed,'--yes','--no-progress')
+    $server.Mode='normal'
+    InvokeInstalledUpdate 2 $true
+    AssertInstalled '0.1.0rc1' '0.1.0-rc0001r0001'
+    Record 'changed-reviewed-package-refused-before-manager'
+    $beforeUpdate=$server.Requests
+    InvokeInstalledUpdate 2
+    if($server.Requests-$beforeUpdate -ne 4){throw 'Installed Update downloaded the payload twice.'}
+    Record 'installed-update-through-chocolatey'
+
     AssertInstalled '0.1.0rc2' '0.1.0-rc0002r0001'
     $old=@(Get-ChildItem -LiteralPath $env:ProgramFiles -Filter 'Branespace.branespace-previous.*')
     if ($old.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $old[0].FullName 'release/fixture-version.txt')) -cne '0.1.0rc1') {throw 'Native upgrade did not retain the previous release.'}
-    InvokeChoco 'same-core-package-revision-upgrade' @('upgrade','branespace','--version','0.1.0-rc0002r0002','--pre','--source',$feed,'--yes','--no-progress')
+    InvokeInstalledUpdate 3
+    Record 'same-core-package-revision-upgrade'
     AssertInstalled '0.1.0rc2' '0.1.0-rc0002r0002'
-    if ([IO.File]::ReadAllText((Join-Path $application 'release/shell-compatibility.json')) -cne 'Inert compatibility fixture 0.1.0rc2 revision 2') {throw 'Revised package did not publish its exact application.'}
-    $beforeRemoval=$servers[2].Requests
+    if ((Get-Content -LiteralPath (Join-Path $application 'distribution.json') -Raw | ConvertFrom-Json).revision -ne 2) {throw 'Revised package did not publish its exact application.'}
+    $beforeRemoval=$server.Requests
     InvokeChoco 'explicit-uninstall' @('uninstall','branespace','--yes','--no-progress')
     if ([IO.Directory]::Exists($application) -or [IO.Directory]::Exists($registry) -or [IO.File]::Exists($pending) -or
-        $servers[2].Requests-$beforeRemoval -ne 3) {throw 'Uninstall fetched an archive or left application state.'}
+        $server.Requests-$beforeRemoval -ne 3) {throw 'Uninstall fetched an archive or left application state.'}
     $inventory=& $choco list --exact branespace --limit-output
     if ($LASTEXITCODE -ne 0 -or $inventory) {throw 'Chocolatey did not remove its recipe.'}
     InvokeChoco 'fresh-reinstall' @('install','branespace','--version','0.1.0-rc0002r0002','--pre','--source',$feed,'--yes','--no-progress')

@@ -18,6 +18,7 @@ public sealed class ReleaseServer : IDisposable {
     volatile bool stopped;
     public volatile string Mode="normal";
     public string Prefix="/release/";
+    public bool Nested;
     public volatile bool CredentialsReceived;
     public int Requests;
     public int Port {get;private set;}
@@ -51,7 +52,10 @@ public sealed class ReleaseServer : IDisposable {
                 if(i==63) return;
             }
             string name=request[1].Substring(Prefix.Length);
-            if(name!="payload.json" && name!="payload.cat" && name!="BranespaceInstaller.exe" && name!="application.zip") return;
+            if(Nested) {
+                if(!System.Text.RegularExpressions.Regex.IsMatch(name,
+                    @"\A[0-9a-z.]+/x86_64/[1-9][0-9]{0,3}/chocolatey/(?:payload\.(?:json|cat)|BranespaceInstaller\.exe|application\.zip|branespace\.[0-9a-z.-]+\.nupkg)\z")) return;
+            } else if(name!="payload.json" && name!="payload.cat" && name!="BranespaceInstaller.exe" && name!="application.zip") return;
             Interlocked.Increment(ref Requests);
             string mode=Mode;
             if(mode=="redirect") {
@@ -61,7 +65,7 @@ public sealed class ReleaseServer : IDisposable {
             using(FileStream file=File.OpenRead(Path.Combine(root,name))) {
                 byte[] header=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: "+file.Length+"\r\nConnection: close\r\n\r\n");
                 stream.Write(header,0,header.Length);
-                if(mode=="truncate" && name=="application.zip") {
+                if(mode=="truncate" && name.EndsWith("application.zip",StringComparison.Ordinal)) {
                     byte[] partial=new byte[64];int count=file.Read(partial,0,partial.Length);
                     stream.Write(partial,0,count);
                 } else file.CopyTo(stream,65536);
