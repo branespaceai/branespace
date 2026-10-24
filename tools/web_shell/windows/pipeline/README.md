@@ -109,3 +109,13 @@ assembly, relocation and payload Core checks passed. The 34 focused pipeline
 tests and source checks also passed. This was local orchestration using the
 same builder entrypoints, not hosted execution or release qualification.
 Evidence is under `/private/tmp/brane-chocolatey-build-20261024`.
+
+
+The native input selection was refreshed after the early-update recovery checks
+passed on 2026-10-24. [Private run 40084818742](https://github.com/branespaceai/branespace/actions/runs/40084818742)
+built the three native entries from `249d18b61ee157f4c7580d826f865206230321c6`,
+requested three signatures once, and verified the pinned publisher and timestamp
+on each result. The signing certificate was unloaded afterward. The selected
+artifact's image hashes and all 48 normalized build-source hashes match this
+checkout. This updates only the private R&D input selection; it does not rebuild
+an application, repin another repository or create release qualification evidence.
