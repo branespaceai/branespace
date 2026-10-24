@@ -24613,3 +24613,46 @@ guard reports its existing 493 advisory warnings. Review confirmed no native
 source/signature change or weakened process cleanup. A fresh complete hosted
 application build remains pending; these observations are focused evidence,
 not final release qualification.
+
+
+### 2026-10-24 — complete hosted Windows build and staging-object preparation
+
+R&D only; final release qualification remains outside this goal. The approved
+unsigned [run 40096528681](https://github.com/branespaceai/branespace/actions/runs/40096528681)
+passed all four application jobs at `7793982c634d5bfd6ca005e4349ecde186907551`:
+exact source capture, native Windows runtime, Linux x64 Shell composition, and
+complete Windows payload assembly. Its elapsed time, including job transitions,
+was 8 minutes 40 seconds. This run reused the previously verified signed native
+entries and requested no new signatures or application installation.
+
+The direct-install payload contains 9,127 files and 1,282 directories. Its
+92,452,925-byte archive has SHA-256
+`67e80a2eef711a0fb229ca01116d608fbaa0f3869ff82d2d27b9d1a020f66a45`;
+the canonical manifest SHA-256 is
+`4ad7eb2d156d901da04d836359e1c30c5b8d8cab43ff260ccd709651ac174f91`.
+The separate [catalog-signing run 40097288852](https://github.com/branespaceai/branespace/actions/runs/40097288852)
+passed in 2 minutes 5 seconds, requesting one catalog signature for those exact
+manifest bytes. It did not re-sign the native executables. Independent product
+verification on the Windows VM then accepted the archive, manifest, catalog and
+installer against the separately supplied release and publisher pins. That
+check performed no extraction, installation or instance/database creation.
+
+The existing verified Site bundle from Web source
+`534f1109fe7c77a64589b90e31ef50eeee14c4ef` was reused. The five exact Windows
+download files, including the rendered bootstrap, were uploaded once to
+`branespace-app-releases-staging` and read back with their hashes and sizes
+verified. The prepared download map has SHA-256
+`0054446cc0f82056f38210861b0d39dc26b29c3ffef8d03a42055baefdca9b48`.
+Live map activation is still pending the existing Worker-scoped staging token;
+the local publisher's read-only bundle, map and stored-object preflight passes.
+No production Worker or public package-manager publication occurred. Retained
+build/signing results, native observation, upload receipts and the prepared
+publisher are under `/private/tmp/brane-hosted-delivery-40096528681`.
+
+The Homebrew compatibility gap remains separate: read-only review of the
+installed Homebrew source at `cdc1ca503231b9a96da64526774915d913c3ec9f` and
+current upstream documentation still finds that upgrade/reinstall invokes the
+old vendor uninstaller before new installation, without the required supported
+operation distinction. The private compatibility proposal remains unadopted.
+Deferring Homebrew while completing direct macOS delivery has been requested
+from the owner; no scope change is assumed before that answer.
