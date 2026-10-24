@@ -97,8 +97,11 @@ Windows installation fail its check before network access. Changing any protecte
 distribution input, including signer pins, invalidates an earlier update proposal.
 Preparation never overwrites a different existing selection.
 
-The Windows advisory offer selects the exact bounded `payload.json` bytes; that
-manifest binds the complete archive and native installer. Site preparation checks
+The direct Windows advisory offer selects the exact bounded `payload.json` bytes;
+that manifest binds the complete archive and native installer. Chocolatey offers
+select the signed recipe instead; its embedded manifest selects a separate payload
+whose authenticated installation owner is `chocolatey`. See the
+[Chocolatey update path](../chocolatey/README.md) for acquisition and manager handoff. Site preparation checks
 those file hashes and requires all five immutable download routes before it can
 prepare an index. This does not replace Authenticode.
 

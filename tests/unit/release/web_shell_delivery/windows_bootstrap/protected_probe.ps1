@@ -20,6 +20,14 @@ try {
         if(-not $blocked){throw 'Manager executable was mutable during observation.'}
     } finally {$held.Dispose()}
     $checks+='protected-manager-and-held-executable'
+    $logs=Join-Path $root 'logs';$null=New-Item -ItemType Directory -Path $logs
+    $logSecurity=[Security.AccessControl.DirectorySecurity]::new()
+    $logSecurity.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OIIO;0x116;;;BU)')
+    Set-Acl -LiteralPath $logs -AclObject $logSecurity
+    [IO.File]::WriteAllText((Join-Path $logs 'chocolatey.log'),'inert native manager log')
+    $held=[Branespace.ChocolateyTools]::new($root);$held.Dispose()
+    $checks+='native-writable-log-data-with-protected-directory'
+
     foreach($flags in @('','OICIIO')) {
         $changed=[Security.AccessControl.DirectorySecurity]::new()
         $changed.SetSecurityDescriptorSddlForm(('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;'+$flags+';WD;;;BU)'))

@@ -37,7 +37,7 @@ public sealed class ChocolateyTools : IDisposable {
         return sid=="S-1-5-18" || sid=="S-1-5-32-544" || (ancestor &&
             sid=="S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
     }
-    static void CheckAccess(SafeFileHandle handle,bool ancestor) {
+    static void CheckAccess(SafeFileHandle handle,bool ancestor,bool directory,bool logData) {
         IntPtr owner,group,dacl,sacl,descriptor;
         if(GetSecurityInfo(handle,1,5,out owner,out group,out dacl,out sacl,out descriptor)!=0)
             throw new IOException("Cannot inspect Chocolatey file permissions.");
@@ -58,8 +58,15 @@ public sealed class ChocolateyTools : IDisposable {
                 // existing descendants must independently have a trusted owner.
                 if((item.AceFlags&AceFlags.InheritOnly)!=0 &&
                     (ancestor || ace.SecurityIdentifier.Value=="S-1-3-0")) continue;
+                uint admitted=readOnly;
+                // Chocolatey's own setup grants Write on existing log data, not
+                // directory replacement or executable inputs. Keep that precise
+                // data-only exception: inherited file rules cannot create dirs.
+                if(logData && (!directory || ((ace.AceFlags&AceFlags.InheritOnly)!=0 &&
+                    (ace.AceFlags&AceFlags.ObjectInherit)!=0 && (ace.AceFlags&AceFlags.ContainerInherit)==0)))
+                    admitted|=0x116u;
                 if(ace.AceQualifier!=AceQualifier.AccessAllowed ||
-                    (!Trusted(ace.SecurityIdentifier.Value,ancestor) && ((uint)ace.AccessMask&~readOnly)!=0))
+                    (!Trusted(ace.SecurityIdentifier.Value,ancestor) && ((uint)ace.AccessMask&~admitted)!=0))
                     throw new IOException("Chocolatey has ordinary-user-writable inputs.");
             }
         } finally {LocalFree(descriptor);}
@@ -73,7 +80,7 @@ public sealed class ChocolateyTools : IDisposable {
             if(Marshal.GetLastWin32Error()!=38) throw new IOException("Cannot finish manager stream inspection.");
         } finally {FindClose(search);}
     }
-    SafeFileHandle Inspect(string path,bool directory,bool ancestor) {
+    SafeFileHandle Inspect(string path,bool directory,bool ancestor,bool logData=false) {
         SafeFileHandle handle=CreateFileW(path,0x20081,directory ? 3u : 1u,IntPtr.Zero,3,
             0x00200000u | (directory ? 0x02000000u : 0u),IntPtr.Zero);
         if(handle.IsInvalid){handle.Dispose();throw new IOException("Chocolatey inputs are unavailable.");}
@@ -82,7 +89,7 @@ public sealed class ChocolateyTools : IDisposable {
             if(!GetFileInformationByHandle(handle,out info) || (info.Attributes&0x400)!=0 ||
                 ((info.Attributes&0x10)!=0)!=directory || (!directory && info.Links!=1))
                 throw new IOException("Unexpected Chocolatey filesystem object.");
-            CheckAccess(handle,ancestor);
+            CheckAccess(handle,ancestor,directory,logData);
             if(!directory) CheckStreams(path);
             return handle;
         } catch {handle.Dispose();throw;}
@@ -94,11 +101,15 @@ public sealed class ChocolateyTools : IDisposable {
         var pending=new Stack<string>();pending.Push(root);int entries=0;
         while(pending.Count>0) {
             string parent=pending.Pop();
-            using(Inspect(parent,true,false)) {
+            string logs=Path.Combine(root,"logs");
+            bool logParent=String.Equals(parent,logs,StringComparison.OrdinalIgnoreCase) ||
+                parent.StartsWith(logs+"\\",StringComparison.OrdinalIgnoreCase);
+            using(Inspect(parent,true,false,logParent)) {
                 foreach(string path in Directory.EnumerateFileSystemEntries(parent)) {
                     if(++entries>100000) throw new IOException("Chocolatey inventory exceeds the inspection bound.");
                     bool directory=(File.GetAttributes(path)&FileAttributes.Directory)!=0;
-                    using(Inspect(path,directory,false)) {if(directory) pending.Push(path);}
+                    bool logData=logParent || String.Equals(path,logs,StringComparison.OrdinalIgnoreCase);
+                    using(Inspect(path,directory,false,logData)) {if(directory) pending.Push(path);}
                 }
             }
         }

@@ -747,6 +747,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   provides no cryptographic freshness or rollback guarantee. Opening the app does
   not check automatically. Scheduled checks and unattended installation are outside
   this boundary, and the browser receives no new installation authority.
+- The installed Chocolatey updater admits the exact reviewed signed recipe through
+  its fixed bundled NuGet verifier before executing any recipe. The existing
+  payload verifier and distribution-policy check precede manager dispatch. The
+  local NTFS manager tree must remain administrator-controlled; no PATH discovery,
+  ACL repair, dependencies or remembered package arguments are used. The recipe
+  receives only two process-local payload/application paths and reauthenticates
+  those inputs through the native bootstrap. Exact package inventory and installed
+  distribution readback are required for success. A nonzero or uncertain manager
+  outcome is retained without automatic replay. This is focused R&D, not evidence
+  of a qualified running-instance Chocolatey release.
 - Personal desktop login startup wraps the existing installed supervisor as the
   same OS user. Registration pins one prepared installation and exact release;
   automatic startup neither issues browser pairing nor initializes storage.

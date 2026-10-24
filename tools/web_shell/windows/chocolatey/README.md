@@ -47,8 +47,8 @@ installation. The package-manager upgrade rehearsal is recorded separately below
 The package carries scripts, not application binaries. The initial recipe is a
 trust input. Neither a release server nor its manifest selects signing trust.
 The complete publisher-signed application still needs its Chocolatey rehearsal.
-The native in-app Update route for Chocolatey installations and public publication
-also remain unfinished; the command-interface tests below do not establish them.
+The complete publisher-signed application, running instances and public publication
+remain separate from the focused installed-Update implementation described below.
 
 The native CI rehearsal uses real `choco pack/install/upgrade/uninstall` with a
 private local feed, loopback HTTPS and disposable certificates. Its applications
@@ -82,8 +82,8 @@ Microsoft's native verifier checked the pinned author and timestamp; Chocolatey
 native verifier also rejected a different signer, changed contents and unsigned
 input. See [the signing record](../signing/README.md#native-nuget-feasibility).
 This does not establish automatic Chocolatey verification of signer pins or
-complete the application Update path. The verifier is not bundled in product
-applications yet.
+complete the application Update path. That feasibility check preceded bundling
+the verifier in Chocolatey-owned applications.
 
 The package-admission helper reads no recipe code. It requires the reviewed
 package digest/size, a native NuGet author signature with an allowed certificate
@@ -96,9 +96,34 @@ is not a filesystem or administrator isolation boundary. The fixed verifier runs
 with an explicit environment so inherited CLR startup hooks and credentials do
 not reach it.
 
-This is an internal R&D building block. It is not yet connected to the installed
-Update command or bundled with the application. The full application/package
-manager handoff and its preserved running-instance lifecycle remain required.
+Chocolatey-owned application assembly requires `--nuget-package` pointing to the
+fixed NuGet.CommandLine 7.9.0 package. Assembly checks its exact digest and captures
+only the verifier and unchanged upstream notices. Payload validation binds those
+files too. Direct installations do not include this verifier.
+
+The installed Update command derives the package path from the reviewed release:
+`/downloads/windows/<channel>/<version>/x86_64/<revision>/chocolatey/branespace.<package-version>.nupkg`.
+The selected digest covers that signed recipe. Its embedded `payload.json` then
+selects the adjacent native payload files. Before invoking Chocolatey, the updater
+authenticates the recipe, catalog, installer and archive, and checks the candidate's
+unchanged distribution policy. It uses the machine-selected Chocolatey installation
+only if its local NTFS tree is administrator-controlled, without reparse paths,
+hard-linked files, named streams or ordinary-user write grants to code/configuration.
+Chocolatey's native writable-log permission is admitted only for log data with
+protected directory names. The updater never repairs
+manager permissions or falls back to a command found on the user's PATH.
+
+The manager receives one exact local package source and version, with dependencies
+and remembered arguments disabled. A process-only `BRANESPACE_UPDATE_INPUTS`
+handoff carries the two verified local paths into the recipe; it contains no
+command or signing authority and is not saved as a package parameter. The recipe
+copies and authenticates those payload bytes again through the existing bootstrap,
+avoiding a second network download. Success requires both the exact manager
+inventory and the selected installed distribution. An uncertain transaction is
+retained for inspection, without killing or repeating it.
+
+This remains R&D. The full signed application with running instances, hosted
+Chocolatey publication and release qualification remain required.
 
 The combined admission and existing Chocolatey lifecycle passed on 2026-10-24 at
 `80a6a74c0745f4adcf78d43409d5fbe6c6916f47` in
