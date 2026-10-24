@@ -2,6 +2,15 @@ name: Issued Windows signing checks (unqualified)
 
 on:
   workflow_call:
+    secrets:
+      ESIGNER_USERNAME:
+        required: true
+      ESIGNER_PASSWORD:
+        required: true
+      ESIGNER_TOTP_SECRET:
+        required: true
+      ESIGNER_CREDENTIAL_ID:
+        required: true
     inputs:
       focused_check:
         required: true

@@ -818,6 +818,11 @@ jobs:
       github.repository == 'branespaceai/branespace' && github.event.repository.private == true &&
       github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
     uses: ./.github/workflows/windows-signing.yml
+    secrets:
+      ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+      ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+      ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+      ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
     with:
       focused_check: ${{ inputs.focused_check }}
       signing_access_only: ${{ inputs.signing_access_only }}

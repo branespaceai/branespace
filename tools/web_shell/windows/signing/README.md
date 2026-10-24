@@ -190,7 +190,9 @@ privately for seven days. No application release is constructed or qualified.
 The issued-identity checks now live in `windows-signing.yml`, called by the
 existing manual `ci.yml` entry point. The private-repository, exact R&D branch,
 manual-dispatch and `windows-signing` environment restrictions remain in both
-layers; credentials are scoped to the signing step.
+layers. The caller forwards only the four named eSigner secrets; the called job
+resolves them through the restricted environment and exposes them only to the
+signing step. No other repository secrets are inherited.
 
 References: [Microsoft native verification](https://learn.microsoft.com/en-us/nuget/reference/cli-reference/cli-ref-verify)
 and [SSL.com NuGet signing](https://www.ssl.com/how-to/code-signing-nuget-packages-with-esigner/).
