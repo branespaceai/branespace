@@ -132,8 +132,8 @@ PowerShell 5.1. No machine or user environment setting is changed.
 Private [run 40038865875](https://github.com/branespaceai/branespace/actions/runs/40038865875)
 passed the actual three-entry build/sign/verify path. Their downloaded hashes
 and build inputs were checked, and all three signatures and timestamps also
-verified on the separate Windows VM. This is native-entry R&D evidence; the
-complete application and its final payload catalog remain separate work.
+verified on the separate Windows VM. This is native-entry R&D evidence; complete
+application delivery is checked separately below.
 
 The `windows-signing-payload` focused check signs one application catalog.
 `signing_access_only` must be false. Its inputs are the exact closed
@@ -151,3 +151,15 @@ seven-day private artifact. An incomplete artifact is diagnostic data; callers
 must check the successful report and reverify the complete payload on Windows
 before using it. This small signing step does not rebuild or resign the three
 native entries and does not publish an application.
+
+Private [run 40043113368](https://github.com/branespaceai/branespace/actions/runs/40043113368)
+passed the application-catalog path at
+`8d20b3fdc4365abc995615dde4a08098c27970f5`. The signing job took 105 seconds
+and made one scan/signing request. Its exact manifest and catalog hashes matched
+the downloaded artifact. The Windows VM independently verified both payload
+signatures, timestamps and the complete 92,442,416-byte application archive.
+The generated PowerShell installer then passed installation, a same-package
+update and explicit uninstall with an empty consumer inventory. The ordinary
+account verified the installed application before and after the update and
+could not write its runtime metadata. This is Windows Server 2025 R&D, with
+no instance creation, running-instance update or Windows client qualification.

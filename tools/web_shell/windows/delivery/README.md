@@ -147,3 +147,15 @@ The output still needs a signed `payload.cat`. Use the restricted
 [catalog signing job](../signing/README.md), then reverify all four payload files
 with the native verifier before installation. Package preparation creates no
 instance, performs no signing request and supplies no release qualification.
+
+The complete signed-application rehearsal at Core/Shell
+`8d20b3fdc4365abc995615dde4a08098c27970f5` passed the offline payload route on
+Windows Server 2025. It used the issued signing identity, all 9,125 application
+files and 1,282 directories, the generated installer, and the real native
+installation owner. Installation, ordinary-account verification, same-package
+update, verification of the replacement, and explicit uninstall all passed.
+The fixture had no registered consumers and created no instance. This check
+does not claim an HTTPS download, running-instance update or release qualification.
+The [signing run](https://github.com/branespaceai/branespace/actions/runs/40043113368)
+and the [lifecycle checkpoint](../../../../docs/design/platforms/personal-desktop-lifecycle.md)
+record the exact scope and retained diagnostics.

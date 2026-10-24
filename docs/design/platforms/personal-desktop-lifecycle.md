@@ -24057,3 +24057,52 @@ They do not replace files in the earlier sealed application. Complete signed
 application assembly, final authenticated archive/catalog delivery, remaining
 package-manager integration and explicit qualification are still open. No
 canonical release, public artifact, production deployment or dependent pin changed.
+
+
+### 2026-10-24 — complete signed Windows package lifecycle
+
+The first signed-runtime assembly exposed an update-discovery mismatch: its
+reader admitted only the older compatibility-lock schema, although the installed
+application loader already accepts the desktop input record. The reader now
+uses that existing strict validator and checks the observed host against the
+distribution. Thirty-five focused update checks passed. The failed assembly
+remains under `/private/tmp/brane-signed-application-20261024` and its matching
+VM directory; no sealed application was edited or resealed.
+
+A fresh Core/Shell build at `8d20b3fdc4365abc995615dde4a08098c27970f5` passed
+Windows runtime preparation, installed-module binding, application verification
+before and after relocation, and update-configuration preparation. It reuses
+the three previously verified signed native entries. The package preparer
+reads back every archived file and preserves empty directories, including TLS
+trust-directory inputs. Six native payload tests and four native catalog tests
+passed. The large-installer regression exercises the binary writer beyond the
+separate service-metadata size limit. Test discovery validates 22,576 tests in
+1,838 modules; this is inventory validation, not execution of the full suite.
+
+Private [run 40043113368](https://github.com/branespaceai/branespace/actions/runs/40043113368)
+signed the exact manifest with one scan/signature request. The 105-second job
+verified the owner certificate, timestamp and exact catalog membership. The
+92,442,416-byte ZIP contains 9,125 files and 1,282 directories. Independent VM
+verification accepted the complete archive, manifest, signed catalog and signed
+installer. The catalog route installed no key provider or temporary signing trust.
+
+The generated PowerShell script then installed the real application into a fresh
+administrator-owned Program Files directory with an empty consumer inventory.
+CodexBuddy verified it using the installed runtime and could not write its
+runtime metadata. A same-package update completed, retained the previous tree,
+and cleared its pending hold. The replacement passed the same ordinary-account
+check. Explicit uninstall removed the active application and consumer inventory.
+All stages used SSH; no instance or task was created.
+
+The consolidated local result is
+`/private/tmp/brane-signed-desktop-update-20261024/complete-package-result.json`.
+The prepared package remains at
+`C:\Users\CodexBuddy\brane-signed-desktop-1024b\payload`; administrator inputs
+remain at `C:\Users\Administrator\brane-signed-payload-1024b`. Native lifecycle
+logs and the previous application are retained under
+`C:\Program Files\BranespaceSignedPackageRnD-d5691888-b650-43ff-bdd9-07ab6122b794`.
+This is Windows Server 2025 R&D with zero consumers. It does not qualify a
+Windows client release, a running-instance update, HTTPS delivery, Chocolatey,
+or complete hosted build/sign/upload orchestration. Maintained Homebrew
+integration, the remaining combined workflow and explicit qualification are
+still open. No canonical release, public publication or dependent pin changed.
