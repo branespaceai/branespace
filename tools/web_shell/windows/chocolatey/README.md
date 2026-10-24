@@ -110,13 +110,16 @@ unchanged distribution policy. It uses the machine-selected Chocolatey installat
 only if its local NTFS tree is administrator-controlled, without reparse paths,
 hard-linked files, named streams or ordinary-user write grants to code/configuration.
 Chocolatey's native writable-log permission is admitted only for log data with
-protected directory names. The updater never repairs
-manager permissions or falls back to a command found on the user's PATH.
+protected directory names. Native `ProgramData` write rights on ancestor
+directories are permitted while retained child handles keep the selected chain
+nonempty and prevent relocation; the manager directory and its code retain the
+stricter rule. The updater never repairs manager permissions or falls back to a command found on the user's PATH.
 
 The manager receives one exact local package source and version, with dependencies
 and remembered arguments disabled. A process-only `BRANESPACE_UPDATE_INPUTS`
-handoff carries the two verified local paths into the recipe; it contains no
-command or signing authority and is not saved as a package parameter. The recipe
+handoff carries the two verified local paths into the recipe. Both sides require
+the fixed `Program Files/Branespace` application path; a moved copy cannot change
+the manager inventory. The handoff contains no command or signing authority and is not saved as a package parameter. The recipe
 copies and authenticates those payload bytes again through the existing bootstrap,
 avoiding a second network download. Success requires both the exact manager
 inventory and the selected installed distribution. An uncertain transaction is

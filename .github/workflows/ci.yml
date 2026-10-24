@@ -270,7 +270,6 @@ jobs:
           persist-credentials: false
 
       - name: Inspect native manager custody without installation
-        if: ${{ inputs.focused_check == 'windows-chocolatey-custody' }}
         shell: powershell
         timeout-minutes: 2
         run: ./tests/unit/release/web_shell_delivery/windows_bootstrap/manager_inspection.ps1

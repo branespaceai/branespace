@@ -20,3 +20,5 @@ catch {
     $report.path=$error.Data['inspected_path']
 }
 $report|ConvertTo-Json
+
+if(-not $report.accepted){throw 'Native manager custody was refused before installation preparation.'}

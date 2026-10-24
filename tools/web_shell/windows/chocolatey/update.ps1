@@ -41,6 +41,10 @@ function Assert-ChocolateyInventory([string]$version) {
             $text.Result.Trim() -cne ('branespace|'+$version)) {throw 'Chocolatey no longer owns the selected installed package.'}
     } finally {$query.Dispose()}
 }
+$managedApplication=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Branespace'
+if(-not [string]::Equals($ApplicationDirectory,$managedApplication,[StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Chocolatey owns the standard Branespace application directory. A moved copy cannot update its package inventory.'
+}
 $managerRoot=[Environment]::GetEnvironmentVariable('ChocolateyInstall',[EnvironmentVariableTarget]::Machine)
 if(-not $managerRoot){$managerRoot=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'}
 $packageVersion=GetChocolateyVersion $ExpectedVersion $ExpectedRevision

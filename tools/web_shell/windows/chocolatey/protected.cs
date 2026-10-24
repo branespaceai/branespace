@@ -48,7 +48,11 @@ public sealed class ChocolateyTools : IDisposable {
             var security=new RawSecurityDescriptor(raw,0);
             if(security.Owner==null || !Trusted(security.Owner.Value,ancestor) || security.DiscretionaryAcl==null)
                 throw new IOException("Chocolatey must be owned by Administrators or SYSTEM.");
-            uint readOnly=0xa01200a9u | (ancestor ? 6u : 0u);
+            // Native ProgramData grants Write (0x116) on the parent. Retained
+            // child handles prevent emptying or relocating the chain; NTFS
+            // refuses reparse conversion of a nonempty directory. The manager
+            // itself and its code retain the stricter read-only rule below.
+            uint readOnly=0xa01200a9u | (ancestor ? 0x116u : 0u);
             foreach(GenericAce item in security.DiscretionaryAcl) {
                 CommonAce ace=item as CommonAce;
                 if(ace==null || ace.IsCallback) throw new IOException("Unsupported manager access rule.");
