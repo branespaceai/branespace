@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       signing_access_only:
-        description: Inspect certificate loading without requesting signatures
+        description: Access check only; leave application-build catalogs unsigned
         required: false
         type: boolean
         default: true
@@ -47,7 +47,7 @@ permissions:
 
 concurrency:
   group: core-regression-${{ github.workflow }}-${{ github.ref }}-${{ inputs.focused_check || 'all' }}
-  cancel-in-progress: ${{ inputs.focused_check != 'windows-signing' && inputs.focused_check != 'windows-signing-nuget' && inputs.focused_check != 'windows-signing-chocolatey' && inputs.focused_check != 'windows-signing-payload' && inputs.focused_check != 'windows-signing-application' }}
+  cancel-in-progress: ${{ inputs.focused_check != 'windows-signing' && inputs.focused_check != 'windows-signing-nuget' && inputs.focused_check != 'windows-signing-chocolatey' && inputs.focused_check != 'windows-signing-payload' && inputs.focused_check != 'windows-signing-application' && !(inputs.focused_check == 'windows-application' && inputs.signing_access_only == false) }}
 
 jobs:
   change-scope:
@@ -967,3 +967,21 @@ jobs:
       revision: ${{ inputs.windows_package_revision }}
     secrets:
       STARTER_SOURCE_TOKEN: ${{ secrets.STARTER_SOURCE_TOKEN }}
+
+  windows-application-signing:
+    needs: windows-application
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-application' &&
+      inputs.signing_access_only == false && github.repository == 'branespaceai/branespace' &&
+      github.event.repository.private == true && github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
+    uses: ./.github/workflows/windows-signing.yml
+    secrets:
+      ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+      ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+      ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+      ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+    with:
+      focused_check: windows-signing-payload
+      signing_access_only: false
+      windows_payload_manifest_base64: ${{ needs.windows-application.outputs.manifest_base64 }}
+      windows_payload_manifest_sha256: ${{ needs.windows-application.outputs.manifest_sha256 }}

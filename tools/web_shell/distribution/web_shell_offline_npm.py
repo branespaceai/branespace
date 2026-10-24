@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.release_foundation.process import run_process_with_logged_output
 from tools.release_gate_runner.execution import run_captured_process
 from tools.web_shell.legal.web_shell_legal_support import (
     LegalInputError,
@@ -29,6 +30,7 @@ def install_locked_dependencies(
     npm_cache: Path,
     web_root: Path,
     private_home: Path,
+    log_directory: Path | None = None,
 ) -> Path:
     """Materialize one absent node_modules from the captured lock and SRI cache."""
 
@@ -60,6 +62,7 @@ def install_locked_dependencies(
         environment=environment,
         timeout_seconds=INSTALL_TIMEOUT_SECONDS,
         label="Web Shell exact offline npm installation",
+        log_path=log_directory / "offline-npm.log" if log_directory is not None else None,
     )
     if _source_snapshot(root) != source:
         raise WebShellOfflineNpmError("offline npm changed Web Shell package inputs")
@@ -72,6 +75,7 @@ def run_locked_build(
     web_root: Path,
     private_home: Path,
     source_date_epoch: int,
+    log_directory: Path | None = None,
 ) -> Path:
     """Run the fixed TypeScript check and Vite build against installed dependencies."""
 
@@ -102,6 +106,7 @@ def run_locked_build(
             environment=environment,
             timeout_seconds=BUILD_STEP_TIMEOUT_SECONDS,
             label=f"Web Shell locked {label} step",
+            log_path=log_directory / (label + ".log") if log_directory is not None else None,
         )
     if _source_snapshot(root) != source:
         raise WebShellOfflineNpmError("Web Shell build changed package inputs")
@@ -165,16 +170,31 @@ def _run(
     environment: Mapping[str, str],
     timeout_seconds: int,
     label: str,
+    log_path: Path | None = None,
 ) -> None:
     try:
-        run_captured_process(
-            arguments,
+        options = dict(
             cwd=cwd,
             environment=environment,
             timeout_seconds=timeout_seconds,
             label=label,
             child_umask=0o077,
         )
+        if log_path is None:
+            run_captured_process(arguments, **options)
+        else:
+            with log_path.open("xb") as log:
+                result = run_process_with_logged_output(
+                    arguments,
+                    **options,
+                    log_descriptor=log.fileno(),
+                    maximum_stdout_bytes=1024 * 1024,
+                    maximum_stderr_bytes=1024 * 1024,
+                    heartbeat_seconds=30,
+                    heartbeat=lambda *_: print(label + " running", flush=True),
+                )
+            if result.returncode:
+                raise ReleaseValidationError(f"{label} failed; inspect {log_path.name}")
     except ReleaseValidationError as exc:
         raise WebShellOfflineNpmError(f"{label} failed") from exc
 

@@ -3,9 +3,9 @@
 The private `windows-application` CI selection prepares the complete Windows
 application payload from exact Core and starter-plugin commits. It composes the
 existing runtime, Shell, application and payload builders. This is R&D: it
-creates no instance, installs no application, requests no signatures and
-publishes no release. The final manifest still needs its separate authenticated
-catalog before the installer can accept the payload.
+creates no instance, installs no application and publishes no release. The
+default dispatch requests no signatures. An explicitly selected catalog-signing
+stage can authenticate the completed payload for a later installation rehearsal.
 
 ## Build stages
 
@@ -65,8 +65,17 @@ Repository deploy keys are disabled, so this path preserves that setting.
 Dispatch `ci.yml` on the selected R&D branch with `focused_check` set to
 `windows-application`, `windows_installation_owner` set to `direct` or
 `chocolatey`, and `windows_package_revision` set to the intended revision.
-The defaults are direct and revision 1. The local source, native, release-input
-and assembly CLIs each require `--installation-owner` and `--revision`.
+The defaults are direct, revision 1 and `signing_access_only=true`. Keep that
+last input true for an unsigned build. Setting it false explicitly selects one
+catalog signature after all four build jobs succeed; the existing signing
+environment receives the exact completed manifest and its SHA-256 through job
+outputs. The manifest is Base64-encoded only to preserve its bytes and final
+newline, then decoded and revalidated before credentials become available.
+The default build does not enter that environment. Native entries are reused
+from their existing signed selection; this stage does not sign them again.
+
+The local source, native, release-input and assembly CLIs each require
+`--installation-owner` and `--revision`.
 Source inputs, prepared runtime, release inputs and final payload remain separate
 private artifacts for seven days. Failed attempts retain
 bounded build logs and native progress records. Inspect a failure before starting
@@ -126,3 +135,26 @@ on each result. The signing certificate was unloaded afterward. The selected
 artifact's image hashes and all 48 normalized build-source hashes match this
 checkout. This updates only the private R&D input selection; it does not rebuild
 an application, repin another repository or create release qualification evidence.
+
+The second approved [hosted attempt](https://github.com/branespaceai/branespace/actions/runs/40088756855)
+passed source capture and all native runtime preparation. The Shell job then
+stopped before compilation because its shared toolchain observer still required
+macOS Node. The R&D builder now admits observed Linux/glibc coordinates while
+the macOS candidate path keeps its original restriction. A private copy of the
+official Node distribution omits only its three unused npm/npx/corepack aliases;
+unexpected links and changed alias targets refuse before execution. Offline npm,
+TypeScript and Vite retain bounded logs alongside the existing failure record.
+
+The corrected stage passed on local Linux arm64 with Node 24.16.0/npm 11.13.0,
+including type checking, build receipt and legal-input capture. Composition with
+the exact successful hosted Windows runtime and source artifact also passed.
+An initial 2 GiB test-container run exhausted Node's approximately 1 GiB default
+heap; the retained diagnostic establishes that cause. The full stage passed
+with a 4 GiB container and reused its verified public cache. These local checks
+do not establish the final hosted Linux x64 job or whole hosted workflow.
+Evidence is under `/private/tmp/brane-build-host-check-20261024`.
+
+Exact encoded and plain manifest admission, malformed/ambiguous input refusal,
+unchanged existing files, and catalog construction passed eight native Windows
+tests without requesting signatures. The optional build-to-sign job wiring has
+not yet run in GitHub. Staging publication remains separate.

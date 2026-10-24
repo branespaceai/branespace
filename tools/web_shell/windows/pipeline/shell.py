@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
@@ -28,7 +29,35 @@ from tools.web_shell.distribution.web_shell_offline_npm import (
 )
 from tools.web_shell.legal.web_shell_legal import LegalBundleSpec, build_legal_bundle
 from tools.web_shell.legal.web_shell_legal_inventory import load_lock
+from tools.web_shell.legal.web_shell_legal_support import capture_tree
 from tools.web_shell.windows.pipeline.inputs import digest
+
+
+def _copy_node_toolchain(node: Path, npm: Path, output: Path) -> tuple[Path, Path]:
+    """Capture the selected Node distribution without unused command aliases."""
+    source = node.parent.parent
+    if (
+        node != source / "bin/node"
+        or npm != source / "lib/node_modules/npm/bin/npm-cli.js"
+        or output.is_relative_to(source)
+    ):
+        raise ReleaseValidationError("Use the selected Node distribution and its bundled npm")
+    target = output / "node-toolchain"
+    shutil.copytree(source, target, symlinks=True)
+    # Official Unix Node archives use these three convenience links. The build
+    # invokes the literal node and npm-cli.js paths, so none is an executable input.
+    for name, destination in {
+        "npm": "../lib/node_modules/npm/bin/npm-cli.js",
+        "npx": "../lib/node_modules/npm/bin/npx-cli.js",
+        "corepack": "../lib/node_modules/corepack/dist/corepack.js",
+    }.items():
+        alias = target / "bin" / name
+        if alias.is_symlink():
+            if str(alias.readlink()) != destination:
+                raise ReleaseValidationError("Node command alias differs from its bundled target")
+            alias.unlink()
+    capture_tree(target, role="Captured Node toolchain", maximum_file_bytes=512 * 1024 * 1024)
+    return target / "bin/node", target / "lib/node_modules/npm/bin/npm-cli.js"
 
 
 def _prime_cache(repository: Path, node: Path, npm_cli: Path, output: Path) -> Path:
@@ -94,6 +123,7 @@ def prepare(
     output.mkdir(mode=0o700)
     phase = "toolchain"
     try:
+        node, npm_cli = _copy_node_toolchain(node, npm_cli, output)
         host = _capture_host_toolchain(
             node,
             npm_cli,
@@ -101,6 +131,7 @@ def prepare(
             npm_bytes=npm_cli.read_bytes(),
             workspace=output,
             capture_target=True,
+            allow_linux=True,
         )
         print("NATIVE_NODE_TOOLCHAIN_OBSERVED", flush=True)
         if npm_cache is None:
@@ -126,6 +157,7 @@ def prepare(
             npm_cache=npm_cache,
             web_root=web,
             private_home=home,
+            log_directory=output,
         )
         installed = _capture_installed_toolchain(web, modules)
         print("OFFLINE_LOCKED_DEPENDENCIES_VERIFIED", flush=True)
@@ -135,6 +167,7 @@ def prepare(
             web_root=web,
             private_home=home,
             source_date_epoch=SOURCE_DATE_EPOCH,
+            log_directory=output,
         )
         print("TYPECHECK_AND_SHELL_BUILD_PASSED", flush=True)
         retained = output / "retained"

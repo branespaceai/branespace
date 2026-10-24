@@ -1,5 +1,6 @@
 """Archive transfer preserves required directories and refuses unsafe job inputs."""
 
+import base64
 import hashlib
 import stat
 import tempfile
@@ -133,3 +134,23 @@ class AssemblyInputTests(unittest.TestCase):
                     )
                 write.assert_not_called()
                 run.assert_not_called()
+
+
+class SigningOutputTests(unittest.TestCase):
+    def test_job_output_preserves_exact_manifest_bytes_and_trailing_newline(self):
+        raw = b'{"schema":"fixture"}\n'
+        digest = hashlib.sha256(raw).hexdigest()
+        outputs = assemble.signing_outputs(raw, digest)
+        self.assertEqual(base64.b64decode(outputs["manifest_base64"], validate=True), raw)
+        self.assertEqual(outputs["manifest_sha256"], digest)
+        self.assertNotIn("\n", outputs["manifest_base64"])
+
+    def test_changed_missing_or_oversized_manifest_never_becomes_signing_input(self):
+        for raw, digest in (
+            (b"changed", hashlib.sha256(b"selected").hexdigest()),
+            (b"", hashlib.sha256(b"").hexdigest()),
+            (b"a" * 4097, hashlib.sha256(b"a" * 4097).hexdigest()),
+            (b"selected", "invalid"),
+        ):
+            with self.subTest(raw_length=len(raw)), self.assertRaises(ReleaseValidationError):
+                assemble.signing_outputs(raw, digest)

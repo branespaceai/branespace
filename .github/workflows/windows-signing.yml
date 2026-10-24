@@ -21,6 +21,9 @@ on:
       windows_payload_manifest:
         required: false
         type: string
+      windows_payload_manifest_base64:
+        required: false
+        type: string
       windows_payload_manifest_sha256:
         required: false
         type: string
@@ -71,13 +74,13 @@ jobs:
         shell: pwsh
         env:
           PAYLOAD_MANIFEST: ${{ inputs.windows_payload_manifest }}
+          PAYLOAD_MANIFEST_BASE64: ${{ inputs.windows_payload_manifest_base64 }}
           PAYLOAD_MANIFEST_SHA256: ${{ inputs.windows_payload_manifest_sha256 }}
         run: |
           $ErrorActionPreference='Stop'
           $file=Join-Path $env:RUNNER_TEMP 'selected-payload.json'
-          [IO.File]::WriteAllText($file,$env:PAYLOAD_MANIFEST,[Text.UTF8Encoding]::new($false))
           . ./tools/web_shell/windows/signing/payload_catalog.ps1
-          $null=CapturePayloadManifest $file $env:PAYLOAD_MANIFEST_SHA256
+          WriteSelectedPayloadManifest $file $env:PAYLOAD_MANIFEST $env:PAYLOAD_MANIFEST_BASE64 $env:PAYLOAD_MANIFEST_SHA256
 
       - name: Render and capture the exact Chocolatey recipe before signing
         if: inputs.focused_check == 'windows-signing-chocolatey'

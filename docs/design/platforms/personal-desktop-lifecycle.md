@@ -24432,3 +24432,51 @@ success. After its exact test Shell exited, its supervisor released custody;
 the desktop window closed and the unchanged idle launcher task was removed.
 Its instance files and original failure diagnostics remain. The corrected
 signed desktop workflow and initial browser launch still need verification.
+
+
+### 2026-10-24 — Linux Shell build correction and exact signing handoff
+
+R&D only; final qualification remains outside this goal as the owner requested.
+The second approved unsigned hosted run, `40088756855` at `25e11234`, passed
+source capture and native Windows runtime preparation. Its Shell job failed
+before compilation because the reused toolchain observer required macOS Node.
+The original log remains at
+`/private/tmp/brane-hosted-builder-fix-20261024/hosted-shell-40088756855.log`.
+
+The Shell builder now opts into observed Linux/glibc build coordinates; the
+macOS candidate caller retains its existing restriction. It copies the selected
+Node distribution into its private workspace, removes only the three exact
+unused standard command aliases, and rejects other links before execution.
+Node/npm versions remain pinned, and the copied executable/package trees remain
+in the receipt. The input directory cannot contain the copy's output directory.
+Offline npm and compiler/build steps now retain bounded stdout/stderr logs with
+the same deadlines and child umask. They receive the existing closed environment.
+
+A real local Linux arm64 build using official hash-checked Node 24.16.0 and npm
+11.13.0 passed type checking, Vite, license capture and receipt construction.
+It then composed successfully with the exact native Windows runtime and source
+artifacts from the approved hosted run. Its disposable source remains `25e11234`;
+the local orchestration contains this correction. The earlier 2 GiB container
+failure was a measured Node heap exhaustion, not a compiler diagnostic. All
+failure evidence remains; the corrected full stage passed with 4 GiB. This is
+not a Linux x64 hosted completion or release-qualification claim.
+
+An optional signing job now consumes the completed build's exact manifest bytes
+and SHA-256. Base64 preserves the final newline across GitHub text outputs;
+the signing stage accepts exactly one representation, creates a new file,
+and applies the existing canonical manifest/hash checks before credentials are
+available. The default dispatch remains unsigned. Explicitly setting
+`signing_access_only=false` selects one catalog signature, does not re-sign native
+entries, and disables automatic cancellation of that signing workflow. The
+signed catalog and payload remain separate private R&D artifacts; no installer,
+staging publication or public release is triggered by the build.
+
+Validation: 39 focused candidate/builder/logging tests passed on macOS, then
+the added recursive-copy refusal and its complete 11-test Shell module passed.
+Eight native Windows manifest/catalog regressions passed over the authorized
+ordinary-account SSH connection without signing requests. Workflow YAML and
+cross-job input/output names validate; Ruff and affected structure limits pass.
+Test inventory discovery is updated without running the exhaustive suites.
+The final review caught and corrected the copy-inside-input case. The optional
+signing integration and a complete hosted application build remain unverified.
+Local evidence is retained under `/private/tmp/brane-build-host-check-20261024`.

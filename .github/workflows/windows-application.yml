@@ -9,6 +9,13 @@ on:
       revision:
         type: string
         default: "1"
+    outputs:
+      manifest_base64:
+        description: Exact completed payload manifest bytes
+        value: ${{ jobs.assemble.outputs.manifest_base64 }}
+      manifest_sha256:
+        description: SHA-256 from completed payload construction
+        value: ${{ jobs.assemble.outputs.manifest_sha256 }}
     secrets:
       STARTER_SOURCE_TOKEN:
         required: true
@@ -247,6 +254,9 @@ jobs:
   assemble:
     needs: [sources, native, release-inputs]
     name: Assemble and verify the complete Windows payload
+    outputs:
+      manifest_base64: ${{ steps.prepare.outputs.manifest_base64 }}
+      manifest_sha256: ${{ steps.prepare.outputs.manifest_sha256 }}
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
@@ -282,6 +292,7 @@ jobs:
         run: python -B -m unittest tests.unit.release.web_shell_delivery.windows_build.test_assemble
 
       - name: Assemble, relocate and prepare the exact application payload
+        id: prepare
         env:
           SOURCE_SHA256: ${{ needs.sources.outputs.sha256 }}
           PREPARED_SHA256: ${{ needs.native.outputs.sha256 }}

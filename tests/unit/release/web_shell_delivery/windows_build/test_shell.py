@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.repository.repository_paths import REPOSITORY_ROOT
+from tools.web_shell.distribution import web_shell_candidate_preparation as preparation
 from tools.web_shell.legal.web_shell_legal_support import LegalInputError
 from tools.web_shell.windows.pipeline import shell
 
@@ -48,6 +49,7 @@ class ShellBuildTests(unittest.TestCase):
         output = self.root / "failed"
         with (
             patch.object(shell, "verify_exact_pinned_worktree"),
+            patch.object(shell, "_copy_node_toolchain", return_value=(self.node, self.npm)),
             patch.object(shell, "_capture_host_toolchain", return_value=SimpleNamespace()),
             patch.object(shell, "_prime_cache", side_effect=OSError("private-input-marker")),
             self.assertRaises(OSError),
@@ -102,3 +104,91 @@ class ShellBuildTests(unittest.TestCase):
             shell._prime_cache(REPOSITORY_ROOT, self.node, self.npm, output)
         run.assert_called_once()
         self.assertEqual((output / "cache-fill.log").read_bytes(), b"retained child diagnostic\n")
+
+
+class BuildHostTests(unittest.TestCase):
+    def capture(self, platform, *, allow_linux=True, glibc=b"2.39\n", node_version=b"v24.16.0\n"):
+        outputs = [
+            node_version,
+            b"11.13.0\n",
+            json.dumps({"platform": platform, "architecture": "x64"}).encode(),
+            glibc,
+        ]
+        with (
+            patch.object(preparation, "_version_output", side_effect=outputs),
+            patch.object(
+                preparation, "capture_tree", return_value=SimpleNamespace(tree_sha256="a" * 64)
+            ),
+        ):
+            return preparation._capture_host_toolchain(
+                Path("/node/bin/node"),
+                Path("/node/lib/node_modules/npm/bin/npm-cli.js"),
+                node_bytes=b"node",
+                npm_bytes=b"npm",
+                workspace=Path("/workspace"),
+                capture_target=True,
+                allow_linux=allow_linux,
+            )
+
+    def test_linux_node_records_its_real_build_target(self):
+        host = self.capture("linux")
+        self.assertEqual(host.build_target["platform"], "linux")
+        self.assertEqual(host.build_target["architecture"], "x64")
+        self.assertEqual(host.build_target["libc"], "glibc")
+
+    def test_macos_candidate_path_still_refuses_linux(self):
+        with self.assertRaises(preparation.WebShellCandidatePreparationError):
+            self.capture("linux", allow_linux=False)
+        self.assertIsNone(self.capture("darwin", allow_linux=False).build_target["libc"])
+
+    def test_unobserved_libc_wrong_host_and_wrong_node_version_refuse(self):
+        for platform, options in (
+            ("linux", {"glibc": b""}),
+            ("linux", {"glibc": b"unknown"}),
+            ("win32", {}),
+            ("linux", {"node_version": b"v22.0.0\n"}),
+        ):
+            with (
+                self.subTest(platform=platform, options=options),
+                self.assertRaises(preparation.WebShellCandidatePreparationError),
+            ):
+                self.capture(platform, **options)
+
+
+@unittest.skipIf(os.name == "nt", "Hosted Shell builder uses a Unix Node distribution")
+class NodeToolchainCaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.source = self.root / "node"
+        self.node = self.source / "bin/node"
+        self.npm = self.source / "lib/node_modules/npm/bin/npm-cli.js"
+        self.node.parent.mkdir(parents=True)
+        self.npm.parent.mkdir(parents=True)
+        self.node.write_bytes(b"selected node")
+        self.npm.write_bytes(b"selected npm")
+
+    def test_official_aliases_are_not_executable_build_inputs(self):
+        alias = self.node.parent / "npm"
+        alias.symlink_to("../lib/node_modules/npm/bin/npm-cli.js")
+        node, npm = shell._copy_node_toolchain(self.node, self.npm, self.root)
+        self.assertEqual(node.read_bytes(), self.node.read_bytes())
+        self.assertEqual(npm.read_bytes(), self.npm.read_bytes())
+        self.assertFalse((node.parent / "npm").exists())
+        self.assertTrue(alias.is_symlink())
+
+    def test_changed_alias_is_refused_without_following_it(self):
+        (self.node.parent / "npm").symlink_to(self.root / "outside")
+        with self.assertRaises(ReleaseValidationError):
+            shell._copy_node_toolchain(self.node, self.npm, self.root)
+
+    def test_unrecognized_symlink_is_refused_before_node_runs(self):
+        (self.source / "unexpected").symlink_to(self.root / "outside")
+        with self.assertRaises(LegalInputError):
+            shell._copy_node_toolchain(self.node, self.npm, self.root)
+
+    def test_output_inside_selected_node_distribution_is_refused_before_copy(self):
+        output = self.source / "build"
+        output.mkdir()
+        with self.assertRaises(ReleaseValidationError):
+            shell._copy_node_toolchain(self.node, self.npm, output)
+        self.assertEqual(list(output.iterdir()), [])

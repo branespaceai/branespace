@@ -535,6 +535,7 @@ def _capture_host_toolchain(
     npm_bytes: bytes,
     workspace: Path,
     capture_target: bool = False,
+    allow_linux: bool = False,
 ) -> _HostToolchain:
     if node.parent.name != "bin" or npm.parent.name != "bin" or npm.name != "npm-cli.js":
         raise WebShellCandidatePreparationError("Web Shell toolchain layout is invalid")
@@ -555,12 +556,29 @@ def _capture_host_toolchain(
             ),
             role="Node host coordinates",
         )
-        if set(observed) != {"platform", "architecture"} or observed["platform"] != "darwin":
-            raise WebShellCandidatePreparationError(
-                "This candidate path requires native macOS Node"
+        platforms = ("darwin", "linux") if allow_linux else ("darwin",)
+        if set(observed) != {"platform", "architecture"} or observed["platform"] not in platforms:
+            raise WebShellCandidatePreparationError("Node host is outside this build path")
+        libc = None
+        if observed["platform"] == "linux":
+            # The hosted builder uses glibc. Do not infer musl from missing evidence.
+            glibc = (
+                _version_output(
+                    (
+                        str(node),
+                        "--print",
+                        "process.report.getReport().header.glibcVersionRuntime || ''",
+                    ),
+                    workspace=workspace,
+                )
+                .decode("utf-8")
+                .strip()
             )
+            if not glibc or not all(part.isdecimal() for part in glibc.split(".")):
+                raise WebShellCandidatePreparationError("Linux Node must report its glibc runtime")
+            libc = "glibc"
         build_target = portable_build_target(
-            platform=observed["platform"], architecture=observed["architecture"], libc=None
+            platform=observed["platform"], architecture=observed["architecture"], libc=libc
         )
         if (
             node_version != build_target["node_version"]

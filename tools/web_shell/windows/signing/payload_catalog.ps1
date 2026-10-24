@@ -1,3 +1,24 @@
+# Exactly one public manifest representation is admitted. Encoded input preserves
+# the builder's final LF through GitHub job outputs; it carries no credentials.
+function WriteSelectedPayloadManifest([string]$file,[string]$text,[string]$encoded,[string]$expected) {
+    if(([string]::IsNullOrEmpty($text)) -eq ([string]::IsNullOrEmpty($encoded))) {
+        throw 'Select exactly one payload manifest representation.'
+    }
+    if($encoded) {
+        if($encoded.Length -gt 5464 -or $encoded -cnotmatch '\A[A-Za-z0-9+/]+={0,2}\z') {
+            throw 'Encoded payload manifest is invalid.'
+        }
+        $bytes=[Convert]::FromBase64String($encoded)
+        if([Convert]::ToBase64String($bytes) -cne $encoded){throw 'Encoded payload manifest is not canonical.'}
+    } else {
+        $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($text)
+    }
+    if($bytes.Length -lt 1 -or $bytes.Length -gt 4096){throw 'Payload manifest exceeds its bound.'}
+    $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)} finally {$stream.Dispose()}
+    $null=CapturePayloadManifest $file $expected
+}
+
 # The trusted build supplies one closed manifest and its independently selected hash.
 # This stage signs no executable, downloads no application and runs no candidate.
 function CapturePayloadManifest([string]$file,[string]$expected) {

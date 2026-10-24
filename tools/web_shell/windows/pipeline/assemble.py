@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -163,6 +164,21 @@ def prepare(
     return result
 
 
+def signing_outputs(raw: bytes, expected_sha256: str) -> dict[str, str]:
+    """Carry the exact bounded manifest through text job outputs, including LF."""
+    if (
+        type(raw) is not bytes
+        or not 0 < len(raw) <= 4096
+        or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
+        or hashlib.sha256(raw).hexdigest() != expected_sha256
+    ):
+        raise ReleaseValidationError("Signing input differs from the completed payload")
+    return {
+        "manifest_base64": base64.b64encode(raw).decode("ascii"),
+        "manifest_sha256": expected_sha256,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
@@ -179,7 +195,15 @@ def main() -> None:
         parser.add_argument("--" + name, required=True)
     if sys.platform != "win32":
         parser.error("Native Windows assembly is required")
-    print(json.dumps(prepare(**vars(parser.parse_args()))))
+    args = parser.parse_args()
+    result = prepare(**vars(args))
+    if os.environ.get("GITHUB_OUTPUT"):
+        with (args.output / "payload/payload.json").open("rb") as source:
+            outputs = signing_outputs(source.read(4097), result["payload"]["manifest_sha256"])
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8", newline="\n") as sink:
+            for name, value in outputs.items():
+                sink.write(name + "=" + value + "\n")
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

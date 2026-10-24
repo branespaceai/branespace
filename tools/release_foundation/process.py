@@ -291,6 +291,7 @@ def run_process_with_logged_output(
     maximum_stderr_bytes: int,
     heartbeat_seconds: float,
     heartbeat: Callable[[float, int, int, float], None],
+    child_umask: int | None = None,
 ) -> LoggedProcessResult:
     """Write both bounded child streams to one retained log under one deadline."""
 
@@ -318,6 +319,7 @@ def run_process_with_logged_output(
             owned_stdin=None,
             deadline=deadline,
             label=label,
+            child_umask=child_umask,
         )
     except TimeoutError as exc:
         raise ReleaseValidationError(f"{label} timed out") from exc
