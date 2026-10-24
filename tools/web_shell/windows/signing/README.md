@@ -244,6 +244,18 @@ without signing requests. The complete 95,467,332-byte Chocolatey application
 also passed independent Windows verification after catalog signing in
 [private run 40067547652](https://github.com/branespaceai/branespace/actions/runs/40067547652),
 at Core `69506606268437c13c51ad0a052d3662d5fc79e6`. The catalog job requested one
-signature and passed. These are R&D checks; the complete recipe's issued signature,
-installation, running-instance update and interrupted repair remain separate
-until their results are recorded.
+signature and passed.
+
+The complete recipe then passed
+[private run 40068314247](https://github.com/branespaceai/branespace/actions/runs/40068314247)
+at `0732676347ea553f5deb7106bb32c5d6dc6452fa`. It requested one signature.
+The 23,136-byte `branespace.0.1.0-rc0001r0001.nupkg` has SHA-256
+`0b8bad5d0a0bcd1f8a6f5264dcf54b4fae841ab58ec4e0841463e71274007d53`.
+Independent readback matched all four embedded tool files to the trusted renderer;
+the separate Windows Server 2025 VM also verified its pinned author, timestamp,
+manifest, revision and compatibility selection through normal package admission.
+
+The real Chocolatey installation and fresh ordinary-user Core/Shell startup passed
+on that VM. See [the application rehearsal](../chocolatey/README.md#full-application-rehearsal).
+These are R&D observations. Running-instance upgrades, interrupted repair and
+release qualification remain separate until their results are recorded.

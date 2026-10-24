@@ -237,3 +237,40 @@ This correction affects the fixture only. Evidence is retained under
 `index-composition-result.json`. No Worker was deployed, and no release map or payload was uploaded to
 Cloudflare. The full publisher-signed application, running-instance recovery
 and release qualification remain separate.
+
+## Full application rehearsal
+
+On 2026-10-24, the issued-identity catalog and complete recipe passed independent
+native verification on the Windows Server 2025 VM. Chocolatey 2.7.4 installed the
+95,467,332-byte full application from an exact private local feed and authenticated
+payload handoff. Both native completion and manager inventory confirmed
+`0.1.0-rc0001r0001`; the installed distribution retained the Chocolatey owner,
+staging origin, revision 1 and owner-selected signer. No instance was created by
+installation.
+
+CodexBuddy then initialized a fresh disposable SQLite instance and registered it
+through the installed application's ordinary-user service management. Its actual
+Core answered the runtime control request, Task Scheduler reported one running
+instance, and the stable loopback origin served the real built Web Shell HTML.
+The application files were unchanged; no fixture module or replacement Shell was
+injected. This checks startup of a prepared test instance, not interactive browser
+pairing or client-Windows qualification.
+
+Evidence is retained under `/private/tmp/brane-chocolatey-build-20261024`, including
+`install-application.stdout`, `start-owner.stdout`, the signed artifacts and native
+observations. The Web offline preparer accepted these exact bytes, and the private
+staging R2 upload verified all five objects. The Site's exact source regression and
+[staging deployment](https://github.com/branespaceai/branespace_web/actions/runs/40069795578)
+passed at `534f1109fe7c77a64589b90e31ef50eeee14c4ef`, preserving the empty download
+catalog. The upload did not activate download routes.
+
+The separately authenticated revision-2 catalog and recipe passed native
+verification, but its first running-instance upgrade stopped at the native
+`stop-and-backup` phase. Chocolatey retained revision 1, the original application
+remained installed, and the private storage binding was unchanged. The owner
+record remained `stopping`; its task subsequently became idle. The protected
+update hold and original attempt were retained for diagnosis, without replaying
+the operation. This is a failed integrated rehearsal, not upgrade conformance.
+The failure logs and read-only state/timing observations are in the evidence
+directory above. Running-instance upgrade, explicit recovery, complete package
+removal and release qualification remain open.
