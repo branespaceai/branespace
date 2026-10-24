@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import re
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from branespace.app.runtime.inspection.chocolatey_version import package_version
 from tools.web_shell.windows.delivery.render import render_installer
 
 
-def render_package(*, output: Path, **selection: object) -> str:
+def render_package(*, output: Path, revision: int, **selection: object) -> str:
     """Use the same authenticated bootstrap as direct PowerShell installation."""
+    version = package_version(selection["version"], revision)
     bootstrap = render_installer(**selection)
-    version = str(selection["version"])
-    match = re.fullmatch(r"(.+?)(a|b|rc)([1-9][0-9]{0,3})", version)
-    if match:
-        label = {"a": "alpha", "b": "beta", "rc": "rc"}[match[2]]
-        version = f"{match[1]}-{label}{int(match[3]):04d}"
     package = ET.Element(
         "package", xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd"
     )
@@ -70,6 +66,7 @@ def main() -> int:
         "archive-sha256",
     ):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--revision", type=int, required=True)
     parser.add_argument("--archive-bytes", type=int, required=True)
     parser.add_argument("--signer-sha256", action="append", required=True)
     parser.add_argument("--output", type=Path, required=True)

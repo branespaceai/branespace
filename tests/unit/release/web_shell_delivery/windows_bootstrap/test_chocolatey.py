@@ -17,6 +17,7 @@ class ChocolateyRecipeTests(unittest.TestCase):
             channel="staging",
             base_url="https://downloads.example.test/releases/0.1.0rc1/windows-x86_64",
             version="0.1.0rc1",
+            revision=1,
             architecture="x86_64",
             compatibility_sha256="a" * 64,
             archive_sha256="b" * 64,
@@ -26,7 +27,7 @@ class ChocolateyRecipeTests(unittest.TestCase):
 
     def test_recipe_retains_exact_download_selection_and_explicit_lifecycle(self):
         version = render_package(output=self.output, **self.selection)
-        self.assertEqual(version, "0.1.0-rc0001")
+        self.assertEqual(version, "0.1.0-rc0001r0001")
         ns = {"n": "http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd"}
         document = ET.parse(self.output / "branespace.nuspec")
         self.assertEqual(document.findtext("n:metadata/n:id", namespaces=ns), "branespace")
@@ -43,22 +44,36 @@ class ChocolateyRecipeTests(unittest.TestCase):
         self.assertIn("-Action Uninstall", (tools / "chocolateyUninstall.ps1").read_text())
         self.assertNotIn("ChocolateyPackageVersion", bootstrap)
 
-    def test_prerelease_mapping_is_ordered_and_stable_version_is_unchanged(self):
-        for index, (core, expected) in enumerate(
+    def test_package_revision_distinguishes_rebuilds_of_stable_and_prerelease_core(self):
+        for index, (core, revision, expected) in enumerate(
             (
-                ("0.1.0a1", "0.1.0-alpha0001"),
-                ("0.1.0b1", "0.1.0-beta0001"),
-                ("0.1.0rc9", "0.1.0-rc0009"),
-                ("0.1.0rc10", "0.1.0-rc0010"),
-                ("0.1.0", "0.1.0"),
+                ("0.1.0a1", 1, "0.1.0-alpha0001r0001"),
+                ("0.1.0b1", 2, "0.1.0-beta0001r0002"),
+                ("0.1.0rc9", 9999, "0.1.0-rc0009r9999"),
+                ("0.1.0rc10", 1, "0.1.0-rc0010r0001"),
+                ("0.1.0rc10", 2, "0.1.0-rc0010r0002"),
+                ("0.1.0", 1, "0.1.0.1"),
+                ("0.1.0", 2, "0.1.0.2"),
+                ("9999.9999.9999", 9999, "9999.9999.9999.9999"),
             )
         ):
-            with self.subTest(core=core):
+            with self.subTest(core=core, revision=revision):
                 result = render_package(
                     output=self.output.with_name(f"recipe{index}"),
-                    **(self.selection | {"version": core}),
+                    **(self.selection | {"version": core, "revision": revision}),
                 )
                 self.assertEqual(result, expected)
+
+    def test_ambiguous_release_or_revision_is_rejected_before_recipe_creation(self):
+        selections = [{"revision": value} for value in (0, -1, 10000, True, "1", 1.0, None)]
+        selections += [
+            {"version": value}
+            for value in ("01.0.0", "1.0.0rc0", "1.0.0rc01", "1.0.0.1", "1.0.0+build", None)
+        ]
+        for selection in selections:
+            with self.subTest(selection=selection), self.assertRaises(ValueError):
+                render_package(output=self.output, **(self.selection | selection))
+            self.assertFalse(self.output.exists())
 
     def test_invalid_selection_writes_nothing_and_existing_recipe_is_preserved(self):
         with self.assertRaises(ValueError):

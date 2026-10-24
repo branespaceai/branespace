@@ -288,7 +288,7 @@ class UpdateSelectionTests(unittest.TestCase):
             installation_owner="chocolatey",
         )
         candidate = release()
-        candidate.update(installation_owner="chocolatey", package_version="1.1.0")
+        candidate.update(installation_owner="chocolatey", package_version="1.1.0.1")
         candidate["delivery"]["path"] = "/downloads/1.1.0/windows/x86_64/1/Branespace.zip"
         profile = candidate["support_profile"]
         profile["architecture"] = "x86_64"
@@ -310,6 +310,33 @@ class UpdateSelectionTests(unittest.TestCase):
         ):
             with self.subTest(host=incompatible):
                 self.assertIsNone(updates.select_candidate(raw, distribution, incompatible))
+
+        distribution = updates.replace(distribution, track="preview")
+        for version, revision, package in (
+            ("1.1.0", 2, "1.1.0.2"),
+            ("1.1.0a1", 9, "1.1.0-alpha0001r0009"),
+            ("1.1.0b2", 1, "1.1.0-beta0002r0001"),
+            ("1.1.0rc3", 10, "1.1.0-rc0003r0010"),
+        ):
+            candidate.update(version=version, revision=revision, package_version=package)
+            with self.subTest(version=version, revision=revision):
+                offered = index(
+                    candidate, platform="windows", architecture="x86_64", track="preview"
+                )
+                self.assertEqual(updates.select_candidate(offered, distribution, host), candidate)
+                for wrong in (version, package + "-other", "1.1.0.9999"):
+                    candidate["package_version"] = wrong
+                    with self.subTest(wrong=wrong), self.assertRaises(updates.UpdateCheckError):
+                        updates.select_candidate(
+                            index(
+                                candidate,
+                                platform="windows",
+                                architecture="x86_64",
+                                track="preview",
+                            ),
+                            distribution,
+                            host,
+                        )
 
     def test_ambiguous_newest_offer_and_duplicate_coordinates_fail(self):
         first, second = release(), release()

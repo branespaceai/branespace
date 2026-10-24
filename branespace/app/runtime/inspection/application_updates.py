@@ -14,6 +14,8 @@ from branespace.app.runtime.desktop import inputs
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.web_shell import installed_core, runtime_support
 
+from .chocolatey_version import package_version as chocolatey_version
+
 MAX_INDEX_BYTES = 65_536
 MAX_RELEASES = 64
 CHECK_TIMEOUT_SECONDS = 10.0
@@ -343,6 +345,12 @@ def _candidate(value: object, distribution: Distribution) -> dict:
             raise UpdateCheckError("update_metadata_invalid")
     elif (
         type(package) is not str or re.fullmatch(r"[0-9][0-9A-Za-z.+_~,\-]{0,127}", package) is None
+    ):
+        raise UpdateCheckError("update_metadata_invalid")
+    if (
+        distribution.platform == "windows"
+        and entry["installation_owner"] == "chocolatey"
+        and package != chocolatey_version(entry["version"], entry["revision"])
     ):
         raise UpdateCheckError("update_metadata_invalid")
     if distribution.platform == "linux":

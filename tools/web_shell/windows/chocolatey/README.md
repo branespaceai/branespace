@@ -9,9 +9,9 @@ From the repository root, run:
 python -B -m tools.web_shell.windows.chocolatey.render --help
 ```
 
-Supply the selected channel, immutable HTTPS release directory, version,
-architecture, compatibility hash, archive hash/size and owner-selected certificate
-pins. The output directory must be new. Then use Chocolatey's normal `choco pack
+Supply the selected channel, immutable HTTPS release directory, Core version,
+package `--revision`, architecture, compatibility hash, archive hash/size and
+owner-selected certificate pins. The output directory must be new. Then use Chocolatey's normal `choco pack
 <output>/branespace.nuspec --outputdirectory <private-feed>` command.
 
 The recipe installs into `Program Files/Branespace`, outside Chocolatey's recipe
@@ -27,11 +27,18 @@ application archive. Instance data stays with each ordinary account. A network
 connection to that immutable release directory is required for this acquisition.
 
 Versions retain their exact Core spelling in the embedded download selection.
-Chocolatey prereleases use a single padded label: `0.1.0rc2` becomes
-`0.1.0-rc0002`. Alpha and beta use `alpha0001` and `beta0001`. Padding preserves
-numeric prerelease order in clients using lexical ordering; stable versions retain
-their three numeric components. Scripts never derive trusted release coordinates
-from Chocolatey's normalized environment version.
+Each recipe also requires the package revision from its release selection. Stable
+Core `1.2.3`, revision 2 becomes `1.2.3.2`; prerelease `1.2.3rc2`, revision 3
+becomes `1.2.3-rc0002r0003`. Alpha and beta use `alpha` and `beta` in the same
+single padded label. This keeps revisions distinct without allowing an older
+prerelease's larger revision to outrank the next prerelease or stable release.
+The advisory reader requires the same mapping before selecting an offer. Scripts
+never derive trusted release coordinates from Chocolatey's environment version.
+
+The revision mapping passed Chocolatey 2.7.4's actual NuGet version parser on
+2026-10-24: all 16 boundary values retained their spelling and sorted in release,
+then revision order. This was an isolated standard-user check without application
+installation. The package-manager upgrade rehearsal is recorded separately below.
 
 The package carries scripts, not application binaries. The initial recipe is a
 trust input. Neither a release server nor its manifest selects signing trust.
