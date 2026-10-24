@@ -274,3 +274,27 @@ the operation. This is a failed integrated rehearsal, not upgrade conformance.
 The failure logs and read-only state/timing observations are in the evidence
 directory above. Running-instance upgrade, explicit recovery, complete package
 removal and release qualification remain open.
+
+## Full application staging checkpoint — 2026-10-24
+
+The complete revision-2 payload and signed `0.1.0-rc0001r0002` recipe passed
+independent native verification and are active at the staging Site's Chocolatey
+prefix. Recipe signing run `40100643507` reused the existing payload/catalog;
+no application rebuild or native re-signing was needed. The five direct-download
+paths remain active alongside the five Chocolatey paths.
+
+A fresh real Chocolatey revision-1 install and ordinary-account Core/Shell
+startup passed. The installed updater selected and downloaded the exact signed
+revision-2 offer. Its first attempt cancelled during native preparation when the
+VM had about 82 MB free for a roughly 290 MB second candidate tree. The original
+service, package, task, origin and storage binding remained unchanged. Read-only
+candidate preflight passed; no installed-application hold remained.
+
+A completed inactive fixture was archived to the Mac with verified file hashes
+before its VM copy was removed. A fresh attempt then started with 1.28 GB free.
+The Mac's NetBird login was lost during observation, so its outcome remains
+unconfirmed pending readback. Do not repeat Update. The full actual-manager
+upgrade/removal cycle is still open; earlier inert-package passes do not close
+it. Receipts and diagnostics are under
+`/private/tmp/brane-choco-complete-20261024`. This remains R&D, with final release
+qualification and public package-feed publication outside the current work.

@@ -7,120 +7,69 @@ an implementation plan, not additional architecture authority.
 
 ## Current goal status — 2026-10-24
 
-The five-part goal remains active in R&D. The implementation is on private
-branches; the main development checkout has not received the completed integration.
-The dated checkpoints below record their source, scope and fixture substitutions.
-A focused pass is not a qualified distributable release.
+This goal remains in **R&D**. The owner's latest scope decisions take precedence
+for the remaining work:
 
-SSL.com issued the owner's IV code-signing certificate on 2026-10-23. After
-correcting the saved account password, the restricted GitHub signing jobs now
-produce verified publisher signatures for native entries, application catalogs
-and Chocolatey recipes. Local and hosted access both work. The signing dependency
-is resolved; complete application delivery and release qualification remain separate.
-Chocolatey remains optional for this launch.
-The standalone Windows PowerShell route still requires the approved Authenticode
-signer before public delivery; this scheduling change authorizes no unsigned fallback.
-No signing secrets or identity documents are needed in the repository or chat.
+- Final release qualification is outside this goal. Do not freeze or repin a
+  release, rerun exhaustive qualification, or require it before the handoff.
+- Homebrew distribution is deferred. Its compatibility request remains private;
+  signed direct macOS installation remains in scope.
+- Windows direct/Chocolatey and Linux APT/DNF remain in scope. The later decision
+  to complete Chocolatey supersedes its earlier optional-launch treatment.
+- Fresh-environment acceptance belongs to the owner after this handoff. The final
+  documentation/README pass across the three repositories and public launch
+  follow in a new chat. Production Workers, repository visibility and public
+  package-manager publication remain unchanged.
 
-| Area | Verified progress | Work still required |
+Implementation and focused evidence are on private branches. The Core coordinator
+already includes the storage and Windows desktop input branches; the integrated
+plugin branch includes the storage-provider changes. Final source integration and
+handoff remain open. The main development checkouts and unrelated work must be
+preserved. Dated checkpoints below distinguish exact source coordinates, fixture
+substitutions and subsequent corrections; none is a qualified public release.
+
+| Area | Verified R&D progress | Remaining work in this goal |
 | --- | --- | --- |
-| Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
-| Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Installed desktop/setup composition and hosted build/sign/upload orchestration; the full publisher-signed normal running update and focused early interrupted-update repair now pass |
-| Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
-| Updates, backup and recovery | The real two-account Windows running update and a fresh schema-changing update both complete normally, including final acknowledgement and verified pre-update backup; both preserve task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance and two-account running-instance Windows repair complete original-attempt recovery and reuse the required backup; shared macOS GUI approval and cancellation both pass with a signed disposable app | Complete install/update/remove rehearsals |
+| Onboarding and browser continuity | Installed macOS/Linux setup, storage choice, pairing and reconnection; Windows native welcome/setup, SQLite creation, paired workspace and background handoff; browser survival after the launcher exits | Reconcile the source and evidence in the handoff; reuse these focused observations |
+| Background lifecycle | Native launchd/systemd rehearsals; actual CodexBuddy sign-out/sign-in starts quiet Core/Shell; Windows native controls start and cooperatively stop the background task | Complete the Chocolatey running-instance lifecycle below |
+| Authenticated delivery and CI | Signed/notarized macOS bootstrap; Linux application preparation; complete hosted Windows build in 8m40, catalog signing in 2m05, native verification, staging download and real script install/removal | Record the final private source coordinates and repeatable build/sign/staging commands |
+| Package managers | Native APT/DNF lifecycle rehearsals including multiple users; actual Chocolatey lifecycle with inert signed applications; full signed Chocolatey initial install and ordinary Core/Shell startup | Finish the full application's installed-updater upgrade and normal Chocolatey uninstall, preserving instance data |
+| Update, backup and recovery | Normal Windows running and schema-changing updates, required pre-update backup, restart and identity continuity; explicit interrupted-update repair reuses the backup; all five adapters have focused candidate-backup/forward-recovery evidence; shared macOS approval/cancellation and native Linux coordination pass | Finish the manager composition above and document the limits of each existing rehearsal |
 
-The relational-data ownership correction has selected-adapter implementations and
-focused evidence across the five database providers. SQL Server's native `.bak`
-transport and restore were demonstrated with separate Core/database OS users.
-The R&D implementation replaces the BCP archive path and passes native personal
-backup, restoration, writer-exclusion, plugin-record and lost-acknowledgment checks.
-Windows shared-media custody and the converted native regressions also pass.
-SQL Server's candidate pre-update capture and forward-schema recovery now pass
-focused native checks, including plugin relationships and interrupted preparation.
-All three installation-owner paths now compose required backups. The fresh native
-Windows schema change and backup passed with normal final acknowledgement,
-automatic restart and verified cleanup. The two-account interrupted-update repair
-also passes after correcting long-path imports, including reuse of the original
-backup, automatic restart and verified cleanup. Combined lifecycle rehearsals remain open. This is not a completed
-adapter release. The owner will assess performance during fresh-environment
-testing; no benchmark is required here.
+SSL.com's issued publisher identity is working in the restricted GitHub signing
+environment. Native entries, application catalogs and Chocolatey recipes have
+verified signatures. Private starter-source access also works in the hosted
+application build. No signing credential or identity document belongs in this
+repository or the handoff.
 
-The four web apps have successful credentialed GitHub staging deployments. This
-is separate from signed desktop/application release automation. All work remains
-private/staging; no production or package-manager publication is authorized here.
+The four web apps have successful credentialed staging deployments. The staging
+Site now serves five direct Windows paths and five Chocolatey paths from verified
+R2 objects. The owner activated Site version
+`a37f43cb-89a3-454f-8944-19753a9681bb` at 100%, deployment
+`70bba9d5-64ca-4a99-929c-c57d9d30033e`; the download map SHA-256 is
+`290b6f9ae944661001a67a096575cd7b811672ba2c99236e61d1eaea604d374a`.
+This is staging availability, not production publication.
 
-The owner chose SSL.com individual code signing with eSigner as the intended
-Windows public-signing route and deferred Chocolatey as optional for this goal's
-closeout. Standalone PowerShell delivery remains required. Both channels use the
-same authenticated application; deferring Chocolatey does not remove signature
-verification or authorize an unsigned public release. Certificate issuance and
-GitHub credential setup, authentication and focused signing verification are
-complete. The owner purchased the certificate and entered the credentials
-privately; no credential values are recorded here.
+The remaining completion sequence is:
 
-The remaining completion checklist, in dependency order, is:
+1. Complete the real Chocolatey upgrade/removal cycle. Its first full installed-
+   updater attempt reached candidate preparation and cancelled before stopping
+   Core. Readback confirms the original generation, task, origin, storage binding
+   and package version remain. Only about 82 MB was free when the second candidate
+   tree needed about 290 MB. One completed fixture is now archived and verified
+   on the Mac, freeing its VM space. A fresh attempt started, then NetBird lost
+   its login. Its outcome must be read back before any further update or removal.
+2. Review and integrate the private source branches without pulling unrelated
+   plugin work into this goal. Run only checks justified by that integration.
+3. Prepare a detailed copy/paste handoff for the owner's fresh-environment testing
+   and the later documentation/public-launch chat. Include commands, source
+   coordinates, test evidence, staging/signing setup, retained failures, known
+   limitations and the explicitly deferred work.
 
-1. Preserve the completed Windows repair evidence while composing the full desktop
-   application. The fresh two-account running-instance repair completed the original
-   interrupted schema update, reused its required backup, preserved origin/task/storage
-   identity, restarted Core/Shell, and stopped cooperatively. Test task and signing
-   identity cleanup are verified. Individual backup, file publication, registration
-   and completion checks remain focused evidence, not release qualification.
-2. Resolve supported Homebrew upgrade/removal behavior and complete the standalone
-   Windows desktop workflow with real Core, including removal and repair.
-   The private Homebrew prototype is not an adopted upstream capability.
-   Chocolatey is an optional follow-up under the owner's 2026-10-23 scope change.
-3. Finish signed application-release CI/CD and integrate the private source
-   branches. Production signing credentials and trust are separate from disposable
-   test identities; passing web deployment CI does not close this item.
-4. Run the complete disposable user workflow on the integrated source: install,
-   setup, browser continuity, background startup, update with backup where needed,
-   explicit recovery, uninstall preserving data and reinstall. Reuse valid focused
-   evidence; do not rerun exhaustive suites as an incremental debugging loop.
-5. Present the exact qualification scope and expected duration for owner approval,
-   then freeze once, run final verification and prepare the comprehensive handoff.
-
-The owner has reserved fresh-environment acceptance, final public documentation
-and production/public launch for a new chat. Those steps follow this handoff and
-are not silently included in R&D publication authority. The fresh Windows schema
-update returned native exit zero with every completion phase successful. Owner
-verification confirmed the pre-update backup, both schemas, task/origin/storage
-continuity, automatic restart and cooperative shutdown. Its task and temporary
-signing identity are removed; all evidence remains. The earlier failed repair
-fixture remains retained; its task and temporary key are removed. SSH access now
-works for the ordinary CodexBuddy and Administrator accounts, so subsequent
-Windows work requires no manual PowerShell relay.
-
-The corrected long-path repair rehearsal is retained under
-`/private/tmp/brane-windows-long-path-repair-20261023/`, with `repair.stdout`,
-`owner_verify.stdout` and `verify_finish.stdout`. It uses source `cc3a90a41` plus
-its reviewed long-path correction and a disposable synthetic schema change.
-The shared macOS GUI fixture completed both an owner-approved update and a
-separate authorization cancellation that reopened the old app. The cancellation
-result is retained at
-`/private/tmp/brane-shared-macos-gui-fixed-20261023-w042fdzu/cancel-confirmed-result.json`.
-Both use disposable signed fixtures and touch no real application or instance.
-Docker with the agreed memory remains available for bounded disposable database checks.
-
-The complete Windows runtime preparer now passes a fresh native assembly and
-relocation with Python 3.14.8, 39 packages, all five database extras, 19 starter
-plugins, bundled TLS trust and a real in-memory vector search. It runs as ordinary
-CodexBuddy without changing the host's long-path policy. The result has no instance,
-release inputs or distribution signature; full installer/onboarding composition
-remains open. Evidence is retained in
-`/private/tmp/brane-windows-application-20261023/complete.stdout`. The test inventory
-now uses explicitly named category files with duplicate and missing-entry checks;
-it no longer relies on an oversized single-file exception.
-
-The Linux application preparer now accepts both explicit architecture selections.
-Its complete x86-64 R&D build passes on AlmaLinux 8/glibc 2.28 under Docker's
-x86-64 emulation on the ARM64 Mac: 38 packages, 94 native images, the 19-plugin
-starter catalog, CLI help, bundled TLS and in-memory vector search. Both runtime
-probes and native launchers pass across relocation. This reuses the previously
-verified Python/ODBC inputs and adds the measured x86-64 Tk/Xft recipe. It creates
-no instance and qualifies no physical host or graphical desktop. Evidence is in
-`/private/tmp/brane-linux-application-20261023/application-fixed.log`.
+Do not turn that sequence into another qualification cycle. The full test
+inventory's discovery checks are not execution of those tests; focused passes do
+not qualify other host versions. The owner will assess performance during fresh-
+environment testing; no benchmark or production approval is implied here.
 
 ## Goal and completion checkpoints — 2026-10-15
 
@@ -24701,3 +24650,64 @@ for this direct Windows artifact. It is R&D evidence, not final release
 qualification or a passed full Chocolatey running-update cycle. Production
 Workers, repository visibility and public package-manager publication remain
 unchanged.
+
+### 2026-10-24 — signed Chocolatey staging and full manager rehearsal
+
+The exact Chocolatey recipe for revision 2 was signed in private run
+[40100643507](https://github.com/branespaceai/branespace/actions/runs/40100643507)
+from source `6170a644d4e126163a733b1fad28fba1ab8abe51`. This requested one recipe
+signature and reused the already-verified native entries and payload catalog.
+The 23,133-byte package SHA-256 is
+`3cb61cdbc2f368ef11ed3e8ca74603fe55ef7f4e19ae579d5a3bc680ed628203`.
+Native payload and NuGet recipe verification passed on the Windows VM before
+five new R2 objects were uploaded and read back. The owner activated the combined
+ten-path staging map, preserving the five direct Windows paths. Active version:
+`a37f43cb-89a3-454f-8944-19753a9681bb`; deployment:
+`70bba9d5-64ca-4a99-929c-c57d9d30033e`. Publication and active-map readback passed.
+No public Chocolatey feed or production Worker was changed.
+
+The earlier failed full Chocolatey fixture was preserved separately, and its
+exact inactive registration and package record were retired as fixture cleanup.
+That cleanup is not product-uninstall evidence. A fresh actual Chocolatey install
+then registered revision 1 at `C:\Program Files\Branespace`. Ordinary CodexBuddy
+created a fresh SQLite instance and started real Core and built Shell through its
+scheduled task. The task, runtime generation, origin and storage binding were
+captured before invoking the unchanged installed updater against staging.
+
+The first upgrade, native request `783920c2-ce08-4dec-97cd-642298b181c9`, retained a
+complete worker but an empty second candidate tree. Only 82,255,872 bytes were
+free while that tree needed 289,601,070 bytes. The product extractor checks this
+space requirement before materialization. Ordinary-account readback confirmed
+private cancellation, no private failures, unchanged live generation/task/origin
+and storage binding, no registration journal and no installed-application hold.
+The retained candidate's read-only application preflight also passed. Chocolatey's
+no-op selection accepted the exact revision-2 package; that is not an upgrade.
+
+One older completed fixture had no referring process or task. Its 36,133 files
+(1,132,200,930 source bytes) were streamed to the Mac, with every archived file
+checked against the digest captured during reading. After a second idle/task and
+source-metadata check, only that completed application fixture was removed from
+the VM. Private instance data and all current failed-attempt files remain.
+The archive retains file contents and structure, not a promise of restored NTFS
+ACLs. Its SHA-256 is
+`3dda7271ab542aae4060a846a9a3a4cdf9a22ba5d86eddef6276a293f44b2a54`.
+The first read-only archiver was cancelled before any deletion; its partial output
+remains. The verified single-pass archive and cleanup receipt are under
+`/private/tmp/brane-choco-complete-20261024`.
+
+With 1,279,709,184 bytes free and original service checks passing again, one fresh
+installed-updater attempt started. During observation, the Mac's NetBird daemon
+changed to `NeedsLogin` and the route to the VM disappeared. The SSH observer
+subsequently timed out. This transport outcome does not establish installer
+success or failure. Read back
+`C:\ProgramData\BranespaceChocoHostedUpdate-SpaceFixed-20261024\result.json` and the
+ordinary account's state after connectivity returns; do not replay Update.
+Normal manager removal and its instance-data check remain pending.
+
+The private source audit refreshed all three repositories. Each target `main`
+is an ancestor of its integration branch: Core has 760 commits, Web 29 and the
+isolated plugin integration 38 beyond their respective bases. The Core branch
+already includes the storage and Windows desktop input branches. The plugin
+integration includes storage-provider work; unrelated newer plugin work remains
+outside it. Main branches and the owner's working checkouts were not changed.
+This audit is not a completed merge or release qualification.
