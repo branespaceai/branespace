@@ -1,9 +1,11 @@
 #Requires -Version 7.0
 <# Manual hosted eSigner work: access inspection, two inert inputs, or the
-three fixed native application entries, or one exact payload catalog. Never publication or qualification. Raw vendor output, credentials and generated keys are not evidence. #>
+three fixed native application entries, one exact payload catalog, or one inert
+NuGet package. Never publication or qualification. Raw vendor output, credentials and generated keys are not evidence. #>
 [CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$InspectAccessOnly,
-    [string]$ApplicationInputs='',[string]$PayloadManifest='',[string]$PayloadManifestSha256='')
+    [string]$ApplicationInputs='',[string]$PayloadManifest='',[string]$PayloadManifestSha256='',
+    [switch]$NugetPackageProbe)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
@@ -14,12 +16,16 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
 }
 . (Join-Path $PSScriptRoot 'application_inputs.ps1')
 . (Join-Path $PSScriptRoot 'payload_catalog.ps1')
+. (Join-Path $PSScriptRoot 'nuget_package.ps1')
+if($NugetPackageProbe -and ($ApplicationInputs -or $PayloadManifest -or $InspectAccessOnly)) {
+    throw 'Select only the explicit inert NuGet signing operation.'
+}
 if(($PayloadManifest -and ($ApplicationInputs -or $InspectAccessOnly)) -or
     ([bool]$PayloadManifest -ne [bool]$PayloadManifestSha256)) {
     throw 'Select exactly one explicit signing operation.'
 }
 $manifest=if($PayloadManifest){CapturePayloadManifest $PayloadManifest $PayloadManifestSha256}else{$null}
-if(($ApplicationInputs -or $PayloadManifest) -and ($InspectAccessOnly -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$')) {
+if(($ApplicationInputs -or $PayloadManifest -or $NugetPackageProbe) -and ($InspectAccessOnly -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$')) {
     throw 'Application signing requires an exact source revision and an explicit signing operation.'
 }
 $captured=if($ApplicationInputs){CaptureApplicationInputs $ApplicationInputs}else{$null}
@@ -36,6 +42,7 @@ $cka=Join-Path $work 'cka\eSignerCKATool.exe'
 $stage='starting';$installed=$false;$failure=$false
 $report.application_entries=[bool]$ApplicationInputs
 $report.application_catalog=[bool]$PayloadManifest
+$report.nuget_package=[bool]$NugetPackageProbe
 $report.source_revision=$env:GITHUB_SHA
 $report.signature_requests=0
 $report.scan_requests=0
@@ -129,12 +136,11 @@ function ScanCode($scanner,[string]$file) {
         throw 'The vendor scan did not confirm unchanged input as eligible for signing.'
     }
 }
-function SignCatalog($scanner,[string]$file) {
-    # CodeSignTool scans and signs the same catalog digest. Preserve the unsigned
-    # input until Windows validates the separate signed output against our pin.
+function SignScannedFile($scanner,[string]$file,[string]$output) {
+    # The native verifier remains with the format's caller. Preserve the input
+    # and return the separate signed candidate without publishing or retrying.
     $before=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-    $output=Join-Path $work 'catalog-output'
-    if(Test-Path -LiteralPath $output){throw 'The catalog output must be fresh.'}
+    if(Test-Path -LiteralPath $output){throw 'The signing output must be fresh.'}
     $null=New-Item -ItemType Directory -Path $output
     $script:report.scan_requests++
     $script:report.signature_requests++
@@ -148,9 +154,12 @@ function SignCatalog($scanner,[string]$file) {
     ) 90 $scanner.directory
     if($script:report.vendor_exit_codes[-1].reported_error -or
         (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -cne $before) {
-        throw 'Catalog signing did not preserve the original input or reported an error.'
+        throw 'Signing did not preserve the original input or reported an error.'
     }
-    $signed=Join-Path $output ([IO.Path]::GetFileName($file))
+    return (Join-Path $output ([IO.Path]::GetFileName($file)))
+}
+function SignCatalog($scanner,[string]$file) {
+    $signed=SignScannedFile $scanner $file (Join-Path $work 'catalog-output')
     VerifySigned $signed
     [IO.File]::Copy($signed,$file,$true)
 }
@@ -162,7 +171,16 @@ function VerifySigned([string]$file) {
     }
 }
 try {
-    if($PayloadManifest) {
+    if($NugetPackageProbe) {
+        $stage='prepare-native-nuget-verifier'
+        $verifier=PrepareNugetVerifier $work
+        $stage='construct-inert-nuget-package'
+        $nugetInput=NewNugetProbe $verifier
+        $stage='prepare-vendor-scanner'
+        $scanner=PrepareScanner
+        SignNugetProbe $scanner $verifier $nugetInput
+        $report.passed=$true;$stage='complete'
+    } elseif($PayloadManifest) {
         $stage='prepare-vendor-scanner'
         $scanner=PrepareScanner
         SignPayloadCatalog $manifest $scanner

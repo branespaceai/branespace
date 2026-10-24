@@ -1,0 +1,101 @@
+name: Issued Windows signing checks (unqualified)
+
+on:
+  workflow_call:
+    inputs:
+      focused_check:
+        required: true
+        type: string
+      signing_access_only:
+        required: true
+        type: boolean
+      windows_payload_manifest:
+        required: false
+        type: string
+      windows_payload_manifest_sha256:
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  signing:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.focused_check == 'windows-signing' || inputs.focused_check == 'windows-signing-payload' || inputs.focused_check == 'windows-signing-nuget') &&
+      github.repository == 'branespaceai/branespace' && github.event.repository.private == true &&
+      github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
+    name: Windows / issued signing identity (unqualified)
+    runs-on: windows-2025
+    timeout-minutes: 8
+    environment: windows-signing
+    steps:
+      - name: Check out the selected private R&D revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install the focused test Python
+        if: inputs.focused_check == 'windows-signing-payload' || inputs.focused_check == 'windows-signing-nuget'
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+
+      - name: Check catalog admission without signing credentials
+        if: inputs.focused_check == 'windows-signing-payload'
+        run: python -B -m unittest tests.unit.release.web_shell_delivery.windows_signing.test_payload
+
+      - name: Check the native NuGet boundary without signing credentials
+        if: inputs.focused_check == 'windows-signing-nuget'
+        shell: pwsh
+        run: |
+          python -B -m unittest tests.unit.release.web_shell_delivery.windows_signing.test_probe
+          if($LASTEXITCODE -ne 0){throw 'Signing input regression failed.'}
+          & ./tests/unit/release/web_shell_delivery/windows_signing/nuget_verification_probe.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'nuget-verifier-check')
+
+      - name: Capture the selected payload manifest without signing credentials
+        if: inputs.focused_check == 'windows-signing-payload'
+        shell: pwsh
+        env:
+          PAYLOAD_MANIFEST: ${{ inputs.windows_payload_manifest }}
+          PAYLOAD_MANIFEST_SHA256: ${{ inputs.windows_payload_manifest_sha256 }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $file=Join-Path $env:RUNNER_TEMP 'selected-payload.json'
+          [IO.File]::WriteAllText($file,$env:PAYLOAD_MANIFEST,[Text.UTF8Encoding]::new($false))
+          . ./tools/web_shell/windows/signing/payload_catalog.ps1
+          $null=CapturePayloadManifest $file $env:PAYLOAD_MANIFEST_SHA256
+
+      - name: Inspect access or perform the explicitly selected signing operation
+        shell: pwsh
+        env:
+          SIGNING_ACCESS_ONLY: ${{ inputs.signing_access_only }}
+          PAYLOAD_MANIFEST_SHA256: ${{ inputs.windows_payload_manifest_sha256 }}
+          SIGNING_MODE: ${{ inputs.focused_check }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+        run: |
+          $options=@{OutputDirectory=(Join-Path $env:RUNNER_TEMP 'branespace-signing-probe');InspectAccessOnly=[bool]::Parse($env:SIGNING_ACCESS_ONLY)}
+          if($env:SIGNING_MODE -ceq 'windows-signing-payload') {
+            $options.PayloadManifest=Join-Path $env:RUNNER_TEMP 'selected-payload.json'
+            $options.PayloadManifestSha256=$env:PAYLOAD_MANIFEST_SHA256
+          }
+          if($env:SIGNING_MODE -ceq 'windows-signing-nuget') {$options.NugetPackageProbe=$true}
+          & ./tools/web_shell/windows/signing/probe.ps1 @options
+
+      - name: Retain only the selected signed inputs and sanitized result privately
+        if: always() && (inputs.focused_check == 'windows-signing-payload' || inputs.focused_check == 'windows-signing-nuget')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.focused_check == 'windows-signing-payload' && 'windows-payload-catalog' || 'windows-nuget-package' }}-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/branespace-signing-probe/payload/
+            ${{ runner.temp }}/branespace-signing-probe/nuget-output/
+            ${{ runner.temp }}/branespace-signing-probe/result.json
+

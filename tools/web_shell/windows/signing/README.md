@@ -163,3 +163,34 @@ update and explicit uninstall with an empty consumer inventory. The ordinary
 account verified the installed application before and after the update and
 could not write its runtime metadata. This is Windows Server 2025 R&D, with
 no instance creation, running-instance update or Windows client qualification.
+
+
+## Native NuGet feasibility
+
+The `windows-signing-nuget` focused check signs one fixed inert `.nupkg`, then
+uses Microsoft's NuGet 7.9.0 verifier with the existing owner certificate pin.
+Select `signing_access_only=false` explicitly. The package contains only a
+readme and is never installed or published. This is preparation for authenticating
+Chocolatey recipe contents; it does not finish Chocolatey's in-app Update path.
+
+Before the signing step receives credentials, four native checks accept an
+unchanged Microsoft package and reject a different signer, changed contents and
+an unsigned copy. Seven focused scan/signing tests also run. The verifier is
+pinned by its official download hash and validated with Windows Authenticode.
+Verification uses an explicit configuration, online revocation checks, the exact
+SHA-256 certificate pin, and requires a verified author signature and timestamp.
+
+The issued-identity step uses CodeSignTool's documented NuGet route with its
+legacy timestamp endpoint and malware protection enabled. It requests one
+signature, preserves the unsigned input, and validates the separate output.
+A failed or timed-out remote request remains unconfirmed and is never retried
+automatically. Only the inert signed package and sanitized result are retained
+privately for seven days. No application release is constructed or qualified.
+
+The issued-identity checks now live in `windows-signing.yml`, called by the
+existing manual `ci.yml` entry point. The private-repository, exact R&D branch,
+manual-dispatch and `windows-signing` environment restrictions remain in both
+layers; credentials are scoped to the signing step.
+
+References: [Microsoft native verification](https://learn.microsoft.com/en-us/nuget/reference/cli-reference/cli-ref-verify)
+and [SSL.com NuGet signing](https://www.ssl.com/how-to/code-signing-nuget-packages-with-esigner/).

@@ -18,7 +18,7 @@ $source=[IO.File]::ReadAllText('__PROBE__')
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Probe syntax differs.'}
-foreach($name in @('ScanPermitted','ScanCode','SignCatalog')) {
+foreach($name in @('ScanPermitted','ScanCode','SignScannedFile','SignCatalog')) {
     $nodes=@($ast.FindAll({param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
     },$true))
