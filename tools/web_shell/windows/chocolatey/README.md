@@ -42,8 +42,9 @@ installation. The package-manager upgrade rehearsal is recorded separately below
 
 The package carries scripts, not application binaries. The initial recipe is a
 trust input. Neither a release server nor its manifest selects signing trust.
-Production signing, real running-instance composition and publication are separate
-remaining checks.
+The complete publisher-signed application still needs its Chocolatey rehearsal.
+The native in-app Update route for Chocolatey installations and public publication
+also remain unfinished; the command-interface tests below do not establish them.
 
 The native CI rehearsal uses real `choco pack/install/upgrade/uninstall` with a
 private local feed, loopback HTTPS and disposable certificates. Its applications
@@ -57,3 +58,14 @@ packed versions, installation, rejected truncated upgrade with the old package
 preserved, successful upgrade, uninstall, reinstall and another uninstall.
 See [the lifecycle checkpoint](../../../../docs/design/platforms/personal-desktop-lifecycle.md)
 for exact source/run coordinates and the remaining running-Core checks.
+
+The revision-aware lifecycle passed on 2026-10-24 at Core source
+`15fd6b312cc71a873f26d85635c5c69b017e8ddb` in
+[private Actions run 40052980235](https://github.com/branespaceai/branespace/actions/runs/40052980235).
+The Windows job took 3 minutes 15 seconds. Three packed versions covered initial
+installation, a refused truncated download preserving the installed version,
+a Core-version upgrade, an upgrade of only the package revision, explicit removal,
+reinstall and another removal. The native owner published the exact revised inert
+application, while Chocolatey recorded the matching package version. The job used
+disposable signing identities and opened no instance. The 24 focused Python
+recipe/update-selection tests and repository structure checks also passed.
