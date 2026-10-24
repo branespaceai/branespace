@@ -19,6 +19,21 @@ catch {
     $report.refusal=$error.Message
     $report.path=$error.Data['inspected_path']
 }
-$report|ConvertTo-Json
+if($report.accepted) {
+    $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../../../../tools/web_shell/windows/chocolatey/update.ps1'))
+    $first=$source.IndexOf('function New-ChocolateyProcess');$last=$source.IndexOf('$managedApplication=')
+    if($first -lt 0 -or $last -le $first){throw 'Manager query source differs.'}
+    . ([scriptblock]::Create($source.Substring($first,$last-$first)))
+    $managerRoot=$root
+    $start=New-ChocolateyProcess @('list','--exact','chocolatey','--limit-output','--no-color')
+    $process=[Diagnostics.Process]::Start($start)
+    try {
+        $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
+        if(-not $process.WaitForExit(30000) -or -not $output.Wait(2000) -or -not $errors.Wait(2000)){throw 'The read-only inventory query did not settle.'}
+        $report.query=@{exit_code=$process.ExitCode;output=$output.Result;errors=$errors.Result;arguments=$start.Arguments}
+        $report.direct_query=@(& (Join-Path $root 'choco.exe') list --exact chocolatey --limit-output --no-color)
+    } finally {$process.Dispose()}
+}
+$report|ConvertTo-Json -Depth 4
 
 if(-not $report.accepted){throw 'Native manager custody was refused before installation preparation.'}
