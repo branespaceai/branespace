@@ -128,6 +128,11 @@ try {
                 '-OutputDirectory',$release,'-ConfigFile',$config,'-NonInteractive','-ForceEnglishOutput')
             if($signed.exit_code -ne 0){throw 'Disposable update package signing failed.'}
         }
+        if($number -eq 1) {
+            & (Join-Path $PSScriptRoot 'observation_probe.ps1') -Payload $release `
+                -Work (Join-Path $env:RUNNER_TEMP 'chocolatey-hosting') -Verifier $verifier -Config $config -Pin $pin
+            Record 'native-publication-observation'
+        }
         $published=Join-Path $release ([IO.Path]::GetFileName($package))
         Copy-Item -LiteralPath $published -Destination $package -Force
         $offers[$number]=@{version=$version;revision=$revision;compatibility=$document.compatibility_sha256;
