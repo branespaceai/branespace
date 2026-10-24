@@ -24523,3 +24523,51 @@ this experiment. Both test browser windows were closed and the exact idle test
 task was removed. Its files remain under
 `C:\Users\CodexBuddy\brane-browser-job-1024`; no instance or database was created.
 The actual corrected first-run desktop workflow remains to be exercised.
+
+
+### 2026-10-24 — elevated build verification and first-run desktop observation
+
+R&D only; final qualification remains outside this goal. The approved unsigned
+[run 40092393339](https://github.com/branespaceai/branespace/actions/runs/40092393339)
+at `3b7bdc2d` passed its source, native Windows runtime and Linux x64 Shell jobs.
+The complete 290-package dependency inventory and release composition passed.
+Assembly failed at `shell desktop verify` with `desktop_user_required`: the
+hosted runner is elevated, while that operator command deliberately requires an
+ordinary account. No signature, instance, installation or publication occurred.
+
+Build-only verification now calls `app_spec` and `verify_web_shell_release` from
+the assembled application's isolated interpreter. It keeps the same runtime,
+bundle, catalog and release checks, and still refuses if the unused instance
+path is created. No product account policy changed. The regression executes this
+probe, checks its exact inputs and confirms verifier failures propagate. The
+focused application-bundle, payload and assembly modules ran 22 tests: 21 passed
+and one Windows-only file-custody test skipped on macOS.
+
+The exact successful hosted input archives were transferred with SHA-256 checks
+to a new Administrator-owned VM workspace. Only the build orchestration contains
+the correction; the application source remains `3b7bdc2d`. Native assembly,
+relocation and payload checks all passed and the SSH process exited zero. The
+archive contains 9,127 files and 1,282 directories, including the empty TLS
+directory, and is 92,451,403 bytes. Its SHA-256 is
+`a883a7f9d86e0fb193b99ad4c4c330796d7d7659fadd47b5c54e1d738d18ab9b`;
+the manifest SHA-256 is
+`4105e0abfe9fbf79b6632cfc492d3e0ca42fe44a34fdab73d371c265bdacf29a`.
+The retained result reports no instance, application installation or new
+signature. Evidence is under `/private/tmp/brane-admin-assembly-check-20261024`.
+The complete hosted workflow still needs a successful run.
+
+Separately, the corrected native desktop at `25e11234` completed first-run setup
+on CodexBuddy's interactive Windows desktop. Stop before selecting storage
+returned to Welcome without creating a database. A subsequent SQLite selection,
+review and creation opened the paired workspace. Enabling background startup
+preserved the origin and produced one running scheduled-task instance; the
+native window reported Branespace running. Disabling background startup through
+the native window stopped the service cooperatively and removed its registration.
+Readback confirmed the product task absent and the private instance retained.
+The unchanged idle temporary UI-launch task was then removed.
+
+Screenshot: `/private/tmp/brane-windows-setup-running-20261024.png`. Readback and
+cleanup evidence: `/private/tmp/brane-windows-assembly-20261024`. Closing the native
+window also appeared to close the test browser window; browser lifetime is an
+open focused investigation, so this is not a claim that the complete desktop
+workflow has passed. No release qualification or real-instance change occurred.

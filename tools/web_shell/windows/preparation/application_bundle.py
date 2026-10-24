@@ -153,6 +153,23 @@ def validate_prepared_release(
         ) from error
 
 
+# Build hosts may be elevated. Verify inert application inputs with the bundled
+# Core directly; the desktop command also enforces an ordinary interactive owner.
+# Never relax that account restriction or initialize an instance for a build.
+_VERIFY_APPLICATION = """\
+import json, sys
+from pathlib import Path
+from branespace.app.runtime.desktop.application import RELEASE_FILES, app_spec
+from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
+spec = app_spec(Path(sys.argv[1]), Path(sys.argv[2]))
+verify_web_shell_release(
+    **{key: getattr(spec, key) for key in RELEASE_FILES},
+    expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+)
+print(json.dumps({"state": "verified"}))
+"""
+
+
 def verify_application(application: Path, workspace: Path, label: str) -> None:
     unused_home = workspace / (label + "-unused-instance")
     if unused_home.exists() or unused_home.is_symlink():
@@ -162,14 +179,9 @@ def verify_application(application: Path, workspace: Path, label: str) -> None:
             "\\\\?\\" + str(application / "runtime/python.exe"),
             "-I",
             "-B",
-            "-m",
-            "branespace",
-            "shell",
-            "desktop",
-            "verify",
-            "--resources",
+            "-c",
+            _VERIFY_APPLICATION,
             str(application),
-            "--home",
             str(unused_home),
         ],
         workspace=workspace,

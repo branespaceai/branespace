@@ -2,10 +2,13 @@
 
 import copy
 import hashlib
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.web_shell.installed_core import canonical_json_bytes, sha256
@@ -183,6 +186,43 @@ class ApplicationAssemblyTests(unittest.TestCase):
             with self.assertRaises(ReleaseValidationError):
                 assembly.capture_release_inputs(root, "sha256:" + "0" * 64)
             self.assertEqual({path.name: path.read_bytes() for path in root.iterdir()}, release)
+
+    def test_build_verifier_checks_bundle_and_release_without_desktop_identity(self):
+        from branespace.app.runtime.desktop import application, selection
+        from branespace.app.runtime.web_shell import release_custody
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            app, home = root / "app", root / "assembled-release-unused-instance"
+            fields = {
+                key: app / "release" / name for key, name in application.RELEASE_FILES.items()
+            }
+            fields["expected_compatibility_record_sha256"] = "sha256:" + "a" * 64
+
+            def bundled_probe(command, **_):
+                self.assertEqual(command[1:4], ["-I", "-B", "-c"])
+                output = io.StringIO()
+                with patch("sys.argv", ["-c", *command[5:]]), redirect_stdout(output):
+                    exec(command[4], {})
+                return output.getvalue().encode()
+
+            with (
+                patch.object(assembly.commands, "run_step", side_effect=bundled_probe),
+                patch.object(
+                    application, "app_spec", return_value=SimpleNamespace(**fields)
+                ) as spec,
+                patch.object(release_custody, "verify_web_shell_release") as verify,
+                patch.object(
+                    selection, "paths_for", side_effect=AssertionError("desktop identity")
+                ),
+            ):
+                assembly.verify_application(app, root, "assembled-release")
+                spec.assert_called_once_with(app, home)
+                verify.assert_called_once_with(**fields)
+                self.assertFalse(home.exists())
+                verify.side_effect = ValueError("changed release")
+                with self.assertRaisesRegex(ValueError, "changed release"):
+                    assembly.verify_application(app, root, "assembled-release")
 
     def test_verification_cannot_claim_success_after_creating_an_instance(self):
         with tempfile.TemporaryDirectory() as raw:

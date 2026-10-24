@@ -158,3 +158,23 @@ Exact encoded and plain manifest admission, malformed/ambiguous input refusal,
 unchanged existing files, and catalog construction passed eight native Windows
 tests without requesting signatures. The optional build-to-sign job wiring has
 not yet run in GitHub. Staging publication remains separate.
+
+
+The approved [run at `3b7bdc2d`](https://github.com/branespaceai/branespace/actions/runs/40092393339)
+passed source capture, Windows runtime preparation, Linux x64 Shell compilation,
+all 290 dependency inventories and release composition. Final assembly refused
+because its read-only check called the desktop CLI, which requires an ordinary
+user. GitHub's Windows runner is elevated. The build now calls the same inert
+bundle and release verifiers directly in the bundled isolated interpreter;
+desktop account policy remains unchanged. The unused instance path must remain
+absent, and changed release inputs still refuse.
+
+Using the exact three successful hosted artifacts and only the corrected build
+orchestration, elevated Windows assembly, relocation and payload verification
+all passed with a clean process exit. The unsigned archive is 92,451,403 bytes,
+with 9,127 files and 1,282 directories. No instance, installation or signature
+was created. Of 22 focused assembly/payload tests on macOS, 21 passed and one
+Windows-only custody check was skipped. A complete successful hosted run remains
+pending. Evidence is retained under
+`/private/tmp/brane-admin-assembly-check-20261024` and
+`/private/tmp/brane-build-40092393339`.
