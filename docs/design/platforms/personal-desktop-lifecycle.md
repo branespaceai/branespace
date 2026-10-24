@@ -24656,3 +24656,12 @@ old vendor uninstaller before new installation, without the required supported
 operation distinction. The private compatibility proposal remains unadopted.
 Deferring Homebrew while completing direct macOS delivery has been requested
 from the owner; no scope change is assumed before that answer.
+
+
+### 2026-10-24 — owner defers Homebrew distribution
+
+The owner approved deferring Homebrew from this goal and keeping the prepared
+compatibility request private. Signed direct macOS installation remains in scope,
+alongside Windows direct/Chocolatey and Linux APT/DNF delivery. This does not
+claim maintained Homebrew upgrade support or authorize a public upstream post.
+Final release qualification remains deferred under the earlier scope decision.
