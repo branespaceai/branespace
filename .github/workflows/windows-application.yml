@@ -2,6 +2,13 @@ name: Windows application preparation (unqualified)
 
 on:
   workflow_call:
+    inputs:
+      installation_owner:
+        type: string
+        default: direct
+      revision:
+        type: string
+        default: "1"
     secrets:
       STARTER_SOURCE_TOKEN:
         required: true
@@ -9,6 +16,10 @@ on:
 permissions:
   contents: read
   actions: read
+
+env:
+  INSTALLATION_OWNER: ${{ inputs.installation_owner }}
+  PACKAGE_REVISION: ${{ inputs.revision }}
 
 jobs:
   sources:
@@ -46,7 +57,10 @@ jobs:
 
       - name: Verify build-input refusal paths
         working-directory: core
-        run: python -B -m unittest tests.unit.release.web_shell_delivery.windows_build.test_inputs
+        run: >-
+          python -B -m unittest
+          tests.unit.release.web_shell_delivery.windows_build.test_inputs
+          tests.unit.release.web_shell_delivery.windows_build.test_selection
 
       - name: Fetch the selected signed native artifact without signing access
         working-directory: core
@@ -69,6 +83,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
           python -B -m tools.web_shell.windows.pipeline.sources
+          --installation-owner "$INSTALLATION_OWNER" --revision "$PACKAGE_REVISION"
           --repository "$GITHUB_WORKSPACE/core" --core-commit "$GITHUB_SHA"
           --plugins "$GITHUB_WORKSPACE/plugins" --plugins-commit d5e3a10e1eb29919e884d53e0f667bdda2a43645
           --native-artifact "$RUNNER_TEMP/native-inputs" --output "$RUNNER_TEMP/application-sources"
@@ -120,6 +135,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
           python -B -m tools.web_shell.windows.pipeline.native
+          --installation-owner "$env:INSTALLATION_OWNER" --revision "$env:PACKAGE_REVISION"
           --repository "$env:GITHUB_WORKSPACE" --core-commit "$env:GITHUB_SHA"
           --archive "$env:RUNNER_TEMP/selected-inputs/windows-inputs.zip" --expected-sha256 "$env:SOURCE_SHA256"
           --output "$env:RUNNER_TEMP/prepared-application"
@@ -205,6 +221,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
           python -B -m tools.web_shell.windows.pipeline.release_inputs
+          --installation-owner "$INSTALLATION_OWNER" --revision "$PACKAGE_REVISION"
           --shell-output "$RUNNER_TEMP/shell-build"
           --desktop-inputs "$RUNNER_TEMP/selected-runtime/records/desktop-inputs.json"
           --desktop-inputs-sha256 "$DESKTOP_INPUTS_SHA256"
@@ -273,6 +290,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
           python -B -m tools.web_shell.windows.pipeline.assemble
+          --installation-owner "$env:INSTALLATION_OWNER" --revision "$env:PACKAGE_REVISION"
           --repository "$env:GITHUB_WORKSPACE" --core-commit "$env:GITHUB_SHA"
           --source-archive "$env:RUNNER_TEMP/selected-inputs/windows-inputs.zip" --source-sha256 "$env:SOURCE_SHA256"
           --prepared-archive "$env:RUNNER_TEMP/selected-runtime/prepared-runtime.zip" --prepared-sha256 "$env:PREPARED_SHA256"

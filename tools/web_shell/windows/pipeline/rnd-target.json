@@ -60,8 +60,6 @@
   "distribution": {
     "origin": "https://branespace-site-staging.ivansivak.workers.dev",
     "channel": "staging",
-    "track": "preview",
-    "installation_owner": "direct",
-    "revision": 1
+    "track": "preview"
   }
 }

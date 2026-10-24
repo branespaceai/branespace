@@ -15,7 +15,12 @@ from pathlib import Path
 from branespace.app.runtime.desktop.application import RELEASE_FILES
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.delivery.payload import prepare_payload
-from tools.web_shell.windows.pipeline.inputs import HERE, native_selection
+from tools.web_shell.windows.pipeline.inputs import (
+    HERE,
+    NUGET_INPUT,
+    build_selection,
+    native_selection,
+)
 from tools.web_shell.windows.pipeline.native import capture_inputs
 from tools.web_shell.windows.preparation import application_bundle, tree
 
@@ -72,6 +77,8 @@ def prepare(
     release_sha256: str,
     compatibility_sha256: str,
     output: Path,
+    installation_owner: str = "direct",
+    revision: int = 1,
 ) -> dict:
     prepared = capture_archive(prepared_archive, prepared_sha256)
     release = capture_archive(release_archive, release_sha256)
@@ -83,7 +90,13 @@ def prepare(
     ):
         raise ReleaseValidationError("Assembly release differs from its selected compatibility")
     application_bundle.validate_prepared_release(prepared, release)
-    sources, source_record = capture_inputs(source_archive, source_sha256, core_commit)
+    sources, source_record = capture_inputs(
+        source_archive,
+        source_sha256,
+        core_commit,
+        installation_owner=installation_owner,
+        revision=revision,
+    )
     selection = native_selection(repository)
     if release["core.whl"] != sources["wheels/" + source_record["core_wheel"]]:
         raise ReleaseValidationError("Assembly Core differs from its selected source job")
@@ -100,13 +113,21 @@ def prepare(
     target = json.loads((HERE / "rnd-target.json").read_bytes())
     if target["qualified"] is not False:
         raise ReleaseValidationError("Assembly accepts only the selected R&D target")
-    distribution = {**target["distribution"], "signer_sha256": [selection["signer_sha256"]]}
+    selected = build_selection(installation_owner, revision)
+    distribution = {
+        **target["distribution"],
+        **selected,
+        "signer_sha256": [selection["signer_sha256"]],
+    }
     tree.write_tree(output, {})
     for name, contents in (("prepared", prepared), ("release", release)):
         tree.write_tree(output / name, contents)
-    tree.write_tree(
-        output / "native", {"BranespaceInstaller.exe": sources["native/BranespaceInstaller.exe"]}
-    )
+    native_files = {"BranespaceInstaller.exe": sources["native/BranespaceInstaller.exe"]}
+    nuget_package = None
+    if installation_owner == "chocolatey":
+        native_files[NUGET_INPUT] = sources[NUGET_INPUT]
+        nuget_package = output / "native" / NUGET_INPUT
+    tree.write_tree(output / "native", native_files)
     del prepared, release, sources
     assembly = application_bundle.assemble_application(
         prepared=output / "prepared",
@@ -115,6 +136,7 @@ def prepare(
         workspace=output / "assembly-check",
         output=output / "application",
         distribution=distribution,
+        nuget_package=nuget_package,
     )
     print("ASSEMBLED_APPLICATION_AND_RELOCATION_VERIFIED", flush=True)
     payload = prepare_payload(
@@ -127,6 +149,7 @@ def prepare(
     )
     result = {
         "qualified": False,
+        **selected,
         "passed": True,
         "source_commit": core_commit,
         "instance_created": False,
@@ -142,6 +165,8 @@ def prepare(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
+    parser.add_argument("--revision", type=int, required=True)
     for name in ("repository", "source-archive", "prepared-archive", "release-archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in (

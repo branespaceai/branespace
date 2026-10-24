@@ -9,6 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.desktop.application import RELEASE_FILES
+from tests.unit.release.web_shell_delivery.windows_build import test_inputs
+from tests.unit.release.web_shell_delivery.windows_runtime.test_application_bundle import (
+    prepared_fixture,
+)
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.delivery.payload import write_archive
 from tools.web_shell.windows.pipeline import assemble, inputs
@@ -97,3 +101,35 @@ class AssemblyInputTests(unittest.TestCase):
         write.assert_not_called()
         run.assert_not_called()
         self.assertFalse((self.root / "unused-output").exists())
+
+    def test_assembly_rejects_crossed_selection_before_native_writes(self):
+        contents, release = prepared_fixture()
+        prepared = self.root / "prepared.zip"
+        prepared_claim = write_archive(contents, prepared)
+        release_path = self.root / "release.zip"
+        release_claim = write_archive(release, release_path)
+        source, source_sha, _, _ = test_inputs.BuildInputTests().fixture(self.root)
+        for owner, revision in (("chocolatey", 1), ("direct", 2)):
+            with (
+                self.subTest(owner=owner, revision=revision),
+                patch.object(assemble.tree, "write_tree") as write,
+                patch.object(assemble.application_bundle, "assemble_application") as run,
+            ):
+                with self.assertRaisesRegex(ReleaseValidationError, "Hosted input record"):
+                    assemble.prepare(
+                        repository=self.root,
+                        core_commit=test_inputs.COMMIT,
+                        source_archive=source,
+                        source_sha256=source_sha,
+                        prepared_archive=prepared,
+                        prepared_sha256=prepared_claim["sha256"],
+                        release_archive=release_path,
+                        release_sha256=release_claim["sha256"],
+                        compatibility_sha256="sha256:"
+                        + hashlib.sha256(release["shell-compatibility.json"]).hexdigest(),
+                        output=self.root / "unused",
+                        installation_owner=owner,
+                        revision=revision,
+                    )
+                write.assert_not_called()
+                run.assert_not_called()

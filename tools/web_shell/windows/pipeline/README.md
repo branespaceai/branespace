@@ -11,8 +11,9 @@ catalog before the installer can accept the payload.
 
 1. **Capture sources on Ubuntu.** Build Core from its selected Git archive,
    capture all selected starter catalogs, and download only the exact public
-   wheel and Python hashes. `dependencies.toml` retains the versions already
-   tested on Windows. The resulting dependency lock includes the observed Core
+   wheel and Python hashes. Chocolatey builds also capture the fixed NuGet
+   package selected by `chocolatey/verifier.py`. `dependencies.toml` retains
+   the versions already tested on Windows. The resulting dependency lock includes the observed Core
    wheel hash.
 2. **Prepare the runtime on Windows.** Verify the selected native signatures,
    then use the offline runtime preparer to check dependency closure, installed
@@ -46,8 +47,13 @@ distribution source.
 earlier disposable browser observation. Building a fresh Shell does not rerun
 that browser check. This target does not establish Windows client support,
 current-browser interoperability or release qualification. Its distribution
-configuration selects the existing staging website and direct installation
-owner; the signer comes from the separately selected native inputs.
+configuration selects the existing staging website; the signer comes from the
+separately selected native inputs. The caller explicitly selects `direct` or
+`chocolatey` and the immutable package revision (1–9999). Every consuming job
+checks that selection against the captured source record. Chocolatey assembly
+includes the fixed NuGet verifier and its unchanged notices; direct assembly
+refuses that input. Build a fresh application for each owner; a previously
+assembled direct payload cannot be relabelled as a Chocolatey release.
 
 The `application-build` environment is limited to
 `codex/macos-package-coordinator-rnd`. `STARTER_SOURCE_TOKEN` is a fine-grained
@@ -57,8 +63,12 @@ Contents and Actions read access. No signing environment secrets are inherited.
 Repository deploy keys are disabled, so this path preserves that setting.
 
 Dispatch `ci.yml` on the selected R&D branch with `focused_check` set to
-`windows-application`. Source inputs, prepared runtime, release inputs and final
-payload remain separate private artifacts for seven days. Failed attempts retain
+`windows-application`, `windows_installation_owner` set to `direct` or
+`chocolatey`, and `windows_package_revision` set to the intended revision.
+The defaults are direct and revision 1. The local source, native, release-input
+and assembly CLIs each require `--installation-owner` and `--revision`.
+Source inputs, prepared runtime, release inputs and final payload remain separate
+private artifacts for seven days. Failed attempts retain
 bounded build logs and native progress records. Inspect a failure before starting
 a fresh attempt; the workflow does not replay an uncertain installation or
 signature request.

@@ -17,7 +17,15 @@ from tools.release_foundation.python_wheel import _locked_coordinates
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_support.identity import SOURCE_DATE_EPOCH
 from tools.web_shell.distribution.starter_plugins import PluginSource
-from tools.web_shell.windows.pipeline.inputs import HERE, digest, download, native_images
+from tools.web_shell.windows.chocolatey import verifier
+from tools.web_shell.windows.pipeline.inputs import (
+    HERE,
+    NUGET_INPUT,
+    build_selection,
+    digest,
+    download,
+    native_images,
+)
 from tools.web_shell.windows.preparation import python_input, starter, wheels
 
 
@@ -55,7 +63,10 @@ def prepare(
     plugins_commit: str,
     native_artifact: Path,
     output: Path,
+    installation_owner: str = "direct",
+    revision: int = 1,
 ) -> dict:
+    selected = build_selection(installation_owner, revision)
     verify_exact_pinned_worktree(repository, core_commit, "Core build source")
     verify_exact_pinned_worktree(plugins, plugins_commit, "starter build source")
     images = native_images(repository, native_artifact)
@@ -132,6 +143,8 @@ def prepare(
         (pip["url"], pip["hashes"]["sha256"], wheelhouse / pip["name"]),
         (python_input.SOURCE_URL, python_input.SOURCE_SHA256, payload / "python.zip"),
     ]
+    if installation_owner == "chocolatey":
+        downloads.append((verifier.PACKAGE_URL, verifier.PACKAGE_SHA256, payload / NUGET_INPUT))
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(download, *item) for item in downloads]
         for future in futures:
@@ -147,6 +160,7 @@ def prepare(
     }
     report = {
         "qualified": False,
+        **selected,
         "core_commit": core_commit,
         "plugins_commit": plugins_commit,
         "starter_sha256": captured["sha256"],
@@ -163,6 +177,7 @@ def prepare(
     verify_exact_pinned_worktree(plugins, plugins_commit, "starter build source after capture")
     result = {
         "qualified": False,
+        **selected,
         "core_commit": core_commit,
         "plugins_commit": plugins_commit,
         "sha256": digest(target),
@@ -175,6 +190,8 @@ def prepare(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
+    parser.add_argument("--revision", type=int, required=True)
     for name in ("repository", "plugins", "native-artifact", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("core-commit", "plugins-commit"):

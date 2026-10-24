@@ -22,7 +22,7 @@ from tools.web_shell.distribution.web_shell_compatibility import (
     INTEGRATION_CONTRACT_PATH,
     create_web_shell_compatibility_record_bytes,
 )
-from tools.web_shell.windows.pipeline.inputs import HERE, digest
+from tools.web_shell.windows.pipeline.inputs import HERE, build_selection, digest
 from tools.web_shell.windows.pipeline.native import capture_inputs
 
 
@@ -33,6 +33,8 @@ def capture(
     source_archive: Path,
     source_sha256: str,
     core_commit: str,
+    installation_owner: str = "direct",
+    revision: int = 1,
 ) -> tuple[dict, bytes, dict, bytes]:
     """Reject crossed jobs before constructing any candidate output."""
     build = json.loads((shell_output / "result.json").read_bytes())
@@ -49,7 +51,13 @@ def capture(
         or digest(shell_output / "disposable-build-receipt.json") != build["receipt_sha256"]
     ):
         raise ReleaseValidationError("Shell and native job inputs differ from their selections")
-    files, record = capture_inputs(source_archive, source_sha256, core_commit)
+    files, record = capture_inputs(
+        source_archive,
+        source_sha256,
+        core_commit,
+        installation_owner=installation_owner,
+        revision=revision,
+    )
     wheel = files["wheels/" + record["core_wheel"]]
     if any(
         core["artifacts"][name]["sha256"] != "sha256:" + hashlib.sha256(value).hexdigest()
@@ -68,6 +76,8 @@ def prepare(
     source_sha256: str,
     core_commit: str,
     output: Path,
+    installation_owner: str = "direct",
+    revision: int = 1,
 ) -> dict:
     build, raw, core, wheel = capture(
         shell_output,
@@ -76,6 +86,8 @@ def prepare(
         source_archive,
         source_sha256,
         core_commit,
+        installation_owner,
+        revision,
     )
     target = json.loads((HERE / "rnd-target.json").read_bytes())
     if target["qualified"] is not False:
@@ -155,6 +167,7 @@ def prepare(
             bundle.write(path, path.name)
     result = {
         "qualified": False,
+        **build_selection(installation_owner, revision),
         "release_published": False,
         "source_commit": core_commit,
         "sha256": digest(packaged),
@@ -169,6 +182,8 @@ def prepare(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
+    parser.add_argument("--revision", type=int, required=True)
     for name in ("shell-output", "desktop-inputs", "source-archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("desktop-inputs-sha256", "source-sha256", "core-commit"):

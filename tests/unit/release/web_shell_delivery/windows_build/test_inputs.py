@@ -25,7 +25,7 @@ def sha(raw):
 
 
 class BuildInputTests(unittest.TestCase):
-    def fixture(self, root, *, change=None):
+    def fixture(self, root, *, change=None, installation_owner="direct", revision=1):
         files = {
             "python.zip": b"python",
             "pylock.toml": b"lock",
@@ -35,8 +35,12 @@ class BuildInputTests(unittest.TestCase):
             "native/BranespaceInstaller.exe": b"installer",
             "wheels/core.whl": b"core",
         }
+        if installation_owner == "chocolatey":
+            files[inputs.NUGET_INPUT] = b"fixed verifier"
         record = {
             "qualified": False,
+            "installation_owner": installation_owner,
+            "revision": revision,
             "core_commit": COMMIT,
             "plugins_commit": "b" * 40,
             "starter_sha256": sha(b"starter"),

@@ -26,6 +26,15 @@ on:
         description: Independently selected SHA-256 of that manifest
         required: false
         type: string
+      windows_installation_owner:
+        description: Owner for the Windows application build
+        type: choice
+        default: direct
+        options: [direct, chocolatey]
+      windows_package_revision:
+        description: Immutable package revision for the Windows application build (1-9999)
+        type: string
+        default: "1"
       focused_check:
         description: Select a focused disposable rehearsal; other checks are skipped
         required: false
@@ -952,5 +961,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/windows-application.yml
+    with:
+      installation_owner: ${{ inputs.windows_installation_owner }}
+      revision: ${{ inputs.windows_package_revision }}
     secrets:
       STARTER_SOURCE_TOKEN: ${{ secrets.STARTER_SOURCE_TOKEN }}

@@ -12,8 +12,14 @@ from pathlib import Path
 
 from branespace.app.runtime.desktop.windows import _native_paths
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.delivery.payload import write_archive
-from tools.web_shell.windows.pipeline.inputs import digest, native_selection
+from tools.web_shell.windows.pipeline.inputs import (
+    NUGET_INPUT,
+    build_selection,
+    digest,
+    native_selection,
+)
 from tools.web_shell.windows.preparation import (
     application_bundle,
     application_runtime,
@@ -22,7 +28,15 @@ from tools.web_shell.windows.preparation import (
 )
 
 
-def capture_inputs(archive: Path, expected_sha256: str, core_commit: str) -> tuple[dict, dict]:
+def capture_inputs(
+    archive: Path,
+    expected_sha256: str,
+    core_commit: str,
+    *,
+    installation_owner: str = "direct",
+    revision: int = 1,
+) -> tuple[dict, dict]:
+    selected = build_selection(installation_owner, revision)
     if digest(archive) != expected_sha256:
         raise ReleaseValidationError("Hosted inputs differ from the source job output")
     with zipfile.ZipFile(archive) as bundle:
@@ -39,9 +53,19 @@ def capture_inputs(archive: Path, expected_sha256: str, core_commit: str) -> tup
     record = json.loads(files.pop("inputs.json"))
     if (
         set(record)
-        != {"qualified", "core_commit", "plugins_commit", "starter_sha256", "core_wheel", "files"}
+        != {
+            "qualified",
+            "core_commit",
+            "plugins_commit",
+            "starter_sha256",
+            "core_wheel",
+            "files",
+            *selected,
+        }
         or record["qualified"] is not False
         or record["core_commit"] != core_commit
+        or type(record["revision"]) is not int
+        or any(record[key] != value for key, value in selected.items())
         or record["files"] != {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
         or set(files)
         != {
@@ -53,17 +77,36 @@ def capture_inputs(archive: Path, expected_sha256: str, core_commit: str) -> tup
             "native/BranespaceInstaller.exe",
         }
         | {name for name in files if name.startswith("wheels/") and name.endswith(".whl")}
+        | ({NUGET_INPUT} if installation_owner == "chocolatey" else set())
         or "wheels/" + record["core_wheel"] not in files
         or hashlib.sha256(files["windows-starter.zip"]).hexdigest() != record["starter_sha256"]
     ):
         raise ReleaseValidationError("Hosted input record differs from its complete payload")
+    if (
+        installation_owner == "chocolatey"
+        and hashlib.sha256(files[NUGET_INPUT]).hexdigest() != verifier.PACKAGE_SHA256
+    ):
+        raise ReleaseValidationError("Hosted NuGet verifier differs from its fixed input")
     return files, record
 
 
 def prepare(
-    *, repository: Path, archive: Path, expected_sha256: str, core_commit: str, output: Path
+    *,
+    repository: Path,
+    archive: Path,
+    expected_sha256: str,
+    core_commit: str,
+    output: Path,
+    installation_owner: str = "direct",
+    revision: int = 1,
 ) -> dict:
-    files, record = capture_inputs(archive, expected_sha256, core_commit)
+    files, record = capture_inputs(
+        archive,
+        expected_sha256,
+        core_commit,
+        installation_owner=installation_owner,
+        revision=revision,
+    )
     selection = native_selection(repository)
     for name, claim in selection["entries"].items():
         if hashlib.sha256(files["native/" + name]).hexdigest() != claim["sha256"]:
@@ -131,6 +174,7 @@ def prepare(
     packaged = write_archive(contents, output / "prepared-runtime.zip")
     report = {
         "qualified": False,
+        **build_selection(installation_owner, revision),
         "passed": True,
         "instance_created": False,
         "core_commit": core_commit,
@@ -147,6 +191,8 @@ def prepare(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
+    parser.add_argument("--revision", type=int, required=True)
     for name in ("repository", "archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("expected-sha256", "core-commit"):

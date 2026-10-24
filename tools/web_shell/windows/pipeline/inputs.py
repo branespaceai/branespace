@@ -10,9 +10,22 @@ import urllib.request
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.preparation import tree
 
 HERE = Path(__file__).resolve().parent
+NUGET_INPUT = "nuget.commandline.nupkg"
+
+
+def build_selection(installation_owner: str, revision: int) -> dict:
+    if (
+        type(installation_owner) is not str
+        or installation_owner not in {"direct", "chocolatey"}
+        or type(revision) is not int
+        or not 1 <= revision <= 9999
+    ):
+        raise ReleaseValidationError("An explicit Windows owner and package revision are required")
+    return {"installation_owner": installation_owner, "revision": revision}
 
 
 def digest(path: Path) -> str:
@@ -21,6 +34,8 @@ def digest(path: Path) -> str:
 
 
 def public_url(value: str) -> None:
+    if value == verifier.PACKAGE_URL:
+        return
     url = urllib.parse.urlsplit(value)
     if (
         url.scheme != "https"
@@ -29,7 +44,7 @@ def public_url(value: str) -> None:
         or url.query
         or url.fragment
     ):
-        raise ReleaseValidationError("Build input is not a selected public Python download")
+        raise ReleaseValidationError("Build input is not a selected public dependency download")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
