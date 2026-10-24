@@ -69,3 +69,14 @@ reinstall and another removal. The native owner published the exact revised iner
 application, while Chocolatey recorded the matching package version. The job used
 disposable signing identities and opened no instance. The 24 focused Python
 recipe/update-selection tests and repository structure checks also passed.
+
+
+A separate issued-identity feasibility check on 2026-10-24 proved the standard
+NuGet package-signing route: CodeSignTool signed one inert file-only package;
+Microsoft's native verifier checked the pinned author and timestamp; Chocolatey
+2.7.4 installed and removed it in an isolated standard-user directory. The
+native verifier also rejected a different signer, changed contents and unsigned
+input. See [the signing record](../signing/README.md#native-nuget-feasibility).
+This does not establish automatic Chocolatey verification of signer pins or
+complete the application Update path. The verifier is not bundled in product
+applications yet.

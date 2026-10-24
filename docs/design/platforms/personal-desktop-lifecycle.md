@@ -24106,3 +24106,34 @@ Windows client release, a running-instance update, HTTPS delivery, Chocolatey,
 or complete hosted build/sign/upload orchestration. Maintained Homebrew
 integration, the remaining combined workflow and explicit qualification are
 still open. No canonical release, public publication or dependent pin changed.
+
+
+### 2026-10-24 — native signed Chocolatey package feasibility
+
+The issued certificate now signs standard NuGet `.nupkg` containers through
+CodeSignTool. Private [run 40055474849](https://github.com/branespaceai/branespace/actions/runs/40055474849)
+at `2b776de278198b080fd35d038c15a0078591fdeb` made one signing request
+with malware protection enabled. Microsoft's pinned NuGet 7.9.0 verifier
+accepted the exact author certificate and timestamp. The Windows job took
+2 minutes 33 seconds. Its predecessor, run `40055199131`, reached no signing
+request: missing explicit secret forwarding in the new reusable workflow was
+refused before vendor contact. Only the four named eSigner secrets are now
+forwarded; the restricted environment and private R&D branch remain required.
+
+Seven signing-gate tests and four native cases passed: unchanged signed contents
+accepted; wrong author, changed contents and unsigned input refused. A separate
+VM check verified the signed result again and used actual Chocolatey 2.7.4 to
+install and remove its inert README-only payload. It used a fresh standard-user
+Chocolatey directory and preserved machine/user environment settings. No
+Branespace application, instance, database, certificate store or production
+Worker was changed. No new signature was requested by the VM check.
+
+Evidence is retained at
+`/private/tmp/brane-nuget-verification-20261024/complete-result.json`, with raw
+native diagnostic logs alongside it. The signed package is 12,476 bytes with
+SHA-256 `89073d62f04ef1250a63e4fa783ed1575a9705bd38d12b4171563c76bb850ea9`.
+This proves a native container route for authenticating complete Chocolatey
+recipes. Product bundling, exact proposal matching and delegation to Chocolatey
+from in-app Update are still unfinished; no unsupported claim of automatic
+Chocolatey signer-pin verification is made. The full application package-manager
+rehearsal, maintained Homebrew integration and qualification also remain open.

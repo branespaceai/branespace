@@ -169,8 +169,8 @@ no instance creation, running-instance update or Windows client qualification.
 
 The `windows-signing-nuget` focused check signs one fixed inert `.nupkg`, then
 uses Microsoft's NuGet 7.9.0 verifier with the existing owner certificate pin.
-Select `signing_access_only=false` explicitly. The package contains only a
-readme and is never installed or published. This is preparation for authenticating
+Select `signing_access_only=false` explicitly. The signing job never installs or publishes the package, which contains only a
+readme. This is preparation for authenticating
 Chocolatey recipe contents; it does not finish Chocolatey's in-app Update path.
 
 Before the signing step receives credentials, four native checks accept an
@@ -196,3 +196,25 @@ signing step. No other repository secrets are inherited.
 
 References: [Microsoft native verification](https://learn.microsoft.com/en-us/nuget/reference/cli-reference/cli-ref-verify)
 and [SSL.com NuGet signing](https://www.ssl.com/how-to/code-signing-nuget-packages-with-esigner/).
+
+
+Private [run 40055474849](https://github.com/branespaceai/branespace/actions/runs/40055474849)
+passed at `2b776de278198b080fd35d038c15a0078591fdeb` on 2026-10-24.
+The Windows job took 2 minutes 33 seconds and made one signing request with
+malware protection enabled. Native NuGet verification accepted the exact owner
+certificate, author signature and timestamp. No CKA/key-store installation was
+needed for this route.
+
+The Windows VM independently verified the 12,476-byte signed inert package,
+SHA-256 `89073d62f04ef1250a63e4fa783ed1575a9705bd38d12b4171563c76bb850ea9`.
+Chocolatey 2.7.4 then installed and removed that file-only fixture in a fresh
+standard-user directory. Machine/user environment settings were unchanged; no
+Branespace application, instance or database was installed. The earlier run
+`40055199131` stopped before any signing request because the reusable caller had
+not explicitly forwarded its environment secrets. Its failure log is retained.
+
+The combined local result is
+`/private/tmp/brane-nuget-verification-20261024/complete-result.json`. Seven
+focused signing tests, four native signature acceptance/refusal cases, native
+package construction, Ruff, YAML checks and repository structure checks passed.
+The full Chocolatey application and in-app Update integration remain open.
