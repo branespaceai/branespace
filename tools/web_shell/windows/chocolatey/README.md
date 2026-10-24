@@ -2,6 +2,8 @@
 
 This renderer creates a private, explicit-release recipe for the existing Windows
 bootstrap. It does not publish a package or establish release qualification.
+The complete signed application install/update/removal rehearsal passed on
+2026-10-24; see the final checkpoint below. Public feed publication is deferred.
 
 From the repository root, run:
 
@@ -124,8 +126,9 @@ avoiding a second network download. Success requires both the exact manager
 inventory and the selected installed distribution. An uncertain transaction is
 retained for inspection, without killing or repeating it.
 
-This remains R&D. The full signed application with running instances, hosted
-Chocolatey publication and release qualification remain required.
+This remains R&D. The later checkpoint below records the full signed application
+and hosted running-instance cycle. Public Chocolatey publication and final release
+qualification remain separate owner decisions.
 
 The combined admission and existing Chocolatey lifecycle passed on 2026-10-24 at
 `80a6a74c0745f4adcf78d43409d5fbe6c6916f47` in
@@ -291,10 +294,22 @@ service, package, task, origin and storage binding remained unchanged. Read-only
 candidate preflight passed; no installed-application hold remained.
 
 A completed inactive fixture was archived to the Mac with verified file hashes
-before its VM copy was removed. A fresh attempt then started with 1.28 GB free.
-The Mac's NetBird login was lost during observation, so its outcome remains
-unconfirmed pending readback. Do not repeat Update. The full actual-manager
-upgrade/removal cycle is still open; earlier inert-package passes do not close
-it. Receipts and diagnostics are under
-`/private/tmp/brane-choco-complete-20261024`. This remains R&D, with final release
-qualification and public package-feed publication outside the current work.
+before its VM copy was removed. A fresh attempt started with 1.28 GB free. NetBird
+lost login during observation; after reauthentication, the saved receipt confirmed
+successful completion in 239.278 seconds, without replaying either attempt.
+
+Update `be0ed834-165e-4a93-8e6b-1225e2ff6c90` published revision 2 and restarted
+the real Core/Shell. Ordinary-account verification confirmed the original task
+definition, installation identity, origin and selected storage identity, plus a
+new runtime generation and completed private/registration records.
+
+Normal Chocolatey uninstall then used the vendor uninstaller while the instance
+was running. It completed in 36.985 seconds, leaving no installed package,
+application, task, public consumer registry or application hold. A final check as
+the ordinary owner confirmed that private instance metadata, storage binding and
+the nonempty database remained. The administrator did not open that private data.
+
+This completes the scoped full application install, hosted installed Update and
+normal manager-removal cycle. Receipts and diagnostics are under
+`/private/tmp/brane-choco-complete-20261024`. This remains R&D; final release
+qualification and public package-feed publication are outside this goal.

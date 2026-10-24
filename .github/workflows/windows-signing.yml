@@ -146,4 +146,3 @@ jobs:
             ${{ runner.temp }}/branespace-signing-probe/payload/
             ${{ runner.temp }}/branespace-signing-probe/nuget-output/
             ${{ runner.temp }}/branespace-signing-probe/result.json
-
