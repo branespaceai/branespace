@@ -31,7 +31,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-signing, windows-signing-nuget, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -259,7 +259,7 @@ jobs:
 
   windows-chocolatey:
     needs: change-scope
-    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-chocolatey') }}
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-chocolatey' || inputs.focused_check == 'windows-chocolatey-custody') }}
     name: Windows / Chocolatey lifecycle (unqualified)
     runs-on: windows-2025
     timeout-minutes: 8
@@ -269,13 +269,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Inspect native manager custody without installation
+        if: ${{ inputs.focused_check == 'windows-chocolatey-custody' }}
+        shell: powershell
+        timeout-minutes: 2
+        run: ./tests/unit/release/web_shell_delivery/windows_bootstrap/manager_inspection.ps1
+
       - name: Install recipe-rendering Python
+        if: ${{ inputs.focused_check != 'windows-chocolatey-custody' }}
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.14.5"
           architecture: x64
 
       - name: Exercise a private Chocolatey feed with signed inert applications
+        if: ${{ inputs.focused_check != 'windows-chocolatey-custody' }}
         shell: powershell
         timeout-minutes: 6
         env:

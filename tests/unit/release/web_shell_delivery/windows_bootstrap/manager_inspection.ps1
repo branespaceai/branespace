@@ -1,0 +1,22 @@
+# Read-only hosted diagnostic. It changes no manager, trust store or application.
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+if($env:GITHUB_ACTIONS -cne 'true'){throw 'Hosted diagnostic only.'}
+$path=Join-Path $PSScriptRoot '../../../../../tools/web_shell/windows/chocolatey/protected.cs'
+$source=[IO.File]::ReadAllText($path)
+# Keep detailed host ACL facts in this disposable diagnostic, not product errors.
+$source=$source.Replace('throw new IOException("Chocolatey has ordinary-user-writable inputs.");',
+    'throw new IOException("manager-write-rule sid="+ace.SecurityIdentifier.Value+" mask="+((uint)ace.AccessMask).ToString("x")+" admitted="+admitted.ToString("x")+" flags="+ace.AceFlags);')
+$source=$source.Replace('} catch {handle.Dispose();throw;}',
+    '} catch(Exception error) {error.Data["inspected_path"]=path;handle.Dispose();throw;}')
+Add-Type -TypeDefinition $source
+$root=[Environment]::GetEnvironmentVariable('ChocolateyInstall','Machine')
+if(-not $root){$root=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'}
+$report=[ordered]@{qualified=$false;read_only=$true;manager_root=$root;accepted=$false}
+try {$held=[Branespace.ChocolateyTools]::new($root);$held.Dispose();$report.accepted=$true}
+catch {
+    $error=$_.Exception.GetBaseException()
+    $report.refusal=$error.Message
+    $report.path=$error.Data['inspected_path']
+}
+$report|ConvertTo-Json
