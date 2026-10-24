@@ -11,7 +11,7 @@ import hashlib
 import re
 import sys
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
@@ -66,6 +66,10 @@ def _retained(anchor, *, pending_id=None):
         update_id = pending_id
     phases = (
         {
+            "prepared",
+            "stopping",
+            "stopped",
+            "backing_up",
             "backed_up",
             "admitting_storage",
             "storage_admitted",
@@ -257,6 +261,7 @@ class WindowsPendingRecovery:
     installed: Path
     selection_digest: str
     retained: tuple
+    prepublication: bool
 
     @property
     def unfinished(self):
@@ -319,11 +324,6 @@ def _pending_plan(consumer, entry, storage_intent, spec, installed, update_id, a
         ):
             raise DesktopServiceError("storage_selection_changed")
         backup = inspect_update_backup(attempt, plan, scope=scope, publication=intent)
-        # The native file journal may already contain moves. No new backup can
-        # be invented after that point; Apply must verify the retained archive
-        # under fresh exclusive storage custody before allowing another move.
-        if backup["backup_required"] and backup["manifest_digest"] is None:
-            raise DesktopServiceError("update_storage_recovery_required")
     if consumer.selection == plan.after and binding != plan.storage_after:
         raise DesktopServiceError("update_registration_changed")
     journal = registration._read(consumer.paths)
@@ -347,7 +347,11 @@ def _pending_package_snapshot(request, update_id, candidate_spec):
     file completion, whose receipt necessarily replaces that record. Every
     mutating phase separately requires fresh native/runtime/storage custody.
     """
-    from branespace.app.runtime.custody.application import windows_update_recovery_reservation
+    from branespace.app.runtime.custody.application import (
+        ApplicationCustodyError,
+        windows_update_prepublication,
+        windows_update_recovery_reservation,
+    )
     from branespace.app.runtime.custody.registrations import _registration_facts
 
     if sys.platform != "win32":
@@ -387,6 +391,33 @@ def _pending_package_snapshot(request, update_id, candidate_spec):
                     strict=True,
                 )
             )
+            prepublication = _state["phase"] in {
+                "prepared",
+                "stopping",
+                "stopped",
+                "backing_up",
+            } or any(
+                item[4]["backup_required"] and item[4]["manifest_digest"] is None
+                for item in observed
+            )
+            if prepublication:
+                # Fresh capture is admissible only before every native move,
+                # with every private selection and storage binding still old.
+                try:
+                    with windows_update_prepublication(installed, update_id, digest) as checkpoint:
+                        for consumer, (plan, _scope, binding, publication, _backup) in zip(
+                            snapshot.consumers, observed, strict=True
+                        ):
+                            if (
+                                consumer.selection != plan.before
+                                or binding != plan.storage_before
+                                or publication is not None
+                                or registration._read(consumer.paths) is not None
+                            ):
+                                raise DesktopServiceError("update_storage_recovery_required")
+                        checkpoint()
+                except ApplicationCustodyError as error:
+                    raise DesktopServiceError("update_storage_recovery_required") from error
             plans = tuple(item[0] for item in observed)
             registration.reconcile_registration_origin(
                 snapshot, plans, expected_sha256=value["private_registrations_sha256"]
@@ -411,6 +442,7 @@ def _pending_package_snapshot(request, update_id, candidate_spec):
             installed,
             digest,
             retained,
+            prepublication,
         )
         snapshot.require_current()
 
@@ -418,13 +450,21 @@ def _pending_package_snapshot(request, update_id, candidate_spec):
 @contextmanager
 def pending_package_recovery(request, update_id, candidate_spec):
     """Read-only inspection; retain and recheck the pending proof throughout."""
-    from branespace.app.runtime.custody.application import windows_update_recovery_reservation
+    from branespace.app.runtime.custody.application import (
+        windows_update_prepublication,
+        windows_update_recovery_reservation,
+    )
 
     with (
         _pending_package_snapshot(request, update_id, candidate_spec) as pending,
         windows_update_recovery_reservation(
             pending.installed, update_id, pending.selection_digest
         ) as proof,
+        (
+            windows_update_prepublication(pending.installed, update_id, pending.selection_digest)
+            if pending.prepublication
+            else nullcontext()
+        ),
     ):
         yield pending
         if _retained(pending.snapshot._anchor, pending_id=update_id) != pending.retained:

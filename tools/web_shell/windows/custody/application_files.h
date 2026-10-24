@@ -43,7 +43,7 @@ struct branespace_windows_update_guard {
     BranespaceWindowsUpdateGuard *retained;
     BY_HANDLE_FILE_INFORMATION root, entries[2];
     enum branespace_windows_guard_mode mode;
-    int claimed, materialized, publishing;
+    int claimed, materialized, publishing, checkpointed;
     int completion_started, journal_archived;
     BYTE intent[4096];
     DWORD length;

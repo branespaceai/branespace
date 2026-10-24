@@ -26,7 +26,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | --- | --- | --- |
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Complete signed running-instance Update and repair, installed desktop/setup composition, and hosted build/sign/upload orchestration |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Complete early interrupted-update repair, installed desktop/setup composition, and hosted build/sign/upload orchestration; the full publisher-signed normal running update now passes |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
 | Updates, backup and recovery | The real two-account Windows running update and a fresh schema-changing update both complete normally, including final acknowledgement and verified pre-update backup; both preserve task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance and two-account running-instance Windows repair complete original-attempt recovery and reuse the required backup; shared macOS GUI approval and cancellation both pass with a signed disposable app | Complete install/update/remove rehearsals |
 
@@ -24255,3 +24255,53 @@ idle task, application reservation and private instance remain untouched. A fres
 full update with both wait corrections, explicit recovery before the first file
 publication, and final package-manager inventory/removal checks remain open.
 No production release, public publication or qualification was performed.
+
+
+### 2026-10-24 — complete publisher-signed Windows update and early repair
+
+The fresh complete application built from private Core/Shell source
+`260d5bbde241f9b0da0014ea19eb63a90143f229` now completes a normal running-instance
+update without a manual completion readback. Its native installer returned zero
+with `update-complete`. Ordinary-owner verification confirmed the same running
+task, Core/Shell origin, storage identity, admitted compatible storage and both
+private and public completion records. Cooperative shutdown and removal of the
+disposable registration then passed. Application and instance files remain.
+
+The candidate used the real pinned publisher and timestamp, with no temporary
+test certificate. [Private signing run 40081465333](https://github.com/branespaceai/branespace/actions/runs/40081465333)
+signed its catalog once. Manifest SHA-256:
+`d69c011b45a002b17c227e1bb9eb900c8cd7a21da213de39be0b21ba580c098e`;
+archive SHA-256:
+`e1f9dea07a5a71e723a31b1a9e87bd0c99923b2fbabc5ce3dde31ac61913aa41`.
+The exact update is `90990c46-3e8c-4e2f-91a5-7e4a1a2502e1`, under
+`C:\Program Files\BranespaceDeadlineRnD-1024`. Local `update.stdout` and
+`verify.stdout` are retained under
+`/private/tmp/brane-chocolatey-build-20261024/deadline-fixed`.
+This exercises the common native installer with the Chocolatey-owned application
+payload; it does not claim a complete real package-manager upgrade/recovery cycle.
+
+The next bounded correction records the existing six-object file checkpoint
+before any owner stop, instead of first recording it at application replacement.
+This gives explicit repair evidence for a cleanly stopped attempt that never
+moved files. A missing journal remains insufficient evidence; earlier failures
+without this checkpoint are retained and are not retried or rewritten.
+The later native write claim must match the original entry identities, lengths
+and last-write times. Native recovery continues the same journal and refuses
+partial records, contradictory layouts and busy or changed images.
+
+For an early private phase or an incomplete required backup, ordinary-account
+inspection additionally requires this complete checkpoint with no attempted
+moves, old selection/storage, no storage admission and no registration journal.
+Repair obtains fresh idle-task/runtime/storage custody and uses the existing
+explicit backup recovery contract before any file publication. Incomplete capture
+files remain; a separate recorded destination is used when necessary. A later
+file-publication phase still requires its original verified backup.
+
+Focused local verification passed 28 pending-inspection, participant and parser
+tests. A separate real SQLite regression interrupted manifest publication after
+capture, then exercised the Windows repair participant: the original capture
+remained, one new verified capture completed, and only then did the adapter admit
+the schema change. The test inventory validates 22,646 tests in 1,846 explicit
+modules; validation is discovery, not execution of that inventory. Native Windows
+checkpoint and ordinary-account permission verification are still pending at this
+checkpoint. This is private R&D, not release qualification or public publication.

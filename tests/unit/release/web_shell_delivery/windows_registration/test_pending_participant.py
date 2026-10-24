@@ -76,6 +76,49 @@ class PendingWindowsParticipantFixture(PendingWindowsRecoveryFixture):
 
 
 class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
+    def test_early_idle_repair_rechecks_checkpoint_and_preserves_instance(self):
+        self.phase("stopped")
+        original = database_path(self.home).read_bytes()
+        with (
+            patch.object(
+                native_application,
+                "windows_update_prepublication",
+                side_effect=lambda *args: nullcontext(self.pending_proof),
+            ) as checkpoint,
+            patch.object(
+                personal_backup,
+                "recover_update_backups",
+                wraps=personal_backup.recover_update_backups,
+            ) as recover,
+        ):
+            status, responses = self.protocol(
+                ("prepare", "stop", "backup", "admit", "select", "publish", "complete")
+            )
+        self.assertEqual(status, 0, responses)
+        self.assertEqual(responses[-1], "completed")
+        self.assertGreaterEqual(checkpoint.call_count, 4)
+        recover.assert_called_once()
+        self.assertEqual(database_path(self.home).read_bytes(), original)
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.admit.assert_not_called()
+        self.start.assert_not_called()
+
+    def test_checkpoint_loss_during_prepare_preserves_original_early_phase(self):
+        self.phase("stopped")
+        with patch.object(
+            native_application,
+            "windows_update_prepublication",
+            side_effect=[
+                nullcontext(self.pending_proof),
+                native_application.ApplicationCustodyError("lost"),
+            ],
+        ):
+            self.assertEqual(self.protocol(("prepare",)), (1, ["inspected", "unavailable"]))
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "stopped")
+        self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
+        self.admit.assert_not_called()
+        self.start.assert_not_called()
+
     def test_protocol_failure_records_source_locations_without_private_error_text(self):
         with patch.object(
             native_resume.WindowsPackageRepair,

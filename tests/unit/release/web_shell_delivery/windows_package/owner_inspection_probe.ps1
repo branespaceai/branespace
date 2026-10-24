@@ -291,6 +291,7 @@ try {
         $code = "import sys;sys.path.insert(0,sys.argv[1]);from tests.unit.release.web_shell_delivery.windows_registration.recovery_gap_probe import main;main()"
         $arguments = '-I -B -c "{0}" "{1}" "{2}"' -f $code,(Get-Location).Path,$directoryFixture
         $client = StartChild (Join-Path $env:pythonLocation 'python.exe') $arguments $true 'ordinary-gap-recovery'
+        Line $client 'ordinary-unmoved-checkpoint-and-changed-object-refusals-verified'
         Line $client 'ordinary-recovery-gap-record-held'
         & (Join-Path $work 'DirectoryCustodyProbe.exe') $directoryFixture recover-gap
         if ($LASTEXITCODE -ne 0) { throw 'Native publication could not continue under ordinary pending-record read.' }

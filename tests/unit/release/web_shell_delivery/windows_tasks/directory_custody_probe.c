@@ -93,6 +93,7 @@ static int publication_case(const wchar_t *parent, const wchar_t *name, int faul
     if (!check(branespace_windows_update_stage_materialized(next, &root) == 0 && root == INVALID_HANDLE_VALUE, "stage-admit") ||
         !check(branespace_windows_update_guard(app, reservation, sizeof(reservation)-1, BRANESPACE_GUARD_RESERVE, &old) == 0, "old-reserve") ||
         !check(branespace_windows_update_guard_publish(old, next) == BRANESPACE_GUARD_INVALID, "publish-before-claim-refused") ||
+        !check(branespace_windows_update_guard_checkpoint(old, next) == 0, "original-checkpoint") ||
         !check(branespace_windows_update_guard_claim(old) == 0, "old-claim")) goto done;
     if (fault == 1 && !sealed_directory(previous)) goto done;
     if (fault == 2) {
@@ -164,6 +165,7 @@ static int completion_case(const wchar_t *parent, int fault) {
     if (branespace_windows_update_stage_materialized(next, &directory) ||
         branespace_windows_update_guard(app, reservation, sizeof(reservation)-1, BRANESPACE_GUARD_RESERVE, &old) ||
         !check(branespace_windows_update_guard_complete(old, next) == BRANESPACE_GUARD_INVALID, "completion-before-claim") ||
+        branespace_windows_update_guard_checkpoint(old, next) ||
         branespace_windows_update_guard_claim(old) ||
         !check(branespace_windows_update_guard_complete(old, next) == BRANESPACE_GUARD_INVALID, "completion-before-publication") ||
         branespace_windows_update_guard_publish(old, next)) goto done;
@@ -242,6 +244,82 @@ static int read_buffer(const wchar_t *path, char *bytes, DWORD *length) {
     return ok;
 }
 
+/* A real read holder remains alive while the product flushes its checkpoint.
+ * Losing the installer before claim leaves zero moves, not an absent journal. */
+static int checkpoint_case(const wchar_t *parent, unsigned fault) {
+    struct checkpoint_paths {
+        wchar_t app[PATH_CAPACITY], stage[PATH_CAPACITY], path[PATH_CAPACITY];
+        wchar_t journal[PATH_CAPACITY], exchange[PATH_CAPACITY];
+    } *p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*p));
+    if (!p) return 0;
+    BranespaceWindowsUpdateGuard *old = NULL, *next = NULL;
+    HANDLE directory = INVALID_HANDLE_VALUE, reader = INVALID_HANDLE_VALUE;
+    char before[4096], after[4096]; DWORD before_size = 0, after_size = 0;
+    int ok = 0;
+    if (FAILED(StringCchPrintfW(p->app, PATH_CAPACITY, L"%s\\checkpoint-%u", parent, fault)) ||
+        FAILED(StringCchPrintfW(p->journal, PATH_CAPACITY, L"%s\\.checkpoint-%u.branespace-update-pending.files", parent, fault)) ||
+        FAILED(StringCchPrintfW(p->exchange, PATH_CAPACITY, L"%s.branespace-exchange.%s", p->app, identity)) ||
+        !tree(p->app, "old") || branespace_windows_update_stage(p->app, reservation, sizeof(reservation)-1, &next) ||
+        FAILED(StringCchCopyW(p->stage, PATH_CAPACITY, branespace_windows_update_stage_path(next))) || !tree(p->stage, "new")) goto done;
+    directory = bw_open_path(p->stage, 1);
+    if (branespace_windows_update_stage_materialized(next, &directory) ||
+        FAILED(StringCchPrintfW(p->path, PATH_CAPACITY, L"%s\\bin\\Branespace.exe", p->app))) goto done;
+    reader = CreateFileW(p->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (!check(reader != INVALID_HANDLE_VALUE, "original-reader-alive") ||
+        branespace_windows_update_guard(p->app, reservation, sizeof(reservation)-1, BRANESPACE_GUARD_RESERVE, &old) ||
+        !check(branespace_windows_update_guard_checkpoint(old, next) == 0, "checkpoint-before-image-exit") ||
+        !check(branespace_windows_update_guard_checkpoint(old, next) == BRANESPACE_GUARD_INVALID, "checkpoint-one-shot") ||
+        !check(branespace_windows_update_guard_publish(old, next) == BRANESPACE_GUARD_INVALID, "checkpoint-grants-no-publication")) goto done;
+    if (fault != 5) { CloseHandle(reader); reader = INVALID_HANDLE_VALUE; }
+    if (fault == 4) {
+        HANDLE changed = CreateFileW(p->path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD written = 0;
+        if (changed == INVALID_HANDLE_VALUE) goto done;
+        int appended = WriteFile(changed, "changed", 7, &written, NULL) && written == 7;
+        CloseHandle(changed);
+        if (!appended || !check(branespace_windows_update_guard_claim(old) != 0, "changed-checkpoint-refuses-claim") ||
+            !check(branespace_windows_update_guard_claim(old) == BRANESPACE_GUARD_INVALID, "failed-claim-not-repeated")) goto done;
+    }
+    branespace_windows_update_guard_close(old); old = NULL;
+    branespace_windows_update_guard_close(next); next = NULL;
+    if (fault == 7) {
+        ok = marker_matches(p->app) && marker_matches(p->stage);
+        if (ok) puts("unmoved-checkpoint-retained-for-private-backup-reader");
+        goto done;
+    }
+    if (fault == 1) {
+        HANDLE changed = CreateFileW(p->path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD written = 0;
+        if (changed == INVALID_HANDLE_VALUE) goto done;
+        int appended = WriteFile(changed, "changed", 7, &written, NULL) && written == 7;
+        CloseHandle(changed); if (!appended) goto done;
+    }
+    if (fault == 2 && (!DeleteFileW(p->journal) || !fixture_file(p->journal, "partial-checkpoint"))) goto done;
+    if (fault == 3 && !sealed_directory(p->exchange)) goto done;
+    if (!read_buffer(p->journal, before, &before_size)) goto done;
+    char intent[sizeof(reservation)]; memcpy(intent, reservation, sizeof(intent));
+    if (fault == 6) intent[sizeof(intent)-3] = '0';
+    int recovered = branespace_windows_update_recover_files(p->app, intent, sizeof(intent)-1, &old, &next);
+    if (fault) {
+        if (!check(recovered != 0 && !old && !next, "unproven-original-recovery-refused") ||
+            !read_buffer(p->journal, after, &after_size) ||
+            !check(before_size == after_size && !memcmp(before, after, before_size), "checkpoint-refusal-preserves-journal") ||
+            !check(marker_matches(p->app) && marker_matches(p->stage), "checkpoint-refusal-preserves-holds")) goto done;
+    } else {
+        if (!check(recovered == 0 && old && next, "unmoved-checkpoint-recovered") ||
+            !check(branespace_windows_update_guard_complete(old, next) == 0, "unmoved-checkpoint-completed") ||
+            FAILED(StringCchPrintfW(p->path, PATH_CAPACITY, L"%s\\body.txt", p->app)) ||
+            !check(read_matches(p->path, "new", 0), "unmoved-checkpoint-installed-new-body")) goto done;
+    }
+    printf("pre-stop-checkpoint fault=%u verified\n", fault); ok = 1;
+done:
+    if (reader != INVALID_HANDLE_VALUE) CloseHandle(reader);
+    if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
+    if (old) branespace_windows_update_guard_close(old);
+    if (next) branespace_windows_update_guard_close(next);
+    HeapFree(GetProcessHeap(), 0, p); return ok;
+}
+
 /* Fault only the flushed journal boundary, not the filesystem operation. Both
  * sides of every move are therefore actual states left by the product writer. */
 static int recovery_case(const wchar_t *parent, unsigned phase, int after, unsigned damage) {
@@ -264,6 +342,7 @@ static int recovery_case(const wchar_t *parent, unsigned phase, int after, unsig
     directory = bw_open_path(p->stage, 1);
     if (branespace_windows_update_stage_materialized(next, &directory) ||
         branespace_windows_update_guard(p->app, reservation, sizeof(reservation)-1, BRANESPACE_GUARD_RESERVE, &old) ||
+        branespace_windows_update_guard_checkpoint(old, next) ||
         branespace_windows_update_guard_claim(old)) goto done;
     if (phase == 13 && branespace_windows_update_guard_publish(old, next)) goto done;
     fault_step = recovery_steps[phase]; fault_after = after;
@@ -427,6 +506,8 @@ int wmain(int argc, wchar_t **argv) {
         if (!completion_case(argv[1], fault)) goto done;
     }
 #ifdef BRANESPACE_PUBLICATION_TEST_FAULTS
+    for (unsigned fault = 0; fault <= 7; ++fault)
+        if (!checkpoint_case(argv[1], fault)) goto done;
     for (unsigned phase = 0; phase < 14; ++phase)
         for (int after = 0; after <= 1; ++after)
             if (!recovery_case(argv[1], phase, after, 0)) goto done;

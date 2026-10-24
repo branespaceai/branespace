@@ -175,7 +175,7 @@ done:
     return result;
 }
 
-enum publication_phase { PREPARED, PLACING, PLACED, COMPLETING, COMPLETED, RELEASING_IMAGES, RUNTIME_ALLOWED };
+enum publication_phase { PREPARED, CHECKPOINTING, CHECKPOINTED, PLACING, PLACED, COMPLETING, COMPLETED, RELEASING_IMAGES, RUNTIME_ALLOWED };
 struct bw_candidate_publication {
     BwVerifiedCandidate *worker;
     BranespaceWindowsUpdateGuard *stage;
@@ -240,9 +240,20 @@ BwCandidatePublication *bw_publication_recover(BwVerifiedCandidate *worker,
     return NULL;
 }
 
+int bw_publication_checkpoint(BwCandidatePublication *p, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard *installed) {
+    if (!p || p->thread != GetCurrentThreadId() || p->phase != PREPARED || p->worker != worker ||
+        !bw_candidate_current(worker)) return 0;
+    p->phase = CHECKPOINTING;
+    if (branespace_windows_update_guard_checkpoint(installed, p->stage) != BRANESPACE_GUARD_OK ||
+        !bw_candidate_current(worker)) return 0;
+    p->phase = CHECKPOINTED;
+    return 1;
+}
+
 int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *worker,
     BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length) {
-    if (!p || p->thread != GetCurrentThreadId() || p->phase != PREPARED || p->worker != worker ||
+    if (!p || p->thread != GetCurrentThreadId() || p->phase != CHECKPOINTED || p->worker != worker ||
         !intent || length != p->length || memcmp(intent, p->intent, length) ||
         !bw_candidate_current(worker)) return 0;
     p->phase = PLACING;

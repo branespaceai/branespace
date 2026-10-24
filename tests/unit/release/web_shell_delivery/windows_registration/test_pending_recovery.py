@@ -44,6 +44,43 @@ class PendingWindowsRecoveryFixture(CompletedWindowsRepairFixture):
 
 
 class PendingWindowsRecoveryTests(PendingWindowsRecoveryFixture):
+    def test_stopped_early_attempt_requires_protected_unmoved_checkpoint(self):
+        self.phase("stopping")
+        with patch.object(
+            native_application,
+            "windows_update_prepublication",
+            side_effect=lambda *args: nullcontext(self.pending_proof),
+            create=True,
+        ) as checkpoint:
+            with self.inspect() as pending:
+                self.assertTrue(pending.prepublication)
+                self.assertEqual(pending.bindings, (self.plan.storage_before,))
+                self.assertEqual(pending.publications, (None,))
+            checkpoint.assert_called_with(self.app, self.update_id, self.intent["selection_sha256"])
+        self.start.assert_not_called()
+        self.admit.assert_not_called()
+
+    def test_early_repair_refuses_missing_or_changed_native_checkpoint(self):
+        original = self.paths.selection.read_bytes(), database_path(self.home).read_bytes()
+        for phase in ("prepared", "stopping", "stopped", "backing_up"):
+            self.phase(phase)
+            with (
+                self.subTest(phase=phase),
+                patch.object(
+                    native_application,
+                    "windows_update_prepublication",
+                    side_effect=native_application.ApplicationCustodyError("checkpoint changed"),
+                ),
+                self.assertRaisesRegex(DesktopServiceError, "update_storage_recovery_required"),
+                self.inspect(),
+            ):
+                self.fail("Missing or changed checkpoint admitted early repair")
+        self.assertEqual(
+            (self.paths.selection.read_bytes(), database_path(self.home).read_bytes()), original
+        )
+        self.start.assert_not_called()
+        self.admit.assert_not_called()
+
     def test_missing_application_keeps_exact_private_inventory_without_effects(self):
         self.app.rename(self.root / "previous")
         original = (

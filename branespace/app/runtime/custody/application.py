@@ -349,6 +349,170 @@ def windows_update_recovery_reservation(application, update_id, selection_digest
         yield require
 
 
+def _publication_checkpoint(raw, request):
+    """Admit only the complete existing journal before its first attempted move."""
+    prefix = b"branespace.windows_application_publication.v1\n" + request
+    if not raw.startswith(prefix) or len(raw) > 4096:
+        raise ApplicationCustodyError("The original application checkpoint is unavailable.")
+    rows = raw[len(prefix) :].splitlines(keepends=True)
+    if len(rows) != 6:
+        raise ApplicationCustodyError("The original application checkpoint is unavailable.")
+    facts = {}
+    for number, row in zip((0, 1, 2, 4, 3, 5), rows, strict=True):
+        if re.fullmatch(rb"(?:0|[1-9][0-9]{0,9})(?: (?:0|[1-9][0-9]{0,9})){7}\n", row) is None:
+            raise ApplicationCustodyError("The original application checkpoint is unavailable.")
+        values = tuple(map(int, row.split()))
+        if values[0] != number or any(value >= 2**32 for value in values):
+            raise ApplicationCustodyError("The original application checkpoint is unavailable.")
+        facts[number] = values[1:]
+    if (
+        len({value[:3] for value in facts.values()}) != 6
+        or len({value[0] for value in facts.values()}) != 1
+    ):
+        raise ApplicationCustodyError("The original application checkpoint is unavailable.")
+    return facts
+
+
+@contextmanager
+def windows_update_prepublication(application, update_id, selection_digest):
+    """Hold an unmoved native checkpoint for explicit private backup recovery.
+
+    Both original roots and four entry images must still be the recorded objects.
+    This reader never repairs files, grants image-write custody or authorizes a
+    database restore. A missing, partial or advanced journal is not this proof.
+    """
+    from contextlib import ExitStack
+
+    from branespace.app.runtime.desktop.files import DesktopServiceError
+    from branespace.app.runtime.desktop.inputs_windows import _ancestor, _inspect
+    from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
+    from branespace.app.runtime.plugins.artifact_windows_native import WindowsArtifactApi
+
+    try:
+        request = (
+            "branespace.windows_package_reservation.v1\n"
+            + update_id
+            + "\n"
+            + selection_digest
+            + "\n"
+        ).encode("ascii")
+        with windows_update_recovery_reservation(
+            application, update_id, selection_digest
+        ) as reservation:
+            api, native = WindowsArtifactApi(), _WindowsLeaseApi()
+            with ExitStack() as held:
+                parents = held.enter_context(api.root_chain(application.parent))
+                parent = parents[-1]
+                journal_name = "." + application.name + ".branespace-update-pending.files"
+                journal = held.enter_context(api.opened(parent, journal_name, directory=False))
+                journal_facts = _inspect(api, journal, profile="shared")
+                raw = api.read(journal, 4096)
+                expected = _publication_checkpoint(raw, request)
+                observations = []
+
+                def fact(handle):
+                    value = native.Information()
+                    if not native.info(handle, native.c.byref(value)):
+                        raise ApplicationCustodyError(
+                            "The original application checkpoint is unavailable."
+                        )
+                    return (
+                        value.volume,
+                        value.index_high,
+                        value.index_low,
+                        value.size_high,
+                        value.size_low,
+                        value.times[5],
+                        value.times[4],
+                    )
+
+                for tree, name in enumerate(
+                    (application.name, application.name + ".branespace-next." + update_id)
+                ):
+                    directory = held.enter_context(api.opened(parent, name, directory=True))
+                    root = _inspect(api, directory, profile="shared")
+                    if fact(directory)[:3] != expected[tree][:3]:
+                        raise ApplicationCustodyError(
+                            "The original application checkpoint changed."
+                        )
+                    observations.append((directory, root, expected[tree], True))
+                    binary = held.enter_context(api.opened(directory, "bin", directory=True))
+                    binary_facts = _inspect(api, binary, profile="shared")
+                    observations.append((binary, binary_facts, fact(binary), True))
+                    for index, leaf in enumerate(("Branespace.exe", "BranespaceService.exe")):
+                        image = held.enter_context(api.opened(binary, leaf, directory=False))
+                        before = _inspect(api, image, profile="shared")
+                        recorded = expected[2 + tree * 2 + index]
+                        if fact(image) != recorded:
+                            raise ApplicationCustodyError(
+                                "The original application checkpoint changed."
+                            )
+                        observations.append((image, before, recorded, False))
+
+                def ancestors():
+                    return tuple(
+                        (value.identity, value.attributes, value.links, value.directory, security)
+                        for value, security in (_ancestor(api, handle) for handle in parents)
+                    )
+
+                original_parents = ancestors()
+
+                absent = (
+                    (application.name + ".branespace-previous." + update_id, True),
+                    (
+                        "."
+                        + application.name
+                        + ".branespace-previous."
+                        + update_id
+                        + ".branespace-update-pending",
+                        False,
+                    ),
+                    (application.name + ".branespace-exchange." + update_id, True),
+                    (application.name + ".branespace-completed." + update_id, False),
+                    (application.name + ".branespace-completed." + update_id + ".files", False),
+                )
+
+                def require():
+                    reservation()
+                    if (
+                        _inspect(api, journal, profile="shared") != journal_facts
+                        or api.read(journal, 4096) != raw
+                        or ancestors() != original_parents
+                    ):
+                        raise ApplicationCustodyError(
+                            "The original application checkpoint changed."
+                        )
+                    for handle, original, recorded, directory in observations:
+                        current = _inspect(api, handle, profile="shared")
+                        actual = fact(handle)
+                        # Directory timestamps are not file content identity.
+                        # Recheck their identity and access throughout.
+                        if (
+                            current[1:] != original[1:]
+                            or current[0].identity != original[0].identity
+                            or (actual[:3] != recorded[:3] if directory else actual != recorded)
+                        ):
+                            raise ApplicationCustodyError(
+                                "The original application checkpoint changed."
+                            )
+                    for name, directory in absent:
+                        try:
+                            with api.opened(parent, name, directory=directory):
+                                raise ApplicationCustodyError(
+                                    "The original application checkpoint changed."
+                                )
+                        except FileNotFoundError:
+                            pass
+
+                require()
+                yield require
+                require()
+    except (OSError, PluginRuntimeArtifactError, DesktopServiceError) as error:
+        raise ApplicationCustodyError(
+            "The original application checkpoint is unavailable."
+        ) from error
+
+
 def require_windows_recovery_application(application, pending_update):
     """Admit missing application metadata only under its exact retained hold."""
     from branespace.app.runtime.desktop.inputs import directory

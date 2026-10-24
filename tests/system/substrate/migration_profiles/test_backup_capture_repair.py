@@ -207,3 +207,48 @@ with personal_storage_maintenance(home) as custody:
     assert contents(archive) == old_files and current_archive() != archive
     assert capture_settled_binding(home) == before
 """)
+
+    def test_windows_early_repair_retains_partial_capture_before_storage_admission(self):
+        self.exercise("""
+import os, threading
+from contextlib import nullcontext
+from branespace.app.runtime.custody.native_resume import WindowsPackageRepair
+with personal_storage_maintenance(home) as custody:
+    with patch.object(personal_backup.personal, 'publish_manifest', side_effect=interrupt):
+        interrupted(lambda: capture(custody))
+    original, old_files = read_json(record_path), contents(archive)
+    assert original['backup_required'] and original['manifest_digest'] is None
+    participant = WindowsPackageRepair.__new__(WindowsPackageRepair)
+    participant.owner, participant.active = (os.getpid(), threading.get_ident()), True
+    participant.state, participant.attempt = 'stopped', attempt
+    participant._persisted_phase, participant.request = 'backing_up', b'disposable request'
+    intent = {'disposable': True}
+    participant.pending = SimpleNamespace(
+        plans=(plan,), backups=(original,), prepublication=True,
+        snapshot=SimpleNamespace(consumers=(consumer,)), retained=(None, intent))
+    participant.preparation = SimpleNamespace(storage={home: custody})
+    participant.scopes, participant.intents = (expected,), (expected.intent,)
+    # Native checkpoint and idle-account proof have separate Windows coverage;
+    # capture provenance, exclusive storage custody and schema admission are real.
+    participant._pending_record = lambda: nullcontext()
+    def unchanged():
+        assert capture_settled_binding(home) == before
+    participant._unchanged = unchanged
+    write_bytes(attempt/'request', participant.request)
+    write_bytes(attempt/'intent.json', json_bytes(intent))
+    write_bytes(attempt/'state.json', json_bytes({
+        'schema': 'branespace.package_owner_update_state.v1', 'phase': 'backing_up'}))
+    with patch.object(storage, 'capture_selected_core_update_backup',
+                      wraps=storage.capture_selected_core_update_backup) as started:
+        assert participant.backup() == 'backed_up'
+        refuse(participant.backup, 'Repeated the explicit Windows backup command')
+    assert started.call_count == 1
+    assert read_json(record_path)['capture_ids'][:-1] == original['capture_ids']
+    assert read_json(record_path)['manifest_digest']
+    assert contents(archive) == old_files and current_archive() != archive
+    assert capture_settled_binding(home) == before
+    options = personal_backup.update_backup_arguments(attempt, plan, scope=expected)
+    storage.admit_selected_core_update(home, custody=custody, expected=expected, **options)
+    assert capture_settled_binding(home) == after
+    assert contents(archive) == old_files
+""")

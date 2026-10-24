@@ -27,7 +27,7 @@ static const char body[] = "branespace.windows_package_reservation.v1\nb9e6149a-
 static unsigned opens, prepares, stops, cancels, releases, reservations, claims, closes;
 static int bad_open, bad_prepare, bad_binding, bad_stop, bad_cancel, bad_reserve, bad_claim;
 static int stale, stale_on_stop, marker, guarded, bad_stage, bad_publish;
-static unsigned stages, publications, stage_releases, admissions;
+static unsigned stages, checkpoints, publications, stage_releases, admissions;
 static int bad_admit, bad_select;
 static unsigned selections, completions;
 static int bad_completion, thawed, bad_thaw, bad_record;
@@ -36,20 +36,20 @@ static int bad_private_completion, bad_allow_runtime;
 static unsigned runtime_allowed;
 static DWORD prepare_delay, backup_delay, budgets[2];
 static unsigned backups, holds;
-static int bad_backup, bad_hold, recovering;
+static int bad_backup, bad_hold, recovering, bad_checkpoint;
 static const char *scenario;
 
 static void check(int result, const char *message) {
     if (!result) { fprintf(stderr, "owner-group-contract %s: %s\n", scenario, message); exit(1); }
 }
 static void reset(const char *name) {
-    scenario = name; clock_now = 1000; recovering = 0;
+    scenario = name; clock_now = 1000; recovering = bad_checkpoint = 0;
     backups = holds = backup_delay = 0; bad_backup = bad_hold = 0;
     memset(&snapshot, 0, sizeof(snapshot)); memset(owners, 0, sizeof(owners));
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
     stale = stale_on_stop = marker = guarded = bad_stage = bad_publish = 0; prepare_delay = 5;
-    stages = publications = stage_releases = admissions = selections = completions = 0;
+    stages = checkpoints = publications = stage_releases = admissions = selections = completions = 0;
     bad_admit = bad_select = bad_completion = thawed = bad_thaw = bad_record = 0;
     thaws = record_publications = private_completions = 0;
     bad_private_completion = bad_allow_runtime = 0; runtime_allowed = 0;
@@ -105,6 +105,12 @@ BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *c, const wch
     check(c == &candidate && !wcscmp(application, app) && length == sizeof(body)-1 &&
         !memcmp(intent, body, length) && timeout && !prepares && !marker && !stages, "staging order/binding");
     ++stages; return bad_stage ? NULL : &publication;
+}
+int bw_publication_checkpoint(BwCandidatePublication *p, BwVerifiedCandidate *c,
+    BranespaceWindowsUpdateGuard *held) {
+    check(p == &publication && c == &candidate && held == &guard && marker && guarded &&
+        !recovering && !stops && !claims && !checkpoints, "checkpoint after stop/claim or without reservation");
+    ++checkpoints; return !bad_checkpoint;
 }
 int bw_publication_place(BwCandidatePublication *p, BwVerifiedCandidate *c,
     BranespaceWindowsUpdateGuard *held, const void *intent, DWORD length) {
@@ -182,7 +188,7 @@ int bw_owner_preparation_reservation(BwOwnerPreparation *o, char output[192], DW
     return 1;
 }
 int bw_owner_preparation_stop(BwOwnerPreparation *o, DWORD timeout) {
-    check(marker && (guarded || recovering) && prepares == 2 && o->state == 3 && timeout && timeout <= 120000,
+    check(marker && (guarded || recovering) && checkpoints == (recovering ? 0U : 1U) && prepares == 2 && o->state == 3 && timeout && timeout <= 120000,
           "stop before common reservation/all readiness");
     ++stops; o->state = 2; clock_now += 5;
     if (bad_stop == o->number) return 0;
@@ -269,6 +275,12 @@ int main(void) {
     stale = 1; check(!bw_owner_group_ready(g), "stale custody stayed ready");
     bw_owner_group_release(g); check(marker && claims == 1 && closes == 1 && releases == 2, "close lost hold");
     puts("all-account-preparation-precedes-stop-and-image-claim");
+
+    reset("checkpoint-failed"); g = prepared(); bad_checkpoint = 1;
+    check(!bw_owner_group_stop(g) && !stops && !claims && !backups && checkpoints == 1,
+        "checkpoint failure dispatched owner stop or backup");
+    retained(g);
+    puts("file-checkpoint-precedes-every-owner-stop-and-failure-is-terminal");
 
     reset("publication-order"); g = opened();
     check(!bw_owner_group_publish(g) && !publications && bw_owner_group_prepare(g) &&

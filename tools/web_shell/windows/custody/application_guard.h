@@ -42,6 +42,12 @@ int branespace_windows_update_stage_materialized(BranespaceWindowsUpdateGuard *g
  * cannot use this completion path. Failure retains pending/completion evidence
  * for explicit inspection; no failed or uncertain operation is replayed. */
 int branespace_windows_initial_complete(BranespaceWindowsUpdateGuard *guard);
+/* Flush the existing six-object publication journal before any owner stop.
+ * Old entries remain readable/mapped. This grants no write gate or move; claim
+ * must later match their exact identities, sizes and last-write times. Failed
+ * checkpointing is one-shot and leaves the reservation and partial journal. */
+int branespace_windows_update_guard_checkpoint(BranespaceWindowsUpdateGuard *installed,
+    BranespaceWindowsUpdateGuard *staged);
 int branespace_windows_update_guard_publish(BranespaceWindowsUpdateGuard *installed,
     BranespaceWindowsUpdateGuard *staged);
 /* File completion is separate from participant completion. Call only after all

@@ -39,6 +39,9 @@ BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *worker,
 BwCandidatePublication *bw_publication_recover(BwVerifiedCandidate *worker,
     const wchar_t *application, const void *intent, DWORD length,
     BranespaceWindowsUpdateGuard **installed);
+/* Checkpoint the verified original/staged objects before owner stop. */
+int bw_publication_checkpoint(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
+    BranespaceWindowsUpdateGuard *installed);
 int bw_publication_place(BwCandidatePublication *publication, BwVerifiedCandidate *worker,
     BranespaceWindowsUpdateGuard *installed, const void *intent, DWORD length);
 /* After all private selections are fenced, publish the native file receipt.

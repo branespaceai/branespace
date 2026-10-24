@@ -17,6 +17,7 @@ from unittest.mock import patch
 from branespace.app.runtime.custody.application import (
     WINDOWS_LEASE_ENV,
     ApplicationCustodyError,
+    _publication_checkpoint,
     _WindowsLeaseApi,
     application_child_process,
     windows_application_child,
@@ -57,6 +58,39 @@ class WindowsLeaseContractTests(unittest.TestCase):
             ):
                 self.fail("Invalid custody was admitted")
             api.assert_not_called()
+
+
+class PublicationCheckpointParsingTests(unittest.TestCase):
+    def setUp(self):
+        self.request = b"branespace.windows_package_reservation.v1\nfixture-request\n"
+        self.prefix = b"branespace.windows_application_publication.v1\n" + self.request
+        self.rows = tuple(
+            f"{number} 42 0 {number + 10} 0 3 7 8\n".encode() for number in (0, 1, 2, 4, 3, 5)
+        )
+        self.raw = self.prefix + b"".join(self.rows)
+
+    def test_complete_zero_move_checkpoint_binds_request_and_six_distinct_objects(self):
+        observed = _publication_checkpoint(self.raw, self.request)
+        self.assertEqual(set(observed), set(range(6)))
+        self.assertEqual(observed[3], (42, 0, 13, 0, 3, 7, 8))
+        with self.assertRaises(ApplicationCustodyError):
+            _publication_checkpoint(self.raw, self.request + b"foreign")
+
+    def test_partial_advanced_and_noncanonical_journals_are_not_unmoved_proof(self):
+        cases = (
+            self.raw[:-1],
+            self.raw + b"reserve-retained-tree\n",
+            self.raw + b"\n",
+            self.raw.replace(b" 42 ", b" 042 ", 1),
+            self.raw.replace(b" 42 ", b" 4294967296 ", 1),
+            self.raw.replace(b" 42 ", b" -1 ", 1),
+            self.raw.replace(b" 42 ", b" 43 ", 1),
+            self.raw.replace(b" 0 11 ", b" 0 10 "),
+            self.prefix + b"".join(reversed(self.rows)),
+        )
+        for raw in cases:
+            with self.subTest(raw=raw), self.assertRaises(ApplicationCustodyError):
+                _publication_checkpoint(raw, self.request)
 
 
 @unittest.skipUnless(sys.platform == "win32", "native Windows file/handle sharing")

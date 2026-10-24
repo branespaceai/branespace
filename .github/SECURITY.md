@@ -499,10 +499,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   preparation/stop so the original candidate remains available to its ordinary
   update workers. The second tree receives a protected pending record before
   materialization and retained native image-write gates after verification.
-  Only the all-stopped coordinator may attempt publication, once. It retains the
-  installed reservation, records exact file identities and attempted renames in
-  a flushed operational journal, and reserves a pending name for the retained old
-  tree before moving anything. Entry images move under their existing handles to
+  Before dispatching any owner stop, the coordinator flushes the existing
+  operational journal's exact original directory and entry-file identities under
+  the protected reservation. This read-only checkpoint permits no image write or
+  move; the later image-write claim must match the recorded entries. A partial
+  checkpoint retains the hold and cannot dispatch stop. Only the all-stopped
+  coordinator may attempt publication, once. It appends attempted renames to that
+  journal and reserves a pending name for the retained old tree before moving
+  anything. Entry images move under their existing handles to
   a private exchange directory before directory relocation; destination objects
   are never overwritten. The previous tree is retained and the authenticated
   second tree occupies the installed path. Only new-image write gates are then
@@ -552,9 +556,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   `repair` entry now binds the original request and authenticated payload while
   using a fresh worker, native channel and temporary task. Every original account
   must acquire fresh runtime/storage custody and verify its retained required
-  backup before the native file journal may continue. Repair cannot cancel the
-  original hold, replay stop or recapture backup. Storage continuation remains
-  adapter-owned: an already admitted binding is read back; a pending admission
+  backup before the native file journal may continue. Before any recorded move,
+  a complete native checkpoint can also admit explicit recovery of an incomplete
+  required backup. The ordinary account holds and rechecks that checkpoint, the
+  original roots and entry images, unchanged private selection/storage, an idle
+  exact task and fresh runtime/storage custody. The existing backup recovery
+  contract preserves uncertain capture evidence and uses a separately recorded
+  destination when a new capture is needed. Missing, partial or advanced journals
+  cannot authorize this path; once file moves begin, the retained required backup
+  must already verify. Repair cannot cancel the original hold or replay stop.
+  Storage continuation remains adapter-owned: an already admitted binding is read back; a pending admission
   requires canonical proof of an untouched prior state or committed completion.
   Only then do private selection, native file completion, public registration
   and previously-running service continuation use their existing ordered phases.

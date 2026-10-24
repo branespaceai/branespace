@@ -18,7 +18,7 @@ import stat
 import sys
 import threading
 import time
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -627,8 +627,9 @@ class WindowsPackageRepair(_WindowsPackagePreparation):
     """One explicit native recovery, with the original private intent preserved.
 
     Only an authenticated installer participant may use this object. Inspection
-    supplies coordinates, not live custody. No stop request, backup capture or
-    uncertain database operation is replayed by choosing this path.
+    supplies coordinates, not live custody. An unmoved native checkpoint may
+    admit explicit backup recovery under fresh private custody. No stop request
+    or uncertain database admission is replayed by choosing this path.
     """
 
     def __init__(self, pending):
@@ -668,12 +669,16 @@ class WindowsPackageRepair(_WindowsPackagePreparation):
         super()._phase(phase)
         self._persisted_phase = phase
 
+    @contextmanager
     def _pending_record(self):
-        from .application import windows_update_recovery_reservation
+        from .application import windows_update_prepublication, windows_update_recovery_reservation
 
-        return windows_update_recovery_reservation(
-            self.installed, self.preparation.update_id, self.pending.selection_digest
-        )
+        arguments = self.installed, self.preparation.update_id, self.pending.selection_digest
+        with ExitStack() as proof:
+            proof.enter_context(windows_update_recovery_reservation(*arguments))
+            if self.pending.prepublication:
+                proof.enter_context(windows_update_prepublication(*arguments))
+            yield
 
     def _unchanged(self):
         self.pending.snapshot.require_current()
@@ -714,7 +719,11 @@ class WindowsPackageRepair(_WindowsPackagePreparation):
         return "stopped"
 
     def backup(self):
-        from .personal_backup import inspect_update_backup, update_backup_arguments
+        from .personal_backup import (
+            inspect_update_backup,
+            recover_update_backups,
+            update_backup_arguments,
+        )
         from .storage import verify_selected_core_update_backup
 
         self._require("stopped")
@@ -726,7 +735,7 @@ class WindowsPackageRepair(_WindowsPackagePreparation):
                 current = inspect_update_backup(self.attempt, plan, scope=scope, publication=intent)
                 if current != original:
                     raise DesktopServiceError("update_storage_recovery_required")
-                if current["backup_required"]:
+                if current["backup_required"] and not self.pending.prepublication:
                     arguments = update_backup_arguments(self.attempt, plan, publication=intent)
                     manifest = verify_selected_core_update_backup(
                         plan.before.spec.app_home,
@@ -737,6 +746,14 @@ class WindowsPackageRepair(_WindowsPackagePreparation):
                     )
                     if manifest.fingerprint.migration_digest != current["source_migration_digest"]:
                         raise DesktopServiceError("update_storage_recovery_required")
+            if self.pending.prepublication:
+                recover_update_backups(
+                    self.attempt,
+                    self.pending.snapshot.consumers,
+                    self.pending.plans,
+                    self.scopes,
+                    self.preparation.storage,
+                )
             self._unchanged()
         self._phase("backed_up")
         return "backed_up"

@@ -151,6 +151,7 @@ int bw_owner_group_stop(BwOwnerGroup *g) {
     g->phase = RESERVING;
     if (!g->recovery && branespace_windows_update_guard(bw_consumers_application(g->inventory),
         g->intent, g->intent_size, BRANESPACE_GUARD_RESERVE, &g->guard) != BRANESPACE_GUARD_OK) return 0;
+    if (!g->recovery && !bw_publication_checkpoint(g->publication, g->candidate, g->guard)) return 0;
     g->phase = STOPPING;
     for (size_t i = 0; i < g->count; ++i)
         if (!bw_owner_preparation_stop(g->owners[i], remaining(g->until))) return 0;
