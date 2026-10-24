@@ -7,6 +7,9 @@ creates no instance, installs no application and publishes no release. The
 default dispatch requests no signatures. An explicitly selected catalog-signing
 stage can authenticate the completed payload for a later installation rehearsal.
 
+The complete four-job hosted build and subsequent signing/staging delivery now
+pass. See the final checkpoint below; earlier failure records remain for context.
+
 ## Build stages
 
 1. **Capture sources on Ubuntu.** Build Core from its selected Git archive,
@@ -178,3 +181,28 @@ Windows-only custody check was skipped. A complete successful hosted run remains
 pending. Evidence is retained under
 `/private/tmp/brane-admin-assembly-check-20261024` and
 `/private/tmp/brane-build-40092393339`.
+
+
+## Completed hosted path — 2026-10-24
+
+[Private build 40096528681](https://github.com/branespaceai/branespace/actions/runs/40096528681)
+completed all four jobs at Core `7793982c634d5bfd6ca005e4349ecde186907551`
+in 8 minutes 40 seconds. Source capture, Windows runtime preparation, Linux x64
+Shell compilation and Windows application assembly transferred their exact
+verified artifacts successfully. The complete archive is 92,452,925 bytes,
+with 9,127 files and 1,282 directories.
+
+[Catalog signing 40097288852](https://github.com/branespaceai/branespace/actions/runs/40097288852)
+then completed in 2 minutes 5 seconds using the issued publisher identity.
+Native verification, staging R2 upload/readback and Site activation passed.
+The unchanged hosted bootstrap installed that complete direct application from
+staging in 50.777 seconds and removed it in 6.611 seconds with an empty consumer
+inventory. The separately assembled full Chocolatey application also passed
+running-instance installed Update and normal manager removal; see
+[the Chocolatey checkpoint](../chocolatey/README.md#full-application-staging-checkpoint--2026-10-24).
+
+These results close the private build/sign/staging R&D path. They do not qualify
+Windows client versions or publish production downloads. Branch restrictions,
+explicit signature selection and seven-day artifact retention described above
+still apply. The later public-launch task must select durable production inputs
+and configure release triggers; no automatic production release is enabled here.
