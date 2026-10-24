@@ -26,7 +26,7 @@ No signing secrets or identity documents are needed in the repository or chat.
 | --- | --- | --- |
 | Onboarding and browser continuity | Installed macOS/Linux setup, storage selection, pairing, conversations and reconnection have focused evidence | Combined fresh-install/browser workflow after branch integration, including Windows |
 | Background availability | Native launchd/systemd rehearsals; real CodexBuddy sign-out/sign-in starts quiet Core/Shell | Final installed-host checks within the combined update/recovery workflow |
-| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Complete early interrupted-update repair, installed desktop/setup composition, and hosted build/sign/upload orchestration; the full publisher-signed normal running update now passes |
+| Authenticated delivery | Signed/notarized macOS bootstrap and personal direct Update rehearsal; Linux delivery tooling; Windows signature, protected-payload and PowerShell install/update/repair checks; Windows website payload/advisory preparation, protected publisher policy and local S3/R2 delivery | Installed desktop/setup composition and hosted build/sign/upload orchestration; the full publisher-signed normal running update and focused early interrupted-update repair now pass |
 | Package managers | Native APT/DNF lifecycle rehearsals, including multiple users; actual Chocolatey pack/install/failed-download/upgrade/uninstall/reinstall with inert signed applications | Supported Homebrew upgrade/removal integration; the owner deferred full Chocolatey delivery on 2026-10-23 |
 | Updates, backup and recovery | The real two-account Windows running update and a fresh schema-changing update both complete normally, including final acknowledgement and verified pre-update backup; both preserve task, origin and storage identity; all five adapters pass focused candidate-backup and forward-recovery checks; SQL Server native backup/restore and Windows media custody also pass; native Linux backup coordination and direct/POSIX pre-replacement backup repair checks pass; native stopped-instance and two-account running-instance Windows repair complete original-attempt recovery and reuse the required backup; shared macOS GUI approval and cancellation both pass with a signed disposable app | Complete install/update/remove rehearsals |
 
@@ -24327,3 +24327,22 @@ Only release assembly and the explicit interruption are fixture substitutions.
 Windows PowerShell parsed the complete script with zero errors without executing
 it. This rehearsal remains pending; no full application rebuild is needed to
 test this boundary.
+
+
+The early interruption rehearsal now passes on Windows Server 2025 in
+[private run 40084187147](https://github.com/branespaceai/branespace/actions/runs/40084187147)
+at `7e3fe6090727bbdd16960834eb7a653b3264d368`. The native coordinator retained its
+checkpoint after private settlement and before backup or any file move. The
+ordinary account verified the unchanged storage and original idle task. The
+actual product installer repaired that same request, preserved the earlier
+unconfirmed transport task through recovery, completed file publication and
+SQLite admission, and finished private/public registration. Completed readback
+and private-tail recovery also passed. Explicit fixture cleanup removed the tasks,
+registration and temporary signing identity.
+
+This focused rehearsal used a signed inert release and an explicit interruption;
+it did not start full Core/Shell or exercise the Chocolatey manager. It closes the
+early-repair behavior check, while the combined installed desktop workflow remains
+open. The native job completed in under four minutes. Its diagnostic log is retained
+at `/private/tmp/brane-retirement-deadline-20261024/early-recovery-ci.log`.
+No production publication, qualification or historical failure replay occurred.
