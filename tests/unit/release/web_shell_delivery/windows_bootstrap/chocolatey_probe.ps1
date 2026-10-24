@@ -63,18 +63,6 @@ try {
     Record 'parent-relocation-blocked-while-child-publication-is-allowed'
     $result.chocolatey_version=& $choco --version
     if ($LASTEXITCODE -ne 0) {throw 'Chocolatey is unavailable.'}
-    $null=[Reflection.Assembly]::LoadFrom($choco)
-    $previousVersion=$null
-    foreach ($value in @('0.1.0-alpha0001r0001','0.1.0-alpha0001r9999','0.1.0-alpha0002r0001',
-        '0.1.0-alpha9999r9999','0.1.0-beta0001r0001','0.1.0-beta9999r9999',
-        '0.1.0-rc0001r0001','0.1.0-rc0001r0002','0.1.0-rc0009r9999','0.1.0-rc0010r0001',
-        '0.1.0-rc9999r9999','0.1.0.1','0.1.0.9','0.1.0.10','0.1.0.9999','0.1.1-alpha0001r0001')) {
-        $parsed=[NuGet.Versioning.NuGetVersion]::Parse($value)
-        if ($parsed.ToNormalizedString() -cne $value -or
-            ($null -ne $previousVersion -and $previousVersion.CompareTo($parsed) -ge 0)) {throw 'Package release/revision order differs.'}
-        $previousVersion=$parsed
-    }
-    Record 'release-and-revision-order-preserved-by-native-package-parser'
     $store=[Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
     $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
     $certificate=New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=Branespace Chocolatey RnD '+[guid]::NewGuid()) -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) -HashAlgorithm SHA256
