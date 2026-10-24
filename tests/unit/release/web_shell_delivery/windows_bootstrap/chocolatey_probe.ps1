@@ -147,7 +147,15 @@ try {
             $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
             if(-not $process.WaitForExit(120000) -or -not $output.Wait(2000) -or -not $errors.Wait(2000)){throw 'Update observation deadline; no kill or retry.'}
             [IO.File]::WriteAllText((Join-Path $work ('installed-update-'+$number+'-'+$wrongDigest+'.log')),($output.Result+$errors.Result),$utf8)
-            if(($process.ExitCode -eq 0) -eq $wrongDigest -or ($wrongDigest -and $output.Result -notmatch 'The package differs from the reviewed update')){throw ('Installed Update exit='+$process.ExitCode+' '+$output.Result+$errors.Result)}
+            if(($process.ExitCode -eq 0) -eq $wrongDigest -or ($wrongDigest -and $output.Result -notmatch 'The package differs from the reviewed update')) {
+                # This disposable job has no account credentials or private feed.
+                # Preserve the native manager's useful tail alongside the fixed updater error.
+                $diagnosticRoot=[Environment]::GetEnvironmentVariable('ChocolateyInstall','Machine')
+                if(-not $diagnosticRoot){$diagnosticRoot=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'chocolatey'}
+                $managerLog=Join-Path $diagnosticRoot 'logs/chocolatey.log'
+                if(Test-Path -LiteralPath $managerLog){$result.manager_diagnostics=@(Get-Content -LiteralPath $managerLog -Tail 60)}
+                throw ('Installed Update exit='+$process.ExitCode+' '+$output.Result+$errors.Result)
+            }
         } finally {$process.Dispose()}
     }
     InvokeChoco 'first-install' @('install','branespace','--version','0.1.0-rc0001r0001','--pre','--source',$feed,'--yes','--no-progress')
