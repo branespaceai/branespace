@@ -1,0 +1,215 @@
+"""Exercise build input integrity and refusal before any runtime execution."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.pipeline import inputs, native, sources
+
+COMMIT = "a" * 40
+URL = "https://files.pythonhosted.org/packages/selected.whl"
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+class BuildInputTests(unittest.TestCase):
+    def fixture(self, root, *, change=None):
+        files = {
+            "python.zip": b"python",
+            "pylock.toml": b"lock",
+            "windows-starter.zip": b"starter",
+            "native/Branespace.exe": b"desktop",
+            "native/BranespaceService.exe": b"service",
+            "native/BranespaceInstaller.exe": b"installer",
+            "wheels/core.whl": b"core",
+        }
+        record = {
+            "qualified": False,
+            "core_commit": COMMIT,
+            "plugins_commit": "b" * 40,
+            "starter_sha256": sha(b"starter"),
+            "core_wheel": "core.whl",
+            "files": {name: sha(raw) for name, raw in files.items()},
+        }
+        if change:
+            change(files, record)
+        archive = root / "inputs.zip"
+        with zipfile.ZipFile(archive, "x") as bundle:
+            for name, raw in files.items():
+                bundle.writestr(name, raw)
+            bundle.writestr("inputs.json", json.dumps(record))
+        return archive, inputs.digest(archive), files, record
+
+    def test_exact_archive_is_captured_without_creating_runtime_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive, digest, files, record = self.fixture(root)
+            self.assertEqual(native.capture_inputs(archive, digest, COMMIT), (files, record))
+            self.assertEqual(list(root.iterdir()), [archive])
+
+    def test_changed_archive_or_source_refuses_before_zip_or_runtime_use(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive, digest, _files, _record = self.fixture(root)
+            with self.assertRaises(ReleaseValidationError):
+                native.capture_inputs(archive, digest, "c" * 40)
+            archive.write_bytes(archive.read_bytes() + b"changed")
+            with patch.object(native.zipfile, "ZipFile") as reader:
+                with self.assertRaises(ReleaseValidationError):
+                    native.capture_inputs(archive, digest, COMMIT)
+                reader.assert_not_called()
+
+    def test_changed_payload_omission_extra_file_or_qualification_claim_refuses(self):
+        changes = (
+            lambda files, record: files.update({"wheels/core.whl": b"changed"}),
+            lambda files, record: files.pop("native/Branespace.exe"),
+            lambda files, record: files.update({"unselected.ps1": b"code"}),
+            lambda files, record: record.update({"qualified": True}),
+        )
+        for change in changes:
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:
+                archive, digest, _, _ = self.fixture(Path(temporary), change=change)
+                with self.assertRaises(ReleaseValidationError):
+                    native.capture_inputs(archive, digest, COMMIT)
+
+    def test_large_expansion_refuses_before_reading_payloads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive, digest, _, _ = self.fixture(Path(temporary))
+            with (
+                patch.object(native.tree, "MAX_TREE_BYTES", 10),
+                patch.object(zipfile.ZipFile, "read") as read,
+            ):
+                with self.assertRaises(ReleaseValidationError):
+                    native.capture_inputs(archive, digest, COMMIT)
+                read.assert_not_called()
+
+    def test_archive_paths_cannot_escape_fresh_destination(self):
+        def change(files, record):
+            files["../escaped"] = b"outside"
+            record["files"]["../escaped"] = sha(b"outside")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            archive, digest, _, _ = self.fixture(Path(temporary), change=change)
+            with self.assertRaises(ReleaseValidationError):
+                native.capture_inputs(archive, digest, COMMIT)
+            self.assertFalse((Path(temporary).parent / "escaped").exists())
+
+    def test_download_checks_bytes_and_preserves_mismatch_without_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "input.whl"
+            with patch.object(inputs.urllib.request, "build_opener") as factory:
+                factory.return_value.open.return_value = io.BytesIO(b"changed")
+                with self.assertRaises(ReleaseValidationError):
+                    inputs.download(URL, sha(b"selected"), path)
+                self.assertEqual(path.read_bytes(), b"changed")
+                factory.return_value.open.assert_called_once()
+
+    def test_existing_download_is_not_opened_overwritten_or_contacted_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "input.whl"
+            path.write_bytes(b"retained")
+            with patch.object(inputs.urllib.request, "build_opener") as factory:
+                with self.assertRaises(FileExistsError):
+                    inputs.download(URL, sha(b"selected"), path)
+                factory.assert_not_called()
+            self.assertEqual(path.read_bytes(), b"retained")
+
+    def test_download_refuses_credentials_redirects_and_unselected_hosts(self):
+        for url in (
+            "http://files.pythonhosted.org/packages/a",
+            "https://user@files.pythonhosted.org/packages/a",
+            URL + "?token=value",
+            "https://example.org/packages/a",
+            URL + "#fragment",
+        ):
+            with self.subTest(url=url), self.assertRaises(ReleaseValidationError):
+                inputs.public_url(url)
+        with self.assertRaises(ReleaseValidationError):
+            inputs._NoRedirect().redirect_request(None, None, 302, None, None, URL)
+
+    def test_native_source_change_requires_new_signed_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "tools/web_shell/windows/example.c"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"line\r\n")
+            (root / "native-inputs.json").write_text(
+                json.dumps({"sources_lf_sha256": {"example.c": sha(b"line\n")}})
+            )
+            with patch.object(inputs, "HERE", root):
+                inputs.native_selection(root)
+                source.write_bytes(b"changed\r\n")
+                with self.assertRaises(ReleaseValidationError):
+                    inputs.native_selection(root)
+
+    def test_selected_signed_image_cannot_be_replaced_by_another_valid_image(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            entries = {"Branespace.exe": {"bytes": 4, "sha256": sha(b"good")}}
+            value = {
+                "schema": "branespace.windows_signed_entries.v1",
+                "qualified": False,
+                "publication_eligible": False,
+                "source_revision": COMMIT,
+                "signer_sha256": "d" * 64,
+                "entries": entries,
+            }
+            artifact = root / "branespace-application-signing/signed-native"
+            artifact.mkdir(parents=True)
+            (artifact / "native-inputs.json").write_text(json.dumps(value))
+            (artifact / "Branespace.exe").write_bytes(b"evil")
+            with (
+                patch.object(inputs, "native_selection", return_value=value),
+                self.assertRaises(ReleaseValidationError),
+            ):
+                inputs.native_images(root, root)
+
+    def test_failed_build_command_retains_actual_child_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            report = root / "build.log"
+            with self.assertRaises(ReleaseValidationError):
+                sources.command(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        "import sys; print('phase reached', flush=True); sys.exit(3)",
+                    ],
+                    cwd=root,
+                    report=report,
+                )
+            self.assertEqual(report.read_text().strip(), "phase reached")
+
+    def test_existing_command_log_prevents_reexecution(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            report = root / "build.log"
+            report.write_text("prior attempt")
+            marker = root / "executed"
+            with self.assertRaises(FileExistsError):
+                sources.command(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        "from pathlib import Path; Path('executed').touch()",
+                    ],
+                    cwd=root,
+                    report=report,
+                )
+            self.assertEqual(report.read_text(), "prior attempt")
+            self.assertFalse(marker.exists())

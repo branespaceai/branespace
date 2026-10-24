@@ -31,7 +31,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-signing, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-signing, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -974,3 +974,12 @@ jobs:
         run: >-
           python -B tools/web_shell/windows/signing/credential_access.py
           --output (Join-Path $env:RUNNER_TEMP 'branespace-credential-access')
+
+  windows-application:
+    if: github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-application'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/windows-application.yml
+    secrets:
+      STARTER_SOURCE_TOKEN: ${{ secrets.STARTER_SOURCE_TOKEN }}

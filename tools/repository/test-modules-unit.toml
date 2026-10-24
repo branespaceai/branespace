@@ -310,6 +310,7 @@
 "tests.unit.release.web_shell_delivery.windows.test_windows_quiet_launcher" = "unit"
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_chocolatey" = "unit"
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_render" = "unit"
+"tests.unit.release.web_shell_delivery.windows_build.test_inputs" = "unit"
 "tests.unit.release.web_shell_delivery.windows_package.test_windows_owner_inspection" = "unit"
 "tests.unit.release.web_shell_delivery.windows_registration.test_completed_repair" = "unit"
 "tests.unit.release.web_shell_delivery.windows_registration.test_pending_participant" = "unit"
