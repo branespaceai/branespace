@@ -184,7 +184,7 @@ static int preflight(int argc, wchar_t **argv) {
         } else {
             BwOwnerGroup *group = bw_owner_group_open(snapshot, candidate, id);
             int ready = group && bw_owner_group_prepare(group);
-            if (!wcscmp(argv[12], L"stop") || !wcscmp(argv[12], L"complete") || !wcscmp(argv[12], L"retain-published")) {
+            if (!wcscmp(argv[12], L"stop") || !wcscmp(argv[12], L"complete") || !wcscmp(argv[12], L"retain-published") || !wcscmp(argv[12], L"early-stop")) {
                 int before_access = ready ? directory_move_access(argv[2]) : -2;
                 int excluded_before_stop = before_access == 0;
                 int stopped = excluded_before_stop && bw_owner_group_stop(group);
@@ -192,6 +192,10 @@ static int preflight(int argc, wchar_t **argv) {
                 int released_after_stop = after_access == 1;
                 int verified = released_after_stop && bw_owner_group_ready(group) &&
                     !bw_owner_group_stop(group) && !bw_owner_group_cancel(group);
+                if (!wcscmp(argv[12], L"early-stop")) {
+                    verified = excluded_before_stop && !stopped && !bw_owner_group_ready(group) &&
+                        !bw_owner_group_stop(group) && !bw_owner_group_cancel(group);
+                }
                 fprintf(stderr, "stopped-directory-custody before_access=%d after_access=%d\n",
                     before_access, after_access);
                 if (!wcscmp(argv[12], L"complete")) {
@@ -217,6 +221,7 @@ static int preflight(int argc, wchar_t **argv) {
                 bw_owner_group_release(group);
                 printf("%s=%d\n", !wcscmp(argv[12], L"complete") ? "stopped-private-update-completed-and-task-settled" :
                     !wcscmp(argv[12], L"retain-published") ? "preparation-published-and-reservation-retained" :
+                    !wcscmp(argv[12], L"early-stop") ? "preparation-early-stop-reservation-retained" :
                     "preparation-stopped-and-reservation-retained", verified);
                 code = verified ? 0 : 4;
             } else if (!wcscmp(argv[12], L"disconnect")) {

@@ -282,7 +282,7 @@ try:
                     replacement_shared._record("active"),
                 )
                 client = replacement_shared
-            elif scenario in {"stop", "retain-published"}:
+            elif scenario in {"stop", "retain-published", "early-stop"}:
                 # A retained package reservation intentionally excludes ordinary
                 # application readers, including this registration command.
                 try:
@@ -304,6 +304,8 @@ try:
                 assert read_json(attempt / "state.json")["phase"] == (
                     "completed"
                     if scenario == "complete"
+                    else "stopping"
+                    if scenario == "early-stop"
                     else "backed_up"
                     if scenario in {"stop", "retain-published"}
                     else "cancelled"
@@ -332,7 +334,7 @@ try:
                     raise AssertionError("Closed Windows runtime custody was accepted")
                 except WebShellLaunchError:
                     pass
-                if scenario in {"stop", "complete", "retain-published"}:
+                if scenario in {"stop", "complete", "retain-published", "early-stop"}:
                     intent = read_json(attempt / "intent.json")
                     marker = app.parent / ("." + app.name + ".branespace-update-pending")
                     receipt = app.parent / (app.name + ".branespace-completed." + command["id"])
@@ -343,6 +345,15 @@ try:
                         + intent["selection_sha256"]
                         + "\n"
                     )
+                    if scenario in {"stop", "early-stop"}:
+                        from branespace.app.runtime.custody.application import (
+                            windows_update_prepublication,
+                        )
+
+                        with windows_update_prepublication(
+                            app, command["id"], intent["selection_sha256"]
+                        ) as checkpoint:
+                            checkpoint()
                     if scenario == "complete":
                         from branespace.app.runtime.custody.application import (
                             ApplicationCustodyError,
@@ -392,6 +403,8 @@ try:
                         if scenario == "complete"
                         else "native-preparation-published-retained-with-private-data-unchanged"
                         if scenario == "retain-published"
+                        else "native-preparation-early-stop-retained-with-private-data-unchanged"
+                        if scenario == "early-stop"
                         else "native-preparation-stop-retained-with-private-data-unchanged",
                         flush=True,
                     )

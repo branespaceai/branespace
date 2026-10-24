@@ -40,7 +40,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-chocolatey, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-chocolatey, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-early-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -316,13 +316,13 @@ jobs:
 
   windows-owner:
     needs: change-scope
-    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-recovery' || inputs.focused_check == 'windows-pending-recovery' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' || inputs.focused_check == 'windows-removal' || inputs.focused_check == 'windows-registration') }}
+    if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-owner' || inputs.focused_check == 'windows-inspection' || inputs.focused_check == 'windows-files' || inputs.focused_check == 'windows-recovery' || inputs.focused_check == 'windows-pending-recovery' || inputs.focused_check == 'windows-early-recovery' || inputs.focused_check == 'windows-completion' || inputs.focused_check == 'windows-continuation' || inputs.focused_check == 'windows-removal' || inputs.focused_check == 'windows-registration') }}
     name: Windows / native owner ${{ matrix.scope }} (unqualified)
     runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
-        scope: ${{ fromJSON(inputs.focused_check == 'windows-registration' && '["registration"]' || inputs.focused_check == 'windows-inspection' && '["inspection", "preparation"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-recovery' && '["recovery"]' || inputs.focused_check == 'windows-pending-recovery' && '["pending"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || inputs.focused_check == 'windows-removal' && '["removal"]' || '["inspection", "preparation", "recovery", "pending", "completion", "continuation", "removal"]') }}
+        scope: ${{ fromJSON(inputs.focused_check == 'windows-registration' && '["registration"]' || inputs.focused_check == 'windows-inspection' && '["inspection", "preparation"]' || inputs.focused_check == 'windows-files' && '["files"]' || inputs.focused_check == 'windows-recovery' && '["recovery"]' || inputs.focused_check == 'windows-pending-recovery' && '["pending"]' || inputs.focused_check == 'windows-early-recovery' && '["early"]' || inputs.focused_check == 'windows-completion' && '["completion"]' || inputs.focused_check == 'windows-continuation' && '["continuation"]' || inputs.focused_check == 'windows-removal' && '["removal"]' || '["inspection", "preparation", "recovery", "pending", "early", "completion", "continuation", "removal"]') }}
     # Includes cold MSVC setup and disposable Windows account/profile creation.
     # Per-channel and process deadlines remain bounded by the fixture itself.
     timeout-minutes: 9

@@ -24305,3 +24305,25 @@ the schema change. The test inventory validates 22,646 tests in 1,846 explicit
 modules; validation is discovery, not execution of that inventory. Native Windows
 checkpoint and ordinary-account permission verification are still pending at this
 checkpoint. This is private R&D, not release qualification or public publication.
+
+
+The native checkpoint slice passed on Windows Server 2025 in
+[private run 40083656339](https://github.com/branespaceai/branespace/actions/runs/40083656339)
+at `035604e6d`. MSVC compiled the product installer and focused probes with warnings
+as errors. Real NTFS cases covered checkpoint creation while an old entry remained
+open, explicit recovery from zero moves, changed-entry and partial-record refusal,
+an unexpected exchange directory, a failed write claim, a live file holder and a
+foreign request. The ordinary account read the valid protected checkpoint and
+refused changed layouts. Existing interrupted-move and completion cases also
+passed. The coordinator contract proves that checkpoint failure dispatches no
+owner stop. Diagnostics are retained in
+`/private/tmp/brane-retirement-deadline-20261024/native-recovery-ci.log`.
+
+The next focused `windows-early-recovery` rehearsal interrupts the private stopped
+record after actual settlement but before backup or native moves, then invokes the
+product installer repair command for that same attempt. It uses the existing
+disposable native account, signed inert release and real SQLite/task fixture.
+Only release assembly and the explicit interruption are fixture substitutions.
+Windows PowerShell parsed the complete script with zero errors without executing
+it. This rehearsal remains pending; no full application rebuild is needed to
+test this boundary.

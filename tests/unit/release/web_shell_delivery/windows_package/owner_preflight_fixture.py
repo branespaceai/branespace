@@ -391,8 +391,8 @@ def observe_native_command(arguments, *, paths, update_id, timeout):
             return subprocess.CompletedProcess(arguments, process.returncode, stdout, stderr)
 
 
-def native_candidate_substitutions():
-    """Synthetic release-only substitutions in the signed R&D candidate.
+def native_candidate_substitutions(*, fail_stopped_checkpoint=False):
+    """Synthetic release admission and an optional stopped-record interruption.
 
     Loaded by that candidate's explicit sitecustomize, never product code. Real
     native owner transport, protected paths, ordinary identity, private task and
@@ -483,6 +483,15 @@ def native_candidate_substitutions():
         started, phases = time.monotonic(), []
 
         def phase(owner, value):
+            if (
+                fail_stopped_checkpoint
+                and "--package-owner-prepare" in sys.argv
+                and value == "stopped"
+            ):
+                # Lose the acknowledgement after real private settlement,
+                # before backup or a native file move. Repair uses the same
+                # retained stopping record; no fixture state is rewritten.
+                raise OSError("Disposable stopped-checkpoint interruption")
             original_phase(owner, value)
             if value == "backing_up":
                 time.sleep(0.1)  # Exercise native relay liveness without a large archive.
