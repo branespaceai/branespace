@@ -61,13 +61,26 @@ class AgentRunConversationHistorySourceMessage:
     message_id: str
     role: str
     text_blocks: tuple[str, ...]
+    content_object_id: str | None = field(default=None, kw_only=True)
+    text_metadata: tuple[int, int, str] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.message_id, str) or not self.message_id.strip():
             raise ValueError("message_id must be non-empty text.")
         if self.role not in {"user", "assistant"}:
             raise ValueError("role is unsupported.")
-        if (
+        if self.text_metadata is not None:
+            if (
+                self.text_blocks != ()
+                or self.content_object_id is None
+                or type(self.text_metadata) is not tuple
+                or len(self.text_metadata) != 3
+                or any(type(value) is not int or value <= 0 for value in self.text_metadata[:2])
+                or type(self.text_metadata[2]) is not str
+                or len(self.text_metadata[2]) != 64
+            ):
+                raise ValueError("deferred text metadata is invalid")
+        elif (
             not isinstance(self.text_blocks, tuple)
             or not self.text_blocks
             or any(not isinstance(block, str) or not block for block in self.text_blocks)
@@ -79,6 +92,7 @@ class AgentRunConversationHistorySourceMessage:
 class AgentRunConversationHistorySource:
     messages: tuple[AgentRunConversationHistorySourceMessage, ...]
     truncated: bool
+    context_owner: object | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.messages, tuple) or not all(
@@ -111,6 +125,7 @@ class AgentRunConversationHistoryMessage:
 class AgentRunConversationHistorySnapshot:
     messages: tuple[AgentRunConversationHistoryMessage, ...]
     truncated: bool
+    context_preparation_available: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +159,8 @@ class BoundModelAttemptController:
         "_history_read",
         "_history_required",
         "_history_source",
+        "_history_source_value",
+        "_history_messages",
         "_in_flight",
         "_lock",
         "_owner_thread_id",
@@ -194,6 +211,8 @@ class BoundModelAttemptController:
             raise TypeError("conversation_history_current_request_blocks are invalid.")
         self._history_current_request_blocks = conversation_history_current_request_blocks
         self._history_source = conversation_history_source
+        self._history_source_value = None
+        self._history_messages = ()
         self._in_flight = False
         self._lock = RLock()
         self._owner_thread_id = get_ident()
@@ -232,7 +251,11 @@ class BoundModelAttemptController:
                     role=message.role,
                     content=tuple(
                         MappingProxyType({"type": "text", "text": block})
-                        for block in message.text_blocks
+                        for block in (
+                            message.text_blocks
+                            if message.text_metadata is None
+                            else (f"[Branespace deferred history: {handle}]",)
+                        )
                     ),
                 )
                 for handle, message in zip(handles, source.messages, strict=True)
@@ -243,10 +266,13 @@ class BoundModelAttemptController:
                     block for message in messages for block in message.content
                 )
                 self._history_handles = handles
+                self._history_source_value = source
+                self._history_messages = messages
                 self._history_message_ids = tuple(message.message_id for message in source.messages)
             return AgentRunConversationHistorySnapshot(
                 messages=messages,
                 truncated=source.truncated,
+                context_preparation_available=source.context_owner is not None,
             )
         except Exception as exc:
             with self._lock:
@@ -265,6 +291,7 @@ class BoundModelAttemptController:
         payload: Any,
         *,
         conversation_history_handles: tuple[str, ...] = (),
+        conversation_history_groups: tuple[tuple[int, int], ...] = (),
     ) -> BoundModelInferenceInvocationResult:
         with self._lock:
             if not self._active or self._history_failure_state is not None:
@@ -299,7 +326,24 @@ class BoundModelAttemptController:
                     if authority_revalidator is None:
                         raise AgentRunContextUnavailable(BOUND_MODEL_UNAVAILABLE_REASON) from None
                     authority_revalidator()
-                attempt = self._host_attempt(payload)
+                if (
+                    self._history_source_value is not None
+                    and self._history_source_value.context_owner is not None
+                ):
+                    from branespace.app.services.models.context.layout import ConversationTextLayout
+
+                    layout = ConversationTextLayout.capture(
+                        source=self._history_source_value,
+                        messages=self._history_messages,
+                        payload=payload,
+                        groups=conversation_history_groups,
+                        protected=self._history_current_request_blocks,
+                    )
+                    attempt = self._host_attempt(payload, context_layout=layout)
+                    if attempt.terminal_event is not None:
+                        self._history_message_ids = ()
+                else:
+                    attempt = self._host_attempt(payload)
                 if not isinstance(attempt, AgentRunBoundModelAttemptResult):
                     raise TypeError("host attempt returned an invalid result.")
             except Exception:
@@ -320,6 +364,8 @@ class BoundModelAttemptController:
                 self._history_authority_revalidator = None
                 self._history_materialization_authority_revalidator = None
                 self._history_source = None
+                self._history_source_value = None
+                self._history_messages = ()
                 self._frozen_snapshot = BoundModelControllerSnapshot(
                     callback_attempt_count=self._attempt_count,
                     cardinality_violated=self._cardinality_violated,
@@ -380,10 +426,12 @@ class AgentRunProviderInvocationContext:
         payload: Any,
         *,
         conversation_history_handles: tuple[str, ...] = (),
+        conversation_history_groups: tuple[tuple[int, int], ...] = (),
     ) -> BoundModelInferenceInvocationResult:
         return self._controller.invoke(
             payload,
             conversation_history_handles=conversation_history_handles,
+            conversation_history_groups=conversation_history_groups,
         )
 
     def emit_activity(self, kind: str, payload: Mapping[str, Any]) -> None:

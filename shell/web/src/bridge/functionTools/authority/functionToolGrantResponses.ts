@@ -50,6 +50,8 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
     role: oneOf(r.role, [
       "model_tools",
       "conversation_context",
+      "context_compaction",
+      "compaction_summary",
       "agent_use",
       "leaf_effect",
       "native_image_generation",
@@ -76,6 +78,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
         "image.generate.authority_scope.v2",
         "web.search.authority_scope.v1",
         "model.infer.authority_scope.v1",
+        "context.compact.authority_scope.v1",
         "model.embed.authority_scope.v1",
       ]),
       authorityScopeDigest: digest(g.authority_scope_digest),
@@ -123,6 +126,15 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
       item.effectClass !== "model_inference"
     )
       invalid();
+  } else if (item.role === "context_compaction" || item.role === "compaction_summary") {
+    const retention = item.role === "context_compaction";
+    if (item.grant.capabilityName !== (retention ? "context.compact" : "model.infer") ||
+        scope !== (retention ? "context.compact.authority_scope.v1" : "model.infer.authority_scope.v1") ||
+        item.grant.riskClass !== "high" || item.toolBindingId !== null ||
+        item.operationApprovalClass !== null || item.authenticationClass !== null ||
+        (retention && item.effectClass !== "private_context_retention") ||
+        (!retention && item.effectClass !== "model_inference") ||
+        (retention && item.dataEgressClass !== "none")) invalid();
   } else if (item.role === "native_image_generation" || item.role === "native_web_search") {
     const image = item.role === "native_image_generation";
     if (item.grant.capabilityName !== (image ? "image.generate" : "web.search") ||
@@ -181,7 +193,7 @@ export function parseFunctionToolGrantReview(
     "predicate_count",
     "computer_approval_class",
   ]);
-  const requirements = array(r.requirements, 70).map(requirement);
+  const requirements = array(r.requirements, 72).map(requirement);
   if (requirements.length < 2) invalid();
   unique(requirements.map((item) => item.requirementId));
   const [model, context] = requirements as [
@@ -200,17 +212,23 @@ export function parseFunctionToolGrantReview(
     model.dataEgressClass !== context.dataEgressClass ||
     model.grant.riskClass !== context.grant.riskClass ||
     requirements.some(
-      (item) => !memoryRoles.includes(item.role) && item.grant.callerPluginId !== model.grant.callerPluginId,
+      (item) => !memoryRoles.includes(item.role) && item.role !== "compaction_summary" && item.grant.callerPluginId !== model.grant.callerPluginId,
     )
   )
     invalid();
+  const compaction = requirements.filter(item => item.role === "context_compaction" || item.role === "compaction_summary");
+  if (compaction.length && (compaction.length !== 2 ||
+      compaction[0] !== requirements[2] || compaction[1] !== requirements[3] ||
+      compaction[0]!.role !== "context_compaction" || compaction[1]!.role !== "compaction_summary" ||
+      compaction[1]!.destination !== model.destination || compaction[1]!.dataEgressClass !== model.dataEgressClass)) invalid();
+  const roleOffset = 2 + compaction.length;
   const bindings: string[] = [];
-  const tools = requirements.slice(2).filter((item) => item.role === "agent_use" || item.role === "leaf_effect");
-  const natives = requirements.slice(2 + tools.length);
+  const tools = requirements.slice(roleOffset).filter((item) => item.role === "agent_use" || item.role === "leaf_effect");
+  const natives = requirements.slice(roleOffset + tools.length);
   const nativeOrder = ["native_image_generation", "native_web_search", "memory_retention", "memory_embedding"];
   const nativeRoles = natives.map((item) => item.role);
   if (tools.length % 2 !== 0 ||
-      [...tools, ...natives].some((item, index) => item !== requirements[index + 2]) ||
+      [...tools, ...natives].some((item, index) => item !== requirements[index + roleOffset]) ||
       JSON.stringify(nativeRoles) !== JSON.stringify(nativeOrder.filter((role) => nativeRoles.includes(role as FunctionToolGrantRequirement["role"])))) invalid();
   for (let i = 0; i < tools.length; i += 2) {
     const use = tools[i]!;

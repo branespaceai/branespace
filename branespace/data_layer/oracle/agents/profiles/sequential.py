@@ -45,6 +45,8 @@ _DOCUMENT_COLUMNS = (
     "model_provider_id",
     "model_provider_plugin_id",
     "model_id",
+    "compaction_provider_id",
+    "compaction_provider_plugin_id",
     "memory_mode",
     "memory_plugin_id",
     "memory_recall_provider_id",

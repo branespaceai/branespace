@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 AGENT_RUN_COMPOSITION_PRESET_AVAILABLE = "available"
 AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE = "unavailable"
@@ -18,6 +18,8 @@ class AgentRunCompositionPresetResult:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
     revision: str
     status: str
     created_at: str

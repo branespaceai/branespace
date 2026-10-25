@@ -1,4 +1,4 @@
-import { profileButton, profileStep } from "../profiles/configuration/profileTestControls";
+import { chooseProfileOption, profileButton, profileStep } from "../profiles/configuration/profileTestControls";
 
 import { render } from "solid-js/web";
 
@@ -191,19 +191,19 @@ function readProjection(
       source_roots: ["/not-rendered"],
       source_error_count: 0,
       source_conflict_count: 0,
-      loaded_plugin_count: 3,
+      loaded_plugin_count: 4,
       skipped_not_activated_count: 1,
       skipped_no_runtime_entrypoint_count: 0,
       failed_import_count: 0,
       failed_entrypoint_count: 0,
       failed_provider_validation_count: 0,
-      active_provider_count: 4,
-      provider_handler_count: 4,
+      active_provider_count: 5,
+      provider_handler_count: 5,
       provider_contract_sidecar_count: 0,
       provider_contract_sidecar_omitted_count: 0,
       app_lifecycle_hook_count: 0,
       started: true,
-      activated_plugin_count: 3,
+      activated_plugin_count: 4,
       activated_plugin_omitted_count: 0,
       lifecycle_error: null,
       activation_error: null,
@@ -215,6 +215,13 @@ function readProjection(
         hook_results: [],
       },
       active_providers: [
+        {
+          provider_id: COMPACTION_SELECTION.compactionProviderId,
+          provider_plugin_id: COMPACTION_SELECTION.compactionProviderPluginId,
+          capability_name: "context.compact",
+          risk_class: "high",
+          handler_registered: true,
+        },
         {
           provider_id: "ai.branespace.core.agentic_engine.agent_run",
           provider_plugin_id: "ai.branespace.core.agentic_engine",
@@ -230,8 +237,8 @@ function readProjection(
           handler_registered: true,
         },
         {
-          provider_id: "ai.branespace.provider.openai.default",
-          provider_plugin_id: "ai.branespace.provider.openai",
+          provider_id: "ai.example.provider.model.default",
+          provider_plugin_id: "ai.example.provider.model",
           capability_name: "model.infer",
           risk_class: "high",
           handler_registered: true,
@@ -246,6 +253,13 @@ function readProjection(
       ],
       provider_contract_sidecars: [],
       plugin_results: [
+        {
+          plugin_id: COMPACTION_SELECTION.compactionProviderPluginId,
+          state: "loaded",
+          detail: "Runtime loaded.",
+          provider_ids: [COMPACTION_SELECTION.compactionProviderId],
+          provider_handler_ids: [COMPACTION_SELECTION.compactionProviderId],
+        },
         {
           plugin_id: PLUGIN_ID,
           state: "skipped_not_activated",
@@ -267,11 +281,11 @@ function readProjection(
           ],
         },
         {
-          plugin_id: "ai.branespace.provider.openai",
+          plugin_id: "ai.example.provider.model",
           state: "loaded",
           detail: "Runtime loaded.",
-          provider_ids: ["ai.branespace.provider.openai.default"],
-          provider_handler_ids: ["ai.branespace.provider.openai.default"],
+          provider_ids: ["ai.example.provider.model.default"],
+          provider_handler_ids: ["ai.example.provider.model.default"],
         },
         {
           plugin_id: "ai.branespace.enterprise.provider",
@@ -283,12 +297,17 @@ function readProjection(
       ],
       activated_plugins: [
         {
+          plugin_id: COMPACTION_SELECTION.compactionProviderPluginId,
+          manifest_digest: DIGEST,
+          runtime_artifact_revision: COMPUTER_SELECTION_ID,
+        },
+        {
           plugin_id: "ai.branespace.core.agentic_engine",
           manifest_digest: DIGEST,
           runtime_artifact_revision: COMPUTER_SELECTION_ID,
         },
         {
-          plugin_id: "ai.branespace.provider.openai",
+          plugin_id: "ai.example.provider.model",
           manifest_digest: DIGEST,
           runtime_artifact_revision: COMPUTER_SELECTION_ID,
         },
@@ -368,8 +387,14 @@ function settingsSnapshot(
   };
 }
 
+const COMPACTION_SELECTION = {
+  compactionProviderId: "ai.example.context.compaction.default",
+  compactionProviderPluginId: "ai.example.context.compaction",
+};
+
 function sequentialCompositionPreset() {
   return {
+    ...COMPACTION_SELECTION,
     family: "agent.run.composition_preset.sequential_trusted_host.v5" as const,
     executionProfile:
       "agent.run.sequential.conversation_tools_trusted_host.v4" as const,
@@ -377,8 +402,8 @@ function sequentialCompositionPreset() {
     displayName: "Research workstation",
     agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
     agentProviderPluginId: "ai.branespace.core.agentic_engine",
-    modelProviderId: "ai.branespace.provider.openai.default",
-    modelProviderPluginId: "ai.branespace.provider.openai",
+    modelProviderId: "ai.example.provider.model.default",
+    modelProviderPluginId: "ai.example.provider.model",
     modelId: "gpt-5.6",
     memoryMode: "disabled" as const,
     memoryPluginId: null,
@@ -402,11 +427,11 @@ function nativeToolSequentialCompositionPreset() {
   return {
     ...sequentialCompositionPreset(),
     displayName: "Native tools workstation",
-    imageGenerationProviderId: "ai.branespace.provider.openai.image",
-    imageGenerationProviderPluginId: "ai.branespace.provider.openai",
+    imageGenerationProviderId: "ai.example.provider.model.image",
+    imageGenerationProviderPluginId: "ai.example.provider.model",
     imageGenerationModelId: "gpt-image-1",
-    webSearchProviderId: "ai.branespace.provider.openai.web_search",
-    webSearchProviderPluginId: "ai.branespace.provider.openai",
+    webSearchProviderId: "ai.example.provider.model.web_search",
+    webSearchProviderPluginId: "ai.example.provider.model",
     webSearchModelId: "gpt-5.6",
   };
 }
@@ -429,7 +454,7 @@ function sequentialCompositionOptions() {
     agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
     modelOptions: [
       {
-        modelProviderId: "ai.branespace.provider.openai.default",
+        modelProviderId: "ai.example.provider.model.default",
         modelId: "gpt-5.6",
         modelProviderClass: "remote_service",
         modelDataEgressClass: "external",
@@ -580,12 +605,13 @@ function embeddingPresetList() {
 
 function compositionPreset() {
   return {
+    ...COMPACTION_SELECTION,
     presetId: "preset_00000000000000000000000000000001",
     displayName: "OpenAI research",
     agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
     agentProviderPluginId: "ai.branespace.core.agentic_engine",
-    modelProviderId: "ai.branespace.provider.openai.default",
-    modelProviderPluginId: "ai.branespace.provider.openai",
+    modelProviderId: "ai.example.provider.model.default",
+    modelProviderPluginId: "ai.example.provider.model",
     modelId: "gpt-5.5",
     revision: "rev_00000000000000000000000000000001",
     availability: "available" as const,
@@ -623,7 +649,7 @@ async function waitForRunProviderSelection(root: ParentNode): Promise<void> {
         ?.dataset.value === "ai.branespace.core.agentic_engine.agent_run" &&
       root.querySelector<HTMLElement>(
         '[aria-label="Inference provider"]',
-      )?.dataset.value === "ai.branespace.provider.openai.default",
+      )?.dataset.value === "ai.example.provider.model.default",
   );
 }
 
@@ -646,6 +672,17 @@ function deferred<T>() {
 }
 
 function finishProfileWizard(host: HTMLElement) {
+  profileStep(host, "Review");
+  const menuId = profileButton(host, "Go to profile step").getAttribute("aria-controls");
+  const menu = menuId ? document.getElementById(menuId) : null;
+  const modelStep = [...menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []]
+    .find(item => item.getAttribute("aria-label") === "Agent & model");
+  if (modelStep) {
+    modelStep.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const compaction = host.querySelector<HTMLElement>('[aria-label="Context compaction"]');
+    if (!compaction) throw new Error("Compaction provider choice is missing");
+    chooseProfileOption(compaction, COMPACTION_SELECTION.compactionProviderId);
+  }
   profileStep(host, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   return buttonByLabel(host, "Finish");
 }
@@ -686,6 +723,7 @@ export {
   clickButton,
   compositionPreset,
   COMPUTER_SELECTION_ID,
+  COMPACTION_SELECTION,
   deferred,
   describedTooltip,
   DIGEST,

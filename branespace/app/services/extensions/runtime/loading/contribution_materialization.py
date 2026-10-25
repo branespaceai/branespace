@@ -354,6 +354,16 @@ def materialize_runtime_contribution(
                 manifest_path=runtime_manifest_path,
                 runtime_artifact_snapshot=runtime_artifact_snapshot,
             ),
+            model_request_preparer=(
+                None
+                if handler.model_request_preparer is None
+                else retained_handler_with_runtime_import_scope(
+                    handler.model_request_preparer,
+                    module_name=entrypoint_module_name,
+                    manifest_path=runtime_manifest_path,
+                    runtime_artifact_snapshot=runtime_artifact_snapshot,
+                )
+            ),
             _runtime_artifact_snapshot=runtime_artifact_snapshot,
         )
         for handler in provider_handlers

@@ -231,15 +231,10 @@ class AgentRunSequentialWorkerContextTests(unittest.TestCase):
                 "accepted_event_id": str(uuid4()),
                 "claimed_generation_id": str(uuid4()),
             },
-            "branespace.conversation_context.v1": {
-                "schema_version": 1,
-                "truncated": False,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [{"type": "text", "text": "Earlier request"}],
-                    }
-                ],
+            "branespace.conversation_context.v2": {
+                "schema_version": 2,
+                "message_count": 1,
+                "coverage_digest": "sha256:" + ("4" * 64),
             },
             "branespace.operation_workspace.v1": {
                 "schema_version": 1,
@@ -255,7 +250,7 @@ class AgentRunSequentialWorkerContextTests(unittest.TestCase):
             },
         }
 
-        frozen, _ = _build_agent_run_sequential_worker_context(
+        frozen, context = _build_agent_run_sequential_worker_context(
             request=request,
             binding_digest=_DIGEST,
             memory_mode="bound",
@@ -269,6 +264,8 @@ class AgentRunSequentialWorkerContextTests(unittest.TestCase):
             turn_id,
         )
         self.assertIsInstance(frozen["metadata"], MappingProxyType)
+        self.assertEqual(len(context.conversation_history_handles), 1)
+        self.assertNotIn("Earlier request", repr(frozen))
 
     def test_exact_method_signatures_match_the_structural_abi(self) -> None:
         _, context, _ = _build()

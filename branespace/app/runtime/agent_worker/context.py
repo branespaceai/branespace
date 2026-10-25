@@ -113,6 +113,11 @@ class _TransientHandle(_OpaqueHandle):
     __slots__ = ()
 
 
+@final
+class _HistoryHandle(_OpaqueHandle):
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _AgentRunSequentialWorkerContextSnapshot:
     state: str
@@ -155,6 +160,7 @@ class _AgentRunSequentialWorkerContext:
         "_request",
         "_state",
         "_web_search_available",
+        "_conversation_history_handles",
     )
 
     def __init__(
@@ -209,6 +215,16 @@ class _AgentRunSequentialWorkerContext:
         object.__setattr__(self, "_exchange_attempts", 0)
         object.__setattr__(self, "_next_handle_ordinals", {"base": 0, "memory": 0, "transient": 0})
         object.__setattr__(self, "_handles", {})
+        handles = ()
+        if "branespace.conversation_context.v2" in request.get("metadata", {}):
+            handles = (_HistoryHandle(),)
+            self._handles[handles[0]] = ("history", 0)
+        object.__setattr__(self, "_conversation_history_handles", handles)
+
+    @property
+    def conversation_history_handles(self):
+        """Host-owned history placement; no transcript enters worker metadata."""
+        return self._conversation_history_handles
 
     @property
     def schema_id(self) -> str:
@@ -280,6 +296,28 @@ class _AgentRunSequentialWorkerContext:
             result = self._exchange_once(
                 "seal_transient",
                 {"blocks": frozen, "handle_ordinals": ordinals},
+            )
+            _require_exact_dict(result, frozenset())
+            self._publish_handles(handles, "transient", ordinals)
+            return handles
+
+        return self._perform(operation, callback=False)
+
+    def settled_result_context(self, *, role, operation_ordinal):
+        def operation():
+            if (
+                role not in {"computer_execution", "image_generation", "web_search"}
+                or type(operation_ordinal) is not int
+                or operation_ordinal < 1
+            ):
+                raise _ContextProtocolViolation("Invalid settled callback selection.")
+            handles, ordinals = self._proposed_handles(_TransientHandle, "transient", 1)
+            result = self._exchange_once(
+                "seal_transient",
+                {
+                    "settled_result": {"role": role, "operation_ordinal": operation_ordinal},
+                    "handle_ordinals": ordinals,
+                },
             )
             _require_exact_dict(result, frozenset())
             self._publish_handles(handles, "transient", ordinals)
@@ -497,7 +535,7 @@ class _AgentRunSequentialWorkerContext:
         selected: list[MappingProxyType] = []
         seen: set[int] = set()
         for handle in value:
-            if type(handle) not in {_BaseHandle, _MemoryHandle, _TransientHandle}:
+            if type(handle) not in {_BaseHandle, _MemoryHandle, _TransientHandle, _HistoryHandle}:
                 raise _ContextProtocolViolation("model layout handle is invalid.")
             if id(handle) in seen or handle not in self._handles:
                 raise _ContextProtocolViolation("model layout handles must be unique and live.")

@@ -322,6 +322,7 @@ def _resolved_model_layout(
     memory_text: tuple[str, ...],
     transient_text: tuple[str, ...],
     memory_move: Move | None,
+    history_text: tuple[str, ...] = (),
 ) -> SequentialAgentResolvedModelLayout:
     if type(value) is not list or not value:
         raise ValueError
@@ -333,6 +334,7 @@ def _resolved_model_layout(
         "base": base_text,
         "memory": memory_text,
         "transient": transient_text,
+        "history": history_text,
     }
     for raw_entry in value:
         if type(raw_entry) is not dict or set(raw_entry) != {"kind", "handle_ordinal"}:

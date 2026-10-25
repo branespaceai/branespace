@@ -802,7 +802,8 @@ def _session_projection_fingerprint(
         projection.summary.updated_at,
         # Optional usage can advance between lifecycle events during a Run.
         tuple(
-            (turn.turn_id, turn.revision, turn.state, turn.token_usage) for turn in projection.turns
+            (turn.turn_id, turn.revision, turn.state, turn.token_usage, turn.context_compaction)
+            for turn in projection.turns
         ),
         projection.has_more,
         projection.next_cursor,

@@ -156,7 +156,10 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
                     self.assertIsNone(entry()["runtime_reconciliation_required"])
                 moved = roots[1] / "provider.ollama-new-path"
                 (roots[1] / "provider.ollama").rename(moved)
-                runtime_path = moved / "ollama_provider.py"
+                manifest = json.loads((moved / "plugin.json").read_text(encoding="utf-8"))
+                runtime_path = next(
+                    moved / name for name in manifest["runtime_artifacts"] if name.endswith(".py")
+                )
                 with runtime_path.open("a", encoding="utf-8") as output:
                     output.write("\n# Same manifest, independently reviewed artifact fixture.\n")
                 for operation in ("install", "enable", "activate"):

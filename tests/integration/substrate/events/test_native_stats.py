@@ -548,6 +548,7 @@ class AgentRunUsageTests(unittest.TestCase):
         sequential=True,
         started=True,
         source="kernel.agent.runtime",
+        kind="kernel.agent.move.model_inference.intent_recorded",
     ):
         scope = scope or self.scope
         child = str(uuid.uuid4())
@@ -559,7 +560,7 @@ class AgentRunUsageTests(unittest.TestCase):
             "model_provider_id": "provider.model",
             "model_provider_plugin_id": "plugin.model",
         }
-        self.event("kernel.agent.move.model_inference.intent_recorded", source, intent)
+        self.event(kind, source, intent)
         if started:
             self.event(
                 "kernel.model.invocation.started",
@@ -602,6 +603,26 @@ class AgentRunUsageTests(unittest.TestCase):
         )
         self.assertEqual(
             (usage.model_calls, usage.reported_calls, usage.unreported_calls), (2, 2, 0)
+        )
+
+    def test_summary_children_are_counted_once_with_honest_missing_usage(self):
+        self.call(metrics={INPUT_TOKENS: 100, OUTPUT_TOKENS: 25})
+        _, intent = self.call(
+            metrics={INPUT_TOKENS: 200, OUTPUT_TOKENS: 50},
+            source="kernel.context",
+            kind="kernel.context.summary.requested",
+        )
+        self.event("kernel.context.summary.requested", "kernel.context", intent)
+        self.call(source="kernel.context", kind="kernel.context.summary.requested")
+        self.call(
+            source="untrusted", kind="kernel.context.summary.requested", metrics={INPUT_TOKENS: 999}
+        )
+        usage = self.usage()
+        self.assertEqual(
+            (usage.input_tokens, usage.output_tokens, usage.total_tokens), (300, 75, 375)
+        )
+        self.assertEqual(
+            (usage.model_calls, usage.reported_calls, usage.unreported_calls), (3, 2, 1)
         )
 
     def test_single_call_and_partial_and_unreported_are_distinct_from_zero(self):

@@ -254,3 +254,29 @@ test("structured schemas explain the unsupported form without attributing owners
   expect(values()).toEqual({ rules: [{ name: "Keep this rule" }] });
   expect(changed).not.toHaveBeenCalled();
 });
+
+test("model override rows can be added, edited and removed without losing focus", () => {
+  const schema: JsonValue = { properties: { model_overrides: {
+    type: "array", title: "Unknown model overrides", items: {
+      type: "object", required: ["provider_id", "model_id", "context_window_tokens"],
+      properties: {
+        provider_id: { type: "string", title: "Provider", minLength: 1 },
+        model_id: { type: "string", title: "Model", minLength: 1 },
+        context_window_tokens: { type: "integer", title: "Context tokens", minimum: 1 },
+      },
+    },
+  } } };
+  const { host, values } = mount(schema, { model_overrides: [] });
+  host.querySelector<HTMLButtonElement>('[aria-label="Add unknown model overrides entry"]')!.click();
+  const model = input(host, "Model");
+  model.focus();
+  model.value = "exotic-model";
+  model.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(values().model_overrides).toEqual([{ model_id: "exotic-model" }]);
+  expect(document.activeElement).toBe(model);
+  expect(schemaValuesIssue(schema, values())).toContain("Provider is required");
+  host.querySelector<HTMLButtonElement>('[aria-label="Add unknown model overrides entry"]')!.click();
+  host.querySelector<HTMLButtonElement>('[aria-label="Remove unknown model overrides entry 1"]')!.click();
+  expect(values().model_overrides).toEqual([{}]);
+  expect(host.querySelectorAll('input[aria-label="Model"]')).toHaveLength(1);
+});

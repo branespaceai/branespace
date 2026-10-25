@@ -30,7 +30,8 @@ def request_payload():
     return {
         "schema_version": 1,
         "task_text": "Review the submitted document.",
-        "context_text": "Previous authorized user text.",
+        "history_handle": "history",
+        "task_handle": "task",
         "candidates": [
             {"alias": "basic", "label": "Basic", "description": "Explain or summarize."},
             {"alias": "agent", "label": "Agent", "description": "Perform approved actions."},
@@ -56,17 +57,24 @@ class ProfileRoutingValueTests(unittest.TestCase):
 
     def test_classifier_callback_has_only_an_optional_keyword_generation_limit(self):
         signature = inspect.signature(ProfileRoutingContextV1.invoke_bound_classifier)
-        self.assertEqual(tuple(signature.parameters), ("self", "prompt", "max_output_tokens"))
-        self.assertEqual(signature.parameters["prompt"].kind, inspect.Parameter.POSITIONAL_ONLY)
+        self.assertEqual(
+            tuple(signature.parameters), ("self", "instructions", "layout", "max_output_tokens")
+        )
+        self.assertEqual(
+            signature.parameters["instructions"].kind, inspect.Parameter.POSITIONAL_ONLY
+        )
         limit = signature.parameters["max_output_tokens"]
         self.assertEqual(limit.kind, inspect.Parameter.KEYWORD_ONLY)
         self.assertIsNone(limit.default)
-        self.assertNotIn("max_output_tokens", signature.bind(object(), "Classify.").arguments)
+        self.assertNotIn(
+            "max_output_tokens",
+            signature.bind(object(), "Classify.", layout=("history", "task")).arguments,
+        )
         for value in (None, 1024):
             self.assertEqual(
-                signature.bind(object(), "Classify.", max_output_tokens=value).arguments[
-                    "max_output_tokens"
-                ],
+                signature.bind(
+                    object(), "Classify.", layout=("history", "task"), max_output_tokens=value
+                ).arguments["max_output_tokens"],
                 value,
             )
         with self.assertRaises(TypeError):
@@ -81,7 +89,7 @@ class ProfileRoutingValueTests(unittest.TestCase):
         payload["candidates"][0]["label"] = "Changed"
         self.assertEqual(request.candidates[0]["label"], "Basic")
         self.assertEqual(request.task_text, "Review the submitted document.")
-        self.assertEqual(request.context_text, "Previous authorized user text.")
+        self.assertEqual(request.history_handle, "history")
         self.assertEqual(request.previous_alias, "basic")
         self.assertEqual(request.attachments[0]["size_bytes"], 256)
         with self.assertRaises(TypeError):
@@ -89,7 +97,7 @@ class ProfileRoutingValueTests(unittest.TestCase):
         response = public.ProfileRoutingResponse.from_payload(response_payload())
         self.assertEqual((response.outcome, response.target_alias), ("selected", "basic"))
         self.assertNotIn(request.task_text, repr(request))
-        self.assertNotIn(request.context_text, repr(request))
+        self.assertNotIn(request.history_handle, repr(request))
         self.assertNotIn("basic", repr(response))
 
     def test_selected_membership_and_uncertain_empty_target_are_exact(self):
@@ -166,7 +174,7 @@ class ProfileRoutingValueTests(unittest.TestCase):
                 )
 
     def test_unicode_byte_limits_do_not_truncate_or_use_character_count_only(self):
-        for field, maximum in (("task_text", 262_144), ("context_text", 65_536)):
+        for field, maximum in (("task_text", 262_144), ("history_handle", 128)):
             value = request_payload() | {field: "é" * (maximum // 2)}
             public.ProfileRoutingRequest(value)
             with self.assertRaises(public.ProfileRoutingContractValidationError):
@@ -209,9 +217,9 @@ class ProfileRoutingValueTests(unittest.TestCase):
                 public.ProfileRoutingRequest(value | {"attachments": attachments})
 
     def test_classifier_prompt_is_bounded_without_normalization(self):
-        for prompt in (" classify this \n", "é" * 262_144):
+        for prompt in (" classify this \n", "é" * 262_145):
             self.assertEqual(public.validate_profile_routing_classifier_prompt(prompt), prompt)
-        for prompt in ("", " \n", "é" * 262_145, "\ud800", b"bytes", None):
+        for prompt in ("", " \n", "\ud800", b"bytes", None):
             with (
                 self.subTest(kind=type(prompt)),
                 self.assertRaises(public.ProfileRoutingContractValidationError),

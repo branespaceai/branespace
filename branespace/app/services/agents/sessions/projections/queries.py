@@ -209,9 +209,12 @@ def _turn_view(
         app_home, record, context=context
     )
     first_versions = _first_attachment_versions(context, record)
+    from branespace.app.services.models.context.progress import turn_context_progress
+
     from .turn_view import materialize_turn_view
 
     return materialize_turn_view(
+        context_compaction=turn_context_progress(context.session, context.principal_scope, record),
         record=record,
         selection=_selection_view(record.selection),
         usage=usage,

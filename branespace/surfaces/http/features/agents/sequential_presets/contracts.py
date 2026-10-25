@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 
@@ -55,6 +55,8 @@ class SequentialAgentRunCompositionPresetProjection:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
     memory_mode: str
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None
@@ -130,6 +132,8 @@ class SequentialAgentRunCompositionPresetEndpoint(Protocol):
         model_provider_id: str,
         model_provider_plugin_id: str,
         model_id: str,
+        compaction_provider_id: str | None = None,
+        compaction_provider_plugin_id: str | None = None,
         memory_mode: str,
         memory_plugin_id: str | None,
         memory_recall_provider_id: str | None,
@@ -155,6 +159,8 @@ class SequentialAgentRunCompositionPresetEndpoint(Protocol):
         model_provider_id: str,
         model_provider_plugin_id: str,
         model_id: str,
+        compaction_provider_id: str | None = None,
+        compaction_provider_plugin_id: str | None = None,
         memory_mode: str,
         memory_plugin_id: str | None,
         memory_recall_provider_id: str | None,

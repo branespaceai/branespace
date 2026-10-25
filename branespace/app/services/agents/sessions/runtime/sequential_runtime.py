@@ -145,7 +145,7 @@ from branespace.kernel.domain.governance.computer_delegation_policy import (
 from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
 
 _TURN_BINDING_METADATA_KEY = "branespace.conversation_turn.v1"
-_CONVERSATION_CONTEXT_METADATA_KEY = "branespace.conversation_context.v1"
+_CONVERSATION_CONTEXT_METADATA_KEY = "branespace.conversation_context.v2"
 _OPERATION_WORKSPACE_METADATA_KEY = "branespace.operation_workspace.v1"
 _NATIVE_TOOL_PRESET_FIELDS = (
     "image_generation_provider_id",

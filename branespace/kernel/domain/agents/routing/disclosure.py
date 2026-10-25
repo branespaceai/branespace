@@ -12,10 +12,9 @@ ROUTING_DISCLOSURE_SCOPE_SCHEMA = "profile.routing.disclosure_authority_scope.v1
 ROUTING_DISCLOSURE_CALLER = "ai.branespace.core.conversations"
 _DISCLOSURE = {
     "task": "current_submitted_text",
-    "context": "recent_canonical_user_assistant_text",
+    "context": "profile_selected_canonical_history_strategy",
     "attachments": "media_type_and_size_only",
     "task_max_utf8_bytes": 262144,
-    "context_max_utf8_bytes": 65536,
 }
 
 

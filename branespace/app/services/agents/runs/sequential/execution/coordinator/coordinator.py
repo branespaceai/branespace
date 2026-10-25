@@ -254,6 +254,7 @@ class SequentialAgentRunCoordinator:
                 branes=branes,
                 lifecycle=lifecycle,
                 model_input_capture=self._model_input_capture,
+                activity_sink=activity_sink,
                 storage=storage,
             )
             native_tools = _compose_sequential_native_tool_callbacks(

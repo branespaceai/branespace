@@ -21,6 +21,7 @@ def materialize_turn_view(
     acquired_artifacts,
     acquired_artifacts_error,
     first_versions,
+    context_compaction=None,
 ):
     return AgentSessionTurnView(
         turn_id=record.turn_id,
@@ -79,6 +80,7 @@ def materialize_turn_view(
         ),
         acquired_artifacts_error=acquired_artifacts_error,
         token_usage=usage.get(record.agent_run_invocation_id),
+        context_compaction=context_compaction,
         agent_run_invocation_id=record.agent_run_invocation_id,
         job_id=record.job_id,
         run_id=record.run_id,

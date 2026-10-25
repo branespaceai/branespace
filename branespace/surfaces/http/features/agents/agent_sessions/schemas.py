@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
+from branespace.kernel.domain.model_context.compaction import CompactionProgress
 from branespace.kernel.domain.substrate.native_stats import AgentRunTokenUsage
 
 from .contracts import (
@@ -233,6 +234,20 @@ class AgentSessionSummaryResponse(BaseModel):
         )
 
 
+class ContextCompactionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timestamp: str
+    progress: dict[str, Any]
+
+    @model_validator(mode="after")
+    def typed_progress(self):
+        try:
+            CompactionProgress(**self.progress)
+        except TypeError as error:
+            raise ValueError("context progress shape is invalid.") from error
+        return self
+
+
 class AgentSessionTurnResponse(BaseModel):
     turn_id: str
     session_id: str
@@ -266,6 +281,7 @@ class AgentSessionTurnResponse(BaseModel):
     acquired_artifacts: list[AgentSessionAttachmentResponse] = Field(default_factory=list)
     acquired_artifacts_error: str | None = None
     token_usage: AgentRunTokenUsage | None = None
+    context_compaction: ContextCompactionResponse | None = None
 
     @classmethod
     def from_projection(
@@ -300,6 +316,7 @@ class AgentSessionTurnResponse(BaseModel):
             ],
             acquired_artifacts_error=value.acquired_artifacts_error,
             token_usage=value.token_usage,
+            context_compaction=value.context_compaction,
             agent_run_invocation_id=value.agent_run_invocation_id,
             job_id=value.job_id,
             run_id=value.run_id,
@@ -468,12 +485,21 @@ class AgentSessionActivityResponse(BaseModel):
         "tool_progress",
         "tool_completed",
         "tool_failed",
+        "context_compaction",
     ]
     source_class: Literal["core", "agent", "model", "tool"]
     payload: dict[str, Any]
 
     @model_validator(mode="after")
     def exact_output_text_snapshot(self):
+        if self.kind == "context_compaction":
+            if self.source_class != "core":
+                raise ValueError("context compaction progress is Core-owned.")
+            try:
+                CompactionProgress(**self.payload)
+            except TypeError as error:
+                raise ValueError("context progress shape is invalid.") from error
+            return self
         if self.kind != "output_text_snapshot":
             return self
         blocks = self.payload.get("text_blocks")

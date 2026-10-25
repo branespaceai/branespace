@@ -22,6 +22,7 @@ vi.mock("../../../../bridge/agents/agenticClient", async importOriginal => ({
 const BASIC: CompositionPreset = { presetId: "basic", revision: "r1", displayName: "Writing", agentProviderId: "engine", agentProviderPluginId: "engine-plugin", modelProviderId: "model", modelProviderPluginId: "model-plugin", modelId: "writer", availability: "available", availabilityReason: null };
 const NATIVE = sequentialPresetV5({ presetId: "native-agent", displayName: "Weather and images", imageGenerationProviderId: "ai.branespace.provider.openai.image", imageGenerationProviderPluginId: "ai.branespace.provider.openai", imageGenerationModelId: "gpt-image-1", webSearchProviderId: "ai.branespace.provider.openai.web_search", webSearchProviderPluginId: "ai.branespace.provider.openai", webSearchModelId: "gpt-5.6" });
 const PROFILE: RoutingProfile = {
+  compactionProviderId: "fixture.compactor", compactionProviderPluginId: "fixture.compactor.plugin",
   family: ROUTING_PROFILE_FAMILY, profileId: "router", revision: "r1", status: "active", displayName: "Choose for me",
   routerProviderId: "router-provider", routerPluginId: "router-plugin", routerManifestDigest: "manifest", routerRuntimeArtifactRevision: "runtime", routerSettingsRevision: "settings",
   candidates: [{ alias: "basic", family: "agent.run.composition_preset.model_only.v1", presetId: BASIC.presetId, presetRevision: BASIC.revision, description: "Writing" },
@@ -381,7 +382,7 @@ describe("Finish update saved profile navigation", () => {
     const { routing, onSetupClose } = fixture({ id: "router-edit", family: PROFILE.family, profileId: PROFILE.profileId, expectedRevision: PROFILE.revision, mode: "edit" });
     await vi.waitFor(() => expect(document.body.textContent).toContain("Edit routing profile"));
     await vi.waitFor(() => expect(document.body.textContent).toContain("Classifier:"));
-    button("Next").click(); button("Next").click(); button("Finish").click();
+    button("Next").click(); button("Next").click(); button("Save and review access").click();
     await vi.waitFor(() => expect(onSetupClose).toHaveBeenCalledOnce());
     expect(routing.replaceProfile).toHaveBeenCalledWith(expect.objectContaining({ profileId: PROFILE.profileId, expectedRevision: PROFILE.revision }));
     expect(routing.authorize).not.toHaveBeenCalled();

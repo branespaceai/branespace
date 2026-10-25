@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 
@@ -39,6 +39,8 @@ class AgentRunCompositionPresetProjection:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
     revision: str
     status: str
     created_at: str
@@ -97,6 +99,8 @@ class AgentRunCompositionPresetEndpoint(Protocol):
         model_provider_id: str,
         model_provider_plugin_id: str,
         model_id: str,
+        compaction_provider_id: str | None = None,
+        compaction_provider_plugin_id: str | None = None,
     ) -> AgentRunCompositionPresetMutationProjection: ...
 
     def replace_preset(
@@ -110,6 +114,8 @@ class AgentRunCompositionPresetEndpoint(Protocol):
         model_provider_id: str,
         model_provider_plugin_id: str,
         model_id: str,
+        compaction_provider_id: str | None = None,
+        compaction_provider_plugin_id: str | None = None,
     ) -> AgentRunCompositionPresetMutationProjection: ...
 
     def delete_preset(

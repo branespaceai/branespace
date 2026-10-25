@@ -167,6 +167,10 @@ class ProviderInvocationContext:
         "_require_default_connection_by_type",
         "_native_stats_recorder",
         "_channel_receive_context",
+        "_compaction_context",
+        "_prepared_model_request",
+        "requested_model_context_tokens",
+        "model_response_streaming",
     )
 
     def __init__(
@@ -187,12 +191,39 @@ class ProviderInvocationContext:
         connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
         native_stats_sink: Callable[[Mapping[str, Any]], None] | None = None,
         channel_receive_context=None,
+        compaction_context=None,
+        native_model_request=None,
+        requested_model_context_tokens=None,
+        model_response_streaming=False,
     ) -> None:
         if connection_record_validator is not None and not callable(connection_record_validator):
             raise RuntimeConnectionResolutionError("connection unavailable") from None
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
         operation_scope = _OperationScope(authority_guard=operation_authority_guard)
+        if requested_model_context_tokens is not None and (
+            type(requested_model_context_tokens) is not int or requested_model_context_tokens <= 0
+        ):
+            raise RuntimeConnectionResolutionError("invalid requested model context allocation")
+        self.requested_model_context_tokens = requested_model_context_tokens
+        if type(model_response_streaming) is not bool:
+            raise RuntimeConnectionResolutionError("invalid model response mode")
+        self.model_response_streaming = model_response_streaming
+        self._prepared_model_request = (
+            None
+            if native_model_request is None
+            else operation_scope.register(
+                lambda args: native_model_request.consume(args[0], model_revision=args[1]),
+                unavailable_message="prepared model request unavailable",
+            )
+        )
+        self._compaction_context = None
+        if compaction_context is not None:
+            from .compaction import CompactionProviderContext
+
+            self._compaction_context = CompactionProviderContext(
+                compaction_context, operation_scope
+            )
         self._channel_receive_context = None
         if channel_receive_context is not None:
             from branespace.app.services.governance.remote_channels.commands import (
@@ -262,6 +293,21 @@ class ProviderInvocationContext:
         return self._operation_binding_context
 
     @property
+    def compaction(self):
+        if self._compaction_context is None:
+            raise RuntimeConnectionResolutionError("compaction unavailable")
+        return self._compaction_context
+
+    @property
+    def model_request_prepared(self):
+        return self._prepared_model_request is not None
+
+    def consume_prepared_model_request(self, payload, *, model_revision=None):
+        if self._prepared_model_request is None:
+            raise RuntimeConnectionResolutionError("prepared model request unavailable")
+        return self._prepared_model_request((payload, model_revision))
+
+    @property
     def channel_receive(self):
         if self._channel_receive_context is None:
             raise RuntimeConnectionResolutionError("channel receive unavailable")
@@ -296,6 +342,8 @@ class ProviderInvocationContext:
         self._activity_emitter = None
         self._native_stats_recorder = None
         self._channel_receive_context = None
+        self._compaction_context = None
+        self._prepared_model_request = None
 
     def _invalidate_bound_invoker(self) -> None:
         """Compatibility alias for invocation hosts predating shared scope revocation."""

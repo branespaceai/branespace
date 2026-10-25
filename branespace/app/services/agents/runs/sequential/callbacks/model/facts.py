@@ -138,6 +138,10 @@ class SequentialModelMoveFacts:
         "_session",
         "_model_input_capture",
         "_capture_profile",
+        "_context_prepared",
+        "_context_journal",
+        "_context_connection",
+        "_retained_context",
     )
 
     def __init__(
@@ -151,6 +155,7 @@ class SequentialModelMoveFacts:
         generation: Mapping[str, Any],
         model_input_capture=None,
         capture_profile=None,
+        retained_context=None,
     ) -> None:
         current = _inspect_current_inference_child(
             app_home=custody.app_home,
@@ -178,6 +183,8 @@ class SequentialModelMoveFacts:
             command_origin=identity.command_origin,
             vault=custody.vault,
         )
+        self._context_prepared = self._context_journal = self._context_connection = None
+        self._retained_context = retained_context
         self._identity = identity
         self._custody = custody
         self._session = session
@@ -368,10 +375,31 @@ class SequentialModelMoveFacts:
                 started=started,
             )
         try:
+            self._prepare_context(move, current.runtime)
+        except Exception as exc:
+            from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+
+            if isinstance(exc, (CompactionOutcomeUnknown, TransactionOutcomeUnknownError)):
+                raise SequentialMoveOutcomeUnknown("summary model outcome is uncertain") from exc
+            return self._failed_effect(
+                move=move, intent=intent, reason="unavailable", started=started
+            )
+        try:
             raw_result = _invoke_typed_model_inference_provider(
                 _replace_runtime(self._prepared, runtime=current.runtime),
                 expected_command_origin=self._identity.command_origin,
                 expected_authority_scope=self._custody.child.authority_scope,
+                native_model_request=(
+                    None
+                    if self._context_prepared is None
+                    else self._context_prepared.native_request
+                ),
+                operation_authority_guard=(
+                    None
+                    if self._context_prepared is None
+                    else self._context_prepared.require_dispatch
+                ),
+                connection_record_validator=self._context_connection,
                 before_provider_dispatch=lambda: capture_model_input(
                     self._model_input_capture,
                     profile=self._capture_profile,
@@ -394,6 +422,112 @@ class SequentialModelMoveFacts:
             started=started,
             raw_result=raw_result,
         )
+
+    def _prepare_context(self, move, runtime):
+        source = self._custody.conversation_source
+        if source is None:
+            return
+        from branespace.app.services.models.context.agent_layout import AgentContextLayout
+        from branespace.app.services.models.context.composition import prepare_conversation_request
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+        from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope
+
+        def current():
+            state = self._session.model_effect_currentness(
+                run_id=self._identity.run_id,
+                move_id=move.id,
+                callback_ordinal=move.sequence,
+                binding_digest=self._identity.binding_digest,
+                worker_generation_id=self._identity.worker_generation_id,
+            )
+            if state == "outcome_unknown":
+                raise CompactionOutcomeUnknown("model session outcome is uncertain")
+            if state is not None:
+                raise ContextBudgetError("model session changed")
+            observed = _inspect_current_inference_child(
+                app_home=self._custody.app_home,
+                plugin_source_roots=self._custody.plugin_source_roots,
+                child=self._custody.child,
+            )
+            if (
+                observed.state is not _CurrentInferenceChildState.READY
+                or _exact_grant_state(
+                    app_home=self._custody.app_home,
+                    child=self._custody.child,
+                    runtime_snapshot=observed.runtime,
+                )
+                is not _CurrentInferenceChildState.READY
+            ):
+                raise ContextBudgetError("model authority changed")
+
+        layout = AgentContextLayout.capture(
+            source=source,
+            layout=self._layout,
+            build_request=lambda texts: _host_authored_request(
+                child=self._custody.child,
+                text_inputs=texts,
+                artifact_inputs=self._custody.artifact_inputs,
+                max_output_tokens=self._generation.get("max_output_tokens"),
+            ),
+        )
+        import json
+
+        exchange = tuple(
+            entry
+            for _, text in self._layout.settled_results
+            for entry in json.loads(text)["tool_exchange"]
+        )
+        retained = self._retained_context
+        native, journal, connection = prepare_conversation_request(
+            layout=layout,
+            home=self._custody.app_home,
+            roots=self._custody.plugin_source_roots,
+            runtime=runtime,
+            request=self._prepared.request_envelope,
+            model_scope=self._custody.child.authority_scope,
+            require_model_current=current,
+            vault=self._custody.vault,
+            retain_sources=None
+            if not exchange
+            else lambda require_authority: retained.units(
+                exchange,
+                disclosure_move_id=move.id,
+                disclosure_invocation_id=self._event_context.invocation_id,
+                require_authority=require_authority,
+            ),
+            usage_scope=AgentRunStatsScope(
+                self._identity.invocation_id, self._identity.job_id, self._identity.run_id
+            ),
+        )
+        request = type(self._request)(native.payload)
+        self._prepared = _prepared_child_invocation(
+            app_home=self._custody.app_home,
+            plugin_source_roots=self._custody.plugin_source_roots,
+            runtime=runtime,
+            child=self._custody.child,
+            request=request,
+            command_origin=self._identity.command_origin,
+            vault=self._custody.vault,
+            invocation_id=self._event_context.invocation_id,
+        )
+        self._request = request
+        self._context_prepared, self._context_journal, self._context_connection = (
+            native,
+            journal,
+            connection,
+        )
+
+    def record_context_use(self):
+        if self._context_prepared is not None and self._captured_terminal:
+            try:
+                self._context_journal.record_model_use(
+                    self._context_prepared, self._captured_terminal[0]
+                )
+            except Exception as exc:
+                # The model already completed. Losing its lineage receipt cannot
+                # turn this into a known pre-effect failure that permits replay.
+                raise SequentialMoveOutcomeUnknown("context_model_lineage_unknown") from exc
 
     def append_model_inference_terminal_in_current_transaction(
         self,

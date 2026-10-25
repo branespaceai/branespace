@@ -368,6 +368,7 @@ class AgentSessionWorker:
                         claimed=claimed,
                         generation_id=self._generation_id,
                         authority_revalidator=authority_revalidator,
+                        context_activity_sink=core_activity_sink,
                     )
                 ),
             )

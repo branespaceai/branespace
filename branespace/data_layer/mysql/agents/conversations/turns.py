@@ -702,11 +702,11 @@ class MySQLAgentSessionTurnStore:
 
     def history_before(self, *, conversation_id, before_sequence, limit):
         from branespace.kernel.domain.agents.sessions.history_contracts import (
-            AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+            CONVERSATION_HISTORY_PAGE_SIZE,
         )
 
         conversation_id = validate_uuid("conversation_id", conversation_id)
-        if type(limit) is not int or not 1 <= limit <= AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT:
+        if type(limit) is not int or not 1 <= limit <= CONVERSATION_HISTORY_PAGE_SIZE:
             raise AgentSessionTurnValidationError("history candidate limit is invalid.")
         if before_sequence is not None and (
             type(before_sequence) is not int or before_sequence < 1

@@ -101,7 +101,7 @@ can:
 - open System → Notification Center for a persistent local inbox and paginated
   ongoing work, including owner-reported indexing progress; explicitly mark
   notices read or dismiss them without approving or retrying their operations;
-- create and inspect local conversation graphs and bounded context windows;
+- create and inspect local conversation graphs and model-aware context preparation;
 - submit, reopen, rename, archive, cancel, and inspect durable Agentic sessions
   from the CLI or the disposable Web Shell projection;
 - run model, Memory, computer, and sequential-agent paths when their exact
@@ -110,6 +110,8 @@ can:
   edit any current Agent to add MCP connections and tools while preserving its
   identity, history, other selections, and Agent default. The current engine
   plans and decomposes tasks within one worker; it does not spawn child agents;
+- select a shared context-compaction provider for Basic Inference, Agent and router
+  Profiles; see the [R&D implementation and verification](docs/design/agents/context-compaction.md);
 - retrieve related messages across the whole active conversation and adjust
   particle priority with durable contextual feedback; see
   [message relevance and feedback](docs/development/message-relevance-and-feedback.md);

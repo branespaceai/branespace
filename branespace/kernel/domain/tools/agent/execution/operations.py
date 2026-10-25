@@ -21,11 +21,11 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
 )
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_ARGUMENT_BYTES,
-    MAX_EXCHANGE_BYTES,
     MAX_PROPOSALS,
     MAX_RESULT_BYTES,
     MAX_TOOL_CALLS,
     MAX_TOOL_OPERATION_SECONDS,
+    MAX_TOOL_RESULT_BUDGET_BYTES,
     AgentToolContractValidationError,
     require_correlation_id,
     require_digest,
@@ -42,7 +42,11 @@ TOOL_INVOCATION_RESERVATION_SCHEMA_ID = "agent.run.tool_invocation.reservation.v
 TOOL_INVOCATION_RELATION_TYPE = "agent.run.tool_invocation.causal.v1"
 TOOL_RUN_LIMITS_SCHEMA_ID = "agent.run.tool_limits.v1"
 _LIMIT_FIELDS = frozenset({"maximum_calls", "maximum_argument_bytes", "maximum_result_bytes"})
-_LIMIT_CEILINGS = (MAX_TOOL_CALLS, MAX_TOOL_CALLS * MAX_ARGUMENT_BYTES, MAX_EXCHANGE_BYTES)
+_LIMIT_CEILINGS = (
+    MAX_TOOL_CALLS,
+    MAX_TOOL_CALLS * MAX_ARGUMENT_BYTES,
+    MAX_TOOL_RESULT_BUDGET_BYTES,
+)
 _OAUTH_FIELDS = frozenset(
     {"credential_revision", "access_token_release_seal_digest", "credential_use_fence_digest"}
 )

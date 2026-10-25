@@ -267,6 +267,7 @@ def rematerialize_provider_handler_reference(
         provider_plugin_id=object.__getattribute__(handler, "provider_plugin_id"),
         capability_name=object.__getattribute__(handler, "capability_name"),
         handler=object.__getattribute__(handler, "handler"),
+        model_request_preparer=object.__getattribute__(handler, "model_request_preparer"),
     )
 
 

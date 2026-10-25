@@ -187,7 +187,7 @@ describe("Agentic Core HTTP adapter", () => {
 
     expect(options.dataEgressClass).toBe("local_only");
     expect(options.options).toEqual([
-      { modelId: MODEL_ID, availability: "available" },
+      { modelId: MODEL_ID, availability: "available", contextFacts: null },
     ]);
     expect(embeddingOptions.options).toEqual([
       {

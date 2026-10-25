@@ -22,6 +22,19 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(NOW)); vi.stubG
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("conversation routing bridge", () => {
+  test("retains newer compaction progress while polling the same routing revision", async () => {
+    const f = fixture();
+    const context = (revision: number, phase: string) => ({ timestamp: NOW, progress: { operation_id: id(97), phase, revision } });
+    f.client.post.mockResolvedValue({ ...receipt(), context_compaction: context(8, "compacting") });
+    expect((await f.routing.submit(input())).contextCompaction?.progress.phase).toBe("compacting");
+    f.client.get.mockResolvedValueOnce({ ...receipt(), context_compaction: context(7, "measuring") });
+    expect((await f.routing.recover({ sessionId: SESSION }))?.contextCompaction?.progress.phase).toBe("compacting");
+    f.client.get.mockResolvedValueOnce({ ...receipt("failed"), context_compaction: context(9, "outcome_unknown") });
+    expect((await f.routing.recover({ sessionId: SESSION }))?.contextCompaction?.progress.phase).toBe("outcome_unknown");
+    f.client.get.mockResolvedValueOnce({ ...receipt("failed"), context_compaction: context(10, "outcome_unknown") });
+    expect((await f.routing.recover({ sessionId: SESSION }))?.contextCompaction?.progress.revision).toBe(10);
+    expect(f.client.post).toHaveBeenCalledTimes(1);
+  });
   test("posts once, polls the original key, and adopts the exact destination into existing tool custody", async () => {
     const f = fixture();
     expect((await f.routing.submit(input())).state).toBe("reserved");

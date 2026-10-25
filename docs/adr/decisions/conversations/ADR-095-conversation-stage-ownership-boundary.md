@@ -6,6 +6,12 @@ Date: 2026-07-06
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
+see the dated amendment below and coordinated ADR-071/095 ownership.
+
+Amended by ADR-171 on 2026-10-25 for independently authorized router context,
+explicit recent-token omission and separately journaled summary children.
+
 ## Context
 
 ADR-088 provides durable conversation, message, content, bounded-window, and
@@ -184,3 +190,44 @@ line: source vocabulary and trusted-local diagnostics are not sufficient for
 a product conversation stage. Production execution requires a real provider
 contract, deterministic operation binding, policy admission, and durable
 lineage.
+
+### Shared context compaction (2026-10-25)
+
+The owner approved an independently selected compaction provider shared by Basic
+Inference and Agent engines. The plugin owns chunking, summarization and summary
+consolidation; consumers identify protected instructions/current intent and settled
+context. Core owns exact source custody, capability admission, model/child authority,
+publication and budget validation. This is not ambient interception of every model
+call and does not turn the existing output construction stack into a context owner.
+
+A prepared operation binds one model budget from ADR-071 and one compaction
+configuration revision. If context fits both the model and the selected local
+preparation policy, no summarization call is needed. Otherwise bounded source
+pages and derived summaries cover the eligible history before any
+window omission. Failed/cancelled turns retain submitted intent. Unfinished output,
+unresolved effects and pending tool-call identity cannot become fabricated history
+or approval evidence. Complete settled tool exchanges may be represented by labelled
+summaries; originals require explicit retention before recoverability is claimed.
+
+Summary generations are derived content with exact ordered source references and
+coverage watermarks. The invocation records the summary actually disclosed, with
+separate transitive source lineage under ADR-105. Summary publication is atomic
+against expected source/currentness; deleted or inaccessible sources invalidate
+reuse and expansion. The selected instance database stores normalized summary,
+coverage and operation records under ADR-175; no second SQLite store is admitted.
+
+A scoped, content-free compaction operation reports preparation, summarization and
+fit checking plus completed/cancelled/failed/uncertain outcomes. Durable operation
+readback and ADR-137 live projection serve both consumers. Reading status never
+starts or retries work. No raw prompt, summary or provider exception enters progress.
+No-progress and oversized protected context are explicit outcomes, not truncation
+or unbounded retries. Nested summarizer calls cannot recursively compact themselves.
+An exposed source-materialization budget may require progressive preparation
+before a full native request can be measured; it never establishes token capacity
+or authorizes dispatch without final model-request measurement.
+
+The 2026-10-25 owner-approved pre-release cutover replaces ADR-138's closed
+20-candidate/10-turn/12,000-character window and exact-raw-only composition rule.
+Configuration and fresh disclosure authority bind broader source and summarizer
+access. Old environment/profile migration is not required; unrelated contracts,
+capability policy and uncertain-effect rules retain their independent meanings.

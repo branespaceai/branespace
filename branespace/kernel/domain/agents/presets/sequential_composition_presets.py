@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from typing import Any
 
@@ -26,6 +26,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
     revalidate_computer_selection_id,
 )
+from branespace.kernel.domain.model_context.compaction import validate_compaction_selection
 from branespace.kernel.domain.substrate.events import validate_payload
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
@@ -115,6 +116,8 @@ class SequentialAgentRunCompositionPresetDocument:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
     memory_mode: SequentialAgentRunMemoryMode
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None
@@ -123,6 +126,9 @@ class SequentialAgentRunCompositionPresetDocument:
     computer_resource_reference: str
 
     def __post_init__(self) -> None:
+        validate_compaction_selection(
+            self.compaction_provider_id, self.compaction_provider_plugin_id
+        )
         object.__setattr__(
             self,
             "display_name",
@@ -237,6 +243,8 @@ class SequentialAgentRunCompositionPresetDocumentV5:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
     memory_mode: SequentialAgentRunMemoryMode
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None
@@ -251,6 +259,9 @@ class SequentialAgentRunCompositionPresetDocumentV5:
     web_search_model_id: str | None
 
     def __post_init__(self) -> None:
+        validate_compaction_selection(
+            self.compaction_provider_id, self.compaction_provider_plugin_id
+        )
         object.__setattr__(
             self,
             "display_name",
@@ -542,6 +553,8 @@ def sequential_preset_snapshot_payload(
                 "model_provider_id": document.model_provider_id,
                 "model_provider_plugin_id": document.model_provider_plugin_id,
                 "model_id": document.model_id,
+                "compaction_provider_id": document.compaction_provider_id,
+                "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
                 "memory_mode": document.memory_mode.value,
                 "memory_plugin_id": document.memory_plugin_id,
                 "memory_recall_provider_id": document.memory_recall_provider_id,
@@ -590,6 +603,8 @@ def sequential_preset_snapshot_payload(
                 "model_provider_id": document.model_provider_id,
                 "model_provider_plugin_id": document.model_provider_plugin_id,
                 "model_id": document.model_id,
+                "compaction_provider_id": document.compaction_provider_id,
+                "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
                 "memory_mode": document.memory_mode.value,
                 "memory_plugin_id": document.memory_plugin_id,
                 "memory_recall_provider_id": document.memory_recall_provider_id,
@@ -623,6 +638,8 @@ def sequential_preset_snapshot_payload(
             "model_provider_id": document.model_provider_id,
             "model_provider_plugin_id": document.model_provider_plugin_id,
             "model_id": document.model_id,
+            "compaction_provider_id": document.compaction_provider_id,
+            "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
             "memory_mode": document.memory_mode.value,
             "memory_plugin_id": document.memory_plugin_id,
             "memory_recall_provider_id": document.memory_recall_provider_id,

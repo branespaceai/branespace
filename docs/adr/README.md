@@ -145,6 +145,19 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+The owner-approved 2026-10-25 pre-public context cutover coordinates ADR-071/081/131
+(model budget facts and measurement), ADR-095/138 (shared plugin compaction),
+ADR-105 (derived-source lineage), ADR-097 (Profile binding and consent distinct from
+operational budget settings), ADR-171 (independent router compaction/recent mode
+and a combined permission review), ADR-159 (settled
+tool-context retention), and ADR-137 (typed progress). It replaces fixed
+conversation windows with model-aware preparation and explicit module fallback
+settings. Fresh environments are required; no old development-home compatibility
+is requested. ADR-175 still owns the single selected database; ADR-097 owns exact
+Profile binding, ADR-115 retains its narrow composite operation, and ADR-167 owns
+operational failures rather than ordinary progress. This approval is architecture
+authority, not evidence that implementation or release qualification has passed.
+
 [ADR-176](decisions/extensions/ADR-176-authenticated-registry-publication-and-local-package-acquisition.md)
 admits TUF-authenticated publication and explicit local package acquisition into
 the existing plugin lifecycle. Separately consented trust, immutable release
@@ -451,7 +464,7 @@ configured fallback. Core reserves and records the decision before ordinary
 submission, preserving idempotency, the conversation busy fence and uncertain
 outcomes. The selected routing Profile remains separate from actual execution.
 Its same-day bounded callback amendment permits an optional positive output-token
-limit; omission defers to model-provider defaults while fixed result bounds and
+limit; omission uses the shared model-aware router context budget while fixed result bounds and
 single-attempt semantics remain unchanged.
 Its 2026-10-15 initial-classifier amendment permits trusted setup to save one
 validated choice when settings are absent: plugin-authored defaults precede the

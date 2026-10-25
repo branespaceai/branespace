@@ -193,17 +193,18 @@ class UnifiedToolsContractTests(unittest.TestCase):
         with self.assertRaises(AgentToolContractValidationError):
             validate_unified_tool_exchange(frames, [operation()])
 
-    def test_outer_1024_entries_do_not_inherit_legacy_256_array_limit(self):
+    def test_complete_exchange_has_no_semantic_entry_ceiling(self):
         frames = [item for i in range(1, 513) for item in exchange(number=i)]
         self.assertEqual(len(validate_unified_tool_exchange(frames, [operation()])), 1024)
-        with self.assertRaises(AgentToolContractValidationError):
-            validate_unified_tool_exchange(frames + exchange(number=513), [operation()])
+        self.assertEqual(
+            len(validate_unified_tool_exchange(frames + exchange(number=513), [operation()])),
+            1026,
+        )
 
-    def test_aggregate_encoded_exchange_bytes_are_bounded(self):
+    def test_aggregate_history_reaches_model_budget_with_per_result_bounds(self):
         result = {"answer": "x" * 3_000_000}
         frames = [item for i in range(1, 7) for item in exchange(number=i, result=result)]
-        with self.assertRaises(AgentToolContractValidationError):
-            validate_unified_tool_exchange(frames, [operation()])
+        self.assertEqual(len(validate_unified_tool_exchange(frames, [operation()])), 12)
 
     def test_correlation_and_terminal_failure_are_preserved(self):
         frames = exchange()

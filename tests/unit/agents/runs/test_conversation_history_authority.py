@@ -31,10 +31,7 @@ from branespace.kernel.domain.agents.sessions.conversation_history_authority imp
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
-    LEGACY_DISCLOSURE_CLASS,
-    LEGACY_SELECTION_DIGEST,
-    LEGACY_SELECTION_SCHEMA_ID,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
@@ -107,7 +104,7 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
             scope.payload["selection_contract"],
             {
                 "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-                "digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+                "digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
             },
         )
         self.assertEqual(
@@ -164,7 +161,7 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
                 agent_run_binding=binding,
             )
 
-    def test_historical_grant_is_inspectable_but_has_different_disclosure_identity(self):
+    def test_pre_cutover_grant_cannot_authorize_complete_context(self):
         model, binding = exact_parts(
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
         )
@@ -176,14 +173,15 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
             agent_run_binding=binding,
         )
         payload = to_json_compatible(current.payload)
-        payload["history_disclosure"] = {"class": LEGACY_DISCLOSURE_CLASS}
-        payload["selection_contract"] = {
-            "schema_id": LEGACY_SELECTION_SCHEMA_ID,
-            "digest": LEGACY_SELECTION_DIGEST,
+        payload["history_disclosure"] = {
+            "class": "completed_conversation_text_and_selected_artifacts"
         }
-        old = ConversationHistoryEgressAuthorityScope.from_payload(payload)
-        self.assertEqual(old.schema_id, current.schema_id)
-        self.assertNotEqual(old.digest, current.digest)
+        payload["selection_contract"] = {
+            "schema_id": "conversation.turn.context_selection.v1",
+            "digest": "sha256:" + "1" * 64,
+        }
+        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
+            ConversationHistoryEgressAuthorityScope.from_payload(payload)
         payload["selection_contract"] = to_json_compatible(current.payload["selection_contract"])
         with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
             ConversationHistoryEgressAuthorityScope.from_payload(payload)

@@ -108,7 +108,26 @@ class AppRoutingProfilesEndpoint:
                         ),
                     )
                 )
+            from branespace.app.services.models.context.provider import compaction_binding
+
+            compactors = []
+            if bindings:
+                runtime = bindings[0].runtime
+                for provider in runtime.active_capabilities.descriptors_for("context.compact"):
+                    try:
+                        compaction_binding(
+                            runtime, provider.provider_id, provider.provider_plugin_id
+                        )
+                    except ValueError:
+                        continue
+                    compactors.append(
+                        dict(
+                            provider_id=provider.provider_id,
+                            provider_plugin_id=provider.provider_plugin_id,
+                        )
+                    )
             return dict(
+                compaction_providers=compactors,
                 routers=routers,
                 destinations=[
                     dict(
@@ -139,12 +158,15 @@ class AppRoutingProfilesEndpoint:
                 profile_id=profile_id, expected_revision=expected_revision, **surface
             )
             requirements = []
-            for (role, request, destination, egress), (record, revision) in zip(
-                review.requests, review.states, strict=True
-            ):
+            for (role, request, destination, egress), (record, revision), (
+                owner_id,
+                owner_name,
+            ) in zip(review.requests, review.states, review.request_profiles, strict=True):
                 requirements.append(
                     dict(
                         role=role,
+                        profile_id=owner_id,
+                        profile_display_name=owner_name,
                         **asdict(request.grant),
                         grant_status="missing" if record is None else record.status.value,
                         grant_revision=revision,

@@ -50,6 +50,7 @@ MODEL_INVOCATION_FAILED_EVENT_TYPE = "kernel.model.invocation.failed"
 MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE = "kernel.model.invocation.response_invalid"
 MODEL_INVOCATION_TERMINAL_STATES = frozenset(("completed", "failed", "response_invalid"))
 MODEL_INVOCATION_RECORD_FAILED_REASON = "model_invocation_record_failed"
+MODEL_CONTEXT_PREPARATION_FAILED_REASON = "context_preparation_failed"
 MODEL_RESPONSE_VALID_REASON = "model_response_valid"
 MODEL_RESULT_MAX_OUTPUT_TOKENS_REASON = "model_result_max_output_tokens"
 MODEL_RESULT_PROVIDER_STOPPED_REASON = "model_result_provider_stopped"

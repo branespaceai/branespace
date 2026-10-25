@@ -59,6 +59,8 @@ export function SystemRunProfileEditor(props: {
     !!controller.modelId().trim();
   const modelIssue = () => {
     if (!modelReady()) return "Choose an agent engine and an inference model.";
+    if (!controller.agenticProviders()?.compactionProviders?.some(item => item.providerId === controller.compactionProviderId()))
+      return "Choose a context compaction provider. Install and activate one in System → Modules if none is available.";
     if (props.family === "sequential" && !controller.sequentialOptions()?.modelOptions.some(
       item => item.modelProviderId === controller.modelProviderId() && item.modelId === controller.modelId(),
     )) return "The selected inference model is not in the current compatible choices. Fetch models to check this exact selection or explicitly choose another model. Your selection has been kept.";
@@ -215,6 +217,10 @@ export function SystemRunProfileEditor(props: {
               onClick={() => void controller.discoverModelOptions()} />
           </Show>
         </div>
+        <ProfileSelect label="Context compaction" required value={controller.compactionProviderId()} disabled={disabled()}
+          options={(controller.agenticProviders()?.compactionProviders ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))}
+          onChange={controller.setCompactionProviderId} />
+        <p class="profile-wizard__hint">Keeps long conversations within the selected model’s context window. Adjust unknown-model limits and model overrides in the compaction module’s settings.</p>
         <Show when={props.family === "sequential"}>
           <ProfileFetchButton busy={controller.busyPresetId() === "sequential-options"}
             disabled={disabled() || !controller.agentProviderId()}
@@ -305,6 +311,7 @@ export function SystemRunProfileEditor(props: {
               ),
             },
             { label: "Model", value: controller.modelId() },
+            { label: "Context compaction", value: controller.compactionProviderId() },
             { label: "Inference provider", value: providerDisplayName(controller.modelProviderId(),
               controller.agenticProviders()?.modelProviders.find(item => item.providerId === controller.modelProviderId())?.providerPluginId ?? "") },
             ...(props.family === "sequential"

@@ -327,6 +327,12 @@ def runtime_handler_origin_error(
                 provenance=provenance,
                 handler_kind="provider handler",
             )
+            if handler_ref.model_request_preparer is not None:
+                _require_handler_origin(
+                    handler_ref.model_request_preparer,
+                    provenance=provenance,
+                    handler_kind="model request preparer",
+                )
         for handler_ref in lifecycle_handlers:
             _require_handler_origin(
                 handler_ref.handler,

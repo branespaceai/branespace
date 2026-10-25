@@ -33,6 +33,9 @@ from branespace.app.services.governance.capabilities.invocations import (
     prepare_capability_provider_invocation,
 )
 from branespace.app.services.governance.capabilities.invocations import (
+    membrane as invocation_membrane,
+)
+from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
 )
 from branespace.app.services.governance.local_access.http_capability_invocations import (
@@ -330,7 +333,7 @@ class ConstructionTransformGenericExclusionTests(unittest.TestCase):
                     handler_name=handler_name,
                 ),
                 patch.object(
-                    invocation_queries,
+                    invocation_membrane,
                     "default_secret_vault_registry",
                 ) as vault_registry,
             ):

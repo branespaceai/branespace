@@ -6,6 +6,9 @@ Date: 2026-07-04
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
+see the dated amendment below and coordinated ADR-071/095 ownership.
+
 ADR-148's owner-approved 2026-10-03 in-place Web amendments replace the fixed
 action-count guard with a finite configurable request budget and admit validated
 final answers supported by completed actions when other action records are discarded.
@@ -397,3 +400,13 @@ automatic retries, normalized usage/cost, and remote-runtime classifications
 remain separate decisions; ADR-121's bounded provider-options facet is not a
 persistent/global catalog. ADR-131's account catalog is likewise transient and
 does not assert compatibility from provider availability alone.
+
+### Context budget evidence (2026-10-25)
+
+ADR-071's owner-approved model-aware admission requires provider-owned effective
+context facts and complete-request accounting, including native framing and media.
+Architectural capacity does not prove an Ollama runtime allocation. Catalogs retain
+available limit evidence; unknown values remain unknown. Remote token counting is
+content disclosure under the exact model operation, not secretless discovery.
+Provider implementations distinguish context-capacity rejection from exhausted
+output and do not turn uncertain dispatch into a retry or route substitution.

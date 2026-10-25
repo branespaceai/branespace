@@ -32,6 +32,11 @@ class CreateProfile(Closed):
     candidates: Annotated[list[Candidate], Field(min_length=1, max_length=32)]
     fallback_alias: Text | None
     idempotency_key: Annotated[str, Field(min_length=1, max_length=128)]
+    compaction_provider_id: Text | None = None
+    compaction_provider_plugin_id: Text | None = None
+    context_strategy: Literal["compact", "recent"] = "compact"
+    recent_context_tokens: Annotated[int, Field(ge=1)] = 20_000
+    preparation_timeout_seconds: Annotated[int, Field(ge=1, le=3600)] = 300
 
 
 class ReplaceProfile(CreateProfile):
@@ -60,6 +65,11 @@ class Profile(Closed):
     router_settings_revision: Text | None
     candidates: list[Candidate]
     fallback_alias: Text | None
+    compaction_provider_id: Text | None
+    compaction_provider_plugin_id: Text | None
+    context_strategy: Literal["compact", "recent"]
+    recent_context_tokens: Annotated[int, Field(ge=1)]
+    preparation_timeout_seconds: Annotated[int, Field(ge=1, le=3600)]
     created_at: Text
     updated_at: Text
     deleted_at: Text | None
@@ -102,13 +112,23 @@ class Destination(Closed):
     model_id: Text
 
 
+class CompactionProvider(Closed):
+    provider_id: Text
+    provider_plugin_id: Text
+
+
 class Choices(Closed):
+    compaction_providers: list[CompactionProvider]
     routers: list[Router]
     destinations: list[Destination]
 
 
 class Requirement(Closed):
-    role: Literal["routing_disclosure", "classifier_model"]
+    profile_id: PresetId
+    profile_display_name: Text
+    role: Literal[
+        "routing_disclosure", "classifier_model", "context_compaction", "compaction_summary"
+    ]
     caller_plugin_id: Text
     capability_name: Text
     risk_class: Literal["high"]

@@ -34,7 +34,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.agents.sessions import history_contracts
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
@@ -280,7 +280,7 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             )
             self.assertEqual(
                 scope.payload["selection_contract"]["digest"],
-                AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+                CONVERSATION_HISTORY_SELECTION_DIGEST,
             )
             self.assertEqual(
                 scope.payload["artifact_selection_contract"]["digest"],
@@ -297,19 +297,21 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
         with self.assertRaises(SequentialAgentSessionMetadataValidationError):
             sequential_function_tool_context_egress_scope(_binding())
 
-    def test_historical_v3_binding_and_scope_bytes_remain_frozen(self):
+    def test_pre_public_cutover_binding_and_scope_bytes_match_current_packages(self):
+        # ADR-159 / 2026-10-25: fresh Profiles bind the revised model packages
+        # and context-selection contract; no old grants or stored facts migrate.
         vectors = (
             (
                 FUNCTION_TOOLS_PROFILE,
-                "4114bac497449ae9983e5f5bf3ba10e1d60768a6ddca1a469a4cc6242d0829a0",
-                "6fecdd29f09f1d0f55d35da14dbf2ce9b4358dc836f160c7793b28d4d19b549a",
-                "d0fed54ea5ab892a89f13e5a56f346191738d633306ea4bfc2fd3f7402fbb7ce",
+                "226cef5c35d09a97813314e46722023aa0939651780a77d8882a515c408831fd",
+                "c35ae6f0fec2f282ead4a218a977648ad7b5267ee39417b50ad48935ce9c4c5b",
+                "2f27ba97743694b8f6cc000195b25ad1b0b9aaebe90225543c1154a01605ae7f",
             ),
             (
                 CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-                "0a26af6177a0cf471c3e7970a635a67b698fe1a52134c19b53591f93bd1fccb2",
-                "a8cac8cf6313b9acc89921703554ccde9b4091ea3000c81c8244070594f64a5c",
-                "e0e9ae13515c37e59e117a3f5cb501c599b79ab8211d72af6f5f31ae3ede1147",
+                "7eccd702b82beff16e4a724b47709f09a4bf76e23ec1465331b5bf19dd1b06df",
+                "a1db905e670d9f845ec0ba3928b2bb3d50d44490c5ca6006ffb30de84c6d4f64",
+                "628e10cde6563e177ddfd31841d0a7d5e86f2301425ec76dde570cb5f69027d4",
             ),
         )
         for profile, binding_digest, scope_digest, payload_digest in vectors:
@@ -361,7 +363,7 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             }
             old_payload["selection_contract"] = {
                 "schema_id": history_contracts.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-                "digest": history_contracts.AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+                "digest": history_contracts.CONVERSATION_HISTORY_SELECTION_DIGEST,
             }
             self.assertEqual(scope.payload, old_payload)
             self.assertEqual(

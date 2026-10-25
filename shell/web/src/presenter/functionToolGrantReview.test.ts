@@ -58,6 +58,22 @@ describe("Profile permission readiness", () => {
     expect(matches(GRANT_REVIEW, { ...GRANT_PROFILE, revision: "changed" }, 16, 1800)).toBe(false);
   });
 
+  test("requires both reviewed compaction recipients for the saved Profile", () => {
+    const profile = { ...GRANT_PROFILE, compactionProviderId: "fixture.compact.default", compactionProviderPluginId: "fixture.compact" };
+    const model = GRANT_REVIEW.requirements[0]!;
+    const compact: FunctionToolGrantRequirement = { ...model, role: "context_compaction", destination: profile.compactionProviderId };
+    const summary: FunctionToolGrantRequirement = { ...model, role: "compaction_summary", grant: { ...model.grant, callerPluginId: profile.compactionProviderPluginId } };
+    const requirements = [...GRANT_REVIEW.requirements.slice(0, 2), compact, summary, ...GRANT_REVIEW.requirements.slice(2)];
+    expect(matches({ ...GRANT_REVIEW, requirements }, profile, 16, 1800)).toBe(true);
+    expect(matches(GRANT_REVIEW, profile, 16, 1800)).toBe(false);
+    for (const altered of [
+      requirements.filter(item => item !== summary),
+      requirements.map(item => item === compact ? { ...compact, destination: "other.compactor" } : item),
+      requirements.map(item => item === summary ? { ...summary, grant: { ...summary.grant, callerPluginId: profile.agentProviderPluginId } } : item),
+      requirements.map(item => item === summary ? { ...summary, destination: "other.model" } : item),
+    ]) expect(matches({ ...GRANT_REVIEW, requirements: altered }, profile, 16, 1800)).toBe(false);
+  });
+
   test("retains native roles and Memory's own caller without accepting missing or substituted grants", () => {
     const profile = {
       ...GRANT_PROFILE,

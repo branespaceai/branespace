@@ -107,11 +107,6 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
         from branespace.kernel.domain.agents.sessions import (
             conversation_history_authority as authority,
         )
-        from branespace.kernel.domain.agents.sessions.history_contracts import (
-            LEGACY_DISCLOSURE_CLASS,
-            LEGACY_SELECTION_DIGEST,
-            LEGACY_SELECTION_SCHEMA_ID,
-        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -123,9 +118,10 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             # Reproduce the exact pre-amendment grant through the normal grant operation.
             with patch.multiple(
                 authority,
-                CONVERSATION_HISTORY_DISCLOSURE_CLASS=LEGACY_DISCLOSURE_CLASS,
-                AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID=LEGACY_SELECTION_SCHEMA_ID,
-                AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST=LEGACY_SELECTION_DIGEST,
+                CONVERSATION_HISTORY_DISCLOSURE_CLASS="completed_conversation_text_and_selected_artifacts",
+                AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID="conversation.turn.context_selection.v1",
+                CONVERSATION_HISTORY_SELECTION_DIGEST="sha256:" + "1" * 64,
+                valid_history_disclosure=lambda *_: True,
             ):
                 self.assertTrue(_grant_history_pair(home, runtime).conjunction_active)
             history_source = Mock(wraps=_history_source(home))

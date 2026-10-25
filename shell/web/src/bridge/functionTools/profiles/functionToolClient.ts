@@ -326,6 +326,8 @@ function writeBody(options: FunctionToolProfileWrite): Record<string, unknown> {
     model_provider_id: functionToolString(options.modelProviderId),
     model_provider_plugin_id: functionToolString(options.modelProviderPluginId),
     model_id: functionToolString(options.modelId),
+    compaction_provider_id: options.compactionProviderId == null ? null : functionToolString(options.compactionProviderId),
+    compaction_provider_plugin_id: options.compactionProviderPluginId == null ? null : functionToolString(options.compactionProviderPluginId),
     computer_resource_reference: functionToolOpaqueId(
       options.computerResourceReference,
     ),

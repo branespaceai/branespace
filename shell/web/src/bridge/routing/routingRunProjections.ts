@@ -1,9 +1,9 @@
 import type { RoutingSubmission, RoutingTarget } from "../../contracts/routing/routingRuns";
-import { parseAgentSessionTurnSubmission } from "../agents/agentSessionProjections";
+import { parseAgentSessionTurnSubmission, parseDurableCompaction } from "../agents/agentSessionProjections";
 import { family, integer, nullable, oneOf, profileId, record, revision, text, uuid } from "./routingValidation";
 
 export function parseRoutingSubmission(value: unknown, sessionId: string): RoutingSubmission {
-  const item = record(value, ["schema_id", "schema_version", "attempt_id", "session_id", "router_profile_id", "router_profile_revision", "revision", "state", "reason_code", "selected_target", "router_invocation_id", "classifier_invocation_id", "submission"]);
+  const item = record(value, ["schema_id", "schema_version", "attempt_id", "session_id", "router_profile_id", "router_profile_revision", "revision", "state", "reason_code", "selected_target", "router_invocation_id", "classifier_invocation_id", "submission", ...(value && typeof value === "object" && Object.hasOwn(value, "context_compaction") ? ["context_compaction"] : [])]);
   if (item.schema_id !== "conversation.routing_submission.v1" || item.schema_version !== 1 || item.session_id !== sessionId) throw new TypeError("Routing submission does not match its request.");
   const state = oneOf(item.state, ["reserved", "classifying", "selected", "dispatching", "submitted", "failed", "outcome_unknown", "cancelled"]);
   const selectedTarget = nullable(item.selected_target, parseRoutingTarget);
@@ -22,6 +22,7 @@ export function parseRoutingSubmission(value: unknown, sessionId: string): Routi
     attemptId: uuid(item.attempt_id), sessionId: uuid(item.session_id),
     routerProfileId: profileId(item.router_profile_id), routerProfileRevision: revision(item.router_profile_revision),
     revision: integer(item.revision, 1, 12), state, reasonCode, selectedTarget,
+    contextCompaction: item.context_compaction == null ? null : parseDurableCompaction(item.context_compaction),
     routerInvocationId: nullable(item.router_invocation_id, uuid), classifierInvocationId: nullable(item.classifier_invocation_id, uuid), submission,
   };
 }

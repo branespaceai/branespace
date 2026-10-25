@@ -35,28 +35,16 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_is_sequential,
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT as AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
+    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID as AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT as AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION as AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION,
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT as AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT,
+    CONVERSATION_HISTORY_PAGE_SIZE as CONVERSATION_HISTORY_PAGE_SIZE,
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT as AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT,
-)
-from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_SELECTED_MESSAGE_LIMIT as AGENT_SESSION_HISTORY_SELECTED_MESSAGE_LIMIT,
-)
-from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT as AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
-)
-from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT as AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
-)
-from branespace.kernel.domain.agents.sessions.history_contracts import (
-    LEGACY_SELECTION_DIGEST as AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    CONVERSATION_HISTORY_SELECTION_DIGEST as CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -110,8 +98,6 @@ AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE = "kernel.conversation.turn.completed"
 AGENT_SESSION_TURN_FAILED_EVENT_TYPE = "kernel.conversation.turn.failed"
 AGENT_SESSION_TURN_OUTCOME_UNKNOWN_EVENT_TYPE = "kernel.conversation.turn.outcome_unknown"
 AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE = "kernel.conversation.turn.context_selected"
-AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID = "conversation.turn.context_selection.v1"
-AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION = 1
 AGENT_SESSION_RENAMED_EVENT_TYPE = "kernel.conversation.session.renamed"
 AGENT_SESSION_ARCHIVED_EVENT_TYPE = "kernel.conversation.session.archived"
 AGENT_SESSION_RESTORED_EVENT_TYPE = "kernel.conversation.session.restored"
@@ -178,38 +164,6 @@ AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST = (
 )
 
 _CONTEXT_SELECTION_PROVIDER_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
-_CONTEXT_SELECTION_EVENT_KEYS = frozenset(
-    {
-        "schema_id",
-        "schema_version",
-        "turn_id",
-        "conversation_id",
-        "execution_profile",
-        "agent_provider_id",
-        "agent_provider_plugin_id",
-        "candidate_watermark",
-        "hard_limit_digest",
-        "truncated",
-        "selected_pairs",
-    }
-)
-_CONTEXT_SELECTION_CALLER_REQUIRED_KEYS = _CONTEXT_SELECTION_EVENT_KEYS - {
-    "schema_id",
-    "schema_version",
-}
-_CONTEXT_SELECTION_PAIR_KEYS = frozenset(
-    {
-        "position",
-        "turn_id",
-        "accepted_event_sequence",
-        "submitted_message_id",
-        "submitted_content_object_id",
-        "output_message_id",
-        "output_content_object_id",
-        "pair_object_bytes",
-        "pair_text_characters",
-    }
-)
 _CONTEXT_SELECTION_EXECUTION_PROFILES = frozenset(
     {
         FUNCTION_TOOLS_PROFILE,
@@ -748,170 +702,6 @@ def turn_event_payload(value: Mapping[str, Any]) -> Mapping[str, Any]:
         validate_payload(payload)
     except Exception as exc:
         raise AgentSessionTurnValidationError("turn event payload is invalid.") from exc
-    return payload
-
-
-def context_selection_event_payload(value: Mapping[str, Any]) -> Mapping[str, Any]:
-    if not isinstance(value, Mapping):
-        raise AgentSessionTurnValidationError("context selection event payload must be an object.")
-    input_keys = frozenset(value.keys())
-    if (
-        any(type(key) is not str for key in input_keys)
-        or not _CONTEXT_SELECTION_CALLER_REQUIRED_KEYS.issubset(input_keys)
-        or not input_keys.issubset(_CONTEXT_SELECTION_EVENT_KEYS)
-    ):
-        raise AgentSessionTurnValidationError("context selection event payload fields are invalid.")
-    if "schema_id" in value and (
-        type(value["schema_id"]) is not str
-        or value["schema_id"] != AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID
-    ):
-        raise AgentSessionTurnValidationError("context selection schema id is invalid.")
-    if "schema_version" in value and (
-        type(value["schema_version"]) is not int
-        or value["schema_version"] != AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION
-    ):
-        raise AgentSessionTurnValidationError("context selection schema version is invalid.")
-
-    payload = dict(value)
-    payload["schema_id"] = AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID
-    payload["schema_version"] = AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION
-    for field_name in ("turn_id", "conversation_id"):
-        if type(payload[field_name]) is not str:
-            raise AgentSessionTurnValidationError(f"context selection {field_name} is invalid.")
-        payload[field_name] = validate_uuid(
-            f"context selection {field_name}",
-            payload[field_name],
-        )
-    if (
-        type(payload["execution_profile"]) is not str
-        or payload["execution_profile"] not in _CONTEXT_SELECTION_EXECUTION_PROFILES
-    ):
-        raise AgentSessionTurnValidationError("context selection execution profile is invalid.")
-    for field_name in ("agent_provider_id", "agent_provider_plugin_id"):
-        provider_id = payload[field_name]
-        if (
-            type(provider_id) is not str
-            or _CONTEXT_SELECTION_PROVIDER_ID_PATTERN.fullmatch(provider_id) is None
-            or len(provider_id.encode("utf-8")) > MAX_SESSION_SELECTION_BYTES
-        ):
-            raise AgentSessionTurnValidationError(f"context selection {field_name} is invalid.")
-    candidate_watermark = payload["candidate_watermark"]
-    if (
-        type(candidate_watermark) is not int
-        or not 1 <= candidate_watermark <= _CONTEXT_SELECTION_EVENT_SEQUENCE_LIMIT
-    ):
-        raise AgentSessionTurnValidationError("context selection candidate watermark is invalid.")
-    if (
-        type(payload["hard_limit_digest"]) is not str
-        or payload["hard_limit_digest"] != AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST
-    ):
-        raise AgentSessionTurnValidationError("context selection hard-limit digest is invalid.")
-    if type(payload["truncated"]) is not bool:
-        raise AgentSessionTurnValidationError("context selection truncated flag is invalid.")
-    selected_pairs = payload.get("selected_pairs")
-    if (
-        type(selected_pairs) is not list
-        or len(selected_pairs) > AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT
-    ):
-        raise AgentSessionTurnValidationError("context selection pairs are invalid.")
-
-    normalized_pairs: list[Mapping[str, Any]] = []
-    selected_turn_ids: set[str] = set()
-    selected_message_ids: set[str] = set()
-    previous_event_sequence = 0
-    aggregate_object_bytes = 0
-    aggregate_text_characters = 0
-    for position, pair in enumerate(selected_pairs, start=1):
-        if not isinstance(pair, Mapping) or frozenset(pair.keys()) != (
-            _CONTEXT_SELECTION_PAIR_KEYS
-        ):
-            raise AgentSessionTurnValidationError("context selection pair fields are invalid.")
-        normalized_pair = dict(pair)
-        if type(normalized_pair["position"]) is not int or (
-            normalized_pair["position"] != position
-        ):
-            raise AgentSessionTurnValidationError("context selection pair positions are invalid.")
-        if type(normalized_pair["turn_id"]) is not str:
-            raise AgentSessionTurnValidationError("context selection pair turn_id is invalid.")
-        pair_turn_id = validate_uuid(
-            "context selection pair turn_id",
-            normalized_pair["turn_id"],
-        )
-        if pair_turn_id == payload["turn_id"] or pair_turn_id in selected_turn_ids:
-            raise AgentSessionTurnValidationError(
-                "context selection pair turn identities are invalid."
-            )
-        selected_turn_ids.add(pair_turn_id)
-        accepted_event_sequence = normalized_pair["accepted_event_sequence"]
-        if (
-            type(accepted_event_sequence) is not int
-            or accepted_event_sequence <= previous_event_sequence
-            or accepted_event_sequence >= candidate_watermark
-            or accepted_event_sequence > _CONTEXT_SELECTION_EVENT_SEQUENCE_LIMIT
-        ):
-            raise AgentSessionTurnValidationError(
-                "context selection pair event sequence is invalid."
-            )
-        previous_event_sequence = accepted_event_sequence
-        for message_field in ("submitted_message_id", "output_message_id"):
-            if type(normalized_pair[message_field]) is not str:
-                raise AgentSessionTurnValidationError(
-                    f"context selection pair {message_field} is invalid."
-                )
-            message_id = validate_uuid(
-                f"context selection pair {message_field}",
-                normalized_pair[message_field],
-            )
-            if message_id in selected_message_ids:
-                raise AgentSessionTurnValidationError(
-                    "context selection pair message identities are invalid."
-                )
-            selected_message_ids.add(message_id)
-        for object_field in (
-            "submitted_content_object_id",
-            "output_content_object_id",
-        ):
-            if type(normalized_pair[object_field]) is not str:
-                raise AgentSessionTurnValidationError(
-                    f"context selection pair {object_field} is invalid."
-                )
-            normalized_pair[object_field] = validate_object_id(
-                f"context selection pair {object_field}",
-                normalized_pair[object_field],
-            )
-        pair_object_bytes = normalized_pair["pair_object_bytes"]
-        if (
-            type(pair_object_bytes) is not int
-            or not 1 <= pair_object_bytes <= AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT
-        ):
-            raise AgentSessionTurnValidationError(
-                "context selection pair object bytes are invalid."
-            )
-        pair_text_characters = normalized_pair["pair_text_characters"]
-        if (
-            type(pair_text_characters) is not int
-            or not 1 <= pair_text_characters <= AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT
-        ):
-            raise AgentSessionTurnValidationError(
-                "context selection pair text characters are invalid."
-            )
-        aggregate_object_bytes += pair_object_bytes
-        aggregate_text_characters += pair_text_characters
-        if (
-            aggregate_object_bytes > AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT
-            or aggregate_text_characters > AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT
-        ):
-            raise AgentSessionTurnValidationError(
-                "context selection pair aggregates exceed the hard limits."
-            )
-        normalized_pairs.append(normalized_pair)
-    payload["selected_pairs"] = normalized_pairs
-    try:
-        validate_payload(payload)
-    except Exception as exc:
-        raise AgentSessionTurnValidationError(
-            "context selection event payload is invalid."
-        ) from exc
     return payload
 
 

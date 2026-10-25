@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
@@ -18,6 +18,11 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_AUTHORITY_GRANT_COMMAND,
     AGENT_RUN_AUTHORITY_REVOKE_COMMAND,
     AGENT_RUN_CAPABILITY_NAME,
+    agent_run_execution_profile_uses_conversation_history,
+)
+from branespace.kernel.domain.agents.sessions.conversation_history_authority import (
+    ConversationHistoryEgressAuthorityScope,
+    ConversationHistoryEgressAuthorityValidationError,
 )
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
@@ -33,6 +38,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageError,
@@ -54,7 +60,12 @@ from .bindings import (
     PreparedAgentRunBinding,
     prepare_agent_run_binding,
 )
-from .dtos import AgentRunAuthorityCommandResult
+from .dtos import (
+    AgentRunAuthorityCommandResult,
+    _AuthorityRequirement,
+    _AuthoritySelection,
+    _DerivedAgentRunModelAuthority,
+)
 
 AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON = "Agent run authority grant outcome is unknown."
 AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON = "Agent run authority revoke outcome is unknown."
@@ -383,3 +394,171 @@ def validate_record_scopes(records: Sequence, *, requirements: Sequence):
         for record, requirement in zip(records, requirements, strict=True)
     ):
         raise ScopedPermissionGrantReadError("Exact authority state is unavailable.")
+
+
+def with_compaction_authority(
+    derived,
+    *,
+    session,
+    runtime,
+    preset_id,
+    expected_revision,
+    expected_digest,
+    require_review=False,
+):
+    """Join exact saved Profile retention and summary grants in the caller's snapshot."""
+    from branespace.app.services.models.context.provider import read_compaction_selection
+    from branespace.kernel.domain.governance.permissions import RiskClass
+    from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+    from .model_authority import PROFILE_BINDING_REJECTED_REASON, AgentRunModelAuthorityRejected
+
+    if preset_id is None and expected_revision is None and expected_digest is None:
+        return derived
+    record = session.presets.get(preset_id) if type(preset_id) is str else None
+    if record is None and type(preset_id) is str:
+        record = session.agent_profile_presets.get(preset_id)
+    selected = derived.selection
+    if (
+        record is None
+        or record.status.value != "active"
+        or record.revision != expected_revision
+        or any(
+            getattr(record.document, field) != value
+            for field, value in (
+                ("agent_provider_id", selected.agent_provider_id),
+                ("agent_provider_plugin_id", selected.agent_provider_plugin_id),
+                ("model_provider_id", selected.model_provider_id),
+                ("model_provider_plugin_id", selected.model_provider_plugin_id),
+                ("model_id", selected.selected_model_id),
+            )
+        )
+    ):
+        raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON)
+    try:
+        compact = read_compaction_selection(session=session, runtime=runtime, record=record)
+    except ContextBudgetError:
+        raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from None
+    if (
+        require_review or expected_digest is not None
+    ) and expected_digest != compact.authority.digest:
+        raise AgentRunModelAuthorityRejected("Profile compaction review changed.")
+    extra = tuple(
+        _AuthorityRequirement(
+            kind=kind,
+            caller_plugin_id=caller,
+            scope_schema_id=authority.schema_id,
+            scope=authority.payload,
+            scope_digest=authority.digest,
+            capability_name=capability,
+            risk_class=RiskClass.HIGH,
+            provider_id=provider,
+            provider_plugin_id=plugin,
+            model_id=selected.selected_model_id,
+            provider_class=provider_class,
+            data_egress_class=egress,
+            connection_type_id=connection,
+        )
+        for kind, caller, capability, authority, provider, plugin, provider_class, egress, connection in (
+            (
+                "context_compaction",
+                selected.agent_provider_plugin_id,
+                "context.compact",
+                compact.authority,
+                compact.authority.provider_id,
+                compact.authority.provider_plugin_id,
+                "local_runtime",
+                "none",
+                None,
+            ),
+            (
+                "compaction_summary",
+                compact.authority.provider_plugin_id,
+                "model.infer",
+                compact.summary_authority,
+                selected.model_provider_id,
+                selected.model_provider_plugin_id,
+                selected.model_provider_class,
+                selected.model_data_egress_class,
+                selected.model_connection_type_id,
+            ),
+        )
+    )
+    return replace(derived, requirements=(*derived.requirements, *extra))
+
+
+def derived_from_prepared(
+    *,
+    app_home: Path,
+    prepared: PreparedAgentRunBinding,
+) -> _DerivedAgentRunModelAuthority:
+    from .model_authority import (
+        CONVERSATION_HISTORY_GRANT_KIND,
+        LEAF_MODEL_GRANT_KIND,
+        PROFILE_BINDING_REJECTED_REASON,
+        AgentRunModelAuthorityRejected,
+    )
+
+    selection = _AuthoritySelection(
+        agent_provider_id=prepared.agent_provider_id,
+        agent_provider_plugin_id=prepared.agent_provider_plugin_id,
+        model_provider_id=prepared.model_provider_id,
+        model_provider_plugin_id=prepared.model_provider_plugin_id,
+        selected_model_id=prepared.selected_model_id,
+        model_provider_risk_class=prepared.model_provider.risk_class,
+        model_provider_class=prepared.model_authority.provider_class,
+        model_data_egress_class=prepared.model_authority.data_egress_class,
+        model_connection_type_id=prepared.model_authority.connection_type_id,
+        execution_profile=prepared.execution_profile,
+        binding_digest=prepared.binding.digest,
+    )
+    requirements = [
+        _AuthorityRequirement(
+            kind=LEAF_MODEL_GRANT_KIND,
+            caller_plugin_id=prepared.agent_provider_plugin_id,
+            scope_schema_id=prepared.model_authority_scope.schema_id,
+            scope=prepared.model_authority_scope.payload,
+            scope_digest=prepared.model_authority_scope.digest,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            risk_class=prepared.model_provider.risk_class,
+            provider_id=prepared.model_provider_id,
+            provider_plugin_id=prepared.model_provider_plugin_id,
+            model_id=prepared.selected_model_id,
+            provider_class=prepared.model_authority.provider_class,
+            data_egress_class=prepared.model_authority.data_egress_class,
+            connection_type_id=prepared.model_authority.connection_type_id,
+        )
+    ]
+    if agent_run_execution_profile_uses_conversation_history(prepared.execution_profile):
+        try:
+            history_scope = ConversationHistoryEgressAuthorityScope.from_parts(
+                execution_profile=prepared.execution_profile,
+                agent_provider_id=prepared.agent_provider_id,
+                agent_provider_plugin_id=prepared.agent_provider_plugin_id,
+                model_authority_scope=prepared.model_authority_scope,
+                agent_run_binding=prepared.binding,
+            )
+        except ConversationHistoryEgressAuthorityValidationError as exc:
+            raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
+        requirements.append(
+            _AuthorityRequirement(
+                kind=CONVERSATION_HISTORY_GRANT_KIND,
+                caller_plugin_id=prepared.agent_provider_plugin_id,
+                scope_schema_id=history_scope.schema_id,
+                scope=history_scope.payload,
+                scope_digest=history_scope.digest,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class=prepared.model_provider.risk_class,
+                provider_id=prepared.model_provider_id,
+                provider_plugin_id=prepared.model_provider_plugin_id,
+                model_id=prepared.selected_model_id,
+                provider_class=prepared.model_authority.provider_class,
+                data_egress_class=prepared.model_authority.data_egress_class,
+                connection_type_id=prepared.model_authority.connection_type_id,
+            )
+        )
+    return _DerivedAgentRunModelAuthority(
+        app_home=app_home,
+        selection=selection,
+        requirements=tuple(requirements),
+    )

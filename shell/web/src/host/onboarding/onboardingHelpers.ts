@@ -3,7 +3,7 @@ import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorit
 import type { OnboardingProviderStatus, OnboardingSnapshot } from "../../contracts/onboarding/onboarding";
 import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../modules/agentic/profiles/catalog";
-import { authorityIsActiveForExecutionProfile, authoritySelection } from "../../modules/agentic/profiles/presentation";
+import { authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../modules/agentic/profiles/presentation";
 import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "./OnboardingWizardView";
 
 export function providerSettings(
@@ -192,7 +192,7 @@ export function createOnboardingProfileAuthorization(options: {
         setError("The exact profile permissions changed. Review the updated destinations before authorizing.");
         return;
       }
-      await view.grantModelOnlyRunAuthority({ selection: exact, signal: current.signal });
+      await view.grantModelOnlyRunAuthority({ selection: reviewedAuthoritySelection(exact, inspected), signal: current.signal });
       if (request !== sequence) return;
       if (current.signal.aborted) throw new Error();
       // Reconcile from a read, never repeat a grant whose response was uncertain.

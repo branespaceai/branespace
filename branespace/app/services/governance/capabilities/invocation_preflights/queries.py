@@ -99,6 +99,7 @@ _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
         WEB_SEARCH_CAPABILITY_NAME,
         "agent.run.tool_use",
         "profile.route",
+        "context.compact",
         "schedule.next",
         "mcp.catalog.read",
         "mcp.tool.invoke",

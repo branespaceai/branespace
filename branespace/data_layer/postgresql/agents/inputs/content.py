@@ -64,8 +64,9 @@ class PostgreSQLManagedInputContentStore:
         self._execute(
             "INSERT INTO captured_model_profile_revisions "
             "(revision,preset_id,source_event_id,display_name,agent_provider_id,"
-            "agent_provider_plugin_id,model_provider_id,model_provider_plugin_id,model_id) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "agent_provider_plugin_id,model_provider_id,model_provider_plugin_id,model_i"
+            "d,compaction_provider_id,compaction_provider_plugin_id) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (
                 record.revision,
                 record.preset_id,
@@ -76,6 +77,8 @@ class PostgreSQLManagedInputContentStore:
                 record.document.model_provider_id,
                 record.document.model_provider_plugin_id,
                 record.document.model_id,
+                record.document.compaction_provider_id,
+                record.document.compaction_provider_plugin_id,
             ),
         )
 

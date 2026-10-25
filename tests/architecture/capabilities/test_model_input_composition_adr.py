@@ -132,7 +132,7 @@ class InstructionModelInputAdrTests(unittest.TestCase):
         self.assertEqual(schema["properties"]["schema_version"], {"type": "integer", "const": 3})
         self.assertEqual(
             schema["properties"]["instructions"],
-            {"type": "string", "minLength": 1, "maxLength": 262144},
+            {"type": "string", "minLength": 1},
         )
         for field in set(previous["properties"]) - {"schema_version"}:
             self.assertEqual(schema["properties"][field], previous["properties"][field])
@@ -155,8 +155,8 @@ class InstructionModelInputAdrTests(unittest.TestCase):
         self.assertEqual(len(spec["fields"]), len(set(spec["fields"])))
         text = " ".join(self.section.split())
         for clause in (
-            "Unicode scalar values, are not whitespace-only",
-            "1 through 262,144 UTF-8 bytes",
+            "Unicode scalar values and are not whitespace-only",
+            "resolved model budget, without a fixed byte or block ceiling",
             "Instruction handles are unique and disjoint from context handles",
             "Base and Memory handles cannot appear in instructions",
             "A transient handle alone confers no instruction status",

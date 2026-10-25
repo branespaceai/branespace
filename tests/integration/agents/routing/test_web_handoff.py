@@ -104,8 +104,27 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         self.exercise_routed_worker(expired=True)
 
     def exercise_routed_worker(self, *, expired):
+        from tests.integration.agents.function_tool_preparation.storage import (
+            fixture as storage_fixture,
+        )
+        from tests.integration.agents.function_tools.profiles import test_tool_options as options
+        from tests.integration.agents.function_tools.storage import test_launch
+        from tests.integration.models.context.agent_fixture import (
+            with_context_install,
+            with_context_profile,
+        )
+
+        case = storage_fixture.test_preparation.FunctionToolProfilePreparationTests
+        worker = test_launch.worker_fixture.WORKER_SOURCE.replace(
+            "layout=base,", "layout=(*context.conversation_history_handles, *base),"
+        )
         fixture = hosted_fixture.FunctionToolHostedWebEndpointTests()
-        fixture.setUp()
+        with (
+            patch.object(options, "_install", with_context_install(options._install)),
+            patch.object(case, "harness", with_context_profile(case.harness)),
+            patch.object(test_launch.worker_fixture, "WORKER_SOURCE", worker),
+        ):
+            fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         target = fixture.f.roles.profile.record
         candidate = RoutingProfileCandidate(
@@ -121,6 +140,7 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
             status="active",
             document=SimpleNamespace(
                 router_provider_id="ai.example.router.default",
+                preparation_timeout_seconds=300,
                 candidates=(candidate,),
                 fallback_alias=None,
             ),

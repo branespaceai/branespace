@@ -45,12 +45,19 @@ export function createRoutingConversationOperations(client: TrustedRouteClient, 
     const result = parseRoutingSubmission(value, original.request.sessionId), previous = original.receipt;
     if (result.routerProfileId !== original.request.routerProfileId || result.routerProfileRevision !== original.request.expectedRevision || (previous && (result.attemptId !== previous.attemptId || result.revision < previous.revision || (previous.selectedTarget !== null && JSON.stringify(result.selectedTarget) !== JSON.stringify(previous.selectedTarget)) || (previous.state === "submitted" && result.state !== "submitted")))) throw new TypeError("Routing receipt does not match the original submission.");
     if (previous && TERMINAL_STATES.includes(previous.state)) {
-      const { submission: _previousTurn, ...previousRoute } = previous;
-      const { submission: _currentTurn, ...currentRoute } = result;
+      const { submission: _previousTurn, contextCompaction: _previousContext, ...previousRoute } = previous;
+      const { submission: _currentTurn, contextCompaction: _currentContext, ...currentRoute } = result;
       if (JSON.stringify(previousRoute) !== JSON.stringify(currentRoute)) throw new TypeError("A terminal routing decision cannot change.");
     }
     if (result.submission && result.selectedTarget?.family === "agent.run.composition_preset.sequential_function_tools_trusted_host.v1") {
       authority.adopt(result.submission, { ...original.request.limits, presetId: result.selectedTarget.presetId, presetRevision: result.selectedTarget.presetRevision });
+    }
+    const before = previous?.contextCompaction, after = result.contextCompaction;
+    if (before && after && before.progress.operation_id === after.progress.operation_id &&
+        typeof before.progress.revision === "number" && typeof after.progress.revision === "number" &&
+        after.progress.revision < before.progress.revision) {
+      original.receipt = structuredClone({ ...result, contextCompaction: before });
+      return original.receipt;
     }
     original.receipt = structuredClone(result);
     return result;

@@ -351,6 +351,8 @@ def _preset_projection(
         model_provider_id=result.model_provider_id,
         model_provider_plugin_id=result.model_provider_plugin_id,
         model_id=result.model_id,
+        compaction_provider_id=result.compaction_provider_id,
+        compaction_provider_plugin_id=result.compaction_provider_plugin_id,
         memory_mode=result.memory_mode,
         memory_plugin_id=result.memory_plugin_id,
         memory_recall_provider_id=result.memory_recall_provider_id,

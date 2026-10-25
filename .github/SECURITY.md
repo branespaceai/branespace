@@ -101,13 +101,22 @@ computer output, or other sensitive user data.
   another request, automatic retry, wider grant or budget extension.
 
 - ADR-171 admits separately authorized pre-execution routing to a finite set of
-  exact saved executable Profiles. Router input is bounded task/recent text and
-  attachment metadata; artifact bytes, Memory and raw tool results are excluded.
+  exact saved executable Profiles. Router input contains current task/attachment
+  metadata and host-issued placement handles. Canonical history is prepared for
+  the classifier under independently reviewed `compact` or `recent` authority;
+  recent mode trims locally before remote counting and never calls a summarizer.
+  Artifact bytes, Memory and raw tool results are excluded from routing.
   Optional classifier inference requires its own exact recipient disclosure and
   model grant. A routing result grants no destination effect authority. Only a
   valid uncertain result may use the configured fallback; failed or uncertain
   dispatch never does. Durable reservations/decisions retain content-free
   provenance and idempotent acceptance, not automatic replay or a hidden Agent.
+  Summary uncertainty fences classifier dispatch, fallback and retry, including
+  concurrent cancellation. Content-free progress belongs to the routing attempt.
+  One detached review may disclose and grant exact destination compaction scopes;
+  identical grant identities/payloads deduplicate, collisions fail, and destination
+  tool/computer authority is never inferred. Changed numerical policy invalidates
+  preparation without widening unchanged retention or model-recipient consent.
 
 - ADR-159 permits explicit local capture of prepared portable Agent requests for
   one exact Profile revision. Copies remain only in bounded, expiring process

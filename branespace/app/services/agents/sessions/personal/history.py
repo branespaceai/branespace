@@ -1,8 +1,12 @@
 """History selection and submitted content under the exact personal turn claim."""
 
+from dataclasses import replace
+
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
+    iter_history_before,
 )
+from branespace.app.services.agents.sessions.context.selection import record_context_selection
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionUnavailable,
@@ -23,16 +27,8 @@ from branespace.app.services.agents.sessions.personal.storage import (
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_uses_conversation_history,
 )
-from branespace.kernel.domain.agents.sessions.context_selection import (
-    context_selection_event_payload,
-)
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
-)
-from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
-    AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-    AGENT_SESSION_TURN_EVENT_SOURCE,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 
 
@@ -57,6 +53,7 @@ def read_bounded_conversation_history(
     generation_id,
     authority_revalidator,
     actor_id,
+    context_activity_sink=None,
 ):
     _require_claimed_record(claimed, generation_id=generation_id)
     if not agent_run_execution_profile_uses_conversation_history(claimed.execution_profile):
@@ -73,34 +70,47 @@ def read_bounded_conversation_history(
         # Runtime publication and both exact grants are checked by the
         # trusted invocation owner in this very writer before object access.
         authority_revalidator(context.session, context.scope)
-        records = context.turns.history_before(
+        records = iter_history_before(
+            context.turns.history_before,
             conversation_id=claimed.conversation_id,
             before_sequence=claimed.accepted_event_sequence,
-            limit=AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
         )
+        profile = context.session.presets.get(claimed.selection.preset_id)
+        compaction = profile is not None and profile.document.compaction_provider_id is not None
         source, selected_turns = _materialize_bounded_conversation_history(
             branes=context.session.branes,
             relations=context.session.relations,
             objects=context.session.structured_content,
             conversation_id=claimed.conversation_id,
             candidates=tuple(candidate(record) for record in records),
+            defer_bodies=compaction,
         )
-        context.session.events.append(
-            event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+        if compaction:
+            from branespace.app.services.models.context.sources import ConversationContextOwner
+
+            source = replace(
+                source,
+                context_owner=ConversationContextOwner(
+                    service._execution.provider,
+                    context.principal_scope,
+                    claimed,
+                    generation_id,
+                    context_activity_sink,
+                ),
+            )
+        record_context_selection(
+            context.session.events,
             actor_id=actor_id,
-            source=AGENT_SESSION_TURN_EVENT_SOURCE,
-            payload=context_selection_event_payload(
-                {
-                    "turn_id": claimed.turn_id,
-                    "conversation_id": claimed.conversation_id,
-                    "execution_profile": claimed.execution_profile,
-                    "agent_provider_id": claimed.conversation_authority_agent_provider_id,
-                    "agent_provider_plugin_id": claimed.conversation_authority_agent_provider_plugin_id,
-                    "candidate_watermark": claimed.accepted_event_sequence,
-                    "hard_limit_digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
-                    "truncated": source.truncated,
-                    "selected_turns": selected_turns,
-                }
-            ),
+            payload={
+                "turn_id": claimed.turn_id,
+                "conversation_id": claimed.conversation_id,
+                "execution_profile": claimed.execution_profile,
+                "agent_provider_id": claimed.conversation_authority_agent_provider_id,
+                "agent_provider_plugin_id": claimed.conversation_authority_agent_provider_plugin_id,
+                "candidate_watermark": claimed.accepted_event_sequence,
+                "selection_contract_digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
+                "truncated": source.truncated,
+                "selected_turns": selected_turns,
+            },
         )
     return source

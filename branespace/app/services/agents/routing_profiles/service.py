@@ -145,6 +145,11 @@ class RoutingProfiles:
         router_provider_id=None,
         candidates=None,
         fallback_alias=None,
+        compaction_provider_id=None,
+        compaction_provider_plugin_id=None,
+        context_strategy="compact",
+        recent_context_tokens=20_000,
+        preparation_timeout_seconds=300,
     ):
         if operation not in {"create", "replace", "delete"}:
             raise ValueError("Invalid routing command.")
@@ -164,6 +169,11 @@ class RoutingProfiles:
                     for item in candidates
                 ],
                 fallback_alias=fallback_alias,
+                compaction_provider_id=compaction_provider_id,
+                compaction_provider_plugin_id=compaction_provider_plugin_id,
+                context_strategy=context_strategy,
+                recent_context_tokens=recent_context_tokens,
+                preparation_timeout_seconds=preparation_timeout_seconds,
             )
         command = RoutingCommand(operation, command_origin, idempotency_key, payload)
         with self.read() as session:
@@ -183,6 +193,11 @@ class RoutingProfiles:
                 binding.settings_revision,
                 candidates,
                 fallback_alias,
+                compaction_provider_id,
+                compaction_provider_plugin_id,
+                context_strategy,
+                recent_context_tokens,
+                preparation_timeout_seconds,
             )
         )
         profile_id = new_preset_id() if operation == "create" else profile_id

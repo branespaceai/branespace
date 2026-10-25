@@ -676,6 +676,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
         "core.artifacts",
         "core.domain_records",
         "core.models",
+        "core.context_assembly",
         "core.agent_runtime",
         "core.memory",
         "core.computer_resources",
@@ -685,6 +686,10 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
     ):
         stage_manifest_plugin(CORE_PLUGIN_SOURCE_ROOT / directory, core / directory)
     external = (
+        (
+            EXTERNAL_PLUGIN_SOURCE_ROOT / "context.compaction",
+            catalogs / "compaction/context.compaction",
+        ),
         (EXTERNAL_PLUGIN_SOURCE_ROOT / "scheduler.local", catalogs / "scheduler/scheduler.local"),
         (
             EXTERNAL_PLUGIN_SOURCE_ROOT / "provider.ollama",
@@ -718,6 +723,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
         catalogs / "memory",
         catalogs / "computer",
         catalogs / "scheduler",
+        catalogs / "compaction",
     )
 
 
@@ -830,6 +836,9 @@ def provider(document: dict[str, object], provider_key: str) -> dict[str, object
 
 class _OllamaHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        if self.path == "/api/ps":
+            self._send_json({"models": []})
+            return
         if self.path != "/api/tags":
             self.send_error(404)
             return
@@ -860,7 +869,7 @@ class _OllamaHandler(BaseHTTPRequestHandler):
                 "model_info": {
                     "general.architecture": "granite",
                     "granite.embedding_length": 768,
-                    "granite.context_length": 8192,
+                    "granite.context_length": getattr(self.server, "context_window_tokens", 8192),
                 },
             }
         )

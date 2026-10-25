@@ -8,6 +8,9 @@ from branespace.app.runtime.computer.platforms import resolve_local_computer_pla
 AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.agent_run"
 SEQUENTIAL_AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+COMPACTION_STEWARD_PLUGIN_ID = "ai.branespace.core.context_assembly"
+COMPACTION_PLUGIN_ID = "ai.branespace.context.compaction"
+COMPACTION_PROVIDER_ID = "ai.branespace.context.compaction.default"
 MEMORY_STEWARD_PLUGIN_ID = "ai.branespace.core.memory"
 LOCAL_MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
 LOCAL_MEMORY_RECALL_PROVIDER_ID = "ai.branespace.memory.local_vector.recall"
@@ -53,6 +56,16 @@ class OnboardingProviderDefinition:
 
 
 ONBOARDING_COMMON_FOUNDATIONS = (
+    OnboardingFoundationDefinition(
+        plugin_id=COMPACTION_STEWARD_PLUGIN_ID,
+        label="Core context compaction contract",
+        readiness_requirement=SOURCE_READINESS,
+    ),
+    OnboardingFoundationDefinition(
+        plugin_id=COMPACTION_PLUGIN_ID,
+        label="Context compaction",
+        readiness_requirement=RUNTIME_READINESS,
+    ),
     OnboardingFoundationDefinition(
         plugin_id="ai.branespace.core.conversations",
         label="Conversation message source",

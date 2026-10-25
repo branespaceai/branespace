@@ -8,7 +8,7 @@ import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contrac
 import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "../functionTools/functionToolProfiles";
 import type { BoundedRequest } from "../lifecycle/requests";
 import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
-import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderModelCatalog, renderModelFallback, renderModelPending, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
+import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderModelCatalog, renderModelFallback, renderModelPending, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
 import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../workspace/feedback";
 import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile, renderUnavailableProfileGuidance } from "./catalog";
 
@@ -627,11 +627,11 @@ export class ProfileSelectionController {
     try {
       const authority = await (operation === "grant"
         ? operations.grantModelOnlyRunAuthority({
-          selection,
+          selection: this.#authority ? reviewedAuthoritySelection(selection, this.#authority) : selection,
           signal: request.signal,
         })
         : operations.revokeModelOnlyRunAuthority({
-          selection,
+          selection: this.#authority ? reviewedAuthoritySelection(selection, this.#authority) : selection,
           grantKind,
           signal: request.signal,
         }));

@@ -12,6 +12,25 @@ import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 
 const ROOT = `/api/v1/agent-run-sequential-function-tool-composition-presets/${PRESET_ID}/grant-requirements`;
+
+test("compaction review retains separate source retention and summary recipients", async () => {
+  const { client, operations } = bridge();
+  const model = GRANT_REVIEW.requirements[0]!;
+  const compact = { ...model, requirementId: UUID("c"), role: "context_compaction", destination: "fixture.compact.default",
+    grant: { ...model.grant, riskClass: "high", capabilityName: "context.compact", authorityScopeSchemaId: "context.compact.authority_scope.v1" },
+    effectClass: "private_context_retention", dataEgressClass: "none" };
+  const summary = { ...model, requirementId: UUID("d"), role: "compaction_summary",
+    grant: { ...model.grant, callerPluginId: "fixture.compact", riskClass: "high", authorityScopeSchemaId: "model.infer.authority_scope.v1" } };
+  const requirements = [...GRANT_REVIEW.requirements.slice(0, 2), compact, summary, ...GRANT_REVIEW.requirements.slice(2)];
+  client.get.mockResolvedValue(wire({ ...GRANT_REVIEW, requirements }));
+  const reviewed = await operations.inspectFunctionToolGrants(query);
+  expect(reviewed.requirements.slice(2, 4).map(item => item.role)).toEqual(["context_compaction", "compaction_summary"]);
+  for (const broken of [requirements.filter(item => item !== summary), requirements.map(item => item === summary ? { ...summary, destination: "unreviewed-model" } : item)]) {
+    client.get.mockResolvedValue(wire({ ...GRANT_REVIEW, requirements: broken }));
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+  }
+  expect(client.post).not.toHaveBeenCalled();
+});
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 const query = {
   presetId: PRESET_ID,

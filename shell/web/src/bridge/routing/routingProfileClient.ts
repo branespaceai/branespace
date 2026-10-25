@@ -3,7 +3,7 @@ import type { WebShellPresenterSessionMetadata } from "../../contracts/governanc
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { parseRoutingAuthorization, parseRoutingCandidate, parseRoutingChoices, parseRoutingProfile, parseRoutingProfileMutation, parseRoutingProfilePage, parseRoutingReview } from "./routingProfileProjections";
-import { array, identity, integer, nullable, profileId, profileText, revision, text } from "./routingValidation";
+import { array, identity, integer, nullable, oneOf, profileId, profileText, revision, text } from "./routingValidation";
 
 const ROOT = "/api/v1/routing-profiles";
 const MAX_RESPONSE_BYTES = 2_097_152;
@@ -38,7 +38,7 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
       return { path: existing ? `${ROOT}/${profileId(existing.profileId)}` : ROOT, body: { ...body, ...(existing ? { expected_revision: revision(existing.expectedRevision) } : {}), idempotency_key: crypto.randomUUID() } };
     }, value => {
       const result = parseRoutingProfileMutation(value), saved = result.profile;
-      if (saved.status !== "active" || (existing && saved.profileId !== existing.profileId) || saved.displayName !== body.display_name || saved.routerProviderId !== body.router_provider_id || saved.fallbackAlias !== body.fallback_alias || JSON.stringify(saved.candidates) !== JSON.stringify(body.candidates.map(parseRoutingCandidate))) throw new TypeError("Saved routing profile differs from the request.");
+      if (saved.status !== "active" || (existing && saved.profileId !== existing.profileId) || saved.displayName !== body.display_name || saved.routerProviderId !== body.router_provider_id || saved.fallbackAlias !== body.fallback_alias || saved.compactionProviderId !== body.compaction_provider_id || saved.compactionProviderPluginId !== body.compaction_provider_plugin_id || saved.contextStrategy !== body.context_strategy || saved.recentContextTokens !== body.recent_context_tokens || saved.preparationTimeoutSeconds !== body.preparation_timeout_seconds || JSON.stringify(saved.candidates) !== JSON.stringify(body.candidates.map(parseRoutingCandidate))) throw new TypeError("Saved routing profile differs from the request.");
       return result;
     });
   }
@@ -114,5 +114,10 @@ function writeBody(options: RoutingProfileWrite) {
   });
   const fallbackAlias = nullable(options.fallbackAlias, value => text(value, 64));
   if (new Set(candidates.map(item => item.alias)).size !== candidates.length || new Set(candidates.map(item => `${item.family}:${item.preset_id}`)).size !== candidates.length || (fallbackAlias !== null && !candidates.some(item => item.alias === fallbackAlias))) throw new TypeError("Routing candidate aliases are invalid.");
-  return { display_name: profileText(options.displayName, 128), router_provider_id: identity(options.routerProviderId), candidates, fallback_alias: fallbackAlias };
+  return { compaction_provider_id: nullable(options.compactionProviderId ?? null, identity),
+    compaction_provider_plugin_id: nullable(options.compactionProviderPluginId ?? null, identity),
+    context_strategy: oneOf(options.contextStrategy ?? "compact", ["compact", "recent"]),
+    recent_context_tokens: integer(options.recentContextTokens ?? 20_000, 1),
+    preparation_timeout_seconds: integer(options.preparationTimeoutSeconds ?? 300, 1, 3600),
+    display_name: profileText(options.displayName, 128), router_provider_id: identity(options.routerProviderId), candidates, fallback_alias: fallbackAlias };
 }

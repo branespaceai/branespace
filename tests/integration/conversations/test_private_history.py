@@ -28,9 +28,6 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     preset_snapshot_payload,
 )
-from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT,
-)
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_DISABLED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
@@ -439,7 +436,7 @@ class PrivateHistoryContract:
         ):
             self.assertEqual(self.get().status_code, 503)
 
-    def test_oversized_object_rejects_before_content_read(self):
+    def test_changed_object_metadata_rejects_materialized_content(self):
         inspect = MessageContentReader.inspect_metadata
         with (
             patch.object(
@@ -447,11 +444,8 @@ class PrivateHistoryContract:
                 "inspect_metadata",
                 new=lambda reader, value: replace(
                     inspect(reader, value),
-                    size_bytes=AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT + 1,
+                    size_bytes=inspect(reader, value).size_bytes + 1,
                 ),
-            ),
-            patch.object(
-                MessageContentReader, "get_bounded", side_effect=AssertionError("oversized read")
             ),
         ):
             self.assertEqual(self.get().status_code, 503)

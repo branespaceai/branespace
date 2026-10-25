@@ -336,6 +336,7 @@ function renderLiveActivity(
 }
 
 function liveActivityLabel(item: AgentSessionLiveActivityItem): string {
+  if (item.kind === "context_compaction") return "Context compaction";
   if (item.kind === "reasoning_summary") return "Reasoning summary";
   if (item.kind === "status") {
     return item.sourceClass === "core"

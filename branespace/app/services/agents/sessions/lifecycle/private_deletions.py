@@ -159,6 +159,14 @@ def delete_owned_conversation_in_transaction(
             session_id=conversation_id,
             deletion_event_id=event.id,
         )
+        from branespace.app.services.models.context.lifecycle import remove_conversation_context
+
+        remove_conversation_context(
+            session,
+            scope=transaction_scope,
+            principal=principal_scope,
+            conversation_id=conversation_id,
+        )
         session.deletions.delete_archived_session(
             session_id=conversation_id,
             deletion_event_id=event.id,

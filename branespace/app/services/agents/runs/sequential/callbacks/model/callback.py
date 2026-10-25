@@ -60,6 +60,7 @@ class SequentialAgentModelCallback:
         "_terminal_move",
         "_model_input_capture",
         "_capture_profile",
+        "_retained_context",
     )
 
     def __init__(
@@ -82,6 +83,13 @@ class SequentialAgentModelCallback:
         require_child_matches_identity(custody.child, identity)
         self._identity = identity
         self._custody = custody
+        from branespace.app.services.models.context.tool_retention import RetainedToolContext
+
+        self._retained_context = (
+            None
+            if custody.conversation_source is None
+            else RetainedToolContext(custody.conversation_source.context_owner, identity.run_id)
+        )
         self._session = session
         self._ledger = ledger
         self._lifecycle = lifecycle
@@ -92,6 +100,15 @@ class SequentialAgentModelCallback:
         self._in_flight = False
         self._terminal_move: Move | None = None
         self._lock = RLock()
+
+    @property
+    def history_text(self):
+        source = self._custody.conversation_source
+        if source is None:
+            return ()
+        from branespace.app.services.models.context.agent_layout import history_reference
+
+        return (history_reference(source),)
 
     @property
     def terminal_move(self) -> Move | None:
@@ -133,6 +150,7 @@ class SequentialAgentModelCallback:
                 generation=validate_generation(generation),
                 model_input_capture=self._model_input_capture,
                 capture_profile=self._capture_profile,
+                retained_context=self._retained_context,
             )
             result = self._lifecycle.invoke_model_move(
                 move_metadata=model_move_metadata(identity),
@@ -147,6 +165,7 @@ class SequentialAgentModelCallback:
             ):
                 raise SequentialAgentModelCallbackUnavailable("unavailable")
             self._terminal_move = result.move
+            facts.record_context_use()
             effect = result.value
             if result.fatal:
                 raise SequentialAgentModelCallbackUnavailable(

@@ -6,7 +6,7 @@ export function parseRoutingCandidate(value: unknown): RoutingCandidate {
   return { alias: profileText(item.alias, 64), family: family(item.family), presetId: profileId(item.preset_id), presetRevision: revision(item.preset_revision), description: profileText(item.description, 4_096, true) };
 }
 export function parseRoutingProfile(value: unknown): RoutingProfile {
-  const item = record(value, ["family", "profile_id", "revision", "status", "display_name", "router_provider_id", "router_plugin_id", "router_manifest_digest", "router_runtime_artifact_revision", "router_settings_revision", "candidates", "fallback_alias", "created_at", "updated_at", "deleted_at"]);
+  const item = record(value, ["family", "profile_id", "revision", "status", "display_name", "router_provider_id", "router_plugin_id", "router_manifest_digest", "router_runtime_artifact_revision", "router_settings_revision", "compaction_provider_id", "compaction_provider_plugin_id", "context_strategy", "recent_context_tokens", "preparation_timeout_seconds", "candidates", "fallback_alias", "created_at", "updated_at", "deleted_at"]);
   if (item.family !== ROUTING_PROFILE_FAMILY) throw new TypeError("Routing profile family is invalid.");
   const candidates = array(item.candidates, 1, 32).map(parseRoutingCandidate);
   const fallbackAlias = nullable(item.fallback_alias, value => text(value, 64));
@@ -19,6 +19,11 @@ export function parseRoutingProfile(value: unknown): RoutingProfile {
     family: ROUTING_PROFILE_FAMILY, profileId: profileId(item.profile_id), revision: revision(item.revision), status,
     displayName: profileText(item.display_name, 128), routerProviderId: identity(item.router_provider_id), routerPluginId: identity(item.router_plugin_id),
     routerManifestDigest: digest(item.router_manifest_digest), routerRuntimeArtifactRevision: profileText(item.router_runtime_artifact_revision, 255), routerSettingsRevision: nullable(item.router_settings_revision, value => profileText(value, 255)),
+    compactionProviderId: nullable(item.compaction_provider_id, identity),
+    compactionProviderPluginId: nullable(item.compaction_provider_plugin_id, identity),
+    contextStrategy: oneOf(item.context_strategy, ["compact", "recent"]),
+    recentContextTokens: integer(item.recent_context_tokens, 1),
+    preparationTimeoutSeconds: integer(item.preparation_timeout_seconds, 1, 3600),
     candidates, fallbackAlias, createdAt, updatedAt, deletedAt,
   };
 }
@@ -37,7 +42,7 @@ export function parseRoutingProfileMutation(value: unknown): RoutingProfileMutat
 }
 
 export function parseRoutingChoices(value: unknown): RoutingChoices {
-  const item = record(value, ["routers", "destinations"]);
+  const item = record(value, ["routers", "destinations", "compaction_providers"]);
   const routers = array(item.routers, 0, 2_048).map(value => {
     const router = record(value, ["router_provider_id", "router_plugin_id", "display_name", "router_manifest_digest", "router_runtime_artifact_revision", "router_settings_revision", "classifier"]);
     return { routerProviderId: identity(router.router_provider_id), routerPluginId: identity(router.router_plugin_id), displayName: displayText(router.display_name, 255), routerManifestDigest: digest(router.router_manifest_digest), routerRuntimeArtifactRevision: text(router.router_runtime_artifact_revision, 255), routerSettingsRevision: nullable(router.router_settings_revision, value => text(value, 255)), classifier: nullable(router.classifier, parseClassifier) };
@@ -47,7 +52,11 @@ export function parseRoutingChoices(value: unknown): RoutingChoices {
     return { family: family(target.family), presetId: profileId(target.preset_id), presetRevision: revision(target.preset_revision), displayName: displayText(target.display_name, 255), modelId: displayText(target.model_id, 255) };
   });
   if (new Set(routers.map(router => router.routerProviderId)).size !== routers.length || new Set(destinations.map(target => target.presetId)).size !== destinations.length) throw new TypeError("Routing choices repeat an identity.");
-  return { routers, destinations };
+  const compactionProviders = array(item.compaction_providers, 0, 2_048).map(value => {
+    const provider = record(value, ["provider_id", "provider_plugin_id"]);
+    return { providerId: identity(provider.provider_id), providerPluginId: identity(provider.provider_plugin_id) };
+  });
+  return { routers, destinations, compactionProviders };
 }
 function parseClassifier(value: unknown): RoutingClassifier {
   const item = record(value, ["provider_id", "provider_plugin_id", "model_id", "data_egress_class"]);
@@ -56,11 +65,11 @@ function parseClassifier(value: unknown): RoutingClassifier {
 export function parseRoutingReview(value: unknown): RoutingProfileReview {
   const item = record(value, ["profile", "review_id", "expires_in_seconds", "requirements", "destinations"]);
   const profile = parseRoutingProfile(item.profile);
-  const requirements = array(item.requirements, 1, 2).map(value => {
-    const requirement = record(value, ["role", "caller_plugin_id", "capability_name", "risk_class", "authority_scope_schema_id", "authority_scope_digest", "grant_status", "grant_revision", "destination", "data_egress_class"]);
-    return { role: oneOf(requirement.role, ["routing_disclosure", "classifier_model"]), callerPluginId: identity(requirement.caller_plugin_id), capabilityName: identity(requirement.capability_name), riskClass: oneOf(requirement.risk_class, ["high"]), authorityScopeSchemaId: identity(requirement.authority_scope_schema_id), authorityScopeDigest: digest(requirement.authority_scope_digest), grantStatus: oneOf(requirement.grant_status, ["missing", "active", "revoked"]), grantRevision: nullable(requirement.grant_revision, value => integer(value, 1)), destination: displayText(requirement.destination, 512), dataEgressClass: identity(requirement.data_egress_class) };
+  const requirements = array(item.requirements, 1, 68).map(value => {
+    const requirement = record(value, ["profile_id", "profile_display_name", "role", "caller_plugin_id", "capability_name", "risk_class", "authority_scope_schema_id", "authority_scope_digest", "grant_status", "grant_revision", "destination", "data_egress_class"]);
+    return { profileId: profileId(requirement.profile_id), profileDisplayName: displayText(requirement.profile_display_name, 255), role: oneOf(requirement.role, ["routing_disclosure", "classifier_model", "context_compaction", "compaction_summary"]), callerPluginId: identity(requirement.caller_plugin_id), capabilityName: identity(requirement.capability_name), riskClass: oneOf(requirement.risk_class, ["high"]), authorityScopeSchemaId: identity(requirement.authority_scope_schema_id), authorityScopeDigest: digest(requirement.authority_scope_digest), grantStatus: oneOf(requirement.grant_status, ["missing", "active", "revoked"]), grantRevision: nullable(requirement.grant_revision, value => integer(value, 1)), destination: displayText(requirement.destination, 512), dataEgressClass: identity(requirement.data_egress_class) };
   });
-  if (requirements.filter(item => item.role === "routing_disclosure").length !== 1 || new Set(requirements.map(item => item.role)).size !== requirements.length) throw new TypeError("Routing authority roles are inconsistent.");
+  if (requirements.filter(item => item.role === "routing_disclosure").length !== 1 || requirements.filter(item => item.role === "classifier_model").length > 1) throw new TypeError("Routing authority roles are inconsistent.");
   const destinations = array(item.destinations, 1, 32).map(value => {
     const target = record(value, ["alias", "family", "preset_id", "preset_revision", "display_name", "state", "reason", "permission_review_path"]);
     return { alias: text(target.alias, 64), family: family(target.family), presetId: profileId(target.preset_id), presetRevision: revision(target.preset_revision), displayName: displayText(target.display_name, 255), state: oneOf(target.state, ["current", "unavailable"]), reason: nullable(target.reason, value => displayText(value, 255)), permissionReviewPath: displayText(target.permission_review_path, 255) };

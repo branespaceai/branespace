@@ -94,7 +94,7 @@ export function RoutingProfileReview(props: {
   const Actions = () => <div class="routing-access__actions">
     <Show when={error()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
     <Show when={expired() && !error()}><UiAlert severity="info">This review expired. Refresh it before allowing access.</UiAlert></Show>
-    <Show when={!allowed()}><p class="profile-wizard__hint">Allowing routing access does not start a Run or authorize destination profiles.</p></Show>
+    <Show when={!allowed()}><p class="profile-wizard__hint">This review also covers the listed compaction permissions for your exact destination profiles. It starts no Run and grants no tool or computer access.</p></Show>
     <div class="routing-access__action-row">
       <Show when={props.onReturn && !allowed()}><Button variant="quiet" type="button" disabled={busy()} onClick={() => props.onReturn?.()}>Close</Button></Show>
       <UiAsyncButton variant={needsReview() && !recoveryAction() ? "primary" : "quiet"} disabled={busy()} onClick={refresh}>
@@ -103,7 +103,7 @@ export function RoutingProfileReview(props: {
       <Show when={needsEdit() && props.onEdit}><Button variant="primary" type="button" disabled={busy()} onClick={() => props.onEdit?.()}>Edit routing profile</Button></Show>
       <Show when={recovery() === "profile_changed" && props.onReload}><Button variant="primary" type="button" disabled={busy()} onClick={() => props.onReload?.()}>Reload saved profile</Button></Show>
       <Show when={missing() && !needsReview() && !recoveryAction()}><UiAsyncButton variant="primary" disabled={busy()} onClick={authorize}>
-        {allowing() ? "Allowing routing access…" : "Allow routing access"}
+        {allowing() ? "Allowing routing access…" : "Allow reviewed access"}
       </UiAsyncButton></Show>
       <Show when={props.onReturn && allowed()}><Button variant={recoveryAction() ? "quiet" : "primary"} type="button" disabled={busy()} onClick={() => props.onReturn?.()}>Done</Button></Show>
     </div>
@@ -125,11 +125,11 @@ export function RoutingProfileReview(props: {
     <Show when={busy() && !review()}><UiLoadingIndicator label="Checking routing permissions…" /></Show>
     <Show when={review()}>{snapshot => <>
       <section class="routing-access__section" aria-label="Router permissions">
-        <p>The router receives this request, recent conversation text and attachment type and size. Attachment contents, Memory and raw tool transcripts are excluded.</p>
+        <p>The router receives the current request and destination definitions. Core prepares canonical conversation history for its classifier using this Profile’s selected strategy. Compaction and summary recipients for the router and destination profiles are listed below. Attachment contents and Memory are excluded from routing.</p>
         <ul class="routing-access__list" aria-label="Routing access requirements"><For each={snapshot().requirements}>{item => <li>
           <div class="routing-access__row">
-            <div><strong>{item.role === "routing_disclosure" ? "Choose a destination profile" : "Use the routing model"}</strong>
-              <p>{recipient(item)}</p><small>{egressLabel(item.dataEgressClass)} · High risk</small></div>
+            <div><strong>{item.role === "routing_disclosure" ? "Choose a destination profile" : item.role === "context_compaction" ? "Prepare and retain conversation context" : item.role === "compaction_summary" ? "Summarize context when needed" : "Use the routing model"}</strong>
+              <p>{recipient(item)}</p><Show when={item.profileDisplayName}><p>Profile: {item.profileDisplayName}</p></Show><small>{egressLabel(item.dataEgressClass)} · High risk</small></div>
             <Badge class="br-badge" data-tone={expired() ? "neutral" : item.grantStatus === "active" ? "success" : "warning"}>
               {expired() ? "Refresh needed" : item.grantStatus === "active" ? "Allowed" : "Needs permission"}
             </Badge>

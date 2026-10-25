@@ -111,6 +111,7 @@ class AgentSessionTurnProjection:
     acquired_artifacts: tuple[AgentSessionAttachmentProjection, ...] = ()
     acquired_artifacts_error: str | None = None
     token_usage: AgentRunTokenUsage | None = None
+    context_compaction: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

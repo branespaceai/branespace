@@ -25,6 +25,7 @@ _SOURCES = (
     "baseline/0009_structured_content",
     "baseline/0010_vectors_records",
     "baseline/0011_mutation_clock",
+    "context/0012_context_compaction",
 )
 
 

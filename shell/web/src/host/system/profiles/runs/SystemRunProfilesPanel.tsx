@@ -313,6 +313,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     controller.setAgentProviderId(agent?.providerId ?? "");
     controller.setModelProviderId(model?.providerId ?? "");
     controller.setModelId("");
+    controller.setCompactionProviderId("");
     if (family === "sequential" && agent !== undefined) {
       controller.invalidateSequentialOptions();
       void controller.discoverSequentialOptions(false);
@@ -350,6 +351,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     controller.setAgentProviderId(profile.preset.agentProviderId);
     controller.setModelProviderId(profile.preset.modelProviderId);
     controller.setModelId(profile.preset.modelId);
+    controller.setCompactionProviderId(profile.preset.compactionProviderId ?? "");
     controller.setModelOptions([]);
     if (profile.family === "sequential") {
       controller.setMemoryMode(profile.preset.memoryMode);

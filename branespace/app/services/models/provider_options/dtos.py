@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from branespace.kernel.domain.model_context.budgets import ModelContextFacts
+
 MODEL_PROVIDER_OPTIONS_SCHEMA_ID = "model.provider_options.v1"
 MODEL_PROVIDER_OPTIONS_READY = "ready"
 MODEL_PROVIDER_OPTIONS_UNAVAILABLE = "unavailable"
@@ -36,6 +38,7 @@ class ModelProviderOption:
     model_id: str
     availability: str
     vector_space: Any | None
+    context_facts: ModelContextFacts | None = None
 
 
 @dataclass(frozen=True, repr=False, slots=True)

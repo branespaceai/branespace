@@ -1,3 +1,4 @@
+import { parseContextFacts } from "./contextFacts";
 import type {
   ModelProviderAccountCatalog,
   ProviderAccountModelClassification,
@@ -64,6 +65,7 @@ function parseProviderAccountModels(
       "classification",
       "owned_by",
       "created_at",
+      "context_facts",
     ]);
     const classification = requireString(
       item.classification,
@@ -93,6 +95,7 @@ function parseProviderAccountModels(
       classification: classification as ProviderAccountModelClassification,
       ownedBy: requireNullableString(item.owned_by, 255, "Model owner"),
       createdAt: createdAt as number | null,
+      contextFacts: parseContextFacts(item.context_facts),
     };
   });
   if (models.length > 256 || (state === "unavailable" && models.length > 0)) {

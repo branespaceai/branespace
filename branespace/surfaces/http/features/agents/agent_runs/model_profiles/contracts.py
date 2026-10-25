@@ -141,6 +141,9 @@ class AgentRunModelAuthorityEndpoint(Protocol):
         web_search_provider_id: str | None = None,
         web_search_provider_plugin_id: str | None = None,
         web_search_model_id: str | None = None,
+        preset_id: str | None = None,
+        expected_preset_revision: str | None = None,
+        expected_compaction_scope_digest: str | None = None,
         grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection: ...
 
@@ -166,6 +169,9 @@ class AgentRunModelAuthorityEndpoint(Protocol):
         web_search_provider_id: str | None = None,
         web_search_provider_plugin_id: str | None = None,
         web_search_model_id: str | None = None,
+        preset_id: str | None = None,
+        expected_preset_revision: str | None = None,
+        expected_compaction_scope_digest: str | None = None,
         grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection: ...
 
@@ -191,6 +197,9 @@ class AgentRunModelAuthorityEndpoint(Protocol):
         web_search_provider_id: str | None = None,
         web_search_provider_plugin_id: str | None = None,
         web_search_model_id: str | None = None,
+        preset_id: str | None = None,
+        expected_preset_revision: str | None = None,
+        expected_compaction_scope_digest: str | None = None,
         grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection: ...
 

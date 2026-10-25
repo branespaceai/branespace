@@ -99,6 +99,7 @@ class AgentSessionTurnView:
     acquired_artifacts: tuple[AgentSessionTurnAttachmentView, ...] = ()
     acquired_artifacts_error: str | None = None
     token_usage: AgentRunTokenUsage | None = None
+    context_compaction: object | None = None
 
 
 @dataclass(frozen=True, slots=True)

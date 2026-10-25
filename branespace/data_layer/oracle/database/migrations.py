@@ -30,6 +30,7 @@ _SOURCES = (
     "baseline/0008_structured_content",
     "baseline/0009_vectors_records",
     "baseline/0010_mutation_clock",
+    "context/0011_context_compaction",
 )
 
 

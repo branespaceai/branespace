@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -12,6 +12,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.domain.model_context.compaction import validate_compaction_selection
 from branespace.kernel.domain.substrate.events import Event, validate_payload
 
 AGENT_RUN_COMPOSITION_PRESET_FAMILY = "agent.run.composition_preset.model_only.v1"
@@ -54,8 +55,13 @@ class AgentRunCompositionPresetDocument:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        validate_compaction_selection(
+            self.compaction_provider_id, self.compaction_provider_plugin_id
+        )
         object.__setattr__(
             self,
             "display_name",
@@ -196,6 +202,8 @@ def preset_snapshot_payload(
             "model_provider_id": document.model_provider_id,
             "model_provider_plugin_id": document.model_provider_plugin_id,
             "model_id": document.model_id,
+            "compaction_provider_id": document.compaction_provider_id,
+            "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
             "revision": record.revision,
             "status": record.status.value,
             "created_at": record.created_at,

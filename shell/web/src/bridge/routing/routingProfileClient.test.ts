@@ -10,10 +10,10 @@ const ID = `preset_${"a".repeat(32)}`, TARGET = `preset_${"b".repeat(32)}`, REV 
 const ROOT = "/api/v1/routing-profiles";
 const candidate = () => ({ alias: "Answer 🖨", family: "agent.run.composition_preset.model_only.v1", preset_id: TARGET, preset_revision: REV, description: "Private text; never a grant." });
 function profile() {
-  return { family: "profile.routing.preset.v1", profile_id: ID, revision: REV, status: "active", display_name: "My router", router_provider_id: "fixture.router", router_plugin_id: "fixture.router.plugin", router_manifest_digest: `sha256:${"d".repeat(64)}`, router_runtime_artifact_revision: "opaque revision / 1", router_settings_revision: null, candidates: [candidate()], fallback_alias: null, created_at: "2026-10-01T10:00:00Z", updated_at: "2026-10-01T10:00:00Z", deleted_at: null };
+  return { family: "profile.routing.preset.v1", profile_id: ID, revision: REV, status: "active", display_name: "My router", router_provider_id: "fixture.router", router_plugin_id: "fixture.router.plugin", router_manifest_digest: `sha256:${"d".repeat(64)}`, router_runtime_artifact_revision: "opaque revision / 1", router_settings_revision: null, compaction_provider_id: null, compaction_provider_plugin_id: null, context_strategy: "compact", recent_context_tokens: 20000, preparation_timeout_seconds: 300, candidates: [candidate()], fallback_alias: null, created_at: "2026-10-01T10:00:00Z", updated_at: "2026-10-01T10:00:00Z", deleted_at: null };
 }
 function review() {
-  return { profile: profile(), review_id: "review-fixture", expires_in_seconds: 60, requirements: [{ role: "routing_disclosure", caller_plugin_id: "fixture.router.plugin", capability_name: "profile.route", risk_class: "high", authority_scope_schema_id: "profile.route.authority_scope.v1", authority_scope_digest: `sha256:${"e".repeat(64)}`, grant_status: "missing", grant_revision: null, destination: "local router", data_egress_class: "none" }], destinations: [{ ...candidate(), description: undefined, display_name: "Answer", state: "current", reason: null, permission_review_path: `/profiles/${TARGET}` }].map(({ description: _, ...target }) => target) };
+  return { profile: profile(), review_id: "review-fixture", expires_in_seconds: 60, requirements: [{ profile_id: ID, profile_display_name: "My router", role: "routing_disclosure", caller_plugin_id: "fixture.router.plugin", capability_name: "profile.route", risk_class: "high", authority_scope_schema_id: "profile.route.authority_scope.v1", authority_scope_digest: `sha256:${"e".repeat(64)}`, grant_status: "missing", grant_revision: null, destination: "local router", data_egress_class: "none" }], destinations: [{ ...candidate(), description: undefined, display_name: "Answer", state: "current", reason: null, permission_review_path: `/profiles/${TARGET}` }].map(({ description: _, ...target }) => target) };
 }
 function fixture() {
   const client = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
@@ -110,7 +110,7 @@ describe("routing profile bridge", () => {
     expect(() => parseRoutingReview({ ...review(), destinations: [{ ...review().destinations[0], preset_revision: `rev_${"f".repeat(32)}` }] })).toThrow();
     expect(() => parseRoutingReview({ ...review(), requirements: [] })).toThrow();
     const router = profile();
-    const choices = { routers: [{ router_provider_id: router.router_provider_id, router_plugin_id: router.router_plugin_id, display_name: router.display_name, router_manifest_digest: router.router_manifest_digest, router_runtime_artifact_revision: router.router_runtime_artifact_revision, router_settings_revision: null, classifier: null }], destinations: [{ family: candidate().family, preset_id: TARGET, preset_revision: REV, display_name: "Answer", model_id: "model" }] };
+    const choices = { compaction_providers: [], routers: [{ router_provider_id: router.router_provider_id, router_plugin_id: router.router_plugin_id, display_name: router.display_name, router_manifest_digest: router.router_manifest_digest, router_runtime_artifact_revision: router.router_runtime_artifact_revision, router_settings_revision: null, classifier: null }], destinations: [{ family: candidate().family, preset_id: TARGET, preset_revision: REV, display_name: "Answer", model_id: "model" }] };
     expect(parseRoutingChoices(choices).routers[0]?.classifier).toBeNull();
     expect(parseRoutingChoices({ ...choices, destinations: [{ ...choices.destinations[0], display_name: "🖨".repeat(255) }] }).destinations[0]?.displayName).toBe("🖨".repeat(255));
     expect(() => parseRoutingChoices({ ...choices, destinations: [...choices.destinations, ...choices.destinations] })).toThrow();
@@ -120,7 +120,7 @@ describe("routing profile bridge", () => {
     const input = { displayName: parsed.displayName, routerProviderId: parsed.routerProviderId, candidates: parsed.candidates, fallbackAlias: parsed.fallbackAlias };
     f.client.post.mockResolvedValue({ profile: profile(), changed: true });
     await f.operations.createProfile(input);
-    expect(f.client.post.mock.calls[0]?.[1].body).toEqual({ display_name: input.displayName, router_provider_id: input.routerProviderId, candidates: [candidate()], fallback_alias: null, idempotency_key: expect.any(String) });
+    expect(f.client.post.mock.calls[0]?.[1].body).toEqual({ display_name: input.displayName, router_provider_id: input.routerProviderId, candidates: [candidate()], fallback_alias: null, compaction_provider_id: null, compaction_provider_plugin_id: null, context_strategy: "compact", recent_context_tokens: 20000, preparation_timeout_seconds: 300, idempotency_key: expect.any(String) });
     expect(f.client.post.mock.calls[0]?.[1].headers).toEqual({ "Branespace-Presenter-Session-Id": meta.presenterSessionId, Origin: meta.shellOrigin });
     f.client.put.mockRejectedValue(new ApiClientError("Lost", "network"));
     await expect(f.operations.replaceProfile({ ...input, profileId: ID, expectedRevision: REV })).rejects.toMatchObject({ state: "outcome_unknown" });

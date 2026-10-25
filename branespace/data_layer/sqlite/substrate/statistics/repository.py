@@ -108,8 +108,9 @@ class SQLiteNativeStatsRepository:
                        = json_extract(i.payload_json, '$.model_provider_id')
                  AND json_extract(started.payload_json, '$.selected_provider_plugin_id')
                        = json_extract(i.payload_json, '$.model_provider_plugin_id')
-                WHERE i.event_type = 'kernel.agent.move.model_inference.intent_recorded'
-                  AND i.source = 'kernel.agent.runtime'
+                WHERE ((i.event_type = 'kernel.agent.move.model_inference.intent_recorded'
+                        AND i.source = 'kernel.agent.runtime')
+                    OR (i.event_type = 'kernel.context.summary.requested' AND i.source = 'kernel.context'))
                   AND json_extract(i.payload_json, '$.run_id') = r.run_id
                   AND coalesce(json_extract(i.payload_json, '$.agent_run_invocation_id'),
                                json_extract(i.payload_json, '$.invocation_id')) = r.root_id

@@ -253,12 +253,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
 class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
     def _model_storage_reference_findings(self, relative_path: Path, source: str) -> list[str]:
-        if not any(term in source.lower() for term in ("model_invocation", "model invocation")):
+        model_terms = ("model_invocation", "model invocation", "kernel.model.invocation.")
+        if not any(term in source.lower() for term in model_terms):
             return []
         # Baselines also contain unrelated DDL. Model facts must remain event indexes.
         lineage_indexes = {
             Path("data_layer/sqlite/migrations/baseline/0001_substrate.sql"),
             Path("data_layer/postgresql/migrations/baseline/0003_execution.sql"),
+            Path("data_layer/postgresql/migrations/baseline/0001_substrate.sql"),
         }
         if relative_path in lineage_indexes:
             statements = re.sub(r"--[^\n]*", "", source).split(";")
@@ -267,8 +269,7 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                 for statement in statements
                 if statement.strip()
                 and (
-                    "model_invocation" in statement.lower()
-                    or "model invocation" in statement.lower()
+                    any(term in statement.lower() for term in model_terms)
                     or re.search(
                         r"\b(?:DELETE\s+FROM|UPDATE|INSERT\s+INTO|TRUNCATE)\s+events\b",
                         statement,
@@ -284,13 +285,22 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                 is None
             ]
 
-        # ADR-168 permits read projections joining model facts to numeric observations.
+        # ADR-168/175 permit read projections over canonical model facts in each
+        # selected store. Native query constants carry the same read-only rule.
         # Keep unrelated methods in those repositories outside this exception.
         readers = {
             Path("data_layer/sqlite/agents/delegations/inspection.py"): None,
             Path("data_layer/postgresql/agents/inspection/diagnostics.py"): None,
             Path("data_layer/sqlite/substrate/statistics/repository.py"): "read_agent_runs",
             Path("data_layer/postgresql/substrate/statistics.py"): "read_agent_runs",
+            **{
+                Path(f"data_layer/{engine}/agents/inspection/diagnostics.py"): None
+                for engine in ("mysql", "oracle", "sqlserver")
+            },
+            **{
+                Path(f"data_layer/{engine}/substrate/statistics_queries.py"): None
+                for engine in ("mysql", "oracle", "sqlserver")
+            },
         }
         if relative_path not in readers:
             return [str(relative_path)]
@@ -312,9 +322,7 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
             if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
                 continue
             if id(node) not in reader_nodes:
-                if any(
-                    term in node.value.lower() for term in ("model_invocation", "model invocation")
-                ):
+                if any(term in node.value.lower() for term in model_terms):
                     findings.append(f"{relative_path}:{node.lineno}: model facts outside reader")
             elif re.search(
                 r"\b(?:ALTER|CREATE|DELETE|DROP|INSERT|MERGE|REPLACE|TRUNCATE|UPDATE)\s",
@@ -370,6 +378,27 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         for path, source in cases:
             with self.subTest(path=path, source=source):
                 self.assertTrue(self._model_storage_reference_findings(Path(path), source))
+
+    def test_native_model_read_projections_reject_mutating_sql(self) -> None:
+        for engine in ("mysql", "oracle", "sqlserver"):
+            for suffix in ("agents/inspection/diagnostics.py", "substrate/statistics_queries.py"):
+                path = Path(f"data_layer/{engine}/{suffix}")
+                with self.subTest(path=path):
+                    read = "SELECT payload_json FROM events WHERE event_type='kernel.model.invocation.started'"
+                    source = f"MODEL_QUERY = {read!r}"
+                    self.assertEqual(self._model_storage_reference_findings(path, source), [])
+                    for mutation in (
+                        "CREATE TABLE model_invocations(id TEXT)",
+                        "DELETE FROM events",
+                        "UPDATE events SET source='other'",
+                        "INSERT INTO events(id) VALUES ('other')",
+                    ):
+                        with self.subTest(mutation=mutation):
+                            self.assertTrue(
+                                self._model_storage_reference_findings(
+                                    path, source + f"\nMUTATION = {mutation!r}"
+                                )
+                            )
 
     def test_adr_080_adds_no_http_model_invocation_routes(self) -> None:
         route_terms = ("model-invocation", "model_invocation", "model/invocation")

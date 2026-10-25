@@ -323,6 +323,7 @@ def _execute_function_tool_launch(
                 presenter_ready=presenter_ready,
                 delegations=delegations,
                 model_input_capture=model_input_capture,
+                context_activity=activity,
             )
             native = None
             if (
@@ -425,6 +426,7 @@ def _callbacks(
     presenter_ready,
     delegations,
     model_input_capture=None,
+    context_activity=None,
 ):
     persistence = dict(storage=live._selected.storage, expected_history=live._selected.history)
     profile = prepared.profile
@@ -511,6 +513,8 @@ def _callbacks(
         vault=vault,
         artifact_inputs=prepared.artifact_inputs,
         configured_profile=profile,
+        conversation_source=prepared.conversation_source,
+        context_activity=context_activity,
         model_input_capture=model_input_capture,
         capture_profile={
             "preset_id": profile.record.preset_id,

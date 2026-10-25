@@ -26,7 +26,7 @@ PROFILE_ROUTING_CAPABILITY_NAME = "profile.route"
 PROFILE_ROUTING_CONTRACT_ID = "profile.route.v1"
 PROFILE_ROUTING_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
 PROFILE_ROUTING_CONTRACT_DIGEST = (
-    "sha256:33ce81d25fc79fdbedbdff09615ee4e325f3fd2024b9e0c85f7b99a0a9561fa2"
+    "sha256:64186cd53a90858f76fa3c2f4c8708ee9d90b88f3070af8b327f589ece2ca7a3"
 )
 PROFILE_ROUTING_SEMANTIC_PROFILE_ID = "profile.route.semantics.v1"
 PROFILE_ROUTING_REQUEST_SCHEMA_ID = "profile.route.request.v1"
@@ -34,8 +34,6 @@ PROFILE_ROUTING_RESPONSE_SCHEMA_ID = "profile.route.response.v1"
 PROFILE_ROUTING_SCHEMA_VERSION = 1
 PROFILE_ROUTING_REQUIRED_RISK_CLASS = RiskClass.HIGH
 PROFILE_ROUTING_MAX_TASK_UTF8_BYTES = 262_144
-PROFILE_ROUTING_MAX_CONTEXT_UTF8_BYTES = 65_536
-PROFILE_ROUTING_MAX_CLASSIFIER_PROMPT_UTF8_BYTES = 524_288
 PROFILE_ROUTING_MAX_CANDIDATES = 32
 PROFILE_ROUTING_MAX_ALIAS_CHARACTERS = 64
 PROFILE_ROUTING_MAX_ALIAS_UTF8_BYTES = 64
@@ -47,7 +45,15 @@ PROFILE_ROUTING_MAX_ATTACHMENT_AGGREGATE_BYTES = MAX_CONTEXTUAL_ARTIFACT_AGGREGA
 PROFILE_ROUTING_MAX_MEDIA_TYPE_UTF8_BYTES = MAX_CONTEXTUAL_MEDIA_TYPE_BYTES
 
 _REQUEST_FIELDS = frozenset(
-    ("schema_version", "task_text", "context_text", "candidates", "attachments", "previous_alias")
+    (
+        "schema_version",
+        "task_text",
+        "history_handle",
+        "task_handle",
+        "candidates",
+        "attachments",
+        "previous_alias",
+    )
 )
 _RESPONSE_FIELDS = frozenset(("schema_version", "outcome", "target_alias"))
 _CANDIDATE_FIELDS = frozenset(("alias", "label", "description"))
@@ -74,8 +80,12 @@ class ProfileRoutingRequest:
         return self.payload["task_text"]
 
     @property
-    def context_text(self) -> str:
-        return self.payload["context_text"]
+    def history_handle(self) -> str:
+        return self.payload["history_handle"]
+
+    @property
+    def task_handle(self) -> str:
+        return self.payload["task_handle"]
 
     @property
     def candidates(self) -> tuple[Mapping[str, Any], ...]:
@@ -115,7 +125,10 @@ def validate_profile_routing_request_payload(payload: Any) -> Mapping[str, Any]:
     _fields(value, _REQUEST_FIELDS)
     _version(value["schema_version"])
     task = _text(value["task_text"], PROFILE_ROUTING_MAX_TASK_UTF8_BYTES, empty=True)
-    _text(value["context_text"], PROFILE_ROUTING_MAX_CONTEXT_UTF8_BYTES, empty=True)
+    for name in ("history_handle", "task_handle"):
+        _text(value[name], 128, unpadded=True)
+    if value["history_handle"] == value["task_handle"]:
+        raise ProfileRoutingContractValidationError("routing handles must be distinct.")
     candidates = value["candidates"]
     if type(candidates) is not list or not 1 <= len(candidates) <= PROFILE_ROUTING_MAX_CANDIDATES:
         raise ProfileRoutingContractValidationError("profile routing candidates are invalid.")
@@ -194,7 +207,15 @@ def validate_profile_routing_alias(value: Any) -> str:
 
 
 def validate_profile_routing_classifier_prompt(value: Any) -> str:
-    text = _text(value, PROFILE_ROUTING_MAX_CLASSIFIER_PROMPT_UTF8_BYTES)
+    if type(value) is not str:
+        raise ProfileRoutingContractValidationError("routing instructions must be text.")
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        raise ProfileRoutingContractValidationError(
+            "routing instructions must be Unicode."
+        ) from None
+    text = value
     if not text.strip():
         raise ProfileRoutingContractValidationError("profile routing classifier prompt is empty.")
     return text

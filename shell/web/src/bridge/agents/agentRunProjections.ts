@@ -1,3 +1,4 @@
+import { parseContextFacts } from "../models/contextFacts";
 import type {
   AgenticProvider,
   AgenticProviderCatalog,
@@ -70,7 +71,8 @@ export function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
           capabilityName !== MODEL_EMBED_CAPABILITY &&
           capabilityName !== MEMORY_RECALL_CAPABILITY &&
           capabilityName !== MEMORY_OBSERVE_CAPABILITY &&
-          capabilityName !== "memory.revectorize")
+          capabilityName !== "memory.revectorize" &&
+          capabilityName !== "context.compact")
       ) {
         return undefined;
       }
@@ -117,6 +119,7 @@ export function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
     memoryRevectorizeProviders: exact
       .filter((provider) => provider.capabilityName === "memory.revectorize")
       .sort(sort),
+    compactionProviders: exact.filter(provider => provider.capabilityName === "context.compact").sort(sort),
     memoryObserveProviders: exact
       .filter((provider) => provider.capabilityName === MEMORY_OBSERVE_CAPABILITY)
       .sort(sort),
@@ -153,11 +156,13 @@ export function parseModelOptions(
       "availability",
       "vector_space_digest",
       "vector_space",
+      "context_facts",
     ]);
     if (item.vector_space_digest !== null || item.vector_space !== null) {
       throw new TypeError("Inference model option contains vector data.");
     }
     return {
+      contextFacts: parseContextFacts(item.context_facts),
       modelId: requireString(item.model_id, 1, 255, "Model identity"),
       availability: requireString(
         item.availability,

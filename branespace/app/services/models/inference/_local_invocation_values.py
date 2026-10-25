@@ -11,6 +11,16 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
 )
+from branespace.app.services.governance.capabilities.invocations.dtos import (
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
+    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+    CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
+    CAPABILITY_INVOCATION_SUCCEEDED_REASON,
+)
+from branespace.kernel.domain.capabilities.provider_failures import provider_failure_code_or_default
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_REQUEST_SCHEMA_VERSION,
     ModelInferenceContractValidationError,
@@ -19,6 +29,7 @@ from branespace.kernel.domain.models.model_inference import (
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
+from . import invocation_events as model_invocation_events
 from .dtos import LocalModelInferenceInvocationResult
 
 LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
@@ -137,3 +148,66 @@ def text_outputs_from_invocation(
     except ModelInferenceContractValidationError:
         return ()
     return response.text_outputs
+
+
+def _attempt_generic_trace(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    state: str,
+    provider_failure_code: str | None,
+) -> None:
+    try:
+        trace_state, trace_reason, provider_error_type, provider_error_reason, response_error = (
+            _generic_trace_metadata(
+                state,
+                provider_failure_code=provider_failure_code,
+            )
+        )
+        preparation = prepared.preparation
+        result = CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state=trace_state,
+            invocation_reason=trace_reason,
+            preparation=preparation,
+            request_envelope=prepared.request_envelope,
+            response_envelope=None,
+            provider_error_type=provider_error_type,
+            provider_error_reason=provider_error_reason,
+            response_error=response_error,
+        )
+        model_invocation_events.record_bound_inference_trace(prepared, result)
+    except Exception:
+        return
+
+
+def _generic_trace_metadata(
+    state: str,
+    *,
+    provider_failure_code: str | None,
+) -> tuple[str, str, str | None, str | None, str | None]:
+    if state == "succeeded":
+        return "succeeded", CAPABILITY_INVOCATION_SUCCEEDED_REASON, None, None, None
+    if state in {"provider_failed", "outcome_unknown"}:
+        return (
+            "provider_failed",
+            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+            CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
+            provider_failure_code_or_default(provider_failure_code),
+            None,
+        )
+    if state == "response_invalid":
+        return (
+            "response_invalid",
+            CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
+            None,
+            None,
+            CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
+        )
+    raise ValueError("Bound inference trace state is unavailable.")

@@ -9,7 +9,7 @@ from branespace.kernel.domain.agents.sessions.history import (
     ConversationHistoryTurnCandidate as ConversationHistoryTurnCandidate,
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+    CONVERSATION_HISTORY_PAGE_SIZE,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -120,7 +120,7 @@ def conversation_history_before(
     conversation_id = validate_uuid("conversation_id", conversation_id)
     if type(accepted_event_sequence) is not int or accepted_event_sequence < 1:
         raise AgentSessionTurnValidationError("turn watermark is invalid.")
-    if type(limit) is not int or not 1 <= limit <= AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT:
+    if type(limit) is not int or not 1 <= limit <= CONVERSATION_HISTORY_PAGE_SIZE:
         raise AgentSessionTurnValidationError("history candidate limit is invalid.")
     rows = connection.execute(
         """
@@ -153,7 +153,7 @@ def terminal_history_records(
     connection, *, conversation_id, before_sequence, limit, record_from_row
 ):
     conversation_id = validate_uuid("conversation_id", conversation_id)
-    if type(limit) is not int or not 1 <= limit <= AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT:
+    if type(limit) is not int or not 1 <= limit <= CONVERSATION_HISTORY_PAGE_SIZE:
         raise AgentSessionTurnValidationError("history candidate limit is invalid.")
     if before_sequence is not None and (type(before_sequence) is not int or before_sequence < 1):
         raise AgentSessionTurnValidationError("history cursor is invalid.")

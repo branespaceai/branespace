@@ -79,6 +79,8 @@ export function FunctionToolProfileEditor(props: {
   const [agentId, setAgentId] = createSignal(
     props.preset?.agentProviderId ?? "",
   );
+  const [compactionId, setCompactionId] = createSignal(props.preset?.compactionProviderId ?? "");
+  const compactor = () => props.providers?.compactionProviders?.find(item => item.providerId === compactionId());
   const [modelKey, setModelKey] = createSignal(
     props.preset
       ? modelIdentity(props.preset.modelProviderId, props.preset.modelId)
@@ -175,6 +177,7 @@ export function FunctionToolProfileEditor(props: {
       profile() !== "" &&
       agent() !== undefined &&
       model() !== undefined &&
+      compactor() !== undefined &&
       computer() !== undefined &&
       memoryReady() &&
       selected().every((item) => item.current),
@@ -354,7 +357,7 @@ export function FunctionToolProfileEditor(props: {
 
   async function save() {
     const operations = props.services?.profiles;
-    if (!canSave() || !operations) return;
+    if (!canSave() || !operations || !compactor()) return;
     if (!options() || Date.now() >= expires()) {
       if (!await loadTools(true)) return;
       if (!canSave()) {
@@ -378,6 +381,8 @@ export function FunctionToolProfileEditor(props: {
       modelProviderId: model()!.providerId,
       modelProviderPluginId: model()!.providerPluginId,
       modelId: model()!.modelId,
+      compactionProviderId: compactor()!.providerId,
+      compactionProviderPluginId: compactor()!.providerPluginId,
       computerResourceReference: computer()!.resourceReference,
       memoryMode: memoryMode(),
       memoryPluginId:
@@ -437,8 +442,8 @@ export function FunctionToolProfileEditor(props: {
       description:
         "Choose the input this agent can use, its engine and a compatible model.",
       issue:
-        !profile() || !agent() || !model()
-          ? "Choose input support, an agent engine and a compatible model."
+        !profile() || !agent() || !model() || !compactor()
+          ? "Choose input support, an agent engine, a compatible model and a context compaction provider."
           : undefined,
     },
     {
@@ -543,6 +548,9 @@ export function FunctionToolProfileEditor(props: {
             options={[...(agentId() && !agent() ? [{ value: agentId(), label: `Unavailable · ${agentId()}`, disabled: true }] : []),
               ...(choices()?.agentOptions ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))]}
             onChange={setAgentId} />
+          <ProfileSelect label="Context compaction" required value={compactionId()} disabled={disabled() || catalogBusy()}
+            options={(props.providers?.compactionProviders ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))}
+            onChange={setCompactionId} />
           <div class="profile-editor-fields__wide">
             <ProfileModelCombobox label="Inference model" ariaLabel="Function-tool model" value={modelKey()} disabled={disabled() || catalogBusy() || choicesLoading() || !agent()}
               options={[...(modelKey() && !model() ? [{ value: modelKey(), label: "Unavailable saved model", disabled: true }] : []),
@@ -652,6 +660,7 @@ export function FunctionToolProfileEditor(props: {
                 : "Not selected",
             },
             { label: "Model", value: model()?.modelId ?? "Not selected" },
+            { label: "Context compaction", value: compactionId() || "Not selected" },
             { label: "Inference provider", value: model() ? providerDisplayName(model()!.providerId, model()!.providerPluginId) : "Not selected" },
             { label: "Image generation", value: nativeToolLabel(nativeTools(), "image") },
             { label: "Web search", value: nativeToolLabel(nativeTools(), "web") },

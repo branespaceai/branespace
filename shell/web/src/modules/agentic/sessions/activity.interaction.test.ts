@@ -2,9 +2,79 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, sessionActivity, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgentSessionTurn, AgentSessionView, AgentSessionActivity, AgenticViewOperations } from "../../../contracts/agents/agentic";
+import { parseAgentSessionActivity } from "../../../bridge/agents/agentSessionProjections";
 import { waitForAbort, waitFor, flushMicrotasks } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
+
+  test("shows typed context compaction progress without exposing summary content", async () => {
+    const running: AgentSessionTurn = {
+      ...completedSessionTurn(["Continue the conversation."], completedSubmission()),
+      state: "running", revision: 2, outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+    };
+    const stream = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(
+      async ({ signal }) => waitForAbort(signal),
+    );
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), running), streamAgentSession: stream,
+    });
+    await waitFor(() => stream.mock.calls.length === 1);
+    const current = stream.mock.calls[0]![0];
+    const emit = (sequence: number, payload: Record<string, unknown>) => current.onActivity?.(
+      parseAgentSessionActivity({
+        session_id: running.sessionId, turn_id: running.turnId, sequence,
+        timestamp: "2026-10-25T10:00:00Z", kind: "context_compaction", source_class: "core", payload,
+      }, running.sessionId),
+    );
+    emit(1, { operation_id: "operation", phase: "compacting", input_tokens: 32000, count_kind: "estimated" });
+    await waitFor(() => host.textContent?.includes("Context compaction…") === true);
+    emit(2, { operation_id: "operation", phase: "completed", input_tokens: 32000, prepared_tokens: 12000, count_kind: "estimated" });
+    await waitFor(() => host.textContent?.includes("estimated tokens") === true);
+    expect(() => emit(3, { operation_id: "operation", phase: "completed", summary: "private" })).toThrow();
+    expect(host.textContent).not.toContain("private");
+  });
+
+  test("context compaction snapshots advance and stale live events cannot regress them", async () => {
+    const running: AgentSessionTurn = {
+      ...completedSessionTurn(["Continue."], completedSubmission()),
+      state: "running", revision: 2, outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+    };
+    let snapshot!: (view: AgentSessionView) => void;
+    const stream = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(
+      async ({ onSnapshot, signal }) => { snapshot = onSnapshot; await waitForAbort(signal); },
+    );
+    const durable = (phase: string, revision: number) => sessionWithTurn(emptySession(), {
+      ...running, contextCompaction: { timestamp: "2026-10-25T10:00:00Z",
+        progress: { operation_id: "operation", phase, revision } },
+    });
+    const { host } = await renderAgentic({ durableSession: durable("measuring", 100), streamAgentSession: stream });
+    await waitFor(() => snapshot !== undefined);
+    expect(host.textContent).toContain("Checking context size…");
+    snapshot(durable("compacting", 110));
+    await waitFor(() => host.textContent?.includes("Context compaction…") === true);
+    snapshot(durable("measuring", 100));
+    stream.mock.calls[0]![0].onActivity?.(parseAgentSessionActivity({
+      session_id: running.sessionId, turn_id: running.turnId, sequence: 1,
+      timestamp: "2026-10-25T10:00:00Z", kind: "context_compaction", source_class: "core",
+      payload: { operation_id: "operation", phase: "measuring", revision: 100 },
+    }, running.sessionId));
+    await flushMicrotasks();
+    expect(host.textContent).toContain("Context compaction…");
+    expect(host.textContent).not.toContain("Checking context size…");
+  });
+
+  test("restores completed compaction from the durable turn after reopening", async () => {
+    const completed: AgentSessionTurn = {
+      ...completedSessionTurn(["Continue."], completedSubmission()),
+      contextCompaction: {
+        timestamp: "2026-10-25T10:00:00Z",
+        progress: { operation_id: "operation", phase: "completed", input_tokens: 32000, prepared_tokens: 12000, count_kind: "measured" },
+      },
+    };
+    const { host, operations } = await renderAgentic({ durableSession: sessionWithTurn(emptySession(), completed) });
+    expect(host.textContent).toContain("Context compacted:");
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
 
   test.each([
     [{ inputTokens: 1000, outputTokens: 250, totalTokens: 1250, modelCalls: 3, reportedCalls: 3, unreportedCalls: 0 }, "1,250 tokens", "All model calls reported"],

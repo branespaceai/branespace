@@ -158,9 +158,9 @@ describe("SystemSurface Core projection boundary", () => {
     pendingCatalog.resolve({
       state: "ready",
       reason: null,
-      requestedProviderId: "ai.branespace.provider.openai.default",
-      providerId: "ai.branespace.provider.openai.default",
-      providerPluginId: "ai.branespace.provider.openai",
+      requestedProviderId: "ai.example.provider.model.default",
+      providerId: "ai.example.provider.model.default",
+      providerPluginId: "ai.example.provider.model",
       capabilityName: "model.infer",
       providerClass: "remote_service",
       dataEgressClass: "external",
@@ -181,7 +181,7 @@ describe("SystemSurface Core projection boundary", () => {
   test.each(["run", "embedding"] as const)("preserves the selected %s model when refreshing its catalog", async (kind) => {
     const read = vi.fn(async (providerId: string) => ({
       state: "ready", reason: null, requestedProviderId: providerId,
-      providerId, providerPluginId: "ai.branespace.provider.openai",
+      providerId, providerPluginId: "ai.example.provider.model",
       capabilityName: kind === "run" ? "model.infer" : "model.embed",
       providerClass: "remote_service", dataEgressClass: "external",
       connectionTypeId: "openai-api-key", providerArtifactDigest: DIGEST,

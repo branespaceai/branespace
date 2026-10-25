@@ -88,6 +88,8 @@ def create_agent_run_composition_preset(
     model_provider_id: str,
     model_provider_plugin_id: str,
     model_id: str,
+    compaction_provider_id: str | None = None,
+    compaction_provider_plugin_id: str | None = None,
     command_origin: str | None,
     actor_id: str | None = None,
     preset_id_factory: Callable[[], str] = new_preset_id,
@@ -102,6 +104,8 @@ def create_agent_run_composition_preset(
         model_provider_id=model_provider_id,
         model_provider_plugin_id=model_provider_plugin_id,
         model_id=model_id,
+        compaction_provider_id=compaction_provider_id,
+        compaction_provider_plugin_id=compaction_provider_plugin_id,
     )
     preset_id = preset_id_factory()
     try:
@@ -142,6 +146,8 @@ def replace_agent_run_composition_preset(
     model_provider_id: str,
     model_provider_plugin_id: str,
     model_id: str,
+    compaction_provider_id: str | None = None,
+    compaction_provider_plugin_id: str | None = None,
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
@@ -155,6 +161,8 @@ def replace_agent_run_composition_preset(
         model_provider_id=model_provider_id,
         model_provider_plugin_id=model_provider_plugin_id,
         model_id=model_id,
+        compaction_provider_id=compaction_provider_id,
+        compaction_provider_plugin_id=compaction_provider_plugin_id,
     )
     return _mutation(
         home=home,

@@ -25,6 +25,7 @@ import {
   requireNullableIdentity,
   requireNullableSequence,
   requireNullableString,
+  requireRecord,
   requireSequence,
   requireString,
 } from "./agenticProjectionValidation";
@@ -65,6 +66,7 @@ const ACTIVITY_KINDS = new Set<AgentSessionActivityKind>([
   "tool_progress",
   "tool_completed",
   "tool_failed",
+  "context_compaction",
 ]);
 const ACTIVITY_SOURCE_CLASSES = new Set(["core", "agent", "model", "tool"]);
 
@@ -108,7 +110,7 @@ export function parseAgentSessionActivity(
   const requiredSourceClass =
     kind === "output_text_delta"
       ? "model"
-      : kind === "output_text_snapshot"
+      : kind === "output_text_snapshot" || kind === "context_compaction"
         ? "core"
         : kind === "reasoning_summary"
           ? "agent"
@@ -137,6 +139,7 @@ function parseActivityPayload(
   kind: AgentSessionActivityKind,
   value: unknown,
 ): Readonly<Record<string, unknown>> {
+  if (kind === "context_compaction") return parseCompactionProgress(value);
   if (kind === "output_text_snapshot") {
     const payload = requireExactRecord(value, ["text_blocks"]);
     const blocks = requireArray(payload.text_blocks, "Agent output snapshot").map(
@@ -181,6 +184,38 @@ function parseActivityPayload(
     tool_name: requireFreeFormText(payload.tool_name, 255, "Agent tool name"),
     summary: requireFreeFormText(payload.summary, 16_384, "Agent tool summary"),
   };
+}
+
+export function parseCompactionProgress(value: unknown): Readonly<Record<string, unknown>> {
+  const payload = requireRecord(value, "Context compaction progress");
+  const allowed = new Set(["operation_id", "phase", "input_tokens", "prepared_tokens", "count_kind", "reason", "revision"]);
+  if (Object.keys(payload).some((key) => !allowed.has(key))) {
+    throw new TypeError("Context compaction progress shape is invalid.");
+  }
+  requireIdentity(payload.operation_id, "Context compaction operation");
+  if (payload.revision !== undefined && (!Number.isSafeInteger(payload.revision) || (payload.revision as number) < 1)) {
+    throw new TypeError("Context compaction revision is invalid.");
+  }
+  if (typeof payload.phase !== "string" || !["measuring", "compacting", "selecting", "completed", "failed", "cancelled", "interrupted", "outcome_unknown"].includes(payload.phase)) {
+    throw new TypeError("Context compaction phase is invalid.");
+  }
+  for (const key of ["input_tokens", "prepared_tokens"]) {
+    const count = payload[key];
+    if (count !== undefined && (!Number.isSafeInteger(count) || (count as number) < 0)) {
+      throw new TypeError("Context compaction token count is invalid.");
+    }
+  }
+  if (payload.count_kind !== undefined && (typeof payload.count_kind !== "string" || !["measured", "estimated", "unsupported"].includes(payload.count_kind))) {
+    throw new TypeError("Context compaction count kind is invalid.");
+  }
+  if (payload.reason !== undefined && (typeof payload.reason !== "string" || ![
+    "context_budget_unavailable", "protected_context_exceeds_budget", "source_unit_exceeds_summary_budget",
+    "summary_did_not_reduce_context", "summary_failed", "authority_changed", "cancelled",
+    "process_interrupted", "provider_failed", "invalid_compaction_result", "outcome_unknown",
+  ].includes(payload.reason))) {
+    throw new TypeError("Context compaction reason is invalid.");
+  }
+  return payload;
 }
 
 export function parseAgentSessionView(
@@ -307,6 +342,8 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
     "terminal_at",
     ...(value !== null && typeof value === "object" && Object.hasOwn(value, "token_usage")
       ? ["token_usage"] : []),
+    ...(value !== null && typeof value === "object" && Object.hasOwn(value, "context_compaction")
+      ? ["context_compaction"] : []),
     ...(value !== null &&
     typeof value === "object" &&
     Object.hasOwn(value, "execution_profile")
@@ -386,6 +423,8 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
       record.acquired_artifacts_error, MAX_REASON_BYTES, "Acquired artifacts error",
     ),
     ...(record.token_usage === undefined ? {} : { tokenUsage: parseTokenUsage(record.token_usage) }),
+    contextCompaction: record.context_compaction === undefined || record.context_compaction === null
+      ? null : parseDurableCompaction(record.context_compaction),
     agentRunInvocationId: requireNullableString(
       record.agent_run_invocation_id,
       255,
@@ -403,6 +442,14 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
     updatedAt: parseTimestamp(record.updated_at, "Agent session turn update time"),
     startedAt: parseNullableTimestamp(record.started_at, "Agent session turn start time"),
     terminalAt: parseNullableTimestamp(record.terminal_at, "Agent session turn terminal time"),
+  };
+}
+
+export function parseDurableCompaction(value: unknown) {
+  const record = requireExactRecord(value, ["timestamp", "progress"]);
+  return {
+    timestamp: parseTimestamp(record.timestamp, "Context compaction timestamp"),
+    progress: parseCompactionProgress(record.progress),
   };
 }
 

@@ -28,6 +28,7 @@ _SOURCES = (
     "baseline/0012_guards_substrate",
     "baseline/0013_guards_memory_settings",
     "baseline/0014_mutation_clock",
+    "context/0015_context_compaction",
 )
 
 # Trigger execution defaults XACT_ABORT to ON even when the calling session

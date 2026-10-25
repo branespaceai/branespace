@@ -6,6 +6,9 @@ Date: 2026-07-07
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
+see the dated amendment below and coordinated ADR-071/095 ownership.
+
 Amended by ADR-134 on 2026-08-22 to admit exact Agent Run Job/Run/Move output
 provenance for one generated conversation message without mislabeling the
 message as direct model output or semantic assistant authorship.
@@ -228,3 +231,10 @@ request causality without persisting private payloads or inferring causality
 from chronology. The remaining stop lines are deliberate: provenance is not
 authorship, authority, trust, context eligibility, a provider tool protocol, a
 turn, or an agentic loop.
+
+### Derived compaction input (2026-10-25)
+
+ADR-095's owner-approved compaction amendment records the exact immutable summary
+actually supplied to a model separately from its transitive source coverage.
+Source-message provenance must not falsely claim the original text was sent.
+Current source/deletion checks also govern summary reuse and authorized expansion.

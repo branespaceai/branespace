@@ -22,186 +22,34 @@ from tests.support.architecture.python_ast import (
 from tests.support.architecture.web_shell import (
     shell_web_source_map,
     source_without_governed_model_projection_symbols,
+    source_without_managed_recipient_scope,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 _CONVERSATION_IDENTITY_TERMS = frozenset(("conversation_id", "message_id"))
-_SPATIAL_PROVIDER_AND_MESSAGE_TERMS = frozenset(("default_provider_id", "message_id"))
-_GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
-    (
-        ("branespace", "app", "server", "features", "agents", "agent_sessions"),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        ("branespace", "app", "server", "features", "agents", "agent_runs"),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "app",
-            "services",
-            "agents",
-            "runs",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "app",
-            "services",
-            "agents",
-            "sessions",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "app",
-            "services",
-            "agents",
-            "conversations",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "app",
-            "services",
-            "governance",
-            "local_access",
-            "http_agent_runs",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "data_layer",
-            "sqlite",
-            "agents",
-            "conversation_turns",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        ("branespace", "kernel", "domain", "agents", "sessions", "session_turns.py"),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "surfaces",
-            "http",
-            "features",
-            "agents",
-            "agent_sessions",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "surfaces",
-            "http",
-            "features",
-            "agents",
-            "agent_runs",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "app",
-            "services",
-            "relevance",
-            "spatial_neighborhoods",
-        ),
-        _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
-    ),
-    (
-        (
-            "branespace",
-            "data_layer",
-            "sqlite",
-            "relevance",
-            "spatial_neighborhoods",
-        ),
-        _CONVERSATION_IDENTITY_TERMS,
-    ),
-    (
-        ("branespace", "kernel", "domain", "spatial"),
-        _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
-    ),
-    (
-        ("branespace", "plugin_api", "contracts", "spatial"),
-        _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
-    ),
-    (
-        ("plugins", "core.spatial_semantics", "plugin.json"),
-        frozenset(("message_id",)),
-    ),
+# ADR-071 §8 keeps generic model invocation independent of conversation custody.
+# ADR-095/134/171/174/175 admit canonical identities in their consuming owners.
+# Check the generic boundary, including future files under it, instead of making
+# every conversation consumer opt out of a repository-wide vocabulary ban.
+_GENERIC_MODEL_BOUNDARIES = tuple(
+    Path(root)
+    for root in (
+        "branespace/app/services/models/inference",
+        "branespace/kernel/domain/models",
+        "branespace/plugin_api/contracts/models",
+        "branespace/plugin_api/contracts/model_infer_tools_v1",
+        "plugins/core.models",
+    )
 )
-
-# These later Accepted owners use canonical conversation identities, not model
-# invocation storage. Admission is exact by file and term; sibling modules and
-# every model default/catalog/content-store term remain subject to this guard.
-_GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
-    # ADR-159: accepted turns, exact Run consent, and remembered operation consent.
-    Path("branespace/app/cli/sequential/function_tool_run.py"): {"conversation_id"},
-    Path("branespace/app/services/agents/tools/authority/operation_approval.py"): {
-        "conversation_id"
-    },
-    Path("branespace/app/services/agents/tools/authority/remembered_consent.py"): {
-        "conversation_id"
-    },
-    Path("branespace/app/services/agents/tools/authority/consent_management.py"): {
-        "conversation_id"
-    },
-    Path("branespace/data_layer/sqlite/agents/delegations/function_tool_inspection.py"): {
-        "conversation_id"
-    },
-    Path("branespace/data_layer/sqlite/agents/delegations/remembered_approvals.py"): {
-        "conversation_id"
-    },
-    Path("branespace/kernel/domain/tools/agent/authority/initial_consent.py"): {"conversation_id"},
-    Path("branespace/kernel/domain/tools/agent/authority/remembered_approvals.py"): {
-        "conversation_id"
-    },
-    Path("plugins/core.agent_runtime/plugin.json"): {"conversation_id"},
-    # ADR-147: conversation-specific initiation and immutable accepted limits.
-    Path(
-        "branespace/kernel/domain/agents/sequential/admission/sequential_run_challenge_primitives.py"
-    ): {"conversation_id"},
-    Path(
-        "branespace/kernel/domain/agents/sessions/session_run_limits.py"
-    ): _CONVERSATION_IDENTITY_TERMS,
-    # ADR-143: canonical conversation deletion and shared-content custody.
-    Path("branespace/data_layer/sqlite/agents/conversation_deletions/store.py"): (
-        _CONVERSATION_IDENTITY_TERMS
-    ),
-    # ADR-156/161/166: canonical message relevance, source validation, and feedback.
-    Path("branespace/app/server/features/spatial_semantic_neighborhoods/relevance.py"): (
-        _CONVERSATION_IDENTITY_TERMS
-    ),
-    Path("branespace/app/services/feedback/commands.py"): _CONVERSATION_IDENTITY_TERMS,
-    Path("branespace/app/services/relevance/sources/canonical.py"): {"conversation_id"},
-    Path("branespace/app/services/relevance/query/focus.py"): {"conversation_id"},
-    Path("branespace/app/services/relevance/sources/query_access.py"): {"message_id"},
-    Path("branespace/data_layer/sqlite/relevance/projections/message_source.py"): (
-        _CONVERSATION_IDENTITY_TERMS
-    ),
-    # ADR-151/155: bounded record ranking against exact conversation messages.
-    Path("branespace/app/services/relevance/record_neighborhoods/queries.py"): {"message_id"},
-    Path("branespace/app/services/relevance/record_neighborhoods/queries_v2.py"): {"message_id"},
-    Path("branespace/app/services/relevance/record_neighborhoods/page_projection_v2.py"): {
-        "message_id"
-    },
-}
+# Existing ADR-151/155 spatial-provider metadata is distinct from a default LLM.
+_SPATIAL_PROVIDER_METADATA_BOUNDARIES = tuple(
+    Path(root)
+    for root in (
+        "branespace/app/services/relevance/spatial_neighborhoods",
+        "branespace/kernel/domain/spatial",
+        "branespace/plugin_api/contracts/spatial",
+    )
+)
 
 _SPATIAL_RANK_PROVIDER_CONSTANTS = {
     Path("branespace/app/services/relevance/record_neighborhoods/queries.py"): (
@@ -214,13 +62,6 @@ _SPATIAL_RANK_PROVIDER_CONSTANTS = {
         "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID"
     ),
 }
-
-
-def _is_governed_model_inference_scan_reference(relative: Path, term: str) -> bool:
-    return term in _GOVERNED_MODEL_INFERENCE_SCAN_FILES.get(relative, ()) or any(
-        term in admitted_terms and relative.parts[: len(prefix)] == prefix
-        for prefix, admitted_terms in _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES
-    )
 
 
 def _forbidden_model_inference_terms(
@@ -242,12 +83,20 @@ def _forbidden_model_inference_terms(
     return tuple(
         term
         for term in forbidden_terms
-        if term in text and not _is_governed_model_inference_scan_reference(relative, term)
+        if term in text
+        and (
+            term not in _CONVERSATION_IDENTITY_TERMS
+            or any(relative.is_relative_to(root) for root in _GENERIC_MODEL_BOUNDARIES)
+        )
+        and not (
+            term == "default_provider_id"
+            and any(relative.is_relative_to(root) for root in _SPATIAL_PROVIDER_METADATA_BOUNDARIES)
+        )
     )
 
 
 class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
-    def test_governed_identity_references_do_not_admit_model_defaults_or_stores(self) -> None:
+    def test_canonical_consumers_do_not_admit_model_defaults_or_stores(self) -> None:
         model_terms = (
             "default_provider_id",
             "default_model_id",
@@ -257,9 +106,18 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
             "output_store",
         )
         identity_terms = tuple(sorted(_CONVERSATION_IDENTITY_TERMS))
-        for relative, admitted_terms in _GOVERNED_MODEL_INFERENCE_SCAN_FILES.items():
-            with self.subTest(path=relative):
-                source = "\n".join(f"{term} = None" for term in admitted_terms)
+        # Representative independent owners, including the new routing consumer
+        # and native storage adapters. Their identifiers confer no model authority.
+        for path in (
+            "branespace/app/services/models/context/journal.py",
+            "branespace/app/services/agents/routing/context.py",
+            "branespace/app/runtime/managed/client.py",
+            "branespace/data_layer/mysql/agents/conversations/personal.py",
+            "branespace/kernel/domain/agents/sessions/history.py",
+        ):
+            relative = Path(path)
+            source = "conversation_id = message_id"
+            with self.subTest(canonical_consumer=relative):
                 self.assertEqual(
                     _forbidden_model_inference_terms(relative, source, identity_terms), ()
                 )
@@ -272,18 +130,17 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                     model_terms,
                 )
 
-        for relative in (
-            Path("branespace/app/services/models/inference/commands.py"),
-            Path("branespace/app/services/agents/tools/unadmitted.py"),
-            Path("branespace/app/cli/sequential/unadmitted.py"),
-        ):
-            with self.subTest(unadmitted_path=relative):
-                self.assertEqual(
-                    _forbidden_model_inference_terms(
-                        relative, "conversation_id = message_id", identity_terms
-                    ),
-                    identity_terms,
-                )
+        for root in _GENERIC_MODEL_BOUNDARIES:
+            self.assertTrue((PROJECT_ROOT / root).is_dir(), root)
+            for name in ("unadmitted.py", "new_package/unadmitted.py", "plugin.json"):
+                relative = root / name
+                with self.subTest(generic_model_path=relative):
+                    self.assertEqual(
+                        _forbidden_model_inference_terms(
+                            relative, "conversation_id = message_id", identity_terms
+                        ),
+                        identity_terms,
+                    )
 
         for relative, constant in _SPATIAL_RANK_PROVIDER_CONSTANTS.items():
             with self.subTest(spatial_path=relative):
@@ -561,6 +418,51 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
 
 
 class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
+    def test_recipient_metadata_does_not_hide_authority_routes_or_other_symbols(self) -> None:
+        field = "readonly model_authority_scope: Scope; recipient.model_authority_scope;"
+        schema = (
+            'record(value, ["conversation_id", "preset_id", "preset_revision", '
+            '"model_authority_scope", "recipient_digest"])'
+        )
+        projections = (
+            "bridge/onboarding/managedQueueCodec.ts",
+            "contracts/onboarding/managedQueue.ts",
+            "host/workspace/managed/ManagedAttachmentComposer.tsx",
+            "host/workspace/managed/managedFixtures.tsx",
+        )
+        forbidden = (
+            'fetch("/api/v1/agent-runs/model-authority", {method: "PUT"})',
+            'fetch("/api/v1/model_authority_scope", {method: "DELETE"})',
+            'fetch("model_authority_scope")',
+            "fetch(`/api/v1/model_authority_scope`)",
+            "const model_authority_scope_grant = true;",
+            "const grant_model_authority_scope = true;",
+            "const model_authority_scope = grant();",
+            "function model_authority_scope() { grant(); }",
+            "client.model_authority_scope();",
+            "// authority/grant is deliberately still scanned",
+        )
+        for path in projections:
+            with self.subTest(projection=path):
+                self.assertNotIn(
+                    "model_authority", source_without_managed_recipient_scope(path, field)
+                )
+                for mutation in forbidden:
+                    with self.subTest(mutation=mutation):
+                        filtered = source_without_managed_recipient_scope(path, field + mutation)
+                        self.assertIn(mutation, filtered)
+                filtered = source_without_managed_recipient_scope(path, schema)
+                if path == "bridge/onboarding/managedQueueCodec.ts":
+                    self.assertNotIn("model_authority", filtered)
+                else:
+                    self.assertEqual(filtered, schema)
+
+        for path in ("bridge/onboarding/unadmitted.ts", "host/workspace/managed/unadmitted.tsx"):
+            with self.subTest(unadmitted_projection=path):
+                self.assertEqual(
+                    source_without_managed_recipient_scope(path, field + schema), field + schema
+                )
+
     def test_model_authority_command_does_not_accept_raw_scope_or_derived_fields(
         self,
     ) -> None:
@@ -688,7 +590,9 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
         for relative_path, source in shell_web_source_map(include_tests=False).items():
             if "generated" in Path(relative_path).parts:
                 continue
-            normalized_source = source.casefold()
+            normalized_source = source_without_managed_recipient_scope(
+                relative_path, source
+            ).casefold()
             if any(term in normalized_source for term in route_terms):
                 observed_shell_files.append(str(Path("shell") / "web" / "src" / relative_path))
 

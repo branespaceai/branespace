@@ -44,6 +44,7 @@ export function BasicProfileAccess(props: {
   });
   onCleanup(() => { disposed = true; generation += 1; request?.abort(); releaseView(); props.onBusyChange?.(false); });
   const selection = (withFiles: boolean): LegacyModelOnlyRunAuthorityInput => ({
+    ...(props.profile.compactionProviderId ? { presetId: props.profile.presetId, expectedPresetRevision: props.profile.revision } : {}),
     agentProviderId: props.profile.agentProviderId, expectedAgentProviderPluginId: props.profile.agentProviderPluginId,
     modelProviderId: props.profile.modelProviderId, expectedModelProviderPluginId: props.profile.modelProviderPluginId,
     modelId: props.profile.modelId, executionProfile: withFiles
@@ -51,7 +52,9 @@ export function BasicProfileAccess(props: {
       : "agent.run.single_move.conversation_history.model_only.v1",
   });
   const selections = () => (files() && !props.inputScope ? [false, true] : [files()]).map(selection);
-  const complete = (value: ModelOnlyRunAuthority) => ["leaf_model", "conversation_history"].every(kind => value.requiredGrants.some(item => item.kind === kind));
+  const complete = (value: ModelOnlyRunAuthority) => ["leaf_model", "conversation_history",
+    ...(props.profile.compactionProviderId ? ["context_compaction", "compaction_summary"] : []),
+  ].every(kind => value.requiredGrants.some(item => item.kind === kind));
   const isAllowed = (value: Review) => complete(value.authority) && value.authority.conjunctionActive && value.authority.requiredGrants.every(item => item.state === "active");
   const allowed = () => !error() && !busy() && !!review()?.length && review()!.every(isAllowed);
   createEffect(() => {
@@ -106,7 +109,10 @@ export function BasicProfileAccess(props: {
       setReview(latest);
       for (let index = 0; index < latest.length; index += 1) {
         if (isAllowed(latest[index]!)) continue;
-        await withDeadline(operations.grantModelOnlyRunAuthority({ selection: latest[index]!.selection, signal: active.signal }), 12_000, "Allow Basic profile access");
+        const compaction = latest[index]!.authority.requiredGrants.find(item => item.kind === "context_compaction");
+        await withDeadline(operations.grantModelOnlyRunAuthority({ selection: { ...latest[index]!.selection,
+          ...(compaction ? { expectedCompactionScopeDigest: compaction.authorityScopeDigest } : {}),
+        }, signal: active.signal }), 12_000, "Allow Basic profile access");
         if (disposed || current !== generation || active.signal.aborted) return;
         // Confirm each outcome before another exact grant. Uncertainty stops the batch.
         const confirmed = await inspect(operations, exact, profile, active.signal);
@@ -132,14 +138,15 @@ export function BasicProfileAccess(props: {
       <ProfileSelect label="Conversation input" value={files() ? "files" : "text"} disabled={busy()} options={[{ value: "text", label: "Text" }, { value: "files", label: "Text and selected files" }]} onChange={value => setFiles(value === "files")} />
     </Show>
     <Show when={files() && !props.inputScope}><p class="profile-wizard__hint">The permissions below cover messages both with and without selected files.</p></Show>
-    <p class="profile-wizard__hint">The selected model receives your message and bounded conversation history{files() ? ", including the files selected for the prompt" : ""}.</p>
+    <p class="profile-wizard__hint">The selected model receives your message and conversation context{files() ? ", including the files selected for the prompt" : ""}.</p>
+    <Show when={props.profile.compactionProviderId}><p>Compaction provider: {props.profile.compactionProviderId}. This allows private summaries and settled tool exchanges to be retained in the conversation’s database. Summarization uses this profile’s model in separate calls and may incur usage charges. Original messages remain unchanged.</p></Show>
     <Show when={error()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
     <Show when={review()}>{value => <>
       <UiKeyValueTable label="Basic destination access" compact>
         <tr><th scope="row">Model provider</th><td>{value()[0]!.authority.modelProviderId}</td></tr>
         <tr><th scope="row">Model</th><td>{value()[0]!.authority.modelId}</td></tr>
         <tr><th scope="row">Data destination</th><td>{value()[0]!.authority.dataEgressClass}</td></tr>
-        <For each={value()}>{(item, index) => <For each={item.authority.requiredGrants.filter(grant => index() === 0 || grant.kind === "conversation_history")}>{grant => <tr><th scope="row">{grant.kind === "leaf_model" ? "Model access" : value().length > 1 ? `Conversation context · ${index() ? "With selected files" : "Text"}` : "Conversation context"}</th><td>{grant.state === "active" ? "Allowed" : "Needs permission"}</td></tr>}</For>}</For>
+        <For each={value()}>{(item, index) => <For each={item.authority.requiredGrants.filter(grant => index() === 0 || grant.kind === "conversation_history")}>{grant => <tr><th scope="row">{grant.kind === "leaf_model" ? "Model access" : grant.kind === "context_compaction" ? "Retain and compact context" : grant.kind === "compaction_summary" ? "Generate context summaries" : value().length > 1 ? `Conversation context · ${index() ? "With selected files" : "Text"}` : "Conversation context"}</th><td>{grant.state === "active" ? "Allowed" : "Needs permission"}</td></tr>}</For>}</For>
       </UiKeyValueTable>
       <Show when={allowed()}><p role="status">Model and conversation access is allowed for {inputLabel()}.</p></Show>
     </>}</Show>

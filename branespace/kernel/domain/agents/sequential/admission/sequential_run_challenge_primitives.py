@@ -34,7 +34,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     canonical_limit,
     exact_array,
     exact_object,
-    free_text,
     integer,
     literal,
     optional_uuid,
@@ -137,7 +136,7 @@ _HMAC_PATTERN = re.compile(r"^hmac-sha256:[0-9a-f]{64}$", re.ASCII)
 _PRESET_ID_PATTERN = re.compile(r"^preset_[0-9a-f]{32}$", re.ASCII)
 _PRESET_REVISION_PATTERN = re.compile(r"^rev_[0-9a-f]{32}$", re.ASCII)
 _CONVERSATION_TURN_METADATA_KEY = "branespace.conversation_turn.v1"
-_CONVERSATION_CONTEXT_METADATA_KEY = "branespace.conversation_context.v1"
+_CONVERSATION_CONTEXT_METADATA_KEY = "branespace.conversation_context.v2"
 _OPERATION_WORKSPACE_METADATA_KEY = "branespace.operation_workspace.v1"
 _CONVERSATION_TURN_METADATA_FIELDS = frozenset(
     {
@@ -152,12 +151,9 @@ _CONVERSATION_TURN_METADATA_FIELDS = frozenset(
         "claimed_generation_id",
     }
 )
-_CONVERSATION_CONTEXT_METADATA_FIELDS = frozenset({"schema_version", "truncated", "messages"})
-_CONVERSATION_CONTEXT_MESSAGE_FIELDS = frozenset({"role", "content"})
-_CONVERSATION_CONTEXT_TEXT_BLOCK_FIELDS = frozenset({"type", "text"})
-_CONVERSATION_CONTEXT_MAX_MESSAGES = 64
-_CONVERSATION_CONTEXT_MAX_BLOCKS_PER_MESSAGE = 64
-_CONVERSATION_CONTEXT_MAX_TEXT_BYTES = 262_144
+_CONVERSATION_CONTEXT_METADATA_FIELDS = frozenset(
+    {"schema_version", "message_count", "coverage_digest"}
+)
 _OPERATION_WORKSPACE_METADATA_FIELDS = frozenset(
     {
         "schema_version",
@@ -462,43 +458,15 @@ def _validate_conversation_request_metadata(value: Any) -> Mapping[str, Any]:
         raise SequentialRunChallengeValidationError(
             "sequential conversation context metadata is invalid."
         )
-    messages = context["messages"]
     if (
         type(context["schema_version"]) is not int
-        or context["schema_version"] != 1
-        or type(context["truncated"]) is not bool
-        or type(messages) is not list
-        or len(messages) > _CONVERSATION_CONTEXT_MAX_MESSAGES
+        or context["schema_version"] != 2
+        or type(context["message_count"]) is not int
+        or context["message_count"] < 0
+        or type(context["coverage_digest"]) is not str
+        or re.fullmatch(r"sha256:[0-9a-f]{64}", context["coverage_digest"]) is None
     ):
-        raise SequentialRunChallengeValidationError(
-            "sequential conversation context metadata is invalid."
-        )
-    for message in messages:
-        if (
-            type(message) is not dict
-            or set(message) != _CONVERSATION_CONTEXT_MESSAGE_FIELDS
-            or message["role"] not in {"user", "assistant"}
-            or type(message["content"]) is not list
-            or not message["content"]
-            or len(message["content"]) > _CONVERSATION_CONTEXT_MAX_BLOCKS_PER_MESSAGE
-        ):
-            raise SequentialRunChallengeValidationError(
-                "sequential conversation context message is invalid."
-            )
-        for block in message["content"]:
-            if (
-                type(block) is not dict
-                or set(block) != _CONVERSATION_CONTEXT_TEXT_BLOCK_FIELDS
-                or block["type"] != "text"
-            ):
-                raise SequentialRunChallengeValidationError(
-                    "sequential conversation context text block is invalid."
-                )
-            free_text(
-                "sequential conversation context text",
-                block["text"],
-                maximum=_CONVERSATION_CONTEXT_MAX_TEXT_BYTES,
-            )
+        raise SequentialRunChallengeValidationError("sequential conversation coverage is invalid.")
 
     workspace = metadata[_OPERATION_WORKSPACE_METADATA_KEY]
     if (

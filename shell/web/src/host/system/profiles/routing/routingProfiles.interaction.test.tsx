@@ -15,12 +15,14 @@ vi.mock("../../../../bridge/agents/agenticClient", async importOriginal => ({
 }));
 
 const PROFILE: RoutingProfile = {
+  compactionProviderId: "fixture.compactor", compactionProviderPluginId: "fixture.compactor.plugin",
   family: ROUTING_PROFILE_FAMILY, profileId: "router-profile", revision: "saved-r1", status: "active", displayName: "Choose for me",
   routerProviderId: "router-provider", routerPluginId: "router-plugin", routerManifestDigest: "manifest", routerRuntimeArtifactRevision: "runtime", routerSettingsRevision: "settings-r2",
   candidates: [{ alias: "basic", family: "agent.run.composition_preset.model_only.v1", presetId: "basic-profile", presetRevision: "basic-r1", description: "Writing and explanations" }],
   fallbackAlias: "basic", createdAt: "2026-10-01", updatedAt: "2026-10-01", deletedAt: null,
 };
 const CHOICES: RoutingChoices = {
+  compactionProviders: [{ providerId: "fixture.compactor", providerPluginId: "fixture.compactor.plugin" }],
   routers: [{ routerProviderId: PROFILE.routerProviderId, routerPluginId: PROFILE.routerPluginId, displayName: "Task router", routerManifestDigest: "manifest", routerRuntimeArtifactRevision: "runtime", routerSettingsRevision: "settings-r2", classifier: { providerId: "model-provider", providerPluginId: "model-plugin", modelId: "classifier", dataEgressClass: "external" } }],
   destinations: [{ family: PROFILE.candidates[0]!.family, presetId: "basic-profile", presetRevision: "basic-r1", displayName: "Writing", modelId: "writer" }],
 };
@@ -44,7 +46,7 @@ async function readyEditor() {
   await vi.waitFor(() => expect(document.body.textContent).toContain("Model Plugin Model Provider (classifier)"));
   expect(document.body.querySelector('button[aria-label="Router"]')?.textContent).toContain("Task router");
 }
-function finish() { button("Next").click(); button("Next").click(); button("Finish").click(); }
+function finish() { button("Next").click(); button("Next").click(); button("Save and review access").click(); }
 
 describe("routing profile configuration and exact access review", () => {
   test("repairs a changed router through explicit save and returns to its fresh permission review", async () => {
@@ -63,9 +65,9 @@ describe("routing profile configuration and exact access review", () => {
     expect(api.replaceProfile).not.toHaveBeenCalled(); expect(api.authorize).not.toHaveBeenCalled();
     finish();
     await vi.waitFor(() => expect(api.review).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: saved.profileId, expectedRevision: saved.revision })));
-    await vi.waitFor(() => expect(button("Allow routing access").disabled).toBe(false));
+    await vi.waitFor(() => expect(button("Allow reviewed access").disabled).toBe(false));
     expect(api.replaceProfile).toHaveBeenCalledOnce(); expect(api.authorize).not.toHaveBeenCalled(); expect(closed).not.toHaveBeenCalled();
-    button("Allow routing access").click();
+    button("Allow reviewed access").click();
     await vi.waitFor(() => expect(api.authorize).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: saved.revision, reviewId: "review-new" })));
   });
   test("reloads a changed saved profile for review without editing or granting", async () => {
@@ -96,7 +98,7 @@ describe("routing profile configuration and exact access review", () => {
     } else {
       finish();
       await vi.waitFor(() => expect(document.body.textContent).toContain("The routing profile change could not be confirmed"));
-      expect(button("Finish").disabled).toBe(true);
+      expect(button("Save and review access").disabled).toBe(true);
       expect(api.replaceProfile).toHaveBeenCalledOnce(); expect(api.review).toHaveBeenCalledOnce();
     }
     expect(api.authorize).not.toHaveBeenCalled(); expect(closed).not.toHaveBeenCalled();
@@ -177,7 +179,7 @@ describe("routing profile configuration and exact access review", () => {
     }
     expect(writing.value).toBe("Wriabcting and explanations");
     expect(local.value).toBe("Locabcal tasks");
-    button("Next").click(); button("Finish").click();
+    button("Next").click(); button("Save and review access").click();
     await vi.waitFor(() => expect(api.replaceProfile).toHaveBeenCalledOnce());
     expect(api.replaceProfile).toHaveBeenCalledWith(expect.objectContaining({ candidates: [
       { ...PROFILE.candidates[0]!, description: writing.value }, { ...second, description: local.value },
@@ -206,7 +208,7 @@ describe("routing profile configuration and exact access review", () => {
     expect(document.body.querySelector('input[aria-label="When to use Local computer"]')).toBe(local);
     writing.focus(); writing.value = "New writing purpose"; writing.dispatchEvent(new Event("input", { bubbles: true }));
     expect(document.activeElement).toBe(writing);
-    button("Next").click(); button("Finish").click();
+    button("Next").click(); button("Save and review access").click();
     await vi.waitFor(() => expect(api.replaceProfile).toHaveBeenCalledOnce());
     expect(api.replaceProfile).toHaveBeenCalledWith(expect.objectContaining({ candidates: [second,
       { ...PROFILE.candidates[0]!, alias: "profile_1", description: "New writing purpose" },
@@ -229,7 +231,7 @@ describe("routing profile configuration and exact access review", () => {
       expect(option).toBeDefined();
       option!.focus(); option!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    button("Next").click(); button("Finish").click();
+    button("Next").click(); button("Save and review access").click();
     await vi.waitFor(() => expect(api.replaceProfile).toHaveBeenCalledOnce());
     expect(api.replaceProfile).toHaveBeenCalledWith(expect.objectContaining({
       candidates: [...PROFILE.candidates, { alias: "profile_1", family: native.family, presetId: native.presetId,
@@ -256,17 +258,17 @@ describe("routing profile configuration and exact access review", () => {
     const api = operations(); api.replaceProfile.mockRejectedValue(new RoutingProfileMutationError("outcome_unknown")); const inspect = vi.fn();
     mount(() => <RoutingProfileEditor operations={api} profile={PROFILE} onSaved={vi.fn()} onCancel={vi.fn()} onInspectSaved={inspect} onBusyChange={vi.fn()} />);
     await readyEditor(); finish(); await vi.waitFor(() => expect(document.body.textContent).toContain("could not be confirmed"));
-    expect(button("Finish").disabled).toBe(true); button("Inspect saved profiles").click(); expect(inspect).toHaveBeenCalledOnce(); expect(api.replaceProfile).toHaveBeenCalledOnce();
+    expect(button("Save and review access").disabled).toBe(true); button("Inspect saved profiles").click(); expect(inspect).toHaveBeenCalledOnce(); expect(api.replaceProfile).toHaveBeenCalledOnce();
   });
   test("discloses classifier and context separately and authorizes only the displayed review", async () => {
     const api = operations(); const destination = vi.fn();
     api.review.mockResolvedValueOnce(REVIEW).mockResolvedValue({ ...REVIEW, requirements: REVIEW.requirements.map(item => ({ ...item, grantStatus: "active" })) });
     mount(() => <RoutingProfileReview operations={api} profile={PROFILE} onOpenDestination={destination} />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("External classifier"));
-    expect(document.body.textContent).toContain("recent conversation text");
+    expect(document.body.textContent).toContain("canonical conversation history");
     expect(document.body.textContent).toContain("Results show the last review"); expect(api.authorize).not.toHaveBeenCalled();
     button("Review permissions for Writing").click(); expect(destination).toHaveBeenCalledWith(PROFILE.candidates[0]); expect(api.authorize).not.toHaveBeenCalled();
-    button("Allow routing access").click();
+    button("Allow reviewed access").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("No further routing approval is needed"));
     expect(api.authorize).toHaveBeenCalledWith(expect.objectContaining({ profileId: PROFILE.profileId, expectedRevision: PROFILE.revision, reviewId: "review-1" }));
     await vi.waitFor(() => expect(api.review).toHaveBeenCalledTimes(2));
@@ -277,7 +279,7 @@ describe("routing profile configuration and exact access review", () => {
     mount(() => <RoutingProfileReview operations={api} profile={PROFILE} />);
     await vi.advanceTimersByTimeAsync(0); await vi.advanceTimersByTimeAsync(60_001);
     expect(document.body.textContent).toContain("This review expired");
-    expect([...document.body.querySelectorAll('button')].some(item => item.textContent === "Allow routing access")).toBe(false);
+    expect([...document.body.querySelectorAll('button')].some(item => item.textContent === "Allow reviewed access")).toBe(false);
     expect(button("Refresh routing review").dataset.variant).toBe("primary");
     expect(api.authorize).not.toHaveBeenCalled();
   });
@@ -322,7 +324,7 @@ describe("routing profile configuration and exact access review", () => {
     const destination = vi.fn();
     mount(() => { const view = createRoutingProfiles({ operations: api, request, onOpenDestination: destination, onSelectFamily: vi.fn() }); return <>{view.dialogs()}</>; });
     await vi.waitFor(() => expect(document.body.textContent).toContain("Needs permission"));
-    const allow = button("Allow routing access");
+    const allow = button("Allow reviewed access");
     expect(allow.closest('.profile-access-footer')).not.toBeNull();
     expect(allow.dataset.variant).toBe("primary");
     expect(button("Review permissions for Writing").dataset.variant).toBe("secondary");
@@ -343,7 +345,7 @@ describe("routing profile configuration and exact access review", () => {
     else api.review.mockResolvedValueOnce(REVIEW).mockRejectedValue(new Error("private failure"));
     mount(() => <RoutingProfileReview operations={api} profile={PROFILE} onReturn={vi.fn()} />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Needs permission"));
-    button("Allow routing access").click();
+    button("Allow reviewed access").click();
     await vi.waitFor(() => expect(button("Refresh routing review").disabled).toBe(false));
     expect(button("Refresh routing review").dataset.variant).toBe("primary");
     expect(button("Close").dataset.variant).toBe("quiet");

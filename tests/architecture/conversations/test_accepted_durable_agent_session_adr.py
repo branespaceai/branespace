@@ -89,14 +89,15 @@ class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
         self.assertIn(policy.CONVERSATION_HISTORY_DISCLOSURE_CLASS, adr)
         self.assertIn("fresh exact context grant", adr)
         self.assertEqual(
-            policy.AGENT_SESSION_HISTORY_LIMIT_CONTRACT["submitted_text_states"],
+            policy.CONVERSATION_HISTORY_SELECTION_CONTRACT["submitted_text_states"],
             ["completed", "failed", "cancelled"],
         )
         self.assertEqual(
-            policy.AGENT_SESSION_HISTORY_LIMIT_CONTRACT["generated_text_states"], ["completed"]
+            policy.CONVERSATION_HISTORY_SELECTION_CONTRACT["generated_text_states"], ["completed"]
         )
-        self.assertNotEqual(
-            policy.AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST, policy.LEGACY_SELECTION_DIGEST
+        self.assertEqual(
+            policy.CONVERSATION_HISTORY_SELECTION_CONTRACT["capacity"],
+            "exact_native_request_effective_model_budget",
         )
         self.assertIn(
             "2026-09-24 text-selection amendment", (ADR_DIRECTORY / "README.md").read_text()

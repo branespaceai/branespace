@@ -8,6 +8,7 @@ interface ModelPresetMutationContext {
   readonly agentProviderId: Accessor<string>;
   readonly modelProviderId: Accessor<string>;
   readonly modelId: Accessor<string>;
+  readonly compactionProviderId: Accessor<string>;
   readonly compositionDisplayName: Accessor<string>;
   readonly setCompositionDisplayName: Setter<string>;
   readonly compositionPresets: Accessor<CompositionPresetList | undefined>;
@@ -40,6 +41,7 @@ export function createModelPresetMutations(context: ModelPresetMutationContext) 
     agentProviderId,
     modelProviderId,
     modelId,
+    compactionProviderId,
     compositionDisplayName,
     setCompositionDisplayName,
     compositionPresets,
@@ -65,11 +67,12 @@ export function createModelPresetMutations(context: ModelPresetMutationContext) 
     const modelProvider = providers?.modelProviders.find(
       (candidate) => candidate.providerId === modelProviderId(),
     );
+    const compactor = providers?.compactionProviders?.find(item => item.providerId === compactionProviderId());
     const selectedModelId = modelId().trim();
     if (
       operations === undefined ||
       agentProvider === undefined ||
-      modelProvider === undefined ||
+      modelProvider === undefined || compactor === undefined ||
       !selectedModelId ||
       busyPresetId() !== undefined
     ) {
@@ -90,6 +93,8 @@ export function createModelPresetMutations(context: ModelPresetMutationContext) 
           modelProviderId: modelProvider.providerId,
           modelProviderPluginId: modelProvider.providerPluginId,
           modelId: selectedModelId,
+          compactionProviderId: compactor.providerId,
+          compactionProviderPluginId: compactor.providerPluginId,
           signal,
         });
         confirmPartialMutation();
@@ -118,11 +123,12 @@ export function createModelPresetMutations(context: ModelPresetMutationContext) 
     const modelProvider = providers?.modelProviders.find(
       (candidate) => candidate.providerId === modelProviderId(),
     );
+    const compactor = providers?.compactionProviders?.find(item => item.providerId === compactionProviderId());
     const selectedModelId = modelId().trim();
     if (
       operations === undefined ||
       agentProvider === undefined ||
-      modelProvider === undefined ||
+      modelProvider === undefined || compactor === undefined ||
       !selectedModelId ||
       busyPresetId() !== undefined
     ) {
@@ -146,6 +152,8 @@ export function createModelPresetMutations(context: ModelPresetMutationContext) 
           modelProviderId: modelProvider.providerId,
           modelProviderPluginId: modelProvider.providerPluginId,
           modelId: selectedModelId,
+          compactionProviderId: compactor.providerId,
+          compactionProviderPluginId: compactor.providerPluginId,
           signal,
         }),
     );

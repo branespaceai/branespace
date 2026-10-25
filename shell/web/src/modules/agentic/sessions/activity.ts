@@ -9,6 +9,14 @@ const MAX_LIVE_ACTIVITY_ITEMS = 512;
 const CONVERSATION_FOLLOW_THRESHOLD_PX = 96;
 const CONVERSATION_FOLLOW_POSITION_EPSILON_PX = 1;
 
+function newerContextItem(next: AgentSessionLiveActivityItem, previous?: AgentSessionLiveActivityItem): boolean {
+  if (!previous) return true;
+  if (previous.contextTerminal) return false;
+  const revision = next.contextRevision ?? 0;
+  const before = previous.contextRevision ?? 0;
+  return revision > before || (revision === before && next.contextTerminal === true);
+}
+
 
 interface ActivityDisclosureState {
   readonly open: boolean;
@@ -79,6 +87,22 @@ export class SessionActivityProjection {
       if (!retainedTurnIds.has(turnId)) this.#activityCursorByTurn.delete(turnId);
     }
     for (const turn of selected.turns) {
+      const persisted = turn.contextCompaction;
+      if (persisted) {
+        const current = this.#liveActivityByTurn.get(turn.turnId) ?? { outputText: "", items: [] };
+        const id = String(persisted.progress.operation_id);
+        const item = liveActivityItem({
+            sessionId: turn.sessionId, turnId: turn.turnId, sequence: 0,
+            timestamp: persisted.timestamp, kind: "context_compaction", sourceClass: "core",
+            payload: persisted.progress,
+        });
+        if (item && newerContextItem(item, current.items.find((entry) => entry.contextOperationId === id))) {
+          this.#liveActivityByTurn.set(turn.turnId, {
+            outputText: current.outputText,
+            items: [...current.items.filter((entry) => entry.contextOperationId !== id), item],
+          });
+        }
+      }
       if (!isTerminalSessionTurn(turn) && turn.state !== "cancellation_requested") {
         continue;
       }
@@ -140,6 +164,11 @@ export class SessionActivityProjection {
     } else {
       const item = liveActivityItem(activity);
       if (item !== undefined) {
+        if (item.contextOperationId) {
+          const previous = items.find((entry) => entry.contextOperationId === item.contextOperationId);
+          if (!newerContextItem(item, previous)) return;
+          items = items.filter((entry) => entry.contextOperationId !== item.contextOperationId);
+        }
         items = [...items.slice(-(MAX_LIVE_ACTIVITY_ITEMS - 1)), item];
       }
     }
@@ -277,6 +306,7 @@ export function liveActivityItem(
     ? normalizedActivityText(activity.payload.tool_name)
     : undefined;
   const candidate =
+    (activity.kind === "context_compaction" ? compactionMessage(activity.payload) : undefined) ??
     activity.payload.message ??
     activity.payload.summary ??
     activity.payload.text;
@@ -289,11 +319,43 @@ export function liveActivityItem(
   }
   return {
     kind: activity.kind,
+    ...(activity.kind === "context_compaction" ? {
+      contextOperationId: String(activity.payload.operation_id),
+      contextRevision: Number(activity.payload.revision ?? (activity.payload.phase === "measuring" ? 1 : activity.payload.phase === "compacting" ? 2 : 3)),
+      contextTerminal: !["measuring", "compacting", "selecting"].includes(String(activity.payload.phase)),
+    } : {}),
     sourceClass: activity.sourceClass,
     text: truncateActivityMessage(normalized),
     toolName: toolName ?? null,
     timestamp: activity.timestamp,
   };
+}
+
+function compactionMessage(payload: Readonly<Record<string, unknown>>): string {
+  switch (payload.phase) {
+    case "measuring": return "Checking context size…";
+    case "compacting": return "Context compaction…";
+    case "selecting": return "Selecting recent context…";
+    case "completed": {
+      const before = payload.input_tokens, after = payload.prepared_tokens;
+      return typeof before === "number" && typeof after === "number" && before > after
+        ? `Context compacted: ${before.toLocaleString()} → ${after.toLocaleString()} ${payload.count_kind === "estimated" ? "estimated " : ""}tokens.`
+        : "Context is ready.";
+    }
+    case "cancelled": return "Context compaction cancelled.";
+    case "interrupted": return "Context compaction was interrupted. Review the turn before continuing.";
+    case "outcome_unknown": return "The compaction outcome could not be confirmed. It will not be repeated automatically.";
+    case "failed": {
+      if (payload.reason === "protected_context_exceeds_budget") {
+        return "The current request, instructions and response reserve exceed the model’s context budget. Choose a larger-context model or review the compaction settings.";
+      }
+      if (payload.reason === "summary_did_not_reduce_context") {
+        return "The summary did not reduce the context enough. Review the compaction settings before continuing.";
+      }
+      return "Context compaction could not finish. Check the profile’s compaction settings and model access.";
+    }
+    default: return "Context compaction could not finish. Check the profile’s compaction settings and model access.";
+  }
 }
 
 

@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.services.agents.sessions.context.selection import read_context_selection
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -36,9 +37,11 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
                 authority_revalidator=lambda _connection, _scope: None,
             )
             with closing(connect_database(database_path(service.app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events_by_type(
+                store = SQLiteEventStore(connection)
+                events = store.list_events_by_type(
                     event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,)
                 )
+                reconstructed = tuple(read_context_selection(store, event) for event in events)
 
         self.assertEqual(len(source.messages), 2)
         self.assertEqual(len(events), 2)
@@ -46,7 +49,7 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
             tuple(event.payload["turn_id"] for event in events),
             (completed.turn_id, claimed.turn_id),
         )
-        self.assertEqual(events[0].payload["selected_turns"], [])
+        self.assertEqual(events[0].payload["selected_turn_count"], 0)
         payload = events[1].payload
         self.assertEqual(
             set(payload),
@@ -59,13 +62,14 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
                 "agent_provider_id",
                 "agent_provider_plugin_id",
                 "candidate_watermark",
-                "hard_limit_digest",
+                "selection_contract_digest",
                 "truncated",
-                "selected_turns",
+                "selected_turn_count",
+                "selected_turn_digest",
             },
         )
         self.assertEqual(
-            set(payload["selected_turns"][0]),
+            set(reconstructed[1]["selected_turns"][0]),
             {
                 "position",
                 "state",

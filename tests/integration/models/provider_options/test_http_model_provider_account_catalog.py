@@ -61,18 +61,21 @@ class HttpModelProviderAccountCatalogTests(unittest.TestCase):
                     "classification": "recommended",
                     "owned_by": "openai",
                     "created_at": 3,
+                    "context_facts": None,
                 },
                 {
                     "model_id": "gpt-4.1",
                     "classification": "adapter_supported",
                     "owned_by": "openai",
                     "created_at": 2,
+                    "context_facts": None,
                 },
                 {
                     "model_id": "text-embedding-3-small",
                     "classification": "account_available",
                     "owned_by": "openai",
                     "created_at": 1,
+                    "context_facts": None,
                 },
             ],
         )

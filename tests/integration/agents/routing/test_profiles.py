@@ -61,6 +61,16 @@ class RoutingProfilesTests(unittest.TestCase):
         self.database = database_path(self.home)
         self.provider = SQLiteConversationStorageProvider(self.database)
         self.current = True
+        # This suite isolates detached CRUD/review receipts. Mounted compaction
+        # authority and model custody are exercised in test_invocation.
+        from unittest.mock import patch
+
+        compaction = patch(
+            "branespace.app.services.agents.routing_profiles.reviews.compaction_grants",
+            return_value=((), "fixture-policy"),
+        )
+        compaction.start()
+        self.addCleanup(compaction.stop)
         scope = ModelInferenceAuthorityScope.from_parts(
             provider_id="fixture.model",
             provider_plugin_id="fixture.model.plugin",
@@ -70,6 +80,9 @@ class RoutingProfilesTests(unittest.TestCase):
             connection_type_id=None,
         )
         self.binding = SimpleNamespace(
+            runtime=SimpleNamespace(
+                active_capabilities=SimpleNamespace(descriptors_for=lambda _: ())
+            ),
             provider_id="fixture.router",
             plugin_id="fixture.router.plugin",
             display_name="Friendly router",
@@ -245,6 +258,42 @@ class RoutingProfilesTests(unittest.TestCase):
                 store.record_at_event(event_id)
             with self.assertRaises(ValueError):
                 store.get(record.profile_id)
+
+    def test_destination_authority_is_bound_to_the_saved_profile_revision(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.agents.routing.target_authority import (
+            require_routed_destination_authority,
+        )
+
+        with patch(
+            "branespace.app.services.agents.routing.target_authority.inspect_agent_run_model_authority",
+            return_value=SimpleNamespace(conjunction_active=True),
+        ) as inspect:
+            require_routed_destination_authority(
+                home=self.home,
+                plugin_source_roots=(),
+                mounted_runtime=None,
+                storage_provider=self.provider,
+                selected=SimpleNamespace(
+                    family=AGENT_RUN_COMPOSITION_PRESET_FAMILY, record=self.target
+                ),
+                has_attachments=False,
+            )
+        self.assertEqual(inspect.call_args.kwargs["preset_id"], self.target.preset_id)
+        self.assertEqual(inspect.call_args.kwargs["expected_preset_revision"], self.target.revision)
+
+    def test_duplicate_exact_grants_are_committed_once_and_payload_collisions_reject(self):
+        from branespace.app.services.agents.routing_profiles.authority import canonical_grants
+
+        record, _ = self.create()
+        request = routing_profile_grant_requests(record=record, binding=self.binding)[0]
+        self.assertEqual(canonical_grants((request, request)), (request[1],))
+        # A malformed producer cannot silently choose one of two payloads for
+        # the same identity, even before the normal grant constructor validates it.
+        altered = SimpleNamespace(grant=request[1].grant, authority_scope={"different": True})
+        with self.assertRaisesRegex(RoutingProfileConflict, "routing_review_grant_collision"):
+            canonical_grants((request, (request[0], altered, request[2], request[3])))
 
     def test_disclosure_grants_exact_router_and_classifier_but_no_destination(self):
         record, _ = self.create()

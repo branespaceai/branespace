@@ -21,6 +21,7 @@ export interface RoutingSubmission {
   readonly selectedTarget: RoutingTarget | null;
   readonly routerInvocationId: string | null;
   readonly classifierInvocationId: string | null;
+  readonly contextCompaction?: { readonly timestamp: string; readonly progress: Readonly<Record<string, unknown>> } | null;
   readonly submission: AgentSessionTurnSubmissionOutcome | null;
 }
 

@@ -21,6 +21,128 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         fixture.create_profile()
         return fixture
 
+    def test_numerical_policy_changes_keep_consent_but_invalidate_preparation(self):
+        from branespace.app.services.agents.routing_profiles.authority import compaction_record
+        from branespace.app.services.extensions.management.settings.commands import (
+            replace_plugin_settings,
+        )
+        from branespace.app.services.models.context.provider import (
+            BoundCompactionProvider,
+            read_compaction_selection,
+        )
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        fixture = self.fixture()
+        source = fixture.context_source(())
+        binding = fixture.binding()
+        record = compaction_record(fixture.profile, binding)
+        with fixture.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            before = read_compaction_selection(
+                session=session, runtime=binding.runtime, record=record
+            )
+        compactor = BoundCompactionProvider(
+            home=fixture.home,
+            roots=(fixture.root,),
+            runtime=binding.runtime,
+            storage_provider=fixture.storage_provider,
+            caller_plugin_id=binding.plugin_id,
+            provider_id=record.document.compaction_provider_id,
+            plugin_id=record.document.compaction_provider_plugin_id,
+            command_origin="local.http",
+            require_current=source.context_owner.require_current,
+            profile_record=record,
+        )
+        replace_plugin_settings(
+            home=fixture.home,
+            plugin_source_roots=(fixture.root,),
+            plugin_id=record.document.compaction_provider_plugin_id,
+            settings={"fallback_context_tokens": 64000},
+            expected_revision=None,
+            command_origin="local.cli",
+            storage_provider=fixture.storage_provider,
+        )
+        with fixture.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            after = read_compaction_selection(
+                session=session, runtime=binding.runtime, record=record
+            )
+        self.assertEqual(before.authority.digest, after.authority.digest)
+        self.assertNotEqual(before.configuration_revision, after.configuration_revision)
+        with self.assertRaises((ContextBudgetError, ValueError)):
+            compactor.require_current()
+
+    def test_uncertain_summary_wins_over_cancellation_without_classifier_dispatch(self):
+        from branespace.app.services.models.context.summary import BoundSummaryModel
+        from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+
+        fixture = self.fixture(summary_contract=True)
+        cancellation = Event()
+
+        def uncertain(*args, **kwargs):
+            cancellation.set()
+            raise CompactionOutcomeUnknown("summary outcome unknown")
+
+        with patch.object(BoundSummaryModel, "invoke", side_effect=uncertain):
+            result = fixture.invoke(
+                context_text_blocks=("Earlier facts. " * 6000,), cancellation=cancellation
+            )
+        self.assertEqual(result.state, "outcome_unknown", result)
+        self.assertEqual(fixture.model_calls(), [])
+
+    def test_router_recent_mode_omits_old_sources_without_summary_calls(self):
+        fixture = RuntimeFixture()
+        self.addCleanup(fixture.close)
+        fixture.create_profile(context_strategy="recent", recent_context_tokens=500)
+        result = fixture.invoke(
+            context_text_blocks=("old private history " * 3000, "LATEST " * 100)
+        )
+        self.assertEqual(result.state, "selected", result)
+        calls = fixture.model_calls()
+        self.assertEqual(len(calls), 1)
+        prompt = "\n".join(item["text"] for item in calls[0]["input"])
+        self.assertNotIn("old private history", prompt)
+        self.assertIn("LATEST", prompt)
+        with fixture.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            omissions = session.events.list_events_by_type(
+                event_types=("kernel.context.source.omitted",)
+            )
+            self.assertTrue(omissions)
+            summaries = session.events.list_events_by_type(
+                event_types=("kernel.context.summary.requested",)
+            )
+            self.assertEqual(summaries, ())
+
+    def test_router_compaction_records_attempt_progress_and_summary_lineage(self):
+        fixture = RuntimeFixture(summary_contract=True)
+        self.addCleanup(fixture.close)
+        fixture.create_profile()
+        result = fixture.invoke(context_text_blocks=("Important earlier facts. " * 4000,))
+        self.assertEqual(result.state, "selected", result)
+        calls = fixture.model_calls()
+        self.assertGreater(len(calls), 1)
+        self.assertTrue(calls[-1]["result_schema"])
+        with fixture.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+                require_personal_scope,
+            )
+            from branespace.app.services.models.context.progress import routing_context_progress
+
+            events = session.events.list_events_by_type(
+                event_types=("kernel.context.operation.started",)
+            )
+            self.assertEqual(len(events), 1)
+            self.assertIsNone(events[0].payload["turn_id"])
+            attempt = session.routing_attempts.get(events[0].payload["routing_attempt_id"])
+            progress = routing_context_progress(session, require_personal_scope(session), attempt)
+            self.assertEqual(progress["progress"]["phase"], "completed")
+            self.assertGreater(
+                len(
+                    session.events.list_events_by_type(
+                        event_types=("kernel.context.summary.requested",)
+                    )
+                ),
+                0,
+            )
+
     def test_real_plugin_selects_exact_model_once_preserving_authorized_inputs(self):
         fixture = self.fixture()
         result = fixture.invoke()
@@ -28,7 +150,7 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         calls = fixture.model_calls()
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["model"]["requested_model_id"], MODEL_ID)
-        prompt = calls[0]["input"][0]["text"]
+        prompt = "\n".join(item["text"] for item in calls[0]["input"])
         self.assertIn("Earlier authorized context.", prompt)
         self.assertIn("Complete that action, then explain the result.", prompt)
         self.assertIn('"media_type":"text/plain","size_bytes":12', prompt)
@@ -54,7 +176,7 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         self.assertEqual(len(fixture.model_calls()), 1)
         self.assertEqual(fixture.profile.document.fallback_alias, "answer")
 
-    def test_provider_default_is_preserved_for_greeting_and_action_followup(self):
+    def test_configured_output_reservation_is_enforced_for_every_classifier_call(self):
         fixture = self.fixture()
         fixture.configure("selected", "answer")
         first = fixture.invoke(task_text_blocks=("Hi",), context_text_blocks=())
@@ -68,8 +190,8 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         self.assertEqual((followup.state, followup.target_alias), ("selected", "act"), followup)
         calls = fixture.model_calls()
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0]["generation"], {})
-        self.assertEqual(calls[1]["generation"], {})
+        self.assertEqual(calls[0]["generation"], {"max_output_tokens": 4096})
+        self.assertEqual(calls[1]["generation"], {"max_output_tokens": 4096})
         self.assertEqual(calls[1]["result_schema"]["max_result_bytes"], 2_048)
 
     def test_custom_budget_reaches_provider_without_changing_decision_bound(self):
@@ -102,8 +224,10 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         for invalid in (True, False, 0, -1, 1.5, "4096", {}):
             with self.subTest(budget=invalid):
 
-                def invalid_budget(context, prompt, invalid=invalid):
-                    return original(context, prompt, max_output_tokens=invalid)
+                def invalid_budget(context, prompt, invalid=invalid, **kwargs):
+                    return original(
+                        context, prompt, layout=kwargs["layout"], max_output_tokens=invalid
+                    )
 
                 with patch.object(
                     invocation._RoutingContext, "invoke_bound_classifier", invalid_budget

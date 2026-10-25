@@ -13,7 +13,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
     valid_history_disclosure,
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
@@ -136,7 +136,7 @@ class ConversationHistoryEgressAuthorityScope:
                 },
                 "selection_contract": {
                     "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-                    "digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+                    "digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
                 },
                 "artifact_selection_contract": {
                     "schema_id": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,

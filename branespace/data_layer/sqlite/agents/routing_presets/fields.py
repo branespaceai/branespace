@@ -36,6 +36,11 @@ _SCALARS = (
     "router_manifest_digest",
     "router_runtime_artifact_revision",
     "router_settings_revision",
+    "compaction_provider_id",
+    "compaction_provider_plugin_id",
+    "context_strategy",
+    "recent_context_tokens",
+    "preparation_timeout_seconds",
     "source_event_id",
 )
 
@@ -210,17 +215,18 @@ class RoutingProfileFields:
                 "INSERT INTO routing_profiles("
                 + ",".join(_SCALARS)
                 + ") VALUES ("
-                + "?,?,?,?,?,?,?,?,?,?,?,?,?"
+                + "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?"
                 + ")",
                 tuple(values[name] for name in _SCALARS),
             )
         else:
             models._execute(
                 "UPDATE routing_profiles SET "
-                + "revision=?,status=?,created_at=?,updated_at=?,deleted_at=?,display_name=?,"
-                "router_provider_id=?,router_plugin_id=?,router_manifest_digest=?,"
-                "router_runtime_artifact_revision=?,router_settings_revision=?,source_event_id=?"
-                + " WHERE profile_id=?",
+                + "revision=?,status=?,created_at=?,updated_at=?,deleted_at=?,display_name=?,r"
+                "outer_provider_id=?,router_plugin_id=?,router_manifest_digest=?,router_runt"
+                "ime_artifact_revision=?,router_settings_revision=?,compaction_provider_id=?"
+                ",compaction_provider_plugin_id=?,context_strategy=?,recent_context_tokens=?"
+                ",preparation_timeout_seconds=?,source_event_id=?" + " WHERE profile_id=?",
                 tuple(values[name] for name in _SCALARS[1:]) + (record.profile_id,),
             )
         for position, (candidate, pair) in enumerate(

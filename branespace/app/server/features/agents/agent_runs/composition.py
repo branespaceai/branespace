@@ -289,6 +289,9 @@ class AppAgentRunModelAuthorityEndpoint:
         web_search_provider_id: str | None = None,
         web_search_provider_plugin_id: str | None = None,
         web_search_model_id: str | None = None,
+        preset_id: str | None = None,
+        expected_preset_revision: str | None = None,
+        expected_compaction_scope_digest: str | None = None,
         grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection:
         if grant_kind is not None:
@@ -318,6 +321,9 @@ class AppAgentRunModelAuthorityEndpoint:
             web_search_provider_id=web_search_provider_id,
             web_search_provider_plugin_id=web_search_provider_plugin_id,
             web_search_model_id=web_search_model_id,
+            preset_id=preset_id,
+            expected_preset_revision=expected_preset_revision,
+            expected_compaction_scope_digest=expected_compaction_scope_digest,
         )
 
     def grant(
@@ -342,6 +348,9 @@ class AppAgentRunModelAuthorityEndpoint:
         web_search_provider_id: str | None = None,
         web_search_provider_plugin_id: str | None = None,
         web_search_model_id: str | None = None,
+        preset_id: str | None = None,
+        expected_preset_revision: str | None = None,
+        expected_compaction_scope_digest: str | None = None,
         grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection:
         if grant_kind is not None:
@@ -372,6 +381,9 @@ class AppAgentRunModelAuthorityEndpoint:
             web_search_provider_id=web_search_provider_id,
             web_search_provider_plugin_id=web_search_provider_plugin_id,
             web_search_model_id=web_search_model_id,
+            preset_id=preset_id,
+            expected_preset_revision=expected_preset_revision,
+            expected_compaction_scope_digest=expected_compaction_scope_digest,
         )
 
     def revoke(
@@ -396,6 +408,9 @@ class AppAgentRunModelAuthorityEndpoint:
         web_search_provider_id: str | None = None,
         web_search_provider_plugin_id: str | None = None,
         web_search_model_id: str | None = None,
+        preset_id: str | None = None,
+        expected_preset_revision: str | None = None,
+        expected_compaction_scope_digest: str | None = None,
         grant_kind: str | None = None,
     ) -> AgentRunModelAuthorityProjection:
         return self._run(
@@ -422,6 +437,9 @@ class AppAgentRunModelAuthorityEndpoint:
             web_search_provider_id=web_search_provider_id,
             web_search_provider_plugin_id=web_search_provider_plugin_id,
             web_search_model_id=web_search_model_id,
+            preset_id=preset_id,
+            expected_preset_revision=expected_preset_revision,
+            expected_compaction_scope_digest=expected_compaction_scope_digest,
             grant_kind=grant_kind,
         )
 

@@ -216,7 +216,10 @@ class AppRoutingSessionEndpoint:
                     if not created:
                         return self._projection(record, surface)
                     cancellation = Event()
-                    deadline = time.monotonic_ns() + 60_000_000_000
+                    deadline = (
+                        time.monotonic_ns()
+                        + profile.document.preparation_timeout_seconds * 1_000_000_000
+                    )
                     # Transfer process custody before returning HTTP acceptance.
                     # The destination may enter this same gate later; a busy update
                     # probe must leave that admitted continuation usable.
@@ -364,6 +367,11 @@ class AppRoutingSessionEndpoint:
                 record=record,
                 profile=profile,
                 binding=binding,
+                generation_id=(
+                    None
+                    if binding.classifier is None
+                    else self._mounted.computer_resources.host_generation_id
+                ),
             )
             self.require_surface(**surface)
             invocation_id = str(uuid4())
@@ -384,7 +392,7 @@ class AppRoutingSessionEndpoint:
                 vault=self._vault,
                 profile=profile,
                 task_text_blocks=tuple(command["text_blocks"]),
-                context_text_blocks=context,
+                context_source=context,
                 previous_target_alias=previous_alias,
                 attachments=tuple(
                     {"media_type": item["media_type"], "size_bytes": item["size_bytes"]}
@@ -646,6 +654,16 @@ class AppRoutingSessionEndpoint:
             turn = self._sessions.get_turn(session_id=record.session_id, turn_id=record.turn_id)
             submission = AgentSessionTurnSubmissionProjection(turn=turn, duplicate=True)
         self.require_surface(**surface)
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+        from branespace.app.services.models.context.progress import routing_context_progress
+
+        with routing_session(self._execution, readonly=True) as (attempts, context):
+            current = attempts.get(record.attempt_id)
+            progress = routing_context_progress(
+                context.session, require_personal_scope(context.session), current
+            )
         return dict(
             schema_id="conversation.routing_submission.v1",
             schema_version=1,
@@ -661,6 +679,7 @@ class AppRoutingSessionEndpoint:
             else asdict(record.selected_target),
             router_invocation_id=record.router_invocation_id,
             classifier_invocation_id=record.classifier_invocation_id,
+            context_compaction=progress,
             submission=submission,
         )
 

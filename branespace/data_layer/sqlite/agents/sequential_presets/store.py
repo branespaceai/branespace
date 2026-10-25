@@ -78,6 +78,8 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 model_provider_id,
                 model_provider_plugin_id,
                 model_id,
+                compaction_provider_id,
+                compaction_provider_plugin_id,
                 memory_mode,
                 memory_plugin_id,
                 memory_recall_provider_id,
@@ -100,7 +102,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 deleted_at
             )
             VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'active', ?, ?, NULL
             )
             """,
@@ -141,6 +143,8 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 model_provider_id = ?,
                 model_provider_plugin_id = ?,
                 model_id = ?,
+                compaction_provider_id = ?,
+                compaction_provider_plugin_id = ?,
                 memory_mode = ?,
                 memory_plugin_id = ?,
                 memory_recall_provider_id = ?,
@@ -169,6 +173,8 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 document.model_provider_id,
                 document.model_provider_plugin_id,
                 document.model_id,
+                document.compaction_provider_id,
+                document.compaction_provider_plugin_id,
                 document.memory_mode.value,
                 document.memory_plugin_id,
                 document.memory_recall_provider_id,
@@ -228,6 +234,8 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 model_provider_id = ?,
                 model_provider_plugin_id = ?,
                 model_id = ?,
+                compaction_provider_id = ?,
+                compaction_provider_plugin_id = ?,
                 memory_mode = ?,
                 memory_plugin_id = ?,
                 memory_recall_provider_id = ?,
@@ -250,7 +258,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             WHERE preset_id = ? AND revision = ? AND status = 'active'
             """,
             (
-                *values[1:23],
+                *values[1:-3],
                 record.revision,
                 record.updated_at,
                 record.preset_id,
@@ -471,6 +479,8 @@ SELECT
     model_provider_id,
     model_provider_plugin_id,
     model_id,
+    compaction_provider_id,
+    compaction_provider_plugin_id,
     memory_mode,
     memory_plugin_id,
     memory_recall_provider_id,
@@ -524,6 +534,8 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
         document.model_provider_id,
         document.model_provider_plugin_id,
         document.model_id,
+        document.compaction_provider_id,
+        document.compaction_provider_plugin_id,
         document.memory_mode.value,
         document.memory_plugin_id,
         document.memory_recall_provider_id,
@@ -548,6 +560,8 @@ def _record_from_row(
         "model_provider_id": row["model_provider_id"],
         "model_provider_plugin_id": row["model_provider_plugin_id"],
         "model_id": row["model_id"],
+        "compaction_provider_id": row["compaction_provider_id"],
+        "compaction_provider_plugin_id": row["compaction_provider_plugin_id"],
         "memory_mode": row["memory_mode"],
         "memory_plugin_id": row["memory_plugin_id"],
         "memory_recall_provider_id": row["memory_recall_provider_id"],

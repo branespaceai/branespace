@@ -171,6 +171,7 @@ class _AgentRunSequentialWorkerOperationState:
         "memory_recalled",
         "transient_count",
         "function_tools",
+        "history_count",
     )
 
     def __init__(self) -> None:
@@ -180,6 +181,7 @@ class _AgentRunSequentialWorkerOperationState:
         self.memory_recalled = False
         self.transient_count = 0
         self.function_tools: FunctionToolProtocolState | None = None
+        self.history_count = 0
 
 
 def _dispatch_host_operation(
@@ -496,9 +498,21 @@ def _admit_operation_request(
         _require_activity(payload)
         return
     if request.operation == "seal_transient":
-        if set(payload) != {"blocks", "handle_ordinals"}:
+        if set(payload) == {"settled_result", "handle_ordinals"}:
+            selection = payload["settled_result"]
+            if (
+                not isinstance(selection, Mapping)
+                or set(selection) != {"role", "operation_ordinal"}
+                or selection["role"] not in {"computer_execution", "image_generation", "web_search"}
+                or type(selection["operation_ordinal"]) is not int
+                or selection["operation_ordinal"] < 1
+            ):
+                raise ValueError("Invalid settled callback selection.")
+            blocks = (None,)
+        elif set(payload) == {"blocks", "handle_ordinals"}:
+            blocks = _text_blocks(payload["blocks"])
+        else:
             raise ValueError("sequential agent worker transient sealing is invalid.")
-        blocks = _text_blocks(payload["blocks"])
         _require_ordinals(
             payload["handle_ordinals"],
             count=len(blocks),
@@ -718,6 +732,7 @@ def _require_layout(
             "base": state.base_count,
             "memory": state.memory_count,
             "transient": state.transient_count,
+            "history": state.history_count,
         }
         limit = limits.get(kind)
         identity = (kind, ordinal)
