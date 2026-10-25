@@ -145,6 +145,16 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+The owner-approved 2026-10-25 ADR-153 v5 workspace amendment admits trusted
+human-directed browser file presentation, declared dedicated-worker computation
+and exact packaged resource reads, coordinated with ADR-118 custody. Files may
+remain ordinary physical files without an internal artifact copy. File eligibility
+and view consent grant no automatic filesystem effect; every action requires
+trusted Shell interaction. Ordered v5 request identities remove lifetime replay
+state accumulation. Existing v1-v4 profiles, autonomous capability policy and
+Core server filesystem authority remain unchanged. No new decision identity or
+normative companion is introduced; implementation evidence is separate.
+
 The owner-approved 2026-10-25 pre-public context cutover coordinates ADR-071/081/131
 (model budget facts and measurement), ADR-095/138 (shared plugin compaction),
 ADR-105 (derived-source lineage), ADR-097 (Profile binding and consent distinct from

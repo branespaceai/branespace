@@ -1,4 +1,5 @@
-export type PluginViewAssetRole = "script" | "style";
+export type PluginViewAssetRole = "script" | "style" | "worker" | "data";
+export type PluginViewFileAccess = "open" | "save" | "export";
 import type { JsonValue } from "./pluginSettings";
 
 export const MAX_PLUGIN_VIEW_OPERATION_RESULT_BYTES = 1_048_576;
@@ -30,6 +31,7 @@ export type PluginViewRecordOperation =
 
 export interface PluginViewAssetDescriptor {
   readonly role: PluginViewAssetRole;
+  readonly resourceId?: string;
   readonly path: string;
   readonly sizeBytes: number;
   readonly contentDigest: string;
@@ -53,7 +55,9 @@ export interface PluginViewSubjectAccess {
  * catalog data only; it carries neither executable bytes nor browser authority.
  */
 export interface PluginViewTypeDescriptor {
-  readonly bridgeVersion?: 2 | 3 | 4;
+  readonly bridgeVersion?: 2 | 3 | 4 | 5;
+  readonly fileAccess?: readonly PluginViewFileAccess[];
+  readonly workerAccess?: boolean;
   readonly placement?: "workspace" | "system.module" | "contextual";
   readonly operationAccess?: readonly PluginViewOperation[];
   readonly subjectAccess?: readonly PluginViewSubjectAccess[];

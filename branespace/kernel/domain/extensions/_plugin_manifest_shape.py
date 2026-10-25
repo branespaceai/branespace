@@ -271,6 +271,13 @@ def is_sandboxed_view_application_manifest(value: Mapping[str, Any]) -> bool:
             if type(style_path) is not str:
                 return False
             selected_view_assets.add(style_path)
+        resources = declaration.get("resources", ())
+        if not isinstance(resources, Sequence) or isinstance(resources, str | bytes | bytearray):
+            return False
+        for resource in resources:
+            if not isinstance(resource, Mapping) or type(resource.get("path")) is not str:
+                return False
+            selected_view_assets.add(resource["path"])
 
     return (
         bool(view_types)

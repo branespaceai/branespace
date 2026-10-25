@@ -1,9 +1,10 @@
 import {
-  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4,
+  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5,
   SANDBOX_VIEW_HOST_PROTOCOL, parseRequest, safeRequestAddress, isReadyMessage,
-  messageWithinBound, hostMessage, type ParsedRequest, type SandboxViewMethod,
+  messageWithinBound, hostMessage, acceptV5RequestSequence, type ParsedRequest, type SandboxViewMethod,
 } from "./sandboxViewProtocol";
-export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
+export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
+import { PluginFileHost } from "./pluginFileHost";
 import type { Disposable } from "../../composition/contracts";
 import type {
   DomainRecord,
@@ -130,6 +131,8 @@ export class SandboxedPluginViewController implements Disposable {
   #ready = false;
   #disposed = false;
   #inFlight = 0;
+  #lastSequence = 0;
+  #fileHost: PluginFileHost | undefined;
   #handshakeTimer: number | undefined;
   #mountResolve: (() => void) | undefined;
   #mountReject: ((reason?: unknown) => void) | undefined;
@@ -138,7 +141,8 @@ export class SandboxedPluginViewController implements Disposable {
   constructor(readonly options: SandboxedPluginViewOptions) {}
 
   private get protocol(): string {
-    return this.options.view.bridgeVersion === 4 ? SANDBOX_VIEW_PROTOCOL_V4 :
+    return this.options.view.bridgeVersion === 5 ? SANDBOX_VIEW_PROTOCOL_V5 :
+      this.options.view.bridgeVersion === 4 ? SANDBOX_VIEW_PROTOCOL_V4 :
       this.options.view.bridgeVersion === 3 ? SANDBOX_VIEW_PROTOCOL_V3 :
       this.options.view.bridgeVersion === 2 ? SANDBOX_VIEW_PROTOCOL_V2 : SANDBOX_VIEW_PROTOCOL;
   }
@@ -152,7 +156,7 @@ export class SandboxedPluginViewController implements Disposable {
     // Current record-type closure is proven before any executable byte is read.
     void currentTypes;
     const assets = await Promise.all(
-      this.options.view.assets.map(async (asset) => {
+      this.options.view.assets.filter(asset => asset.role === "script" || asset.role === "style").map(async (asset) => {
         const response = await this.options.pluginViews.readPluginViewAsset({
           view: this.options.view,
           asset,
@@ -182,7 +186,14 @@ export class SandboxedPluginViewController implements Disposable {
     iframe.title = this.options.view.title;
     iframe.setAttribute("sandbox", "allow-scripts");
     iframe.referrerPolicy = "no-referrer";
-    iframe.src = exactPluginViewHostUrl();
+    iframe.src = exactPluginViewHostUrl(window.location, this.options.view);
+    if (this.options.view.bridgeVersion === 5) this.#fileHost = new PluginFileHost({
+      view: this.options.view, signal: this.#abort.signal,
+      isCurrent: async () => {
+        if (this.#disposed) return false;
+        try { await this.revalidateCurrent(this.#abort.signal); return !this.#disposed; } catch { return false; }
+      },
+    });
     this.#iframe = iframe;
     let loaded = false;
     iframe.addEventListener("load", () => {
@@ -209,6 +220,8 @@ export class SandboxedPluginViewController implements Disposable {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#abort.abort();
+    this.#fileHost?.dispose();
+    this.#fileHost = undefined;
     this.#appearanceSubscription?.dispose();
     this.#appearanceSubscription = undefined;
     if (this.#handshakeTimer !== undefined) {
@@ -315,6 +328,7 @@ export class SandboxedPluginViewController implements Disposable {
       mount_nonce: this.#mountNonce,
       view_type_id: this.options.view.viewTypeId,
       script_bytes_base64: scriptBytesBase64,
+      ...(this.options.view.bridgeVersion === 5 ? { file_access: this.options.view.fileAccess ?? [], worker_access: this.options.view.workerAccess ?? false } : {}),
       ...(this.options.view.bridgeVersion === undefined ? {} : { application_protocol: this.protocol }),
       ...(this.#styleBytesBase64 === undefined
         ? {}
@@ -323,7 +337,25 @@ export class SandboxedPluginViewController implements Disposable {
   }
 
   private onMessage(value: unknown): void {
-    if (this.#disposed || !messageWithinBound(value)) {
+    if (this.#disposed) return;
+    if (this.#ready && this.options.view.bridgeVersion === 5) {
+      const envelope = value as Record<string, unknown> | null;
+      if (envelope && envelope.protocol === this.protocol && envelope.mount_nonce === this.#mountNonce &&
+          envelope.kind === "terminate" && Object.keys(envelope).length === 3) {
+        this.fail("The installed plugin app closed its connection.");
+        return;
+      }
+      const address = safeRequestAddress(value, this.#mountNonce, this.protocol);
+      if (address === undefined) {
+        this.fail("The installed plugin app request could not be safely identified.");
+        return;
+      }
+      // Consume first, including malformed/rate-refused requests. A duplicate
+      // must never send a second result that settles the original live action.
+      try { this.#lastSequence = acceptV5RequestSequence(address, this.#lastSequence); }
+      catch { return; }
+    }
+    if (!messageWithinBound(value)) {
       this.fail("The installed plugin view sent an invalid message.");
       return;
     }
@@ -354,15 +386,17 @@ export class SandboxedPluginViewController implements Disposable {
       this.postError(safelyAddressed, "invalid_request", "The view request is invalid.");
       return;
     }
-    if (this.#seenRequestIds.has(request.requestId)) {
-      this.postError(request.requestId, "invalid_request", "The request identity was already used.");
-      return;
+    if (this.options.view.bridgeVersion !== 5) {
+      if (this.#seenRequestIds.has(request.requestId)) {
+        this.postError(request.requestId, "invalid_request", "The request identity was already used.");
+        return;
+      }
+      if (this.#seenRequestIds.size >= MAX_SEEN_REQUESTS) {
+        this.fail("The installed plugin view exhausted its request identity budget.");
+        return;
+      }
+      this.#seenRequestIds.add(request.requestId);
     }
-    if (this.#seenRequestIds.size >= MAX_SEEN_REQUESTS) {
-      this.fail("The installed plugin view exhausted its request identity budget.");
-      return;
-    }
-    this.#seenRequestIds.add(request.requestId);
     if (!this.acceptRate() || this.#inFlight >= MAX_IN_FLIGHT) {
       this.postError(request.requestId, "rate_limited", "Too many view requests are in progress.");
       return;
@@ -400,6 +434,36 @@ export class SandboxedPluginViewController implements Disposable {
           });
         });
         this.postResponse(request, readPluginViewAppearance());
+        return;
+      }
+      if (request.method === "files.open" || request.method === "files.save" || request.method === "files.export" || request.method === "files.release") {
+        const permission = request.method === "files.release" ? "save" : request.method.slice("files.".length) as "open" | "save" | "export";
+        if (this.options.view.bridgeVersion !== 5 || !this.options.view.fileAccess?.includes(permission) || !this.#fileHost)
+          throw new NotFoundError();
+        const result = await this.#fileHost.invoke(request, controller.signal);
+        if (this.#disposed) return;
+        // An entered physical action cannot be undone when release authority
+        // changes while the browser picker/writer is open.
+        try { await this.revalidateCurrent(controller.signal); }
+        catch {
+          this.postResponse(request, { outcome: result.outcome === "saved" || result.outcome === "outcome_unknown" || result.outcome === "download_started" ? "outcome_unknown" : "refused" });
+          this.fail("The installed plugin app is no longer current.");
+          return;
+        }
+        this.postResponse(request, result);
+        return;
+      }
+      if (request.method === "assets.read") {
+        const asset = this.options.view.assets.find(item => item.resourceId === request.resourceId && (item.role === "worker" || item.role === "data"));
+        if (this.options.view.bridgeVersion !== 5 || !asset || (asset.role === "worker" && !this.options.view.workerAccess)) throw new NotFoundError();
+        const response = await this.options.pluginViews.readPluginViewAsset({ view: this.options.view, asset, signal: controller.signal });
+        const bytes = await verifyAssetBytes(response.bytesBase64, asset.sizeBytes, asset.contentDigest);
+        if (asset.role === "worker") new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        await this.revalidateCurrent(controller.signal);
+        if (this.#disposed) return;
+        if (timedOut) { this.postError(request.requestId, "deadline_exceeded", "The asset request deadline elapsed."); return; }
+        this.postResponse(request, { resourceId: asset.resourceId, kind: asset.role,
+          blob: new Blob([new Uint8Array(bytes).buffer], { type: asset.role === "worker" ? "text/javascript" : "application/octet-stream" }) });
         return;
       }
       if (request.method === "context.read" && this.options.view.bridgeVersion === 4) {
@@ -595,7 +659,7 @@ export class SandboxedPluginViewController implements Disposable {
   }
 
   private postResponse(request: ParsedRequest, result: unknown): void {
-    this.#port?.postMessage({
+    const response = {
       protocol: this.protocol,
       kind: "response",
       mount_nonce: this.#mountNonce,
@@ -603,7 +667,9 @@ export class SandboxedPluginViewController implements Disposable {
       method: request.method,
       outcome: "completed",
       result,
-    });
+    };
+    if (!this.#disposed && messageWithinBound(response)) this.#port?.postMessage(response);
+    else if (!this.#disposed) this.postError(request.requestId, "internal_error", "The view returned invalid data.");
   }
 
   private postPresentationResponse(
@@ -697,7 +763,7 @@ function bridgeOperation(method: SandboxViewMethod): PluginViewRecordOperation {
 }
 
 function requestDeadlineMilliseconds(method: SandboxViewMethod): number {
-  return method === "domain_records.query" || method === "domain_records.read" || method === "context.read" || method === "host.appearance.subscribe"
+  return method === "domain_records.query" || method === "domain_records.read" || method === "context.read" || method === "host.appearance.subscribe" || method === "assets.read"
     ? RECORD_REQUEST_DEADLINE_MS
     : PRESENTATION_REQUEST_DEADLINE_MS;
 }
@@ -758,11 +824,12 @@ function readBridgeResult(record: DomainRecord): unknown {
   };
 }
 
-export function exactPluginViewHostUrl(location: Location = window.location): string {
-  const url = new URL(SANDBOX_VIEW_HOST_PATH, location.href);
+export function exactPluginViewHostUrl(location: Location = window.location, view?: PluginViewTypeDescriptor): string {
+  const path = view?.bridgeVersion === 5 ? (view.workerAccess ? "/plugin-worker-app-host.html" : "/plugin-app-host.html") : SANDBOX_VIEW_HOST_PATH;
+  const url = new URL(path, location.href);
   if (
     url.origin !== location.origin ||
-    url.pathname !== SANDBOX_VIEW_HOST_PATH ||
+    url.pathname !== path ||
     url.search !== "" ||
     url.hash !== ""
   ) {
@@ -776,6 +843,10 @@ async function verifyUtf8Asset(
   expectedSize: number,
   expectedDigest: string,
 ): Promise<string> {
+  return new TextDecoder("utf-8", { fatal: true }).decode(await verifyAssetBytes(bytesBase64, expectedSize, expectedDigest));
+}
+
+async function verifyAssetBytes(bytesBase64: string, expectedSize: number, expectedDigest: string): Promise<Uint8Array> {
   const bytes = decodeBase64(bytesBase64);
   if (bytes.byteLength !== expectedSize) throw new Error("Plugin view asset size drifted.");
   const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer);
@@ -785,7 +856,7 @@ async function verifyUtf8Asset(
   if (`sha256:${hex}` !== expectedDigest) {
     throw new Error("Plugin view asset digest drifted.");
   }
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  return bytes;
 }
 
 function decodeBase64(value: string): Uint8Array {
@@ -799,7 +870,9 @@ function decodeBase64(value: string): Uint8Array {
 }
 
 function isBase64(value: string): boolean {
-  return /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value);
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  if (value.length % 4 !== 0 || /[^A-Za-z0-9+/]/.test(value.slice(0, value.length - padding))) return false;
+  return btoa(atob(value)) === value;
 }
 
 function randomNonce(bytes: number): string {

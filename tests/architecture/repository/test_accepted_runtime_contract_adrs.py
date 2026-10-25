@@ -17,6 +17,37 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class ProjectMetadataTests(unittest.TestCase):
+    def test_history_composition_defers_to_current_budget_and_compaction_owners(self):
+        adr = (
+            ADR_DIRECTORY / "ADR-138-plugin-owned-durable-session-context-composition-boundary.md"
+        ).read_text()
+        normalized = " ".join(adr.split())
+        self.assertIn("shared model-aware compaction", markdown_section(adr, "Status"))
+        for requirement in (
+            "Pre-public model-aware replacement (2026-10-25)",
+            "ADR-095's shared compaction amendment replaces this document's fixed "
+            "candidate/turn/character selection and prohibition of derived context",
+            "ADR-071 owns effective model-budget facts and configured fallback precedence",
+            "No old grant implicitly authorizes a new compaction provider or summarizer destination",
+            "The current selection identity is `conversation.turn.context_selection.v3`",
+            "storage page sizes are I/O batching, never history selection policy",
+            "The old bounded selection identities cannot authorize this disclosure after "
+            "the pre-public cutover",
+        ):
+            self.assertIn(requirement, normalized)
+
+    def test_setup_tab_renewal_does_not_expand_ordinary_browser_binding_authority(self):
+        adr = next(contents for number, _, contents in adr_records() if number == "162")
+        status = " ".join(markdown_section(adr, "Status").split())
+        for requirement in (
+            "Amended by ADR-175 on 2026-10-24",
+            "an already-authorized setup tab may explicitly renew through separate memory-only proof",
+            "within the original four-hour native session",
+            "setup-only delegation",
+            "ordinary browser bindings, open and renewal still grant no setup authority",
+        ):
+            self.assertIn(requirement, status)
+
     def test_accepted_memory_adr_closes_identity_and_amendment_gate(self) -> None:
         path = PROJECT_ROOT / (
             "docs/adr/decisions/memory/"

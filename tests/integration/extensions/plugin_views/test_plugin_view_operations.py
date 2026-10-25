@@ -44,6 +44,7 @@ class PluginViewOperationTests(unittest.TestCase):
         for plugin_id, capability, bridge_version in (
             ("example.calendar", "calendar.shift", 2),
             ("example.game", "game.move", 3),
+            ("example.workspace", "workspace.change", 5),
         ):
             _write_operation_plugin(
                 self.sources, plugin_id, capability, bridge_version=bridge_version
@@ -100,18 +101,18 @@ class PluginViewOperationTests(unittest.TestCase):
             for handler in self.runtime.loading_result.provider_handlers
         )
 
-    def test_two_unrelated_plugins_invoke_their_own_exact_contracts_without_host_registration(self):
-        self.assertEqual([view["bridge_version"] for view in self.views], [2, 3])
-        for index in (0, 1):
+    def test_unrelated_v2_v3_v5_plugins_invoke_only_their_own_exact_contracts(self):
+        self.assertEqual([view["bridge_version"] for view in self.views], [2, 3, 5])
+        for index in (0, 1, 2):
             with self.subTest(index=index):
                 self.assertEqual(
                     self.invoke(self.request(index)),
                     {"outcome": "completed", "result": {"value": 3}},
                 )
-        self.assertEqual(self.calls(), 2)
+        self.assertEqual(self.calls(), 3)
 
     def test_invalid_undeclared_foreign_or_stale_requests_never_enter_handlers(self):
-        for index in (0, 1):
+        for index in (0, 1, 2):
             for overrides in (
                 {"operation_id": "undeclared"},
                 {"payload": {"value": "private-sentinel"}},
@@ -328,6 +329,8 @@ def _write_operation_plugin(
             subject_access=[{"kind": "domain_record", "record_type_id": plugin_id + ".entry.v1"}],
             record_access=[{"record_type_id": plugin_id + ".entry.v1", "operations": ["read"]}],
         )
+    elif bridge_version == 5:
+        manifest["view_types"][0].update(bridge_version=5, placement="workspace")
     (plugin / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
     (plugin / "view.js").write_text("globalThis.fixture = true;", encoding="utf-8")
     (plugin / "plugin_runtime.py").write_text(

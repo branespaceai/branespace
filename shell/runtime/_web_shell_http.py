@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import errno
+import hashlib
 import http.client
 import re
 import socket
@@ -19,6 +21,17 @@ MAX_PROXY_REQUEST_BYTES = 16 * 1024 * 1024
 MAX_PROXY_RESPONSE_BYTES = 256 * 1024 * 1024
 PROXY_TIMEOUT_SECONDS = 60.0
 PLUGIN_VIEW_HOST_PATH = "plugin-view-host.html"
+PLUGIN_APP_HOST_PATH = "plugin-app-host.html"
+PLUGIN_WORKER_APP_HOST_PATH = "plugin-worker-app-host.html"
+PLUGIN_APP_BOOTSTRAP_PATH = "plugin-app-bootstrap.js"
+_FIXED_PLUGIN_PATHS = frozenset(
+    {
+        PLUGIN_VIEW_HOST_PATH,
+        PLUGIN_APP_HOST_PATH,
+        PLUGIN_WORKER_APP_HOST_PATH,
+        PLUGIN_APP_BOOTSTRAP_PATH,
+    }
+)
 PLUGIN_VIEW_CHILD_CSP = (
     "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; "
     "style-src 'unsafe-inline'; img-src data:; connect-src 'none'; "
@@ -216,7 +229,7 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
         except ArtifactError:
             self._send_text(404, "Not found.")
             return
-        if relative == PLUGIN_VIEW_HOST_PATH and target.query:
+        if relative in _FIXED_PLUGIN_PATHS and self.path != f"/{relative}":
             self._send_text(404, "Not found.")
             return
         if not self.shell_server.assets.contains(relative):
@@ -226,6 +239,15 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
             relative = "index.html"
         try:
             contents, _record = self.shell_server.assets.read(relative)
+            app_policy = None
+            if relative in {PLUGIN_APP_HOST_PATH, PLUGIN_WORKER_APP_HOST_PATH}:
+                bootstrap, _bootstrap_record = self.shell_server.assets.read(
+                    PLUGIN_APP_BOOTSTRAP_PATH
+                )
+                app_policy = _plugin_app_policy(
+                    bootstrap,
+                    workers=relative == PLUGIN_WORKER_APP_HOST_PATH,
+                )
         except FileNotFoundError:
             self._send_text(404, "Not found.")
             return
@@ -236,6 +258,8 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
         _send_security_headers(
             self,
             plugin_view_host=relative == PLUGIN_VIEW_HOST_PATH,
+            plugin_app_policy=app_policy,
+            plugin_app_bootstrap=relative == PLUGIN_APP_BOOTSTRAP_PATH,
         )
         self.send_header("Content-Type", _content_type(relative))
         self.send_header("Content-Length", str(len(contents)))
@@ -557,32 +581,53 @@ def _send_security_headers(
     handler: BaseHTTPRequestHandler,
     *,
     plugin_view_host: bool = False,
+    plugin_app_policy: str | None = None,
+    plugin_app_bootstrap: bool = False,
 ) -> None:
     handler.send_header(
         "Content-Security-Policy",
-        PLUGIN_VIEW_CHILD_CSP
-        if plugin_view_host
-        else (
-            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
-            "worker-src 'self'; frame-src 'self'; base-uri 'none'; "
-            "frame-ancestors 'none'; form-action 'none'"
+        plugin_app_policy
+        or (
+            PLUGIN_VIEW_CHILD_CSP
+            if plugin_view_host
+            else (
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
+                "worker-src 'self'; frame-src 'self'; base-uri 'none'; "
+                "frame-ancestors 'none'; form-action 'none'"
+            )
         ),
     )
     handler.send_header("Cross-Origin-Opener-Policy", "same-origin")
-    handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
+    handler.send_header(
+        "Cross-Origin-Resource-Policy",
+        "cross-origin" if plugin_app_bootstrap else "same-origin",
+    )
+    if plugin_app_bootstrap:
+        handler.send_header("Access-Control-Allow-Origin", "*")
     handler.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     handler.send_header("Referrer-Policy", "no-referrer")
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.send_header("X-DNS-Prefetch-Control", "off")
     handler.send_header(
         "X-Frame-Options",
-        "SAMEORIGIN" if plugin_view_host else "DENY",
+        "SAMEORIGIN" if plugin_view_host or plugin_app_policy else "DENY",
+    )
+
+
+def _plugin_app_policy(bootstrap: bytes, *, workers: bool) -> str:
+    digest = base64.b64encode(hashlib.sha256(bootstrap).digest()).decode("ascii")
+    worker_source = "blob:" if workers else "'none'"
+    return (
+        f"default-src 'none'; script-src 'sha256-{digest}' 'unsafe-eval'; "
+        "style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; "
+        "font-src blob:; media-src blob:; object-src 'none'; frame-src 'none'; "
+        f"worker-src {worker_source}; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
     )
 
 
 def _cache_control(relative: str) -> str:
-    if relative.endswith(".html") or relative.endswith(".json"):
+    if relative in _FIXED_PLUGIN_PATHS or relative.endswith(".html") or relative.endswith(".json"):
         return "no-store"
     if _HASHED_ASSET_PATTERN.search(relative):
         return "public, max-age=31536000, immutable"

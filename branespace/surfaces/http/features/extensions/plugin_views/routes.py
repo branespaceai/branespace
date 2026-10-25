@@ -137,7 +137,7 @@ async def post_plugin_view_asset_read(
     try:
         projection = await run_in_threadpool(
             require_endpoint(services).read_asset,
-            **body.model_dump(),
+            **body.model_dump(exclude_none=True),
         )
     except PluginViewEndpointInvalid:
         raise_http_error(422, "Plugin view asset request is invalid.")
@@ -146,7 +146,9 @@ async def post_plugin_view_asset_read(
     except PluginViewEndpointUnavailable:
         raise_http_error(503, "Plugin view asset is unavailable.")
     return JSONResponse(
-        content=PluginViewAssetResponse.from_projection(projection).model_dump(mode="json"),
+        content=PluginViewAssetResponse.from_projection(projection).model_dump(
+            mode="json", exclude_none=True
+        ),
         headers=NO_STORE_HEADERS,
     )
 

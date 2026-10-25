@@ -85,6 +85,49 @@ class HttpPluginViewTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(endpoint.asset_calls, [])
 
+    def test_named_resource_read_returns_identity_and_legacy_response_omits_it(self):
+        endpoint = _Endpoint()
+        client = TestClient(_route_app(endpoint))
+        coordinate = COORDINATE | ASSET | {"asset_role": "data", "resource_id": "mesh"}
+        response = client.post(
+            "/api/v1/plugin-view-assets/read", headers=AUTHORIZATION, json=coordinate
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["resource_id"], "mesh")
+        self.assertEqual(endpoint.asset_calls, [coordinate])
+        response = client.post(
+            "/api/v1/plugin-view-assets/read",
+            headers=AUTHORIZATION,
+            json=coordinate | {"size_bytes": 0},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["bytes_base64"], "")
+        response = client.post(
+            "/api/v1/plugin-view-assets/read", headers=AUTHORIZATION, json=COORDINATE | ASSET
+        )
+        self.assertNotIn("resource_id", response.json())
+
+    def test_resource_identity_and_asset_size_are_validated_before_dispatch(self):
+        endpoint = _Endpoint()
+        client = TestClient(_route_app(endpoint))
+        for change in (
+            {"asset_role": "data"},
+            {"asset_role": "worker", "resource_id": None},
+            {"resource_id": "mesh"},
+            {"resource_id": None},
+            {"asset_role": "data", "resource_id": "../mesh"},
+            {"size_bytes": 16_777_217},
+            {"asset_role": "style", "size_bytes": 1_048_577},
+        ):
+            with self.subTest(change=change):
+                response = client.post(
+                    "/api/v1/plugin-view-assets/read",
+                    headers=AUTHORIZATION,
+                    json=COORDINATE | ASSET | change,
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(endpoint.asset_calls, [])
+
     def test_asset_not_found_and_catalog_unavailable_are_bounded(self) -> None:
         for failure, expected_status in (("not_found", 404), ("unavailable", 503)):
             with self.subTest(failure=failure):
@@ -144,9 +187,8 @@ class _Endpoint:
         if self.failure == "unavailable":
             raise PluginViewEndpointUnavailable
         return PluginViewAssetProjection(
-            **COORDINATE,
-            **ASSET,
-            bytes_base64="YWJj",
+            **values,
+            bytes_base64="" if values["size_bytes"] == 0 else "YWJj",
         )
 
 

@@ -175,6 +175,15 @@ class WebShellArtifactFixture:
             "</head><body><script>globalThis.fixtureHost = true;</script></body></html>",
             encoding="utf-8",
         )
+        (self.dist / "plugin-app-bootstrap.js").write_text(
+            "globalThis.fixtureAppHost = true;\n",
+            encoding="utf-8",
+        )
+        for name in ("plugin-app-host.html", "plugin-worker-app-host.html"):
+            (self.dist / name).write_text(
+                f"<!doctype html><html><head><title>{name}</title></head><body></body></html>",
+                encoding="utf-8",
+            )
         (assets / "app-12345678.js").write_text("globalThis.fixture = true;\n", encoding="utf-8")
         (self.dist / "bootstrap.json").write_text('{"fixture":true}', encoding="utf-8")
         fixture_package_json = json.dumps(

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -220,6 +222,47 @@ class WebShellRuntimeTests(unittest.TestCase):
             self._request("GET", "/plugin-view-host.html?unexpected=1")[0].status,
             404,
         )
+
+    def test_plugin_app_hosts_bind_shared_bootstrap_and_keep_worker_authority_separate(
+        self,
+    ) -> None:
+        bootstrap = (self.artifact_root / "dist/plugin-app-bootstrap.js").read_bytes()
+        digest = base64.b64encode(hashlib.sha256(bootstrap).digest()).decode("ascii")
+        for name, workers in (
+            ("plugin-app-host.html", "'none'"),
+            ("plugin-worker-app-host.html", "blob:"),
+        ):
+            with self.subTest(name=name):
+                response, body = self._request("GET", f"/{name}")
+                self.assertEqual(response.status, 200)
+                self.assertEqual(body, (self.artifact_root / "dist" / name).read_bytes())
+                self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                self.assertEqual(response.getheader("X-Frame-Options"), "SAMEORIGIN")
+                self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
+                policy = response.getheader("Content-Security-Policy")
+                self.assertIn(f"script-src 'sha256-{digest}' 'unsafe-eval'", policy)
+                self.assertIn(f"worker-src {workers}", policy)
+                self.assertIn("connect-src 'none'", policy)
+                self.assertIn("img-src data: blob:", policy)
+                self.assertIn("font-src blob:; media-src blob:", policy)
+                head, head_body = self._request("HEAD", f"/{name}")
+                self.assertEqual(head.status, 200)
+                self.assertEqual(head_body, b"")
+                self.assertEqual(head.getheader("Content-Length"), str(len(body)))
+                for path in (f"/{name}?unexpected=1", f"/{name}?", f"/%70{name[1:]}"):
+                    self.assertEqual(self._request("GET", path)[0].status, 404)
+                self.assertEqual(self._request("POST", f"/{name}", body=b"")[0].status, 405)
+
+        response, body = self._request("GET", "/plugin-app-bootstrap.js")
+        self.assertEqual(body, bootstrap)
+        self.assertEqual(response.getheader("Content-Type"), "text/javascript; charset=utf-8")
+        self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        self.assertEqual(response.getheader("Access-Control-Allow-Origin"), "*")
+        self.assertEqual(response.getheader("Cross-Origin-Resource-Policy"), "cross-origin")
+        for path in ("/plugin-app-bootstrap.js?unexpected=1", "/%70lugin-app-bootstrap.js"):
+            self.assertEqual(self._request("GET", path)[0].status, 404)
+        (self.artifact_root / "dist/plugin-app-host.html").unlink()
+        self.assertNotEqual(self._request("GET", "/plugin-app-host.html")[0].status, 200)
 
     def test_proxy_preserves_method_path_body_and_security_headers_without_caching(self) -> None:
         request_body = b'{"secret_reference":"vault:item"}'

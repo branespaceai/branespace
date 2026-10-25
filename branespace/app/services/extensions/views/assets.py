@@ -7,6 +7,8 @@ from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
 from branespace.kernel.domain.extensions.plugin_views import (
+    MAX_PLUGIN_VIEW_APPLICATION_SCRIPT_BYTES,
+    MAX_PLUGIN_VIEW_RESOURCE_BYTES,
     MAX_PLUGIN_VIEW_SCRIPT_BYTES,
     MAX_PLUGIN_VIEW_STYLE_BYTES,
 )
@@ -32,13 +34,14 @@ class VerifiedPluginViewAsset:
     size_bytes: int
     content_digest: str
     content: bytes = field(repr=False)
+    resource_id: str | None = None
 
 
 def validate_plugin_view_artifact_snapshot(
     *,
     manifest: PluginManifest,
     snapshot: PluginRuntimeArtifactSnapshot,
-) -> dict[tuple[str, str], VerifiedPluginViewAsset]:
+) -> dict[tuple[str, str, str | None], VerifiedPluginViewAsset]:
     if snapshot.plugin_id != manifest.id:
         raise PluginViewAssetValidationError(
             "Plugin view artifact snapshot has the wrong plugin identity."
@@ -51,7 +54,7 @@ def validate_plugin_view_artifact_snapshot(
             "Plugin view artifact snapshot does not match the manifest artifact set."
         )
     artifact_by_path = {artifact.path: artifact for artifact in snapshot.artifacts}
-    verified: dict[tuple[str, str], VerifiedPluginViewAsset] = {}
+    verified: dict[tuple[str, str, str | None], VerifiedPluginViewAsset] = {}
     for declaration in manifest.view_types:
         script_artifact = artifact_by_path.get(declaration.script_path)
         script_content = content_by_path.get(declaration.script_path)
@@ -59,10 +62,14 @@ def validate_plugin_view_artifact_snapshot(
             raise PluginViewAssetValidationError(
                 "Plugin view script asset is missing from the verified stage."
             )
-        verified[(declaration.view_type_id, "script")] = _validate_asset(
+        verified[(declaration.view_type_id, "script", None)] = _validate_asset(
             role="script",
             path=declaration.script_path,
-            maximum_bytes=MAX_PLUGIN_VIEW_SCRIPT_BYTES,
+            maximum_bytes=(
+                MAX_PLUGIN_VIEW_APPLICATION_SCRIPT_BYTES
+                if declaration.bridge_version == 5
+                else MAX_PLUGIN_VIEW_SCRIPT_BYTES
+            ),
             artifact=script_artifact,
             content=script_content,
         )
@@ -73,12 +80,29 @@ def validate_plugin_view_artifact_snapshot(
                 raise PluginViewAssetValidationError(
                     "Plugin view stylesheet asset is missing from the verified stage."
                 )
-            verified[(declaration.view_type_id, "style")] = _validate_asset(
+            verified[(declaration.view_type_id, "style", None)] = _validate_asset(
                 role="style",
                 path=declaration.style_path,
                 maximum_bytes=MAX_PLUGIN_VIEW_STYLE_BYTES,
                 artifact=style_artifact,
                 content=style_content,
+            )
+        for resource in declaration.resources:
+            artifact = artifact_by_path.get(resource.path)
+            content = content_by_path.get(resource.path)
+            if artifact is None or content is None:
+                raise PluginViewAssetValidationError(
+                    "Plugin view resource is missing from the verified stage."
+                )
+            verified[(declaration.view_type_id, resource.kind, resource.resource_id)] = (
+                _validate_asset(
+                    role=resource.kind,
+                    resource_id=resource.resource_id,
+                    path=resource.path,
+                    maximum_bytes=MAX_PLUGIN_VIEW_RESOURCE_BYTES,
+                    artifact=artifact,
+                    content=content,
+                )
             )
     return verified
 
@@ -90,13 +114,14 @@ def _validate_asset(
     maximum_bytes: int,
     artifact: object,
     content: bytes,
+    resource_id: str | None = None,
 ) -> VerifiedPluginViewAsset:
     size_bytes = getattr(artifact, "size_bytes", None)
     content_digest = getattr(artifact, "content_digest", None)
     if (
         type(size_bytes) is not int
         or size_bytes != len(content)
-        or size_bytes < 1
+        or size_bytes < (0 if role == "data" else 1)
         or size_bytes > maximum_bytes
     ):
         raise PluginViewAssetValidationError(
@@ -106,24 +131,28 @@ def _validate_asset(
         raise PluginViewAssetValidationError(
             f"Plugin view {role} asset has no verified content digest."
         )
-    try:
-        text = content.decode("utf-8", errors="strict")
-    except UnicodeDecodeError as exc:
-        raise PluginViewAssetValidationError(f"Plugin view {role} asset must be UTF-8.") from exc
-    if "\x00" in text:
-        raise PluginViewAssetValidationError(f"Plugin view {role} asset must not contain NUL.")
-    if role == "script":
-        _validate_classic_script(text)
-    elif role == "style":
-        _validate_self_contained_style(text)
-    else:
+    if role not in ("script", "style", "worker", "data"):
         raise PluginViewAssetValidationError("Plugin view asset role is invalid.")
+    if role != "data":
+        try:
+            text = content.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise PluginViewAssetValidationError(
+                f"Plugin view {role} asset must be UTF-8."
+            ) from exc
+        if "\x00" in text:
+            raise PluginViewAssetValidationError(f"Plugin view {role} asset must not contain NUL.")
+        if role in ("script", "worker"):
+            _validate_classic_script(text)
+        else:
+            _validate_self_contained_style(text)
     return VerifiedPluginViewAsset(
         role=role,
         path=path,
         size_bytes=size_bytes,
         content_digest=content_digest,
         content=content,
+        resource_id=resource_id,
     )
 
 

@@ -2,6 +2,7 @@ import type {
   PluginViewAssetBytes,
   PluginViewAssetDescriptor,
   PluginViewAssetRole,
+  PluginViewFileAccess,
   PluginViewOperations,
   PluginViewRecordAccess,
   PluginViewRecordOperation,
@@ -22,6 +23,8 @@ const MAX_RESPONSE_BYTES = 8 * 1_024 * 1_024;
 const MAX_VIEW_TYPES = 512;
 const MAX_RECORD_TYPES = 8;
 const MAX_ASSETS = 2;
+const MAX_APP_ASSET_BYTES = 16 * 1_024 * 1_024;
+const FILE_ACCESS = new Set<PluginViewFileAccess>(["open", "save", "export"]);
 const MAX_SCRIPT_BYTES = 4 * 1_024 * 1_024;
 const MAX_STYLE_BYTES = 1 * 1_024 * 1_024;
 const MAX_PATH_LENGTH = 1_024;
@@ -29,7 +32,7 @@ const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
 // Match Core's versioned declaration identity, including underscore segments.
 const VIEW_TYPE_ID = /^(?=.{1,255}$)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*\.v[1-9][0-9]*$/;
 const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/;
-const ASSET_ROLES = new Set<PluginViewAssetRole>(["script", "style"]);
+const ASSET_ROLES = new Set<PluginViewAssetRole>(["script", "style", "worker", "data"]);
 const RECORD_OPERATIONS = new Set<PluginViewRecordOperation>([
   "query",
   "read",
@@ -92,7 +95,7 @@ export function createPluginViewOperations(
     },
     async invokePluginViewOperation(options): Promise<PluginViewOperationResult> {
       const view = requireCurrentView(options.view, currentViews);
-      if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3) || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
+      if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3 && view.bridgeVersion !== 5) || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
         return { outcome: "refused" };
       }
       const response = requireRecord(await client.post("/api/v1/plugin-view-operations/invoke", {
@@ -144,12 +147,13 @@ export function createPluginViewOperations(
           activation_lifecycle_revision: view.activationLifecycleRevision,
           runtime_artifact_revision: view.runtimeArtifactRevision,
           asset_role: asset.role,
+          ...(asset.resourceId === undefined ? {} : { resource_id: asset.resourceId }),
           path: asset.path,
           size_bytes: asset.sizeBytes,
           content_digest: asset.contentDigest,
         },
         signal: options.signal,
-        maxResponseBytes: MAX_RESPONSE_BYTES,
+        maxResponseBytes: view.bridgeVersion === 5 ? Math.ceil(asset.sizeBytes / 3) * 4 + 16_384 : MAX_RESPONSE_BYTES,
       });
       return parseAssetResponse(response, view, asset);
     },
@@ -178,9 +182,10 @@ function parseCatalog(value: unknown): PluginViewTypeCatalog {
 function parseViewType(value: unknown): PluginViewTypeDescriptor {
   const record = requireRecord(value, "Plugin view type");
   requireKeys(record, [
-    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 ? ["bridge_version", "placement", "operation_access"] : []),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || record.bridge_version === 5 ? ["bridge_version", "placement", "operation_access"] : []),
     ...(record.bridge_version === 3 ? ["subject_access"] : []),
     ...(record.bridge_version === 4 ? ["tool_result_access"] : []),
+    ...(record.bridge_version === 5 ? ["file_access", "worker_access"] : []),
     "declaring_plugin_id",
     "plugin_name",
     "plugin_version",
@@ -194,12 +199,14 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     "assets",
     "record_access",
   ]);
-  const assets = requireArray(record.assets, MAX_ASSETS, "Plugin view assets")
-    .map(parseAssetDescriptor);
+  const assets = requireArray(record.assets, record.bridge_version === 5 ? 34 : MAX_ASSETS, "Plugin view assets")
+    .map(value => parseAssetDescriptor(value, record.bridge_version === 5));
   requireUnique(
-    assets.map((asset) => asset.role),
+    assets.map((asset) => asset.resourceId === undefined ? asset.role : `resource:${asset.resourceId}`),
     "Plugin view contains duplicate asset roles.",
   );
+  if (record.bridge_version === 5) requireUnique(assets.map(asset => asset.path), "Duplicate asset path.");
+  if (assets.filter(asset => asset.resourceId !== undefined).length > 32) throw new TypeError("Too many packaged resources.");
   if (assets.filter((asset) => asset.role === "script").length !== 1) {
     throw new TypeError("Plugin view must contain exactly one script asset.");
   }
@@ -223,7 +230,8 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     throw new TypeError("Record proposals require a declared contextual subject.");
   }
   return {
-    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 ? parseOperationAccess(record) : {}),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || record.bridge_version === 5 ? parseOperationAccess(record) : {}),
+    ...(record.bridge_version === 5 ? parseAppAccess(record, assets) : {}),
     ...(subjectAccess === undefined ? {} : { subjectAccess }),
     ...(record.bridge_version === 4 ? { toolResultAccess: parseToolResultAccess(record) } : {}),
     declaringPluginId: requireRouteId(
@@ -270,6 +278,7 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
 }
 
 function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewTypeDescriptor, "bridgeVersion" | "placement" | "operationAccess"> {
+  if (record.bridge_version === 5 && record.placement !== "workspace") throw new TypeError("App views require workspace placement.");
   if ((record.bridge_version === 3 || record.bridge_version === 4) && record.placement !== "contextual") throw new TypeError("Invalid contextual view placement.");
   if (record.placement !== "workspace" && record.placement !== "system.module" &&
       !((record.bridge_version === 3 || record.bridge_version === 4) && record.placement === "contextual")) throw new TypeError("Invalid view placement.");
@@ -290,7 +299,7 @@ function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewT
     };
   });
   requireUnique(operations.map((item) => item.operationId), "Duplicate view operation.");
-  return { bridgeVersion: record.bridge_version as 2 | 3 | 4, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
+  return { bridgeVersion: record.bridge_version as 2 | 3 | 4 | 5, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
 }
 
 function parseSubjectAccess(record: Record<string, unknown>, recordAccess: readonly PluginViewRecordAccess[]): readonly PluginViewSubjectAccess[] {
@@ -313,17 +322,20 @@ function parseSubjectAccess(record: Record<string, unknown>, recordAccess: reado
   return subjects;
 }
 
-function parseAssetDescriptor(value: unknown): PluginViewAssetDescriptor {
+function parseAssetDescriptor(value: unknown, app = false): PluginViewAssetDescriptor {
   const record = requireRecord(value, "Plugin view asset");
-  requireKeys(record, ["role", "path", "size_bytes", "content_digest"]);
+  const resource = record.role === "worker" || record.role === "data";
+  requireKeys(record, ["role", "path", "size_bytes", "content_digest", ...(app && resource ? ["resource_id"] : [])]);
+  if (resource && !app) throw new TypeError("Resources require an app view.");
   const role = requireEnum(record.role, ASSET_ROLES, "Plugin view asset role");
-  const maximum = role === "script" ? MAX_SCRIPT_BYTES : MAX_STYLE_BYTES;
+  const maximum = role === "style" ? MAX_STYLE_BYTES : app ? MAX_APP_ASSET_BYTES : MAX_SCRIPT_BYTES;
   return {
     role,
+    ...(resource ? { resourceId: requireMatchingText(record.resource_id, /^(?=.{1,255}$)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/, "Resource identity") } : {}),
     path: requireAssetPath(record.path),
     sizeBytes: requireInteger(
       record.size_bytes,
-      1,
+      role === "data" ? 0 : 1,
       maximum,
       "Plugin view asset size",
     ),
@@ -332,6 +344,14 @@ function parseAssetDescriptor(value: unknown): PluginViewAssetDescriptor {
       "Plugin view asset digest",
     ),
   };
+}
+
+function parseAppAccess(record: Record<string, unknown>, assets: readonly PluginViewAssetDescriptor[]): Pick<PluginViewTypeDescriptor, "fileAccess" | "workerAccess"> {
+  const fileAccess = requireArray(record.file_access, 3, "File actions").map(value => requireEnum(value, FILE_ACCESS, "File action"));
+  requireUnique(fileAccess, "Duplicate file action.");
+  if (typeof record.worker_access !== "boolean" || (!record.worker_access && assets.some(asset => asset.role === "worker")))
+    throw new TypeError("Worker resources require explicit admission.");
+  return { fileAccess, workerAccess: record.worker_access };
 }
 
 function parseRecordAccess(value: unknown): PluginViewRecordAccess {
@@ -377,6 +397,7 @@ function parseAssetResponse(
     "activation_lifecycle_revision",
     "runtime_artifact_revision",
     "asset_role",
+    ...(asset.resourceId === undefined ? [] : ["resource_id"]),
     "path",
     "size_bytes",
     "content_digest",
@@ -393,6 +414,7 @@ function parseAssetResponse(
     record.activation_lifecycle_revision !== view.activationLifecycleRevision ||
     record.runtime_artifact_revision !== view.runtimeArtifactRevision ||
     record.asset_role !== asset.role ||
+    record.resource_id !== asset.resourceId ||
     record.path !== asset.path ||
     record.size_bytes !== asset.sizeBytes ||
     record.content_digest !== asset.contentDigest ||
@@ -429,6 +451,8 @@ function sameViewCoordinate(
   return (
     left.bridgeVersion === right.bridgeVersion &&
     left.placement === right.placement &&
+    left.workerAccess === right.workerAccess &&
+    JSON.stringify(left.fileAccess) === JSON.stringify(right.fileAccess) &&
     JSON.stringify(left.operationAccess) === JSON.stringify(right.operationAccess) &&
     JSON.stringify(left.subjectAccess) === JSON.stringify(right.subjectAccess) &&
     JSON.stringify(left.toolResultAccess) === JSON.stringify(right.toolResultAccess) &&
@@ -461,6 +485,7 @@ function sameAsset(
 ): boolean {
   return right !== undefined &&
     left.role === right.role &&
+    left.resourceId === right.resourceId &&
     left.path === right.path &&
     left.sizeBytes === right.sizeBytes &&
     left.contentDigest === right.contentDigest;
@@ -483,13 +508,14 @@ function requireAssetPath(value: unknown): string {
 }
 
 function requireBase64(value: unknown, expectedBytes: number): string {
+  if (expectedBytes === 0 && value === "") return "";
   if (typeof value !== "string" || value.length === 0 || value.length > Math.ceil(expectedBytes / 3) * 4) {
     throw new TypeError("Plugin view asset bytes are invalid.");
   }
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  if (value.length % 4 !== 0 || /[^A-Za-z0-9+/]/.test(value.slice(0, value.length - padding))) {
     throw new TypeError("Plugin view asset bytes are invalid.");
   }
-  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
   const decodedLength = (value.length / 4) * 3 - padding;
   if (decodedLength !== expectedBytes) {
     throw new TypeError("Plugin view asset byte length is inconsistent.");

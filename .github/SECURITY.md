@@ -1716,7 +1716,7 @@ Branespace is currently a local-first, same-user, trusted-host system:
   or renew its authority.
 - An ADR-153 frame is an authority reduction, not malicious-code containment.
   It uses an opaque origin, exactly `sandbox="allow-scripts"`, a closed
-  `MessagePort`, and a child CSP with no connection, frame, worker, form, or
+  `MessagePort`, and a child CSP with no connection, frame, form, or
   remote-script source. The parent adds only `frame-src 'self'`; its script
   policy gains no nonce, hash, `blob:`, `data:`, or `unsafe-eval`. A fixed,
   non-fallback, release-owned child document has a separate policy with no
@@ -1729,6 +1729,23 @@ Branespace is currently a local-first, same-user, trusted-host system:
   misleading UI inside its frame, or consume the browser main thread. Do not
   claim network-proof confidentiality, process isolation, or availability, and
   do not install or authorize an unreviewed view for sensitive records.
+- ADR-153 v5 workspace apps may declare human-directed physical-file actions.
+  The trusted Shell requires a fresh user action for every open, save or export;
+  plugin requests and view consent cannot approve filesystem effects. File
+  handles remain mount-bound Shell memory, never backend paths or plugin-owned
+  handles. Immutable Blob snapshots travel only over the closed browser port;
+  no artifact/database copy is required. Native write close proves saving;
+  browser download handoff proves only that downloading started. Teardown and
+  late failure never imply rollback or authorize automatic retry.
+  Other profiles deny workers. Explicitly admitted v5 worker hosts allow local
+  blob workers under the same opaque/network restrictions. Verified worker
+  hosts retire their bootstrap's external-script hash allowance before any
+  plugin byte executes; later DOM removal cannot loosen that applied policy.
+  Packaged worker
+  resources have exact release provenance, but arbitrary plugin code can also
+  create local/nested workers; there is no hard CPU/RAM/GPU or worker-count
+  containment. Frame retirement ends that interactive execution; detached
+  background jobs and shared/service workers remain outside this profile.
 - Optional contextual-tools v2 Runs can acquire a selected computer file only
   through a separately declared critical acquisition capability. A trusted
   one-use read review binds the exact path/resource/release; a second review

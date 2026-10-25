@@ -64,6 +64,23 @@ describe("Installed plugin workspace view", () => {
     expect(onAuthorize).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  test("v5 explains physical files and worker computation before opening", () => {
+    const onAuthorize = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <PluginWorkspaceViewPane active
+      instance={{ id: "editor", state: "consent", view: { ...installedViewDescriptor(),
+        bridgeVersion: 5, placement: "workspace", fileAccess: ["open", "save", "export"], workerAccess: true,
+        operationAccess: [], recordAccess: [] } }}
+      onAuthorize={onAuthorize} onClose={() => undefined} onMountTarget={() => undefined} />, host));
+    expect(host.textContent).toContain("Files on your computer");
+    expect(host.textContent).toContain("Open a file you choose");
+    expect(host.textContent).toContain("You confirm each action in Branespace");
+    expect(host.textContent).toContain("saving does not add them to artifact storage");
+    expect(host.textContent).toContain("Background calculations");
+    expect(onAuthorize).not.toHaveBeenCalled();
+  });
 });
 
 function button(

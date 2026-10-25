@@ -6,6 +6,12 @@ Date: 2026-07-11
 
 Accepted
 
+Clarified with ADR-153's owner-approved 2026-10-25 v5 workspace amendment:
+named frontend worker and binary resources are members of the same exact
+`runtime_artifacts` set, under unchanged whole-release custody and package
+bounds. User-selected physical documents are not runtime artifacts; the browser
+file presentation path neither stages them nor changes this revision algorithm.
+
 In-place amended on 2026-09-30 with owner approval: Windows staging may use the
 companion's closed local-NTFS handle and protected-DACL protocol instead of POSIX
 descriptors and modes. Its platform-local executable rule and narrower directory

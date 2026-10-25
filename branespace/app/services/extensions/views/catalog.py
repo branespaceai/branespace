@@ -67,6 +67,7 @@ class PluginViewAssetCoordinate:
     path: str
     size_bytes: int
     content_digest: str
+    resource_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +103,8 @@ class ActivatedPluginViewType:
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
     subject_access: tuple[PluginViewSubjectAccessCoordinate, ...] = ()
     tool_result_access: PluginViewToolResultAccessDeclaration | None = None
+    file_access: tuple[str, ...] = ()
+    worker_access: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +253,7 @@ def read_activated_plugin_view_asset(
     path: str,
     size_bytes: int,
     content_digest: str,
+    resource_id: str | None = None,
 ) -> PluginViewAssetReadResult:
     _, _, expected_history = _view_runtime_facts(storage_provider, expected_history)
     source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -274,6 +278,7 @@ def read_activated_plugin_view_asset(
             asset
             for asset in view.assets
             if asset.role == asset_role
+            and asset.resource_id == resource_id
             and asset.path == path
             and asset.size_bytes == size_bytes
             and asset.content_digest == content_digest
@@ -297,7 +302,7 @@ def read_activated_plugin_view_asset(
                 view=view,
             ).manifest,
             snapshot=snapshot,
-        )[(view_type_id, asset_role)]
+        )[(view_type_id, asset_role, resource_id)]
     except KeyError as exc:
         raise PluginViewAssetNotFound("Plugin view asset coordinate was not declared.") from exc
     except (
@@ -328,16 +333,20 @@ def _activated_view(
     *,
     declaration: PluginViewTypeDeclaration,
     activation_lifecycle_revision: int,
-    verified_assets: dict[tuple[str, str], VerifiedPluginViewAsset],
+    verified_assets: dict[tuple[str, str, str | None], VerifiedPluginViewAsset],
 ) -> ActivatedPluginViewType:
     if plugin.runtime_artifact_revision is None:
         raise PluginViewCatalogUnavailable(
             "Activated plugin view has no runtime artifact revision."
         )
     declarations_by_id = {item.record_type_id: item for item in plugin.manifest.domain_record_types}
-    assets = [_asset_coordinate(verified_assets[(declaration.view_type_id, "script")])]
+    assets = [_asset_coordinate(verified_assets[(declaration.view_type_id, "script", None)])]
     if declaration.style_path is not None:
-        assets.append(_asset_coordinate(verified_assets[(declaration.view_type_id, "style")]))
+        assets.append(_asset_coordinate(verified_assets[(declaration.view_type_id, "style", None)]))
+    assets.extend(
+        _asset_coordinate(verified_assets[(declaration.view_type_id, item.kind, item.resource_id)])
+        for item in declaration.resources
+    )
     return ActivatedPluginViewType(
         declaring_plugin_id=plugin.plugin_id,
         plugin_name=_bounded_projection_text(
@@ -362,6 +371,8 @@ def _activated_view(
         placement=declaration.placement,
         operation_access=declaration.operation_access,
         tool_result_access=declaration.tool_result_access,
+        file_access=declaration.file_access,
+        worker_access=declaration.worker_access,
         subject_access=tuple(
             PluginViewSubjectAccessCoordinate(
                 kind=access.kind,
@@ -389,6 +400,11 @@ def _activated_view(
 
 def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str, object]:
     return {
+        **(
+            {"file_access": list(view.file_access), "worker_access": view.worker_access}
+            if view.bridge_version == 5
+            else {}
+        ),
         **(
             {"tool_result_access": tool_result_access_manifest_value(view.tool_result_access)}
             if view.bridge_version == 4
@@ -435,6 +451,7 @@ def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str,
                 "path": asset.path,
                 "size_bytes": asset.size_bytes,
                 "content_digest": asset.content_digest,
+                **({"resource_id": asset.resource_id} if asset.resource_id is not None else {}),
             }
             for asset in view.assets
         ],
@@ -455,6 +472,7 @@ def _asset_coordinate(asset: VerifiedPluginViewAsset) -> PluginViewAssetCoordina
         path=asset.path,
         size_bytes=asset.size_bytes,
         content_digest=asset.content_digest,
+        resource_id=asset.resource_id,
     )
 
 

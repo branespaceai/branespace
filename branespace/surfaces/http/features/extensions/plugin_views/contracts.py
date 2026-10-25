@@ -36,6 +36,7 @@ class PluginViewAssetProjection:
     size_bytes: int
     content_digest: str
     bytes_base64: str
+    resource_id: str | None = None
 
 
 class PluginViewEndpoint(Protocol):
@@ -76,4 +77,5 @@ class PluginViewEndpoint(Protocol):
         path: str,
         size_bytes: int,
         content_digest: str,
+        resource_id: str | None = None,
     ) -> PluginViewAssetProjection: ...

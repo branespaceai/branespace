@@ -30,6 +30,7 @@ from branespace.kernel.domain.extensions.domain_records import (
     validate_domain_record_declaration_identity,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
+    MAX_RUNTIME_ARTIFACT_FILE_BYTES,
     RuntimeArtifactValidationError,
     validate_runtime_artifact_path,
     validate_runtime_artifact_paths,
@@ -44,6 +45,9 @@ MAX_PLUGIN_VIEW_TITLE_BYTES = 128
 MAX_PLUGIN_VIEW_DESCRIPTION_BYTES = 1_024
 MAX_PLUGIN_VIEW_SCRIPT_BYTES = 4_194_304
 MAX_PLUGIN_VIEW_STYLE_BYTES = 1_048_576
+MAX_PLUGIN_VIEW_RESOURCES = 32
+MAX_PLUGIN_VIEW_APPLICATION_SCRIPT_BYTES = MAX_RUNTIME_ARTIFACT_FILE_BYTES
+MAX_PLUGIN_VIEW_RESOURCE_BYTES = MAX_RUNTIME_ARTIFACT_FILE_BYTES
 
 PLUGIN_VIEW_RESULT_EVENT = "plugin.view_result.captured.v1"
 PLUGIN_VIEW_RESULT_SOURCE = "kernel.plugin_view_results"
@@ -67,6 +71,9 @@ PLUGIN_VIEW_TYPE_FIELDS = PLUGIN_VIEW_TYPE_REQUIRED_FIELDS | frozenset(
         "operation_access",
         "subject_access",
         "tool_result_access",
+        "file_access",
+        "worker_access",
+        "resources",
     }
 )
 PLUGIN_VIEW_RECORD_ACCESS_FIELDS = frozenset({"record_type_id", "operations"})
@@ -79,6 +86,19 @@ _OPERATION_FIELDS = frozenset(
 
 class ViewTypeValidationError(ValueError):
     """Raised when an installed-plugin view declaration is malformed."""
+
+
+@dataclass(frozen=True, slots=True)
+class PluginViewResourceDeclaration:
+    resource_id: str
+    path: str
+    kind: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "resource_id", _view_identifier("resource_id", self.resource_id))
+        object.__setattr__(self, "path", _view_asset_path("view_types.resources.path", self.path))
+        if self.kind not in ("worker", "data"):
+            raise ViewTypeValidationError("view_types.resources.kind is unsupported.")
 
 
 class ViewRecordOperation(StrEnum):
@@ -207,14 +227,37 @@ class PluginViewTypeDeclaration:
     operation_access: tuple[PluginViewOperationDeclaration, ...] = ()
     subject_access: tuple[PluginViewSubjectAccessDeclaration, ...] = ()
     tool_result_access: PluginViewToolResultAccessDeclaration | None = None
+    file_access: tuple[str, ...] = ()
+    worker_access: bool = False
+    resources: tuple[PluginViewResourceDeclaration, ...] = ()
 
     def __post_init__(self) -> None:
-        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3, 4):
+        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3, 4, 5):
             raise ViewTypeValidationError("view_types.bridge_version is unsupported.")
         if self.placement not in ("workspace", "system.module", "contextual"):
             raise ViewTypeValidationError("view_types.placement is unsupported.")
         if (self.bridge_version in (3, 4)) != (self.placement == "contextual"):
             raise ViewTypeValidationError("v3 views require contextual placement exclusively.")
+        if self.bridge_version == 5 and self.placement != "workspace":
+            raise ViewTypeValidationError("v5 views require workspace placement exclusively.")
+        files = _bounded_sequence("view_types.file_access", self.file_access, maximum_items=3)
+        if any(type(item) is not str or item not in ("open", "save", "export") for item in files):
+            raise ViewTypeValidationError("view_types.file_access is unsupported.")
+        _reject_duplicates("view_types.file_access", files)
+        if type(self.worker_access) is not bool:
+            raise ViewTypeValidationError("view_types.worker_access must be a boolean.")
+        resources = _bounded_sequence(
+            "view_types.resources", self.resources, maximum_items=MAX_PLUGIN_VIEW_RESOURCES
+        )
+        if not all(type(item) is PluginViewResourceDeclaration for item in resources):
+            raise ViewTypeValidationError("view_types.resources is invalid.")
+        _reject_duplicates("view resource ids", tuple(item.resource_id for item in resources))
+        if self.bridge_version != 5 and (files or self.worker_access or resources):
+            raise ViewTypeValidationError("file_access, worker_access and resources require v5.")
+        if not self.worker_access and any(item.kind == "worker" for item in resources):
+            raise ViewTypeValidationError("worker resources require worker_access.")
+        object.__setattr__(self, "file_access", tuple(sorted(files)))
+        object.__setattr__(self, "resources", tuple(sorted(resources, key=lambda r: r.resource_id)))
         if self.bridge_version == 4:
             if (
                 type(self.tool_result_access) is not PluginViewToolResultAccessDeclaration
@@ -296,6 +339,12 @@ class PluginViewTypeDeclaration:
             raise ViewTypeValidationError(
                 "view_types script_path and style_path must name different artifacts."
             )
+        _reject_duplicates(
+            "view resource and entry asset paths",
+            (script_path,)
+            + ((style_path,) if style_path is not None else ())
+            + tuple(resource.path for resource in resources),
+        )
 
         record_access = _bounded_sequence(
             "view_types.record_access",
@@ -418,8 +467,10 @@ def parse_view_type_declarations(
                         f"view_types {operation.value} access requires the matching "
                         "same-manifest domain_record_presentations declaration."
                     )
-        selected_paths = (declaration.script_path,) + (
-            (declaration.style_path,) if declaration.style_path is not None else ()
+        selected_paths = (
+            (declaration.script_path,)
+            + ((declaration.style_path,) if declaration.style_path is not None else ())
+            + tuple(resource.path for resource in declaration.resources)
         )
         if not set(selected_paths).issubset(artifact_paths):
             raise ViewTypeValidationError(
@@ -465,6 +516,15 @@ def view_type_declaration_manifest_value(
             {"kind": access.kind, "record_type_id": access.record_type_id}
             for access in declaration.subject_access
         ]
+    if declaration.bridge_version == 5:
+        value.update(
+            file_access=list(declaration.file_access),
+            worker_access=declaration.worker_access,
+            resources=[
+                {"resource_id": item.resource_id, "path": item.path, "kind": item.kind}
+                for item in declaration.resources
+            ],
+        )
     return value
 
 
@@ -549,6 +609,10 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
         raise ViewTypeValidationError("view_types.style_path must be omitted rather than null.")
     if "subject_access" in mapping and mapping.get("bridge_version", 1) != 3:
         raise ViewTypeValidationError("subject_access requires the v3 contextual profile.")
+    if mapping.get("bridge_version", 1) != 5 and any(
+        key in mapping for key in ("file_access", "worker_access", "resources")
+    ):
+        raise ViewTypeValidationError("file_access, worker_access and resources require v5.")
     if mapping.get("bridge_version", 1) == 1 and any(
         key in mapping for key in ("bridge_version", "placement", "operation_access")
     ):
@@ -561,6 +625,20 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
         style_path=mapping.get("style_path"),
         bridge_version=mapping.get("bridge_version", 1),
         placement=mapping.get("placement", "workspace"),
+        file_access=tuple(
+            _bounded_sequence(
+                "view_types.file_access", mapping.get("file_access", ()), maximum_items=3
+            )
+        ),
+        worker_access=mapping.get("worker_access", False),
+        resources=tuple(
+            _parse_view_resource(item)
+            for item in _bounded_sequence(
+                "view_types.resources",
+                mapping.get("resources", ()),
+                maximum_items=MAX_PLUGIN_VIEW_RESOURCES,
+            )
+        ),
         tool_result_access=(
             _parse_tool_result_access(mapping["tool_result_access"])
             if "tool_result_access" in mapping
@@ -610,6 +688,12 @@ def _parse_view_operation(value: Any) -> PluginViewOperationDeclaration:
         capability_name=mapping["capability_name"],
         contract_reference=references[0],
     )
+
+
+def _parse_view_resource(value: Any) -> PluginViewResourceDeclaration:
+    fields = frozenset({"resource_id", "path", "kind"})
+    mapping = _closed_mapping("view resource", value, required=fields, allowed=fields)
+    return PluginViewResourceDeclaration(**mapping)
 
 
 def _parse_view_record_access(value: Any) -> PluginViewRecordAccessDeclaration:
@@ -730,8 +814,11 @@ def _view_identifier(field_name: str, value: Any) -> str:
 
 __all__ = [
     "MAX_ACTIVATED_PLUGIN_VIEW_TYPES",
+    "MAX_PLUGIN_VIEW_APPLICATION_SCRIPT_BYTES",
     "MAX_PLUGIN_VIEW_DESCRIPTION_BYTES",
     "MAX_PLUGIN_VIEW_RECORD_ACCESS",
+    "MAX_PLUGIN_VIEW_RESOURCE_BYTES",
+    "MAX_PLUGIN_VIEW_RESOURCES",
     "MAX_PLUGIN_VIEW_SUBJECT_ACCESS",
     "MAX_PLUGIN_VIEW_SCRIPT_BYTES",
     "MAX_PLUGIN_VIEW_STYLE_BYTES",
@@ -743,6 +830,7 @@ __all__ = [
     "PLUGIN_VIEW_TYPE_FIELDS",
     "PLUGIN_VIEW_TYPE_REQUIRED_FIELDS",
     "PluginViewRecordAccessDeclaration",
+    "PluginViewResourceDeclaration",
     "PluginViewSubjectAccessDeclaration",
     "PluginViewTypeDeclaration",
     "ViewRecordOperation",

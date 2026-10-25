@@ -552,6 +552,135 @@ logs, or checked-in development SQL. CLI calls the application service with
 merging, lifecycle reconciliation, and independent inference/embedding preset
 compilation live only in that application service.
 
+## Developing workspace apps with physical files
+
+An installed editor can use the opt-in [ADR-153 v5 workspace profile](../adr/decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md).
+Open, Save, Save As and Export operate on the filesystem available to the person
+using the Shell. They do not upload the file to Core, create a domain record,
+or require Branespace artifact storage. A mounted/network volume is selectable
+when the browser's operating-system picker exposes it.
+
+Declare a new view identity and include every packaged resource in the same
+plugin's `runtime_artifacts`:
+
+```json
+{
+  "view_type_id": "editor.workspace.v5",
+  "title": "Scene editor",
+  "description": "Edit scenes and save ordinary files on your computer.",
+  "script_path": "web/editor.js",
+  "bridge_version": 5,
+  "placement": "workspace",
+  "record_access": [],
+  "operation_access": [],
+  "file_access": ["open", "save", "export"],
+  "worker_access": true,
+  "resources": [
+    { "resource_id": "geometry.worker", "path": "web/geometry.js", "kind": "worker" },
+    { "resource_id": "default.palette", "path": "web/palette.bin", "kind": "data" }
+  ]
+}
+```
+
+Use only the file actions needed by the app. `worker_access` defaults to false;
+worker resources require it to be true. Resources have unique lowercase dotted
+identifiers and paths, with at most 32 per view. Worker sources remain
+self-contained classic JavaScript. Scripts, workers and binary resources use
+the existing 16 MiB runtime-file bound, the package remains bounded at 64 MiB,
+and stylesheets retain their 1 MiB bound. These are shipped-code/resource bounds,
+not limits on user-selected documents. Empty binary resources are supported.
+
+The fixed host supplies `window.braneView` before evaluating the app bundle.
+It owns initialization and ordered request identities; do not install a second
+v1-v4 handshake listener. TypeScript authors can include the host API
+[declaration file](../../shell/web/public/plugin-app-api.d.ts) without a runtime import. Wait for `ready` before using the API. For example:
+
+```javascript
+const view = window.braneView;
+let target;
+
+// Connect these callbacks to the app's Open and Save controls.
+async function openScene() {
+  await view.ready;
+  const opened = await view.files.open();
+  if (opened.outcome !== "opened") return;
+  await loadScene(opened.blob); // Stream/parse only what the editor needs.
+  if (target) await view.files.release(target);
+  target = opened.target;
+}
+
+async function saveScene() {
+  const saved = await view.files.save({
+    name: "scene.json",
+    mediaType: "application/json",
+    blob: new Blob([serializeScene()], { type: "application/json" }),
+    ...(target ? { target } : {})
+  });
+  if (saved.outcome === "saved") target = saved.target;
+  // Handle cancelled/refused/unknown/download_started explicitly in the app.
+}
+
+async function exportMesh() {
+  // Export never replaces the current document's target.
+  return view.files.export({ name: "mesh.obj", mediaType: "text/plain", blob: exportedMesh });
+}
+
+async function prepareGeometry() {
+  const worker = await view.createWorker("geometry.worker");
+  worker.postMessage({ vertices: buffer }, [buffer]);
+  // Ordinary Worker/OffscreenCanvas/transferable APIs stay inside the frame.
+  // Call worker.terminate() when the task or document ends.
+  const palette = await view.readAsset("default.palette");
+  return { worker, palette: palette.blob };
+}
+
+async function closeDocument() {
+  // This forgets only the destination reference; it never deletes a file.
+  if (target) await view.files.release(target);
+  target = undefined;
+}
+```
+
+Wire file metadata uses `name`, `media_type` and a native immutable `blob`;
+the helper exposes camelCase `mediaType`. Blob contents do not pass through the
+64 KiB domain-record or plugin-operation JSON payloads. The host forwards Blob
+data to browser file APIs without reading the whole file into a byte array.
+Browser/file-system capacity and plugin memory consumption still apply.
+Calling `files.save` without `target` performs Save As. Retain the new target
+only after `saved`, and release any old destination the editor no longer uses.
+
+The trusted Shell presents every file action. Opening the view or holding a
+target token does not authorize a silent read/write; there is no autosave,
+directory access or arbitrary path API. Targets are private to one live mount,
+are limited to 16 retained selections, and end on close, refresh, revocation or
+release change. Release selections no longer used by the editor. Open-only apps
+receive no retained writable target.
+
+Feature detection determines the available browser interaction. With native
+file-picker support, Save can overwrite the selected file after fresh trusted
+confirmation, and Save As can select a different destination. Otherwise Open
+uses a file input and save/export presents **Download a copy**. The fallback
+does not overwrite the original file and reports `download_started`, not
+`saved`. Only successful native writer close reports `saved`. Keep the draft
+for `cancelled`, `refused`, `outcome_unknown` or a lost connection; do not retry
+an uncertain save automatically. A picker that is already open can itself
+create/change a selected destination even if the view closes meanwhile.
+
+Worker admission allows local blob workers, including plugin-created nested
+workers; it does not enforce a hard worker-count/CPU/RAM/GPU quota. The host
+verifies packaged resource bytes, while opaque origin and CSP still block
+Shell-origin access and ordinary network fetches. Resources may become local
+Blob URLs for images/fonts/media; release app-created URLs when done. Closing
+the view ends its interactive workers. Shared/service workers and threaded
+WebAssembly requiring cross-origin isolation are outside this profile.
+
+V5 sequences replace the lifetime request-ID Set: sessions can exceed 1,024
+requests without closing. Finite rate/concurrency bounds remain, and duplicate
+or old sequences never redispatch an effect. V1-v4 retain their existing
+contracts; adopting v5 requires a new declaration and the v5 helper. Rebuild
+and reactivate the exact plugin release, restart Core/load the matching Shell
+when updating host code, then reopen the app and review its declared access.
+
 ## Developing contextual plugin views
 
 The source development contract is [ADR-153 bridge v3](../adr/decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md).

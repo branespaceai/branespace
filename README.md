@@ -112,6 +112,9 @@ can:
   plans and decomposes tasks within one worker; it does not spawn child agents;
 - select a shared context-compaction provider for Basic Inference, Agent and router
   Profiles; see the [R&D implementation and verification](docs/design/agents/context-compaction.md);
+- develop installed workspace apps with human-directed physical-file Open/Save/
+  Export, verified packaged resources and optional browser workers through the
+  [v5 app API](docs/development/plugin-workspace-and-local-registry.md#developing-workspace-apps-with-physical-files);
 - retrieve related messages across the whole active conversation and adjust
   particle priority with durable contextual feedback; see
   [message relevance and feedback](docs/development/message-relevance-and-feedback.md);

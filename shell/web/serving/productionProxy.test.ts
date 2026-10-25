@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { test, expect } from "vitest";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -12,6 +13,12 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
   const dist = await mkdtemp(join(tmpdir(), "branespace-proxy-"));
   await writeFile(join(dist, "index.html"), "<!doctype html><title>Production test</title>");
   await writeFile(join(dist, "plugin-view-host.html"), "<!doctype html>");
+  const bootstrap = "globalThis.fixtureHost = true;\n";
+  const bootstrapHash = createHash("sha256").update(bootstrap).digest("base64");
+  await writeFile(join(dist, "plugin-app-bootstrap.js"), bootstrap);
+  for (const name of ["plugin-app-host.html", "plugin-worker-app-host.html"]) {
+    await writeFile(join(dist, name), `<!doctype html><title>${name}</title>`);
+  }
   let received = 0;
   const backend = createServer((req, res) => {
     received += 1;
@@ -32,13 +39,13 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
   });
   try {
     await Promise.race([once(child.stdout!, "data"), once(child, "exit").then(() => { throw new Error("Proxy exited before listening"); })]);
-    const send = (host: string, pathname = "/api/v2/shell/browser-bindings/renewal-challenges") =>
-      new Promise<{ status: number; body: string }>((resolve, reject) => {
-        const call = request({ hostname: "127.0.0.1", port, path: pathname,
+    const send = (host: string, pathname = "/api/v2/shell/browser-bindings/renewal-challenges", method = "GET") =>
+      new Promise<{ status: number; body: string; headers: import("node:http").IncomingHttpHeaders }>((resolve, reject) => {
+        const call = request({ hostname: "127.0.0.1", port, path: pathname, method,
           headers: { Host: host, Origin: `http://127.0.0.1:${port}`, "Branespace-Shell-Host": "forged.invalid:1" } }, (reply) => {
           let body = "";
           reply.setEncoding("utf8"); reply.on("data", (chunk) => { body += chunk; });
-          reply.on("end", () => resolve({ status: reply.statusCode!, body }));
+          reply.on("end", () => resolve({ status: reply.statusCode!, body, headers: reply.headers }));
         });
         call.on("error", reject); call.end();
       });
@@ -50,6 +57,35 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     const document = await send(`127.0.0.1:${port}`, "/");
     expect(document.status).toBe(200);
     expect(document.body).toContain("Production test");
+    const parentPolicy = document.headers["content-security-policy"]!;
+    expect(parentPolicy).toContain("script-src 'self'");
+    expect(parentPolicy).not.toContain("unsafe-eval");
+    for (const name of ["plugin-app-host.html", "plugin-worker-app-host.html"]) {
+      const host = `127.0.0.1:${port}`;
+      const response = await send(host, `/${name}`);
+      expect(response.status).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.headers["x-frame-options"]).toBe("SAMEORIGIN");
+      expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+      expect(response.headers["content-security-policy"]).toContain(`script-src 'sha256-${bootstrapHash}' 'unsafe-eval'`);
+      expect(response.headers["content-security-policy"]).toContain(name.includes("worker") ? "worker-src blob:" : "worker-src 'none'");
+      expect(response.headers["content-security-policy"]).toContain("connect-src 'none'");
+      const head = await send(host, `/${name}`, "HEAD");
+      expect(head.status).toBe(200); expect(head.body).toBe("");
+      expect(head.headers["content-length"]).toBe(response.headers["content-length"]);
+      for (const suffix of ["?unexpected=1", "?"]) expect((await send(host, `/${name}${suffix}`)).status).toBe(404);
+      expect((await send(host, `/%70${name.slice(1)}`)).status).toBe(404);
+      expect((await send(host, `/${name}`, "POST")).status).toBe(405);
+    }
+    const script = await send(`127.0.0.1:${port}`, "/plugin-app-bootstrap.js");
+    expect(script.body).toBe(bootstrap);
+    expect(script.headers["content-type"]).toBe("text/javascript; charset=utf-8");
+    expect(script.headers["cache-control"]).toBe("no-store");
+    expect(script.headers["access-control-allow-origin"]).toBe("*");
+    expect(script.headers["cross-origin-resource-policy"]).toBe("cross-origin");
+    expect((await send(`127.0.0.1:${port}`, "/plugin-app-bootstrap.js?unexpected=1")).status).toBe(404);
+    await rm(join(dist, "plugin-app-host.html"));
+    expect((await send(`127.0.0.1:${port}`, "/plugin-app-host.html")).status).toBe(404);
   } finally {
     child.kill(); await once(child, "exit");
     await new Promise<void>((resolve) => backend.close(() => resolve()));

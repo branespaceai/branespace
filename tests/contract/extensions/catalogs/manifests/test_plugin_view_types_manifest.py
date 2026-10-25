@@ -14,6 +14,84 @@ from branespace.kernel.services.extensions.plugins.activation import (
 
 
 class PluginViewTypesManifestTests(unittest.TestCase):
+    def test_v5_resources_and_file_rights_are_normalized_and_digest_bound(self):
+        declaration = valid_application_view()
+        paths = ["web/entries.js", "web/mesh.bin", "web/compute.js"]
+        first = PluginManifest.from_mapping(
+            manifest_data(view_types=[declaration], runtime_artifacts=paths)
+        )
+        value = manifest_contract_payload(first)["view_types"][0]
+        self.assertEqual(value["file_access"], ["export", "open", "save"])
+        self.assertTrue(value["worker_access"])
+        self.assertEqual([r["resource_id"] for r in value["resources"]], ["compute", "mesh"])
+        reordered = dict(
+            declaration,
+            resources=list(reversed(declaration["resources"])),
+            file_access=["export", "save", "open"],
+        )
+        second = PluginManifest.from_mapping(
+            manifest_data(view_types=[reordered], runtime_artifacts=paths)
+        )
+        self.assertEqual(manifest_contract_digest(first), manifest_contract_digest(second))
+        for change in ({"file_access": ["open"]}, {"resources": declaration["resources"][:1]}):
+            changed = PluginManifest.from_source_mapping(
+                manifest_data(view_types=[declaration | change], runtime_artifacts=paths)
+            )
+            self.assertNotEqual(manifest_contract_digest(first), manifest_contract_digest(changed))
+
+    def test_v5_resource_grammar_and_authority_are_closed(self):
+        declaration = valid_application_view()
+        resource = declaration["resources"][0]
+        invalid = (
+            {"placement": "system.module"},
+            {"placement": "contextual"},
+            {"worker_access": False},
+            {"worker_access": 1},
+            {"file_access": ["network"]},
+            {"file_access": ["open", "open"]},
+            {"file_access": "open"},
+            {"resources": [resource, resource]},
+            {"resources": [resource | {"path": "web/entries.js"}]},
+            {"resources": [resource | {"kind": "module"}]},
+            {"resources": [resource | {"path": "../worker.js"}]},
+            {"resources": [resource | {"url": "https://example.invalid"}]},
+            {"resources": [resource | {"resource_id": "Bad"}]},
+            {
+                "resources": [
+                    {"resource_id": f"r_{n}", "path": f"web/{n}.bin", "kind": "data"}
+                    for n in range(33)
+                ]
+            },
+        )
+        for change in invalid:
+            with self.subTest(change=change), self.assertRaises(PluginManifestValidationError):
+                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration | change]))
+
+    def test_v5_resource_paths_must_be_in_the_exact_runtime_artifact_set(self):
+        with self.assertRaisesRegex(PluginManifestValidationError, "runtime_artifacts"):
+            PluginManifest.from_source_mapping(manifest_data(view_types=[valid_application_view()]))
+
+    def test_legacy_views_reject_even_empty_v5_fields_and_v5_defaults_are_explicit(self):
+        for field, value in (("file_access", []), ("worker_access", False), ("resources", [])):
+            for declaration in (
+                valid_view_type(),
+                valid_view_type() | {"bridge_version": 2},
+                contextual_view_type(),
+            ):
+                with (
+                    self.subTest(field=field, declaration=declaration),
+                    self.assertRaises(PluginManifestValidationError),
+                ):
+                    PluginManifest.from_source_mapping(
+                        manifest_data(view_types=[declaration | {field: value}])
+                    )
+        declaration = valid_view_type() | {"bridge_version": 5}
+        parsed = PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+        value = manifest_contract_payload(parsed)["view_types"][0]
+        self.assertEqual(value["file_access"], [])
+        self.assertEqual(value["resources"], [])
+        self.assertFalse(value["worker_access"])
+
     def test_source_manifest_accepts_closed_view_type(self) -> None:
         manifest = PluginManifest.from_source_mapping(manifest_data(view_types=[valid_view_type()]))
 
@@ -359,6 +437,23 @@ class PluginViewTypesManifestTests(unittest.TestCase):
                     ],
                 )
             )
+
+
+def valid_application_view():
+    return {
+        "view_type_id": "fixture.application.v1",
+        "title": "Editor",
+        "description": "Edit a scene.",
+        "script_path": "web/entries.js",
+        "record_access": [],
+        "bridge_version": 5,
+        "file_access": ["save", "open", "export"],
+        "worker_access": True,
+        "resources": [
+            {"resource_id": "mesh", "path": "web/mesh.bin", "kind": "data"},
+            {"resource_id": "compute", "path": "web/compute.js", "kind": "worker"},
+        ],
+    }
 
 
 def manifest_data(

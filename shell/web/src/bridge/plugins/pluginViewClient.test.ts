@@ -9,6 +9,62 @@ const DIGEST_C = `sha256:${"c".repeat(64)}`;
 const DIGEST_D = `sha256:${"d".repeat(64)}`;
 
 describe("trusted plugin-view asset facade", () => {
+  test("v5 reads exact named resources and keeps human file eligibility in currentness", async () => {
+    const get = vi.fn().mockResolvedValue(appCatalog());
+    const post = vi.fn().mockResolvedValue({ ...assetResponse(), asset_role: "worker", resource_id: "geometry.worker", path: "web/geometry.js" });
+    const operations = createPluginViewOperations({ get, post } as unknown as TrustedRouteClient);
+    const view = (await operations.listPluginViewTypes()).viewTypes[0]!;
+    expect(view).toMatchObject({ bridgeVersion: 5, workerAccess: true, fileAccess: ["open", "save", "export"] });
+    const asset = view.assets[1]!;
+    await expect(operations.readPluginViewAsset({ view, asset })).resolves.toMatchObject({ asset: { role: "worker", resourceId: "geometry.worker" }, bytesBase64: "YWJj" });
+    expect(post).toHaveBeenCalledWith("/api/v1/plugin-view-assets/read", expect.objectContaining({ body: expect.objectContaining({ resource_id: "geometry.worker" }), maxResponseBytes: 16_388 }));
+    await expect(operations.readPluginViewAsset({ view: { ...view, fileAccess: [] }, asset })).rejects.toThrow("current activated catalog");
+    await expect(operations.readPluginViewAsset({ view: { ...view, workerAccess: false }, asset })).rejects.toThrow("current activated catalog");
+    post.mockResolvedValueOnce({ ...assetResponse(), asset_role: "worker", resource_id: "foreign.worker", path: "web/geometry.js" });
+    await expect(operations.readPluginViewAsset({ view, asset })).rejects.toThrow("coordinate");
+  });
+
+  test("v5 admits empty binary resources and package-sized scripts independently of record limits", async () => {
+    const value = appCatalog();
+    value.view_types[0]!.assets[0]!.size_bytes = 16 * 1024 * 1024;
+    const operations = createPluginViewOperations({ get: vi.fn().mockResolvedValue(value), post: vi.fn().mockResolvedValue({
+      ...assetResponse(), asset_role: "data", resource_id: "empty", path: "web/empty.bin", size_bytes: 0, bytes_base64: "",
+    }) } as unknown as TrustedRouteClient);
+    const view = (await operations.listPluginViewTypes()).viewTypes[0]!;
+    await expect(operations.readPluginViewAsset({ view, asset: view.assets[2]! })).resolves.toMatchObject({ bytesBase64: "" });
+  });
+
+  test("large v5 script encoding uses bounded linear validation", async () => {
+    const value = appCatalog();
+    const size = 4 * 1024 * 1024 + 4;
+    value.view_types[0]!.assets[0]!.size_bytes = size;
+    const bytes = btoa("a".repeat(size));
+    const operations = createPluginViewOperations({ get: vi.fn().mockResolvedValue(value),
+      post: vi.fn().mockResolvedValue({ ...assetResponse(), size_bytes: size, bytes_base64: bytes }),
+    } as unknown as TrustedRouteClient);
+    const view = (await operations.listPluginViewTypes()).viewTypes[0]!;
+    await expect(operations.readPluginViewAsset({ view, asset: view.assets[0]! })).resolves.toMatchObject({ bytesBase64: bytes });
+  });
+
+  test.each([
+    ["worker without admission", { worker_access: false }],
+    ["nonboolean worker admission", { worker_access: "yes" }],
+    ["unknown file action", { file_access: ["delete"] }],
+    ["repeated file action", { file_access: ["save", "save"] }],
+    ["wrong placement", { placement: "system.module" }],
+    ["legacy profile extension", { bridge_version: 2 }],
+    ["missing file declaration", { file_access: undefined }],
+    ["duplicate resource", { assets: [appCatalog().view_types[0]!.assets[0]!, ...Array(2).fill(appCatalog().view_types[0]!.assets[1]!)] }],
+    ["duplicate resource path", { assets: [appCatalog().view_types[0]!.assets[0]!, { ...appCatalog().view_types[0]!.assets[1]!, path: "web/app.js" }] }],
+    ["invalid resource identity", { assets: [appCatalog().view_types[0]!.assets[0]!, { ...appCatalog().view_types[0]!.assets[1]!, resource_id: "9-bad" }] }],
+    ["resource count overflow", { assets: [appCatalog().view_types[0]!.assets[0]!, ...Array.from({ length: 33 }, (_, i) => ({ role: "data", resource_id: `asset_${i}`, path: `web/asset_${i}.bin`, size_bytes: 1, content_digest: DIGEST_D }))] }],
+  ])("v5 rejects %s", async (_name, override) => {
+    const value = appCatalog();
+    Object.assign(value.view_types[0]!, override);
+    const operations = createPluginViewOperations({ get: vi.fn().mockResolvedValue(value) } as unknown as TrustedRouteClient);
+    await expect(operations.listPluginViewTypes()).rejects.toThrow();
+  });
+
   test("admits Core-valid underscore segments in contextual view identities", async () => {
     const response = contextualCatalog();
     response.view_types[0]!.view_type_id = "example.stock_position.contextual.v1";
@@ -153,6 +209,16 @@ function contextualCatalog() {
     record_access: [{ record_type_id: "example.record.v1", declaration_digest: DIGEST_A, operations: ["read", "propose_update"] }],
   });
   return value;
+}
+
+function appCatalog() {
+  const value = catalog();
+  return { ...value, view_types: [{ ...value.view_types[0]!, bridge_version: 5, placement: "workspace",
+    file_access: ["open", "save", "export"], worker_access: true, operation_access: [],
+    assets: [...value.view_types[0]!.assets,
+      { role: "worker", resource_id: "geometry.worker", path: "web/geometry.js", size_bytes: 3, content_digest: DIGEST_D },
+      { role: "data", resource_id: "empty", path: "web/empty.bin", size_bytes: 0, content_digest: DIGEST_D }],
+  }] };
 }
 
 function catalog() {

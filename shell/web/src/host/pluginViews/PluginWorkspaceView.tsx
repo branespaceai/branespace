@@ -178,7 +178,7 @@ function PluginViewCoordinate(props: {
       </dl>
       <Show when={props.detailed}>
         <section>
-          <h4>Executable assets</h4>
+          <h4>Packaged assets</h4>
           <ul>
             <For each={props.view.assets}>
               {(asset) => (
@@ -206,7 +206,20 @@ function PluginViewCoordinate(props: {
             </For>
           </ul>
         </section>
-        <Show when={props.view.bridgeVersion === 2}>
+        <Show when={props.view.bridgeVersion === 5}>
+          <section>
+            <h4>Files on your computer</h4>
+            <Show when={(props.view.fileAccess?.length ?? 0) > 0} fallback={<p>This view cannot request file actions.</p>}>
+              <ul><For each={props.view.fileAccess}>{action => <li>{action === "open" ? "Open a file you choose" : action === "save" ? "Save a document to a file you choose" : "Export a copy to a file"}</li>}</For></ul>
+              <p>You confirm each action in Branespace. Files stay on your selected filesystem; saving does not add them to artifact storage.</p>
+            </Show>
+            <Show when={props.view.workerAccess}>
+              <h4>Background calculations</h4>
+              <p>This view may use browser workers while it is open. They can consume computer resources and end when the view closes.</p>
+            </Show>
+          </section>
+        </Show>
+        <Show when={props.view.bridgeVersion === 2 || props.view.bridgeVersion === 5}>
           <section><h4>Declared plugin operations</h4><ul>
             <For each={props.view.operationAccess}>{(operation) => <li>
               <strong>{operation.operationId}</strong><code>{operation.capabilityName}</code>

@@ -6,14 +6,25 @@ export const SANDBOX_VIEW_PROTOCOL = "branespace.sandbox_view.bridge.v1";
 export const SANDBOX_VIEW_PROTOCOL_V2 = "branespace.sandbox_view.bridge.v2";
 export const SANDBOX_VIEW_PROTOCOL_V4 = "branespace.sandbox_view.bridge.v4";
 export const SANDBOX_VIEW_PROTOCOL_V3 = "branespace.sandbox_view.bridge.v3";
+export const SANDBOX_VIEW_PROTOCOL_V5 = "branespace.sandbox_view.bridge.v5";
 export const SANDBOX_VIEW_HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
 const MAX_MESSAGE_BYTES = 1_048_576;
 const MAX_REQUEST_ID_LENGTH = 128;
 const MAX_CURSOR_LENGTH = 512;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ROUTE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,254})$/;
+const MIME_TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+// File metadata is bounded before matching; parameters (including charset)
+// are ordinary Blob type hints, never network headers or execution authority.
+const FILE_MEDIA_TYPE = new RegExp("^" + MIME_TOKEN + "/" + MIME_TOKEN +
+  '(?: *; *' + MIME_TOKEN + '=(?:' + MIME_TOKEN + '|"(?:[\\x20-\\x21\\x23-\\x5b\\x5d-\\x7e]|\\\\[\\x20-\\x7e])*"))* *$');
 
 const METHODS = new Set<SandboxViewMethod>([
+  "files.open",
+  "files.save",
+  "files.export",
+  "files.release",
+  "assets.read",
   "host.appearance.subscribe",
   "context.read",
   "domain_records.propose_update",
@@ -26,6 +37,11 @@ const METHODS = new Set<SandboxViewMethod>([
 ]);
 
 export type SandboxViewMethod =
+  | "files.open"
+  | "files.save"
+  | "files.export"
+  | "files.release"
+  | "assets.read"
   | "host.appearance.subscribe"
   | "context.read"
   | "domain_records.propose_update"
@@ -36,7 +52,32 @@ export type SandboxViewMethod =
   | "domain_records.present_update"
   | "domain_records.present_delete";
 
-export type ParsedRequest = RecordRequest | OperationRequest | ContextReadRequest | RecordProposalRequest | AppearanceSubscriptionRequest;
+export type ParsedRequest = RecordRequest | OperationRequest | ContextReadRequest | RecordProposalRequest | AppearanceSubscriptionRequest | FilesRequest | AssetReadRequest;
+export type FilesRequest = FilesOpenRequest | FilesWriteRequest | FilesReleaseRequest;
+interface FilesReleaseRequest {
+  readonly requestId: string;
+  readonly method: "files.release";
+  readonly target: string;
+}
+interface FilesOpenRequest {
+  readonly requestId: string;
+  readonly method: "files.open";
+}
+type FilesWriteRequest = FilesWriteFields & (
+  { readonly method: "files.save" } | { readonly method: "files.export" }
+);
+interface FilesWriteFields {
+  readonly requestId: string;
+  readonly name: string;
+  readonly mediaType: string;
+  readonly blob: Blob;
+  readonly target?: string;
+}
+interface AssetReadRequest {
+  readonly requestId: string;
+  readonly method: "assets.read";
+  readonly resourceId: string;
+}
 interface AppearanceSubscriptionRequest {
   readonly requestId: string;
   readonly method: "host.appearance.subscribe";
@@ -59,7 +100,7 @@ interface OperationRequest {
 }
 interface RecordRequest {
   readonly requestId: string;
-  readonly method: Exclude<SandboxViewMethod, "plugin.operation" | "context.read" | "domain_records.propose_update" | "host.appearance.subscribe">;
+  readonly method: Exclude<SandboxViewMethod, "plugin.operation" | "context.read" | "domain_records.propose_update" | "host.appearance.subscribe" | "files.open" | "files.save" | "files.export" | "files.release" | "assets.read">;
   readonly recordTypeId: string;
   readonly limit?: number;
   readonly cursor?: string;
@@ -68,7 +109,26 @@ interface RecordRequest {
 
 export function parseRequest(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): ParsedRequest {
   const record = requireObject(value);
+  if (protocol === SANDBOX_VIEW_PROTOCOL_V5) acceptV5RequestSequence(record.request_id, 0);
   const method = requireEnum(record.method, METHODS);
+  if (method === "files.open" || method === "files.save" || method === "files.export" || method === "files.release" || method === "assets.read") {
+    const common = ["protocol", "kind", "mount_nonce", "request_id", "method"];
+    requireExactKeys(record, [...common,
+      ...(method === "assets.read" ? ["resource_id"] : method === "files.release" ? ["target"] : method === "files.open" ? [] : ["name", "media_type", "blob"])],
+    method === "files.save" ? ["target"] : []);
+    if (protocol !== SANDBOX_VIEW_PROTOCOL_V5 || record.protocol !== protocol || record.kind !== "request" ||
+        record.mount_nonce !== mountNonce || !messageWithinBound(record)) throw new TypeError();
+    const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
+    if (method === "files.open") return { method, requestId };
+    if (method === "files.release") return { method, requestId, target: requireUnpaddedText(record.target, 1, 128) };
+    if (method === "assets.read") return { method, requestId, resourceId: requireMatchingText(record.resource_id, ROUTE_ID) };
+    const name = requireText(record.name, 1, 255);
+    if (name === "." || name === ".." || /[/\\\u0000-\u001f\u007f]/.test(name)) throw new TypeError();
+    const mediaType = requireText(record.media_type, 1, 255);
+    if (/[^\x20-\x7e]/.test(mediaType) || !FILE_MEDIA_TYPE.test(mediaType)) throw new TypeError();
+    return { method, requestId, name, mediaType, blob: requireBlob(record.blob),
+      ...(record.target === undefined ? {} : { target: requireUnpaddedText(record.target, 1, 128) }) };
+  }
   if (method === "host.appearance.subscribe") {
     requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method"]);
     if (record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce)
@@ -90,7 +150,7 @@ export function parseRequest(value: unknown, mountNonce: string, protocol = SAND
   }
   if (method === "plugin.operation") {
     requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method", "operation_id", "payload"]);
-    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V2 && protocol !== SANDBOX_VIEW_PROTOCOL_V3) || record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
+    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V2 && protocol !== SANDBOX_VIEW_PROTOCOL_V3 && protocol !== SANDBOX_VIEW_PROTOCOL_V5) || record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
     const payload = requireObject(record.payload);
     if (canonicalJsonV1Bytes(payload as CanonicalJsonValue).byteLength > 65_536) throw new TypeError();
     return { method, requestId: requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH),
@@ -164,11 +224,74 @@ export function isReadyMessage(value: unknown, mountNonce: string, protocol = SA
 
 export function messageWithinBound(value: unknown, maximumBytes = MAX_MESSAGE_BYTES): boolean {
   try {
-    requireStrictJson(value);
-    return canonicalJsonV1Bytes(value as CanonicalJsonValue).byteLength <=
+    const metadata = blobMessageMetadata(value);
+    requireStrictJson(metadata);
+    return canonicalJsonV1Bytes(metadata as CanonicalJsonValue).byteLength <=
       maximumBytes;
   } catch {
     return false;
+  }
+}
+
+/** One scalar per mount rejects consumed identities without retaining a lifetime set. */
+export function acceptV5RequestSequence(requestId: unknown, previous: number): number {
+  if (!Number.isSafeInteger(previous) || previous < 0 || typeof requestId !== "string" ||
+      !/^[1-9][0-9]{0,15}$/.test(requestId)) throw new TypeError();
+  const sequence = Number(requestId);
+  if (!Number.isSafeInteger(sequence) || sequence <= previous) throw new TypeError();
+  return sequence;
+}
+
+function requireBlob(value: unknown): Blob {
+  const getter = Object.getOwnPropertyDescriptor(Blob.prototype, "size")?.get;
+  if (!getter) throw new TypeError();
+  const size: unknown = getter.call(value);
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) throw new TypeError();
+  return value as Blob;
+}
+
+function blobMetadata(value: unknown): Readonly<Record<string, unknown>> {
+  const blob = requireBlob(value);
+  const metadata: Record<string, unknown> = {
+    size: Object.getOwnPropertyDescriptor(Blob.prototype, "size")!.get!.call(blob),
+    type: Object.getOwnPropertyDescriptor(Blob.prototype, "type")!.get!.call(blob),
+  };
+  // File is a Blob carrier with additional structured-cloned native metadata.
+  if (typeof File !== "undefined") {
+    try {
+      metadata.name = Object.getOwnPropertyDescriptor(File.prototype, "name")!.get!.call(blob);
+      metadata.lastModified = Object.getOwnPropertyDescriptor(File.prototype, "lastModified")!.get!.call(blob);
+    } catch { /* Ordinary Blob values do not carry File metadata. */ }
+  }
+  return metadata;
+}
+
+function blobMessageMetadata(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (record.protocol !== SANDBOX_VIEW_PROTOCOL_V5) return value;
+  if (record.kind === "request" && (record.method === "files.save" || record.method === "files.export")) {
+    requirePlainDataObject(record);
+    return { ...record, blob: blobMetadata(record.blob) };
+  }
+  if (record.kind === "response" && (record.method === "files.open" || record.method === "assets.read")) {
+    if (typeof record.result !== "object" || record.result === null || Array.isArray(record.result)) return value;
+    const result = record.result as Record<string, unknown>;
+    if (Object.hasOwn(result, "blob")) {
+      requirePlainDataObject(record);
+      requirePlainDataObject(result);
+      return { ...record, result: { ...result, blob: blobMetadata(result.blob) } };
+    }
+  }
+  return value;
+}
+
+function requirePlainDataObject(record: Record<string, unknown>): void {
+  const prototype = Object.getPrototypeOf(record);
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError();
+  for (const key of Reflect.ownKeys(record)) {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key);
+    if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor)) throw new TypeError();
   }
 }
 

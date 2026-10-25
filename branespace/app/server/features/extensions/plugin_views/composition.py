@@ -118,6 +118,7 @@ class AppPluginViewEndpoint:
         path: str,
         size_bytes: int,
         content_digest: str,
+        resource_id: str | None = None,
     ) -> PluginViewAssetProjection:
         try:
             result = read_activated_plugin_view_asset(
@@ -135,6 +136,7 @@ class AppPluginViewEndpoint:
                 path=path,
                 size_bytes=size_bytes,
                 content_digest=content_digest,
+                resource_id=resource_id,
             )
         except PluginViewAssetNotFound as exc:
             raise PluginViewEndpointNotFound(str(exc)) from None
@@ -153,4 +155,5 @@ class AppPluginViewEndpoint:
             size_bytes=result.asset.size_bytes,
             content_digest=result.asset.content_digest,
             bytes_base64=base64.b64encode(result.content).decode("ascii"),
+            resource_id=result.asset.resource_id,
         )

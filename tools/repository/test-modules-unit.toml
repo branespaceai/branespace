@@ -202,6 +202,7 @@
 "tests.unit.extensions.test_native_record_fields" = "unit"
 "tests.unit.extensions.test_plugin_registry_recommendations" = "unit"
 "tests.unit.extensions.test_plugin_settings_domain" = "unit"
+"tests.unit.extensions.test_plugin_view_resources" = "unit"
 "tests.unit.extensions.test_plugin_views" = "unit"
 "tests.unit.extensions.test_sqlserver_record_fields" = "unit"
 "tests.unit.extensions.test_sqlserver_record_preparation" = "unit"

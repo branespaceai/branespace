@@ -269,7 +269,7 @@ class PluginViewOperationService:
             ),
             **coordinate,
         )
-        if view.bridge_version not in (2, 3):
+        if view.bridge_version not in (2, 3, 5):
             raise ValueError
         return view
 

@@ -5,10 +5,11 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { DomainRecord, DomainRecordOperations, DomainRecordType } from "../../contracts/records/domainRecords";
-import type { PluginViewOperations, PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
+import type { PluginViewAssetDescriptor, PluginViewOperations, PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import {
   SANDBOX_VIEW_PROTOCOL,
   SANDBOX_VIEW_PROTOCOL_V3,
+  SANDBOX_VIEW_PROTOCOL_V5,
   SANDBOX_VIEW_HOST_PATH,
   SANDBOX_VIEW_HOST_PROTOCOL,
   SandboxedPluginViewController,
@@ -20,12 +21,21 @@ const DECLARATION_DIGEST = `sha256:${"a".repeat(64)}`;
 const MANIFEST_DIGEST = `sha256:${"b".repeat(64)}`;
 const RUNTIME_REVISION = `sha256:${"c".repeat(64)}`;
 const RECORD_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const fileGateway = vi.hoisted(() => ({ invoke: vi.fn(), dispose: vi.fn() }));
+vi.mock("./pluginFileHost", () => ({
+  PluginFileHost: class {
+    invoke = fileGateway.invoke;
+    dispose = fileGateway.dispose;
+  },
+}));
 
 describe("ADR-153 sandboxed installed-plugin view", () => {
   beforeEach(() => {
     document.body.replaceChildren();
     vi.stubGlobal("crypto", webcrypto);
     vi.stubGlobal("MessageChannel", FakeMessageChannel);
+    fileGateway.invoke.mockReset().mockResolvedValue({ outcome: "cancelled" });
+    fileGateway.dispose.mockReset();
   });
 
   afterEach(() => {
@@ -432,6 +442,210 @@ describe("ADR-153 sandboxed installed-plugin view", () => {
     expect(responses[0]).toMatchObject({ outcome: "outcome_unknown" });
     await waitFor(() => active.terminated.mock.calls.length === 1);
   });
+
+  test("v5 remains mounted after more than 1024 completed requests", async () => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5 });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    for (let sequence = 1; sequence <= 1100; sequence += 1) {
+      now += 10_001;
+      h.pluginPort.postMessage(v5Request(h.mountNonce, sequence, "domain_records.query", { record_type_id: "example.record.v1", limit: 1 }));
+      await waitFor(() => replies.length === sequence);
+    }
+    expect(replies.every(reply => reply.outcome === "completed")).toBe(true);
+    expect(h.domainRecords.queryDomainRecords).toHaveBeenCalledTimes(1100);
+    expect(h.terminated).not.toHaveBeenCalled();
+    expect(h.pluginPort.closed).toBe(false);
+    h.controller.dispose();
+  });
+
+  test("v5 consumes identity before parsing and never settles an in-flight duplicate twice", async () => {
+    let finish!: (value: never) => void;
+    const invoke = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValue({ outcome: "completed", result: {} });
+    const h = await mountedController({}, invoke, undefined, { bridgeVersion: 5 });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    const message = v5Request(h.mountNonce, 1, "plugin.operation", { operation_id: "move", payload: {} });
+    h.pluginPort.postMessage(message);
+    await waitFor(() => invoke.mock.calls.length === 1);
+    h.pluginPort.postMessage(message);
+    h.pluginPort.postMessage({ ...message, method: "invalid", unexpected: new Blob(["duplicate"]) });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(replies).toEqual([]);
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(h.terminated).not.toHaveBeenCalled();
+    h.pluginPort.postMessage({ ...message, request_id: "2" });
+    await waitFor(() => replies.length === 1);
+    expect(replies[0]).toMatchObject({ request_id: "2", outcome: "completed" });
+    h.pluginPort.postMessage({ ...message, request_id: "3", unexpected: true });
+    await waitFor(() => replies.length === 2);
+    expect(replies[1]).toMatchObject({ request_id: "3", code: "invalid_request" });
+    finish({ outcome: "completed", result: {} } as never);
+    await waitFor(() => replies.length === 3);
+    expect(replies[2]).toMatchObject({ request_id: "1", outcome: "completed" });
+    h.pluginPort.postMessage({ ...message, request_id: "3" });
+    h.pluginPort.postMessage(message);
+    h.pluginPort.postMessage({ ...message, request_id: "5" });
+    await waitFor(() => replies.length === 4);
+    expect(replies[3]).toMatchObject({ request_id: "5", outcome: "completed" });
+    expect(invoke).toHaveBeenCalledTimes(3);
+    h.controller.dispose();
+  });
+
+  test("v5 rate refusal consumes its identity without blocking fresh requests", async () => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5 });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const message = (sequence: number) => v5Request(h.mountNonce, sequence, "domain_records.query", { record_type_id: "example.record.v1", limit: 1 });
+    for (let sequence = 1; sequence <= 65; sequence += 1) {
+      h.pluginPort.postMessage(message(sequence));
+      await waitFor(() => replies.length === sequence);
+    }
+    expect(replies[64]).toMatchObject({ request_id: "65", code: "rate_limited" });
+    now += 10_001;
+    h.pluginPort.postMessage(message(65));
+    h.pluginPort.postMessage(message(66));
+    await waitFor(() => replies.length === 66);
+    expect(replies[65]).toMatchObject({ request_id: "66", outcome: "completed" });
+    expect(h.domainRecords.queryDomainRecords).toHaveBeenCalledTimes(65);
+    h.controller.dispose();
+  });
+
+  test.each([false, true])("v5 selects a fixed worker-permission host and exact installation metadata (%s)", async workerAccess => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5, workerAccess, fileAccess: ["open", "save"] });
+    const frame = h.container.querySelector("iframe")!;
+    expect(new URL(frame.src).pathname).toBe(workerAccess ? "/plugin-worker-app-host.html" : "/plugin-app-host.html");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(h.initialization).toMatchObject({ application_protocol: SANDBOX_VIEW_PROTOCOL_V5, worker_access: workerAccess, file_access: ["open", "save"] });
+    expect(h.initialization).not.toHaveProperty("worker_bytes_base64");
+    h.controller.dispose();
+  });
+
+  test("v5 lazily verifies binary assets before releasing one Blob on the mounted port", async () => {
+    const bytes = new Uint8Array([0, 255, 128, 3]);
+    const asset: PluginViewAssetDescriptor = { role: "data", resourceId: "palette", path: "web/palette.bin", sizeBytes: bytes.byteLength, contentDigest: sha256(bytes) };
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5 }, [asset]);
+    expect(h.pluginViews.readPluginViewAsset).toHaveBeenCalledTimes(1);
+    expect(h.pluginViews.readPluginViewAsset.mock.calls[0][0].asset.role).toBe("script");
+    h.pluginViews.readPluginViewAsset.mockResolvedValueOnce({ view: h.view, asset, bytesBase64: btoa(String.fromCharCode(...bytes)) });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 1, "assets.read", { resource_id: "palette" }));
+    await waitFor(() => replies.length === 1);
+    expect(h.pluginViews.readPluginViewAsset).toHaveBeenLastCalledWith({ view: h.view, asset, signal: expect.any(AbortSignal) });
+    expect(replies[0]).toMatchObject({ outcome: "completed", result: { resourceId: "palette", kind: "data", blob: expect.any(Blob) } });
+    expect(replies[0].result.blob.size).toBe(4);
+    expect(replies[0].result.blob.type).toBe("application/octet-stream");
+    h.controller.dispose();
+  });
+
+  test("v5 refuses unknown assets, undeclared workers and bytes with the wrong digest", async () => {
+    const asset: PluginViewAssetDescriptor = { role: "data", resourceId: "palette", path: "web/palette.bin", sizeBytes: 3, contentDigest: sha256(new Uint8Array([1, 2, 3])) };
+    const worker = { ...asset, role: "worker" as const, resourceId: "worker", path: "web/worker.js" };
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5, workerAccess: false }, [asset, worker]);
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    for (const [sequence, resourceId] of [[1, "unknown"], [2, "worker"]] as const) {
+      h.pluginPort.postMessage(v5Request(h.mountNonce, sequence, "assets.read", { resource_id: resourceId }));
+      await waitFor(() => replies.length === sequence);
+      expect(replies[sequence - 1]).toMatchObject({ code: "not_found" });
+    }
+    expect(h.pluginViews.readPluginViewAsset).toHaveBeenCalledTimes(1);
+    h.pluginViews.readPluginViewAsset.mockResolvedValueOnce({ view: h.view, asset, bytesBase64: btoa("bad") });
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 3, "assets.read", { resource_id: "palette" }));
+    await waitFor(() => replies.length === 3);
+    expect(replies[2]).toMatchObject({ kind: "error" });
+    expect(replies.every(reply => !("result" in reply))).toBe(true);
+    h.controller.dispose();
+  });
+
+  test.each(["before", "after"])("v5 fences binary asset disclosure when authority changes %s fetching", async moment => {
+    const asset: PluginViewAssetDescriptor = { role: "data", resourceId: "palette", path: "web/palette.bin", sizeBytes: 3, contentDigest: sha256(new TextEncoder().encode("yes")) };
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5 }, [asset]);
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    h.pluginViews.readPluginViewAsset.mockImplementationOnce(async () => {
+      h.pluginViews.listPluginViewTypes.mockResolvedValue({ schemaVersion: 1, viewTypes: [] });
+      return { view: h.view, asset, bytesBase64: btoa("yes") };
+    });
+    if (moment === "before") h.pluginViews.listPluginViewTypes.mockResolvedValue({ schemaVersion: 1, viewTypes: [] });
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 1, "assets.read", { resource_id: "palette" }));
+    await waitFor(() => replies.length === 1 && h.terminated.mock.calls.length === 1);
+    expect(replies[0]).toMatchObject({ code: "not_current" });
+    expect(replies[0]).not.toHaveProperty("result");
+    expect(h.pluginViews.readPluginViewAsset).toHaveBeenCalledTimes(moment === "before" ? 1 : 2);
+  });
+
+  test("v5 file calls require their exact declaration and current authority before the host gateway", async () => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5, fileAccess: ["open"] });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 1, "files.save", { name: "scene.bin", media_type: "application/octet-stream", blob: new Blob(["scene"]) }));
+    await waitFor(() => replies.length === 1);
+    expect(replies[0]).toMatchObject({ code: "not_found" });
+    expect(fileGateway.invoke).not.toHaveBeenCalled();
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 2, "files.release", { target: "opaque" }));
+    await waitFor(() => replies.length === 2);
+    expect(replies[1]).toMatchObject({ code: "not_found" });
+    expect(fileGateway.invoke).not.toHaveBeenCalled();
+    const blob = new Blob([new Uint8Array(2 * 1024 * 1024)]);
+    fileGateway.invoke.mockResolvedValueOnce({ outcome: "opened", name: "scene.bin", mediaType: "application/octet-stream", blob, target: "opaque" });
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 3, "files.open"));
+    await waitFor(() => replies.length === 3);
+    expect(fileGateway.invoke).toHaveBeenCalledWith({ method: "files.open", requestId: "3" }, expect.any(AbortSignal));
+    expect(replies[2]).toMatchObject({ outcome: "completed", result: { outcome: "opened", blob } });
+    h.pluginViews.listPluginViewTypes.mockResolvedValue({ schemaVersion: 1, viewTypes: [] });
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 4, "files.open"));
+    await waitFor(() => replies.length === 4 && h.terminated.mock.calls.length === 1);
+    expect(fileGateway.invoke).toHaveBeenCalledOnce();
+    expect(fileGateway.dispose).toHaveBeenCalledOnce();
+  });
+
+  test("v5 releases a saved target through the host without accepting file bytes", async () => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5, fileAccess: ["save"] });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    fileGateway.invoke.mockResolvedValueOnce({ outcome: "released" });
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 1, "files.release", { target: "opaque" }));
+    await waitFor(() => replies.length === 1);
+    expect(fileGateway.invoke).toHaveBeenCalledWith({ method: "files.release", requestId: "1", target: "opaque" }, expect.any(AbortSignal));
+    expect(replies[0]).toMatchObject({ outcome: "completed", result: { outcome: "released" } });
+    h.controller.dispose();
+  });
+
+  test("v5 accepts file snapshots with MIME parameters through the actual bridge", async () => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5, fileAccess: ["save", "export"] });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    const blob = new Blob(["scene text"], { type: "text/plain;charset=utf-8" });
+    fileGateway.invoke.mockResolvedValue({ outcome: "download_started" });
+    for (const [index, method] of ["files.save", "files.export"].entries()) {
+      h.pluginPort.postMessage(v5Request(h.mountNonce, index + 1, method, { name: "scene.txt", media_type: blob.type, blob }));
+      await waitFor(() => replies.length === index + 1);
+      expect(replies[index]).toMatchObject({ outcome: "completed", result: { outcome: "download_started" } });
+      expect(fileGateway.invoke).toHaveBeenLastCalledWith(expect.objectContaining({ method, mediaType: blob.type, blob }), expect.any(AbortSignal));
+    }
+    h.controller.dispose();
+  });
+
+  test.each(["opened", "saved"])("v5 preserves late file %s uncertainty without disclosing stale bytes", async outcome => {
+    const h = await mountedController({}, undefined, undefined, { bridgeVersion: 5, fileAccess: ["open", "save"] });
+    const replies: any[] = [];
+    h.pluginPort.onmessage = event => replies.push(event.data);
+    fileGateway.invoke.mockImplementationOnce(async () => {
+      h.pluginViews.listPluginViewTypes.mockResolvedValue({ schemaVersion: 1, viewTypes: [] });
+      return outcome === "opened" ? { outcome, name: "scene.bin", mediaType: "application/octet-stream", blob: new Blob(["scene"]) } : { outcome, name: "scene.bin" };
+    });
+    h.pluginPort.postMessage(v5Request(h.mountNonce, 1, outcome === "opened" ? "files.open" : "files.save", outcome === "opened" ? {} : { name: "scene.bin", media_type: "application/octet-stream", blob: new Blob(["scene"]) }));
+    await waitFor(() => replies.length === 1 && h.terminated.mock.calls.length === 1);
+    expect(replies[0]).toMatchObject({ result: { outcome: outcome === "opened" ? "refused" : "outcome_unknown" } });
+    expect(replies[0].result).not.toHaveProperty("blob");
+  });
 });
 
 async function mountedController(
@@ -439,6 +653,7 @@ async function mountedController(
   operation?: (id: string, payload: never, signal: AbortSignal) => Promise<never>,
   contextual?: SandboxedPluginContextualGateway,
   viewOverrides: Partial<PluginViewTypeDescriptor> = {},
+  additionalAssets: readonly PluginViewAssetDescriptor[] = [],
 ) {
   const source = 'window.addEventListener("message",function(){});';
   const sourceBytes = new TextEncoder().encode(source);
@@ -452,6 +667,7 @@ async function mountedController(
     } : {}),
     ...viewOverrides,
   };
+  view.assets = [...view.assets, ...additionalAssets];
   const pluginViews = {
     listPluginViewTypes: vi.fn().mockResolvedValue({ schemaVersion: 1, viewTypes: [view] }),
     readPluginViewAsset: vi.fn().mockResolvedValue({
@@ -491,7 +707,7 @@ async function mountedController(
           challenge,
         });
         pluginPort.postMessage({
-          protocol: contextual ? SANDBOX_VIEW_PROTOCOL_V3 : operation ? "branespace.sandbox_view.bridge.v2" : SANDBOX_VIEW_PROTOCOL,
+          protocol: install.application_protocol ?? SANDBOX_VIEW_PROTOCOL,
           kind: "ready",
           mount_nonce: install.mount_nonce,
         });
@@ -521,7 +737,14 @@ async function mountedController(
     presentations,
     domainRecords,
     terminated,
+    view,
+    initialization: initialization!,
+    container,
   };
+}
+
+function v5Request(mountNonce: string, sequence: number, method: string, fields: Record<string, unknown> = {}) {
+  return { protocol: SANDBOX_VIEW_PROTOCOL_V5, kind: "request", mount_nonce: mountNonce, request_id: String(sequence), method, ...fields };
 }
 
 function contextualGateway() {

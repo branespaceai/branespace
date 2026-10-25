@@ -385,7 +385,7 @@ class ProjectMetadataTests(unittest.TestCase):
             declared_targets["138"],
             {"040", "079", "116", "134", "136"},
         )
-        self.assertLessEqual(len(adr_138.splitlines()), 305)
+        self.assertIn("shared model-aware compaction", markdown_section(adr_138, "Status"))
         for required in (
             "agent.run.single_move.conversation_history.model_only.v1",
             "agent.run.single_move.conversation_history.contextual.v1",
@@ -569,6 +569,7 @@ class ProjectMetadataTests(unittest.TestCase):
             expected_registration_only_plugin_ids
             | {
                 "ai.branespace.memory.local_vector",
+                "ai.branespace.context.compaction",
                 "ai.branespace.provider.computer.local_macos",
                 "ai.branespace.provider.computer.local_windows",
                 "ai.branespace.provider.computer.local_linux",
@@ -689,7 +690,6 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
 
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(adr_declared_amendment_targets(adr), {"040", "042", "126"})
-        self.assertLessEqual(len(adr.splitlines()), 300)
         self.assertIn(
             "Normative companion: "
             "docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md",

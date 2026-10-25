@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from branespace.kernel.domain.extensions.runtime_artifacts import MAX_RUNTIME_ARTIFACT_FILE_BYTES
 from branespace.surfaces.http.features.extensions.plugin_views.contracts import (
     PluginViewAssetProjection,
     PluginViewTypeCatalogProjection,
@@ -20,10 +21,29 @@ class PluginViewAssetReadRequest(BaseModel):
     manifest_digest: str
     activation_lifecycle_revision: int = Field(ge=1)
     runtime_artifact_revision: str
-    asset_role: Literal["script", "style"]
+    asset_role: Literal["script", "style", "worker", "data"]
+    resource_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$",
+    )
     path: str
-    size_bytes: int = Field(ge=1, le=4 * 1_024 * 1_024)
+    size_bytes: int = Field(ge=0, le=MAX_RUNTIME_ARTIFACT_FILE_BYTES)
     content_digest: str
+
+    @model_validator(mode="after")
+    def resource_coordinate(self) -> PluginViewAssetReadRequest:
+        if self.size_bytes == 0 and self.asset_role != "data":
+            raise ValueError("Executable and stylesheet assets must not be empty.")
+        if self.asset_role in ("worker", "data"):
+            if self.resource_id is None:
+                raise ValueError("Resource assets require resource_id.")
+        elif "resource_id" in self.model_fields_set:
+            raise ValueError("Entry assets cannot include resource_id.")
+        if self.asset_role == "style" and self.size_bytes > 1_048_576:
+            raise ValueError("Stylesheet asset exceeds its bound.")
+        return self
 
 
 class PluginViewOperationRequest(BaseModel):
@@ -76,7 +96,8 @@ class PluginViewAssetResponse(BaseModel):
     manifest_digest: str
     activation_lifecycle_revision: int
     runtime_artifact_revision: str
-    asset_role: Literal["script", "style"]
+    asset_role: Literal["script", "style", "worker", "data"]
+    resource_id: str | None = None
     path: str
     size_bytes: int
     content_digest: str

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig, loadEnv, type ViteDevServer } from "vite";
@@ -16,6 +17,17 @@ const PLUGIN_VIEW_HOST_BYTES = readFileSync(
   new URL("./public/plugin-view-host.html", import.meta.url),
 );
 const PLUGIN_VIEW_CHILD_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+const PLUGIN_APP_BOOTSTRAP_PATH = "/plugin-app-bootstrap.js";
+const PLUGIN_APP_BOOTSTRAP_BYTES = readFileSync(new URL(`./public${PLUGIN_APP_BOOTSTRAP_PATH}`, import.meta.url));
+const PLUGIN_APP_SCRIPT_HASH = createHash("sha256").update(PLUGIN_APP_BOOTSTRAP_BYTES).digest("base64");
+const PLUGIN_APP_CSP = (workers: boolean) => `default-src 'none'; script-src 'sha256-${PLUGIN_APP_SCRIPT_HASH}' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; font-src blob:; media-src blob:; object-src 'none'; frame-src 'none'; worker-src ${workers ? "blob:" : "'none'"}; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`;
+const FIXED_PLUGIN_HOSTS = new Map([
+  [PLUGIN_VIEW_HOST_PATH, { bytes: PLUGIN_VIEW_HOST_BYTES, policy: PLUGIN_VIEW_CHILD_CSP }],
+  ...["/plugin-app-host.html", "/plugin-worker-app-host.html"].map(path => [path, {
+    bytes: readFileSync(new URL(`./public${path}`, import.meta.url)), policy: PLUGIN_APP_CSP(path === "/plugin-worker-app-host.html"),
+  }] as const),
+  [PLUGIN_APP_BOOTSTRAP_PATH, { bytes: PLUGIN_APP_BOOTSTRAP_BYTES, policy: "default-src 'none'" }],
+]);
 
 function fixedPluginViewHost() {
   return {
@@ -23,11 +35,17 @@ function fixedPluginViewHost() {
     configureServer(server: { middlewares: { use: (handler: (request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse, next: () => void) => void) => void } }) {
       server.middlewares.use((request, response, next) => {
         const target = new URL(request.url ?? "/", "http://127.0.0.1");
-        if (target.pathname !== PLUGIN_VIEW_HOST_PATH) {
+        if (target.origin !== "http://127.0.0.1") {
+          response.statusCode = 404; response.end("Not found."); return;
+        }
+        let decodedPath;
+        try { decodedPath = decodeURIComponent(target.pathname).replace(/^\/+/, "/"); } catch { next(); return; }
+        const fixed = FIXED_PLUGIN_HOSTS.get(decodedPath);
+        if (fixed === undefined) {
           next();
           return;
         }
-        if (target.search !== "") {
+        if (request.url !== decodedPath) {
           response.statusCode = 404;
           response.end("Not found.");
           return;
@@ -39,18 +57,20 @@ function fixedPluginViewHost() {
           return;
         }
         response.statusCode = 200;
-        response.setHeader("Content-Type", "text/html; charset=utf-8");
-        response.setHeader("Content-Length", String(PLUGIN_VIEW_HOST_BYTES.byteLength));
+        const bootstrap = decodedPath === PLUGIN_APP_BOOTSTRAP_PATH;
+        response.setHeader("Content-Type", bootstrap ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
+        response.setHeader("Content-Length", String(fixed.bytes.byteLength));
         response.setHeader("Cache-Control", "no-store");
-        response.setHeader("Content-Security-Policy", PLUGIN_VIEW_CHILD_CSP);
+        response.setHeader("Content-Security-Policy", fixed.policy);
         response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-        response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+        response.setHeader("Cross-Origin-Resource-Policy", bootstrap ? "cross-origin" : "same-origin");
+        if (bootstrap) response.setHeader("Access-Control-Allow-Origin", "*");
         response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
         response.setHeader("Referrer-Policy", "no-referrer");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("X-DNS-Prefetch-Control", "off");
         response.setHeader("X-Frame-Options", "SAMEORIGIN");
-        response.end(request.method === "HEAD" ? undefined : PLUGIN_VIEW_HOST_BYTES);
+        response.end(request.method === "HEAD" ? undefined : fixed.bytes);
       });
     },
   };

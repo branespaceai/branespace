@@ -6,6 +6,13 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on the owner's 2026-10-25 instruction, coordinated with
+ADR-118: an opt-in v5 workspace app may present human-directed physical-file
+actions, read verified packaged resources and use dedicated browser workers.
+Its ordered request identities support long sessions without lifetime request
+accumulation. Artifact-backed projects and delegated/autonomous file writes are
+not part of this amendment; v1-v4 retain their exact contracts.
+
 Amended in place on the owner's 2026-10-04 instruction: eligible v4 captured
 results open automatically, replacing their repeated pre-mount consent step.
 A browser-local per-particle opt-out restores explicit opening. This changes
@@ -87,6 +94,83 @@ opaque-origin frames, and remote web apps have materially different tradeoffs,
 and the existing ADRs intentionally defer this choice.
 
 ## Decision
+
+### Interactive Workspace Apps (v5, 2026-10-25)
+
+The concrete consumer is an installed 3D editor requiring ordinary disk files,
+packaged binary assets and interactive background computation. Raising record
+limits cannot supply those browser capabilities. A bounded amendment to this
+existing application boundary is sufficient; no new ADR identity, kernel
+filesystem service, artifact project model or normative companion is introduced.
+
+An opt-in `bridge_version: 5` workspace view retains v2's declared record and
+same-plugin capability operations and adds closed `file_access`, `worker_access`
+and named `resources` declarations. They participate in the exact manifest and
+view declaration identity. Earlier versions cannot request these additions.
+Resources are worker scripts or binary data already named in the release's
+ADR-118 runtime-artifact set. Staging, whole-release identity, current activation
+and per-asset browser digest checks remain mandatory. The existing runtime
+package bounds apply to v5 scripts and resources; they are not document limits.
+
+File access declares eligibility to present a human action, not filesystem
+authority. The plugin may propose Open, Save, Save As or Export and supply one
+immutable Blob snapshot. Only a fresh trusted Shell button and, when selecting
+a file, the browser's user-controlled picker initiate the operation. Every Save
+to a previous selection still requires that trusted action. View consent,
+plugin timers, bridge messages and saved target tokens cannot approve a write.
+This is a narrow human presentation operation, like the Shell's ordinary file
+download; autonomous effects still require registered capabilities and policy.
+
+The file belongs to the filesystem selected by the person using the Shell,
+including a mounted filesystem available to that browser. It is never a path
+on the Core server. No backend file route, artifact import, semantic record or
+database write is implied. Artifact storage may be an independent future choice.
+Raw paths and native file handles stay in trusted Shell memory. A random token
+may identify only a live mount's previously selected save destination; it gives
+no path selection, directory access, silent read or automatic write authority.
+Teardown, release drift and revocation retire all such tokens and pending UI.
+
+V5 permits structured-cloned immutable Blob values only in the closed file and
+resource messages. Metadata retains finite validation bounds. The host admits
+one file action at a time, retains a finite set of destination handles, and
+passes Blob data to native streaming/file APIs without converting whole files
+to JSON, base64 or an in-memory byte array. Browser and available-memory limits
+remain; Core's 64 KiB record and operation bounds do not limit physical files.
+The approved snapshot and exact live release are rechecked before disclosure
+or writing. Successful writable-stream close proves `saved`; handing a Blob to
+the browser downloader proves only `download_started`. Cancellation before an
+effect is distinct from uncertainty after destination selection or write entry.
+Late completion, timeout and teardown never promise rollback or automatic retry.
+Browsers without native save handles expose Download a copy explicitly.
+
+Worker-enabled v5 mounts use a separate fixed, release-owned host policy with
+`worker-src blob:`; other mounts continue to deny workers. Both retain the
+opaque `allow-scripts` sandbox, network denial and no Shell-origin authority.
+The shared fixed bootstrap is hash/SRI-pinned. Before executing any plugin byte,
+it applies an additional restrictive script policy that retires the initial
+external-hash allowance; removing the meta element cannot loosen that policy.
+Verified named worker resources provide provenance and an author loading API.
+Arbitrary plugin JavaScript can also construct local blob/nested workers once
+compute is admitted: declarations are not a hard code allowlist or worker/CPU/
+RAM/GPU quota. Workers receive no native file handles or independent authority.
+Closing the frame retires its computation; shared/service workers, detached
+background jobs and cross-origin-isolated shared memory are not admitted here.
+Verified data resources may become child-local Blob URLs for images, fonts and
+media. No remote asset fetch or arbitrary Shell URL is introduced.
+
+V5 uses a canonical positive safe-integer sequence as request identity, bound
+to the mount nonce. The host synchronously advances a scalar high-water mark
+before payload validation, rate admission or asynchronous dispatch; gaps are
+allowed, old or duplicate sequences are silently discarded. Only the first
+admitted correlation can settle a pending action. This replaces the lifetime
+identity Set for v5 while retaining finite concurrency/rate limits and replay
+rejection. Client helpers never automatically resend uncertain effects. V1-v4
+opaque request identities retain their existing bounded profile until migrated.
+
+The tradeoff is browser-dependent picker support and explicit human interaction
+for every physical-file action. It delivers ordinary files without imposing an
+artifact database or weakening the Core capability boundary. A blanket trusted
+frame, same-origin plugin execution and implicit filesystem grants are rejected.
 
 ### Completed Tool-Result Views (v4)
 

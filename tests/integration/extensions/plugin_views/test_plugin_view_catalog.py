@@ -32,6 +32,77 @@ PLUGIN_ID = "ai.example.board"
 
 
 class PluginViewCatalogTests(unittest.TestCase):
+    def test_v5_catalog_and_named_binary_resources_retain_exact_release_custody(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home = initialized_home(root)
+            sources = root / "plugins"
+            _write_plugin(sources, script="globalThis.editor = true;")
+            manifest_path = sources / "board/plugin.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["runtime_artifacts"] += ["mesh.bin", "compute.js"]
+            manifest["view_types"][0].update(
+                bridge_version=5,
+                file_access=["save", "open"],
+                worker_access=True,
+                resources=[
+                    {"resource_id": "mesh", "path": "mesh.bin", "kind": "data"},
+                    {"resource_id": "compute", "path": "compute.js", "kind": "worker"},
+                ],
+            )
+            manifest_path.write_text(json.dumps(manifest))
+            (sources / "board/mesh.bin").write_bytes(b"\xff\x00\x80")
+            (sources / "board/compute.js").write_text("onmessage = () => postMessage(42);")
+            activation = _activate(home, sources)
+            self.assertTrue(activation.activated, activation.failure_detail)
+            endpoint = AppPluginViewEndpoint(
+                app_home=home,
+                plugin_source_roots=(sources,),
+                storage_provider=sqlite_storage_provider(home),
+            )
+            (view,) = endpoint.list_view_types().view_types
+            self.assertEqual(view["file_access"], ["open", "save"])
+            self.assertTrue(view["worker_access"])
+            self.assertNotIn("resource_id", view["assets"][0])
+            asset = next(item for item in view["assets"] if item.get("resource_id") == "mesh")
+            coordinate = {
+                key: view[key]
+                for key in (
+                    "declaring_plugin_id",
+                    "plugin_version",
+                    "view_type_id",
+                    "declaration_digest",
+                    "manifest_digest",
+                    "activation_lifecycle_revision",
+                    "runtime_artifact_revision",
+                )
+            }
+            coordinate.update(
+                {
+                    "asset_role": asset["role"],
+                    **{key: value for key, value in asset.items() if key != "role"},
+                }
+            )
+            result = endpoint.read_asset(**coordinate)
+            self.assertEqual(result.resource_id, "mesh")
+            self.assertEqual(base64.b64decode(result.bytes_base64), b"\xff\x00\x80")
+            for change in (
+                {"resource_id": "compute"},
+                {"resource_id": None},
+                {"asset_role": "worker"},
+                {"content_digest": "sha256:" + "0" * 64},
+            ):
+                with self.subTest(change=change), self.assertRaises(PluginViewAssetNotFound):
+                    read_activated_plugin_view_asset(
+                        app_home=home,
+                        plugin_source_roots=(sources,),
+                        storage_provider=sqlite_storage_provider(home),
+                        **(coordinate | change),
+                    )
+            manifest["view_types"][0]["file_access"] = ["open"]
+            manifest_path.write_text(json.dumps(manifest))
+            self.assertEqual(endpoint.list_view_types().view_types, ())
+
     def test_contextual_catalog_binds_subject_to_current_record_declaration(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -288,12 +359,29 @@ def _activate(app_home: Path, source_root: Path, *, plugin_id: str = PLUGIN_ID):
         plugin_source_roots=(source_root,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
-    return activate_plugin(
+    arguments = dict(
         home=app_home,
         plugin_id=plugin_id,
         plugin_source_roots=(source_root,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+    result = activate_plugin(**arguments)
+    from branespace.kernel.services.extensions.plugins.activation import (
+        ACTIVATION_RECORD_SCHEMA_REQUIRED,
+    )
+
+    if result.failure_code != ACTIVATION_RECORD_SCHEMA_REQUIRED:
+        return result
+    from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+        prepare_record_schema_under_maintenance,
+    )
+    from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+    with personal_storage_maintenance(app_home) as custody:
+        prepare_record_schema_under_maintenance(
+            home=app_home, plugin_id=plugin_id, plugin_source_roots=(source_root,), custody=custody
+        )
+    return activate_plugin(**arguments)
 
 
 if __name__ == "__main__":
