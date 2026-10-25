@@ -8,6 +8,12 @@ Accepted
 
 Amended by ADR-175 on 2026-10-05 for separately admitted Core storage adapters with their own forward migration/recovery semantics; the SQLite migration rules below remain exact.
 
+Amended with ADR-175 on 2026-10-25 at the owner's request: replace the private,
+pre-release migration history with a compact fresh-install baseline before the
+first public release. Existing development databases are not upgraded or reset
+implicitly; the owner will request their reset separately. Applied-history
+validation and forward-only rules remain unchanged for the new baseline.
+
 ## Context
 
 The local node uses SQLite for canonical kernel metadata. Schema evolution must
@@ -32,6 +38,16 @@ The runner is deliberately narrow:
 
 These rules govern the branespace kernel database. Plugin-owned migration
 execution is a separate, more restrictive storage boundary.
+
+The one-time pre-release baseline contains the final schema and required seed
+rows, without replaying retired intermediate schemas or data backfills. Its
+installation must preserve the old history's completed schema and invariants.
+Old development migration receipts remain incompatible: neither initialization
+nor maintenance may rewrite their names/checksums to admit the new baseline.
+The old source remains available in version control and retained development
+checkouts. This is not a recurring squash mechanism or a legacy-data importer.
+After this cutover, baseline resources are immutable and schema changes append
+new checksummed forward migrations under the existing runner.
 
 ## Consequences
 

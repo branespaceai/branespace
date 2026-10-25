@@ -36,6 +36,8 @@
 "tests.architecture.governance.test_permission_recovery_http_contract" = "architecture"
 "tests.architecture.governance.test_policy_storage_composition" = "architecture"
 "tests.architecture.governance.test_promptability_runtime_boundaries" = "architecture"
+"tests.architecture.governance.test_setup_authority_adr" = "architecture"
+"tests.architecture.governance.test_storage_baseline_adr" = "architecture"
 "tests.architecture.http.test_route_guard_patterns" = "architecture"
 "tests.architecture.http.test_surface_hygiene" = "architecture"
 "tests.architecture.memory.test_accepted_memory_manager_adr" = "architecture"

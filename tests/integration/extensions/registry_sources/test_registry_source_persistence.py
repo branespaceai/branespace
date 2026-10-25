@@ -211,9 +211,13 @@ class PluginRegistrySourcePersistenceTests(unittest.TestCase):
         )
 
     def test_migration_adds_empty_unseeded_registry_source_projection(self) -> None:
-        migrations = [migration for migration in load_migrations() if migration.version == "0018"]
+        migrations = [
+            migration
+            for migration in load_migrations()
+            if migration.name == "extensions_observability"
+        ]
 
-        self.assertEqual([migration.name for migration in migrations], ["plugin_registry_sources"])
+        self.assertEqual([migration.name for migration in migrations], ["extensions_observability"])
         self.assertEqual(
             self.store.list_records(limit=101, after_source_id=None, include_deleted=True),
             (),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import http.client
+import json
 import queue
 import select
 import shutil
@@ -22,7 +23,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.supervisor import _reserve_loopback_listener
+from branespace.kernel.domain.extensions.plugins import PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
+from tests.integration.domain_records import test_domain_record_commands as record_fixture
 from tests.integration.governance.authority import (
     test_development_shell_recovery as browser_fixture,
 )
@@ -51,12 +55,30 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
             PLUGIN_ID, additional_plugin_source=PLUGIN_SOURCE, runtime_after_activation=True
         )
 
+    def test_record_activation_handoff_prepares_then_activates_after_process_settlement(self):
+        source = Path(self.enterContext(tempfile.TemporaryDirectory())) / "catalog"
+        record_fixture._write_plugin(source)
+        plugin = source / "catalog_item"
+        (plugin / "runtime_fixture.py").write_text("def register(context):\n    pass\n")
+        manifest_path = plugin / "plugin.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["entrypoints"] = {"python": "runtime_fixture:register"}
+        manifest["runtime_artifacts"] = ["runtime_fixture.py"]
+        manifest_path.write_text(json.dumps(manifest) + "\n")
+        self._assert_real_cli_rollover(
+            record_fixture.PLUGIN_ID,
+            additional_plugin_source=plugin,
+            runtime_after_activation=True,
+            record_preparation=True,
+        )
+
     def _assert_real_cli_rollover(
         self,
         plugin_id,
         *,
         additional_plugin_source=None,
         runtime_after_activation=False,
+        record_preparation=False,
         operations=("install", "enable", "activate", "disable"),
     ):
         proof = browser_fixture.DevelopmentShellRecoveryTests()
@@ -218,7 +240,19 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                 result = client.post(
                     f"/api/v1/plugins/{plugin_id}/{operation}", json=identity, headers=headers
                 )
-                self.assertEqual(result.status_code, 200, f"{operation} rejected: {result.text}")
+                pending_preparation = record_preparation and operation == "activate"
+                self.assertEqual(
+                    result.status_code,
+                    202 if pending_preparation else 200,
+                    f"{operation} rejected: {result.text}",
+                )
+                if pending_preparation:
+                    self.assertTrue(result.json()["preparation_accepted"])
+                    self.assertNotIn("activated", result.json())
+                    self.assertEqual(result.headers["cache-control"], "no-store")
+                    self.assertRegex(
+                        result.json()["runtime_artifact_revision"], r"^sha256:[0-9a-f]{64}$"
+                    )
                 if operation == "install":
                     self.assertEqual(result.json()["runtime_reconciliation"], "not_required")
                     continue
@@ -245,7 +279,9 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                         break
                     time.sleep(0.1)
                 self.assertNotEqual(
-                    current["generation_id"], old_generation, "Core generation was not replaced"
+                    current["generation_id"],
+                    old_generation,
+                    f"{operation}: Core generation was not replaced; " + "".join(diagnostics),
                 )
                 self.assertEqual(current["supervisor_lifetime_id"], first_lifetime)
                 self.assertEqual(current["presenter_session"]["binding_id"], proof.binding_id)
@@ -269,6 +305,17 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                 self.assertEqual(
                     active["runtime_loaded"], runtime_after_activation and operation == "activate"
                 )
+                if pending_preparation:
+                    storage = select_core_storage(proof.home).conversation_storage()
+                    with storage.runtime_session(readonly=True) as session, session.read_snapshot():
+                        successes = [
+                            event
+                            for event in session.events.list_events()
+                            if event.event_type == PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
+                            and event.payload["plugin_id"] == plugin_id
+                        ]
+                    self.assertEqual(len(successes), 1)
+                    self.assertEqual(successes[0].actor_id, "local.node.operator")
                 self.assertEqual(drain_failures, [], "request drain emitted an ASGI failure")
             self.assertNotEqual(current["generation_id"], first_generation)
             # No replacement minted a second trusted launch, and Vite was never owned.

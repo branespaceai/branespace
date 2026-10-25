@@ -1,3 +1,4 @@
+import { Show, createSignal, onCleanup } from "solid-js";
 import { render } from "solid-js/web";
 import { redeemStorageSetupAuthority } from "../bridge/onboarding/storageSetupAuthority";
 import { createStorageSetupOperations } from "../bridge/onboarding/storageSetupClient";
@@ -9,14 +10,37 @@ import "../styles/foundation/tokens.css";
 import "../styles/chrome/layout.css";
 
 /** Separate entry: no normal Shell session, persisted binding or Core startup. */
-export async function startStorageSetup(launch: CapturedStorageSetupFragment): Promise<void> {
+export async function startStorageSetup(launch: CapturedStorageSetupFragment): Promise<() => void> {
   applyShellAppearance(savedShellAppearance());
   const root = document.getElementById("root");
   if (!(root instanceof HTMLElement)) throw new Error("Branespace setup root was not found.");
   let operations: StorageSetupOperations | undefined;
-  try { operations = createStorageSetupOperations(await redeemStorageSetupAuthority(launch)); }
-  catch { /* A lost exchange is not replayed; native re-open issues new authority. */ }
+  const [active, setActive] = createSignal<StorageSetupOperations>();
+  let retired = false;
+  const retire = () => { if (!retired) { retired = true; operations?.dispose(); } };
+  const pagehide = () => { retire(); setActive(undefined); };
+  // Fence the page before a one-use exchange can be in flight. A response
+  // arriving after navigation must never restore setup custody in browser history.
+  window.addEventListener("pagehide", pagehide);
+  try {
+    const authority = await redeemStorageSetupAuthority(launch);
+    if (retired) authority.dispose();
+    else {
+      try { operations = createStorageSetupOperations(authority); setActive(operations); }
+      catch { authority.dispose(); }
+    }
+  } catch { /* A lost exchange is not replayed; native re-open issues new authority. */ }
   root.replaceChildren();
-  try { render(() => <StorageSetup operations={operations} />, root); }
-  catch (error) { operations?.dispose(); throw error; }
+  try {
+    return render(() => {
+      // The page owns session custody. Replacing a presentation (including a
+      // development hot update) must not revoke the shared setup credentials.
+      onCleanup(() => { window.removeEventListener("pagehide", pagehide); retire(); });
+      return <Show when={active()} keyed fallback={<StorageSetup />}>
+        {session => <StorageSetup operations={session} />}
+      </Show>;
+    }, root);
+  } catch (error) {
+    window.removeEventListener("pagehide", pagehide); retire(); throw error;
+  }
 }

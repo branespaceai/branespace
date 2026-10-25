@@ -183,6 +183,7 @@ class HttpServices:
     lifespan_startup_service: LifespanStartupService | None = None
     request_drain_signal: HttpRequestDrainSignal | None = None
     request_runtime_rollover: Callable[[], bool] | None = None
+    request_record_preparation: Callable[[], bool] | None = None
     runtime_restart_command: RuntimeRestartCommand | None = None
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     local_identity_reader: LocalIdentityReader | None = None

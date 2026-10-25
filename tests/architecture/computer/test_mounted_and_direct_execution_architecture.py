@@ -689,9 +689,9 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 
-    def test_migration_allocates_only_the_three_accepted_scalar_tables(self) -> None:
+    def test_baseline_allocates_only_execution_authority_and_reservation_tables(self) -> None:
         migration_path = (
-            PACKAGE_ROOT / "data_layer/sqlite/migrations/computer/0011_computer_execution.sql"
+            PACKAGE_ROOT / "data_layer/sqlite/migrations/baseline/0007_computer_execution.sql"
         )
         source = migration_path.read_text(encoding="utf-8")
         table_names = {
@@ -709,6 +709,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
                 "computer_supervised_challenges",
                 "computer_supervised_authorities",
                 "computer_execution_operations",
+                "computer_execution_physical_resource_reservations",
             },
         )
         for forbidden in (

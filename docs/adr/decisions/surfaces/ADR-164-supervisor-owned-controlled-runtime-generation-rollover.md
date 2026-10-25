@@ -6,6 +6,8 @@ Date: 2026-09-05
 
 Accepted
 
+Amended by ADR-175 on 2026-10-25 for a separate pending native record-preparation
+handoff before activation success; ordinary post-success rollover remains unchanged.
 Amended by ADR-174 on 2026-10-05 for separate managed namespace/maintenance authority; local supervisor rollover cannot elect a service or run enterprise DDL.
 
 Accepted on 2026-09-05 to remove manual restarts after plugin replacement.
@@ -28,10 +30,9 @@ Builds on ADR-008, ADR-123, ADR-126, ADR-147, and ADR-162.
 
 ## Context
 
-ADR-008 separates durable lifecycle from availability; ADR-016 freezes generations.
-Valid Profiles may need restart. ADR-162 owns listeners/renewal; ADR-123/147 own
-effect settlement. This defect changes supervisor ownership, exit meaning and Shell
-trust, meeting the admission gate; operator recovery is a second consumer.
+ADR-008 owns durable lifecycle; ADR-016 freezes generations. ADR-162 owns listeners
+and renewal; ADR-123/147 own effect settlement. Valid Profiles and operator recovery
+need controlled replacement, changing supervisor ownership, exit meaning and Shell trust.
 
 ## Decision
 
@@ -69,7 +70,7 @@ the durable unverified recovery notice. There is no database repair or replay.
 ### Durable Success May Request Reconciliation
 The existing lifecycle command remains the sole owner of install, enable,
 disable, activation, migration, artifact staging, event append, and strict
-readback. A runtime rollover is eligible only after that command returns a
+readback. An ordinary runtime rollover is eligible only after that command returns a
 durably proven successful projection whose closed result says that the current
 process generation requires reconciliation.
 
@@ -107,40 +108,40 @@ shutdown, or replacement startup later fails. Core does not roll it back,
 repeat the lifecycle command, restore an old release, or reinterpret a missing
 response as failure.
 
+### Native record preparation before activation (2026-10-25 amendment)
+
+An authenticated exact Web activation may admit one pending native preparation handoff
+when ADR-013/175 require record-schema maintenance; this is not activation success.
+Before responding, it reserves idle admission, exempting only the initiating HTTP response;
+all other finite HTTP work, workers and agents must settle. The native owner captures the
+exact request. After response handling it proves graceful shutdown and releases shared
+storage custody, then acquires exclusive maintenance and revalidates exact instance/history,
+plugin source/artifact/declarations and preserved HTTP actor/Origin authority. It invokes
+shared adapter preparation and activation rules once, never substituting CLI authority.
+Only supported installed or fixed-origin development supervisors with proven custody
+transition may own this handoff; unsupported or unsupervised hosts refuse actionably before effects.
+Only durable activation outcome and verified new-runtime correspondence prove success.
+Lost or cancelled responses and ambiguous settlement never authorize automatic replay.
+
 ### One-Shot Post-Response Rollover
 
-For an eligible managed response, the HTTP surface marks the request only after
-durable lifecycle success. The outer response finalizer invokes the host
-requester after response handling returns or raises, and therefore after the
-final body-send attempt when one occurs. A response-construction failure or
-client disconnect cannot leave a proven lifecycle transition indefinitely
-dependent on delivery of its success response. No response is delayed until
-replacement startup, and no browser acknowledgment is treated as durable truth.
-Once synchronous lifecycle dispatch begins, route cancellation is recorded
-while that command settles. An eligible durable success arms rollover before
-the cancellation is restored to the request task; a rejected or failed command
-does not arm rollover. Cancellation never causes the lifecycle command to be
-replayed.
-The requester is process-local, host-owned, and one-shot for that Core
-generation. Concurrent eligible responses coalesce at one atomic arm. Only the
-winner sets one internal graceful-exit latch. A later caller observes that
-rollover is already armed and does not change the requested transition. This
-prevents duplicate responses from escalating or restarting orderly shutdown.
-The supervised Uvicorn adapter consumes that latch through its event-loop-owned
-shutdown path, sets both `request_drain_signal` and `should_exit`, and enters
-the existing Core shutdown path. HTTP admission drains, the application
-lifespan fences new sequential and computer work, presenter and binding custody
-closes, live sequential and computer execution settles under their existing
-deadlines, workers stop, and the mounted runtime stops. This decision creates
-no second shutdown coordinator and no plugin lifecycle hook for process
-control.
-
-Known outcomes retain their existing durable terminal facts. If dispatch,
-provider custody, external effect, worker settlement, terminal commit, or
-readback cannot be proved, the owning contract preserves `outcome_unknown` or
-its exact nonterminal uncertainty state. Rollover never retries an Agent Run,
-Move, provider call, computer operation, migration, lifecycle command, or other
-possibly performed effect.
+For ordinary reconciliation, the HTTP surface marks the request only after durable lifecycle success.
+The outer response finalizer invokes the host requester after response handling returns or raises,
+after the final body-send attempt when one occurs. Delivery failure cannot hold a proven transition
+indefinitely; responses do not await replacement and browser acknowledgment is not durable truth.
+Once synchronous dispatch begins, cancellation waits for settlement. Eligible durable success arms
+rollover before cancellation returns; rejected or failed commands do not arm it or replay dispatch.
+The process-local, host-owned requester is one-shot for that Core generation. Concurrent responses
+coalesce atomically. Only the winner sets one internal graceful-exit latch; duplicates cannot restart
+or escalate shutdown. The supervised Uvicorn adapter consumes the latch on its event loop and
+sets both `request_drain_signal` and `should_exit`, using the existing shutdown path. HTTP admission
+drains; application lifespan fences new sequential/computer work, closes presenter/binding custody,
+settles live execution under existing deadlines, and stops workers/runtime. No second shutdown
+coordinator or plugin process-control hook follows.
+Known outcomes retain durable terminal facts. Unproved dispatch, provider custody, external effect,
+worker settlement, terminal commit or readback preserves `outcome_unknown` or its exact nonterminal
+state. Rollover never retries an Agent Run, Move, provider call, computer operation, migration,
+lifecycle command or other possibly performed effect.
 
 ### Exact Exit Classification And Whole-Pair Replacement
 
@@ -159,7 +160,7 @@ Exit zero, another status, an external signal without the armed requester,
 Shell exit, parent loss, and malformed or absent status remain ordinary
 shutdown or crash semantics. The reserved status is a supervised-runtime process contract. It is not a public HTTP value, plugin API, durable event,
 setting, or caller-selectable input. No new child-to-supervisor control message
-is required.
+is required for ordinary rollover.
 The installed supervisor reuses ADR-162's retained Core and Shell listeners and
 replaces the complete child pair. The development coordinator retains the Core
 listener and replaces Core only. Neither mounts the new executable release beside the
@@ -287,8 +288,7 @@ selection, Profile mutation, daemon management, or release rollback.
   snapshot; module replacement cannot provide atomic unload or settlement.
 - **Generic supervisor control.** A reusable process-control protocol is
   unnecessary: fixed host requesters and private exit statuses suffice.
-- **Overlapping Core generations.** Both could claim one home's authority and
-  workers before external-effect settlement is known.
+- **Overlapping Core generations.** Both could own the home before effect settlement.
 - **Automatic activation rollback.** Durable migrations and effects may already
   have happened; failed startup does not prove rollback safe.
 

@@ -26,10 +26,13 @@ from branespace.app.runtime.web_shell.processes import (
     WebShellLaunchError,
     _Child,
     _close_quietly,
+    complete_record_preparation,
 )
 from branespace.app.runtime.web_shell.protocol import (
+    CORE_RECORD_PREPARATION_EXIT_CODE,
     WebShellProtocolError,
     receive_core_ready_v2_frame,
+    receive_record_preparation,
 )
 from branespace.app.runtime.web_shell.supervisor import (
     WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
@@ -69,8 +72,9 @@ def run_development_server(
     if setup:
         ensure_home(app_home)
     with ExitStack() as runtime_stack:
+        storage_custody = None
         if not setup:
-            runtime_stack.enter_context(personal_storage_runtime(app_home))
+            storage_custody = runtime_stack.enter_context(personal_storage_runtime(app_home))
         return _run_development_server(
             app_home=app_home,
             host=host,
@@ -79,6 +83,7 @@ def run_development_server(
             shell_launch_url=shell_launch_url,
             storage_setup=setup,
             runtime_stack=runtime_stack,
+            storage_custody=storage_custody,
         )
 
 
@@ -91,6 +96,7 @@ def _run_development_server(
     shell_launch_url: str,
     storage_setup: bool,
     runtime_stack: ExitStack,
+    storage_custody,
 ) -> int:
     """Supervise Core only; the explicitly selected Vite process stays external.
 
@@ -146,7 +152,7 @@ def _run_development_server(
                 raise WebShellLaunchError("Storage setup launch could not continue.") from None
             if not continued or stop.is_set():
                 return 0
-            runtime_stack.enter_context(personal_storage_runtime(app_home))
+            storage_custody = runtime_stack.enter_context(personal_storage_runtime(app_home))
         first_generation = True
         while not stop.is_set():
             child, ready_descriptor = _spawn_core(
@@ -206,9 +212,37 @@ def _run_development_server(
             if stop.is_set():
                 return 0
             status = child.process.poll()
+            intent = None
+            if status == CORE_RECORD_PREPARATION_EXIT_CODE:
+                try:
+                    intent = receive_record_preparation(child)
+                except Exception:
+                    print(
+                        "Native record preparation needs attention; launch stopped.",
+                        file=sys.stderr,
+                    )
+                    return 1
             # Cleanup must complete before another authoritative Core starts.
             _shutdown_children(children)
             children.clear()
+            if stop.is_set():
+                return 0
+            if intent is not None:
+                try:
+                    complete_record_preparation(
+                        home=spec.app_home,
+                        plugin_source_roots=spec.plugin_source_roots,
+                        intent=intent,
+                        storage_custody=storage_custody,
+                    )
+                except Exception:
+                    print(
+                        "Native record preparation needs attention; launch stopped.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print("Plugin preparation completed; the Web Shell will reconnect.", flush=True)
+                continue
             if status not in {_CORE_RUNTIME_ROLLOVER_EXIT_CODE, _CORE_OPERATOR_RESTART_EXIT_CODE}:
                 print(
                     "Branespace Core stopped unexpectedly; development launch stopped.",

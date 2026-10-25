@@ -15,6 +15,7 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.plugin_api.infrastructure.core_storage_v1 import StorageSetupProbeFailure
 
 from .connection_test import ConnectionTestCredentials
 from .credentials import SetupMutation, SetupOperationFailure
@@ -244,6 +245,15 @@ class StorageSetupOwner:
                     intent = profile.prepare(payload["destination"])
                     credentials = ConnectionTestCredentials(self.home, intent, payload["passwords"])
                     profile.probe(intent, credentials)
+                except StorageSetupProbeFailure as failure:
+                    code = (
+                        getattr(failure, "code", None)
+                        if type(failure) is StorageSetupProbeFailure
+                        else None
+                    )
+                    if type(code) is not str or code not in StorageSetupProbeFailure.CODES:
+                        code = "target_unavailable"
+                    raise SetupOperationFailure(code) from None
                 except Exception:
                     raise SetupOperationFailure("target_unavailable") from None
                 finally:

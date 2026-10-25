@@ -30,7 +30,7 @@ export function parseCoreStorageInfo(value: unknown): CoreStorageInfo {
     });
   } catch { throw new TypeError("Core storage details are invalid."); }
 }
-const ERRORS: readonly StorageSetupErrorCode[] = ["setup_busy", "setup_conflict", "setup_recovery_required", "credential_unavailable", "credential_outcome_unknown", "credential_ownership_conflict", "target_unavailable", "storage_outcome_unknown", "maintenance_required", "setup_capacity"];
+const ERRORS: readonly StorageSetupErrorCode[] = ["setup_busy", "setup_conflict", "setup_recovery_required", "credential_unavailable", "credential_outcome_unknown", "credential_ownership_conflict", "target_unavailable", "operator_permissions_required", "runtime_permissions_required", "runtime_permissions_excessive", "namespace_not_empty", "storage_outcome_unknown", "maintenance_required", "setup_capacity"];
 const CREDENTIAL_STATES: readonly BootCredentialState[] = ["unentered", "write_entered", "verified", "delete_entered", "deleted"];
 const RESERVED = ["schema", "runtime_secret_ref", "operator_secret_ref"];
 const MAX_INTEGER = 2 ** 31 - 1;
@@ -156,6 +156,7 @@ export function parseStorageSetupSnapshot(value: unknown, generationId: string):
     }) });
 }
 export function createStorageSetupOperations(authority: StorageSetupAuthority): StorageSetupOperations {
+  let renewal: Promise<StorageSetupSnapshot> | undefined;
   async function call(operation: StorageSetupOperation, body: unknown): Promise<StorageSetupSnapshot> {
     const value = await authority.request(operation, body);
     try { return parseStorageSetupSnapshot(value, authority.generationId); }
@@ -163,8 +164,20 @@ export function createStorageSetupOperations(authority: StorageSetupAuthority): 
   }
   function target(intent: StorageSetupIntent) { return { intent_id: uuid(intent.intent_id), expected_revision: integer(intent.revision) }; }
   return Object.freeze({
-    expiresAt: authority.expiresAt, dispose: () => authority.dispose(),
-    inspect: () => call("inspect", {}),
+    get expiresAt() { return authority.expiresAt; },
+    get renewalExpiresAt() { return authority.renewalExpiresAt; },
+    canRenew: () => authority.canRenew(), expire: () => authority.expire(), dispose: () => authority.dispose(),
+    renew() {
+      if (renewal) return Promise.reject(new StorageSetupUnavailable());
+      const pending = authority.renew().then(() => call("inspect", {})).finally(() => {
+        if (renewal === pending) renewal = undefined;
+      });
+      renewal = pending;
+      return pending;
+    },
+    // A replacement view may arrive while the original explicit renewal is
+    // settling. Join its status read; never issue another renewal or effect.
+    inspect: () => renewal ?? call("inspect", {}),
     prepare(provider: StorageSetupChoice, destination: StorageSetupDestination | null) {
       const selected = parseChoice(provider);
       if (!selected.available || (selected.destination_kind === "local-path") !== (destination === null)) invalid();

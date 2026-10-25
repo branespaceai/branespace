@@ -22,8 +22,15 @@ ADR-162 retains fresh native pairing; ADR-134/171/172 retain historical work wit
 Owner-approved 2026-10-22: forward recovery retains admission; SQL Server uses dedicated databases.
 Owner-approved 2026-10-22: SQL Server native media uses explicit DBA-provisioned shared custody;
 final archives and recovery anchors remain private to Core ownership.
+Owner-approved 2026-10-24: explicit same-tab setup renewal uses separate memory-only proof
+within one four-hour native-session bound; ordinary Shell authority remains unchanged.
+Owner-approved 2026-10-25: ADR-013/164 admit a separate pending native record-preparation
+handoff for exact Web activation, preserving HTTP authority and exclusive maintenance.
+Owner-directed 2026-10-25: consolidate the private pre-release SQL histories into
+fresh-install baselines, coordinated with ADR-001. Preserve completed schemas and
+adapter receipt/uncertainty rules; existing development reset is a separate later action.
 Implementation authorized; acceptance qualifies no engine, artifact or deployment.
-Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162, ADR-171, ADR-172
+Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162, ADR-164, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
 
 ## Admission Gate
@@ -39,8 +46,7 @@ Builds on ADR-003, ADR-173 and ADR-174.
 
 ## Context
 
-Storage must open before database-backed activation. The owner requires all instance
-relational data in one normalized database, correcting existing split stores.
+Storage opens before database-backed activation; one normalized instance DB replaces split stores.
 
 ## Decision
 
@@ -48,8 +54,7 @@ relational data in one normalized database, correcting existing split stores.
 
 SQLite remains bundled and selected by default. Independent Core owners and managed administrators
 may select another admitted adapter; ADR-174 teammates select the service, not its DB credentials.
-Fresh development homes need no importer; future schema/provider upgrades still require recovery
-semantics.
+Fresh development homes need no importer; later schema/provider upgrades still require recovery.
 
 Storage packages are trusted host infrastructure under an independent startup lifecycle, not
 ordinary feature plugins. Inert discovery, verified artifacts and compatibility checks may be
@@ -88,6 +93,17 @@ Initialization rejects foreign/incompatible Core namespaces subject to the engin
 DB initialization and boot publication are not atomic: exact target intent and durable receipts
 reconcile them without treating missing acknowledgement as abort.
 
+Before the first public release, the five bundled adapters replace their private
+migration histories with bounded, dependency-ordered final-schema baselines.
+The baseline preserves tables, values, keys, indexes, executable guards and seed
+rows while removing retired intermediate changes. Native statement receipts and
+transactional or nontransactional DDL recovery retain their engine-owned rules.
+This one-time cutover admits fresh stores only; it does not rewrite applied
+receipts, upgrade old development stores, restore old backups across the cutover,
+or authorize a data reset. The owner's current environment remains intact until
+separately selected for reset. Subsequent baseline edits are forbidden after
+cutover; future schema evolution uses new checksummed forward migrations.
+
 Under ADR-162, one exact normal update action may delegate compatible admission for the already
 selected provider, destination, namespace and store identity. Bind old and verified candidate
 artifacts; determine forward-maintenance scope, compatibility and provider backup/recovery
@@ -110,6 +126,28 @@ creation or replaces creation-time checks. Authority verification precedes reque
 destination disclosure and credential resolution. Setup cannot select arbitrary code, SQL or another
 home, enter ordinary Core/plugin/capability/account routes, and cannot be promoted into normal Shell
 authority. No durable browser credential registry is created outside the selected Core database.
+
+The owner-approved 2026-10-24 amendment replaces mandatory native relaunch after every setup
+bearer expiry with explicit renewal by the already-authorized tab. Initial redemption may
+release a separate memory-only renewal credential, bound to the same live native process,
+home, generation, Origin and setup purpose, with an absolute four-hour limit from native
+launch. Renewal atomically consumes that credential and replaces both it and the action bearer;
+each action bearer lasts at most fifteen minutes and never exceeds the absolute limit.
+The one-use launch grant remains valid for sixty seconds. An expired action bearer, ordinary
+Shell access or a page URL alone cannot renew setup. Closing the native owner or continuing to
+normal Core retires both credentials. Reloading or closing the tab loses renewal custody;
+there is no persisted credential, automatic renewal or extension of the native-session limit.
+A lost renewal reply permits no replay. The explicit Continue setup action clears entered
+passwords and inspects current state; it never repeats a database, vault or maintenance action.
+Already-dispatched work retains its existing independent settlement and uncertainty rules.
+
+A real setup session expiring while its owner provisions a database supplies the concrete
+pressure. The durable choice is finite delegated renewal within the original native authority.
+Native relaunch on every expiry and an unauthenticated browser-to-native bridge are the
+alternatives; the former interrupts setup and the latter expands trust unnecessarily. ADR-175
+owns this boundary, with reciprocal ADR-162 metadata. This bounded amendment creates no new
+ADR, companion, durable registry or retired identity. Its tradeoff is longer in-memory setup
+renewal custody in the already-authorized tab, bounded by the original native session.
 
 Each vault-creation attempt reserves unique host-generated `os:` references and a bounded non-secret
 intent binding reference, role and ownership before effects. Creation cannot replace an existing
@@ -203,20 +241,27 @@ feature, engine profile or release by itself.
 
 ### Controlled preparation of plugin-declared record schemas
 
-The selected adapter prepares exact ADR-150 native fields, children and keys before activation
-succeeds. ADR-013 orchestrates or verifies preparation without plugin SQL, binding instance/history,
-artifact, declaration and compiler. Discovery stays inert; ordinary record sessions perform DML
-only. Separate operator authority and exclusive maintenance apply, not the online vector exception.
+ADR-013 requires selected-adapter preparation or verification of exact ADR-150 fields, children
+and keys before activation succeeds, binding instance/history, artifact, declaration and compiler.
+No plugin SQL is admitted. Discovery stays inert; ordinary record sessions perform DML only.
+Separate operator authority and exclusive maintenance apply, not the online vector exception.
 Active work postpones preparation; a managed operator may prepare the same schema before activation.
-
-Normalized intent, expected catalog objects and outcome reside in the selected DB. Partial DDL
-requires exact native catalog reconciliation before retry; object existence or expired leases alone
-prove neither completion nor replay authority. Failed preparation never creates a private fallback
-database. Historical declarations/tables survive uninstall. Recovery inventory and mutation guards
-include exact prepared objects and unresolved intent; a broad name prefix is not admission proof.
-Native fields and keys commit with canonical content, graph, events, current projection and
-idempotency. Per-declaration schema custody and deferred activation replace implicit runtime DDL; no
-generic shared JSON/EAV writer or engine/package qualification follows.
+CLI and Web consumers share these readiness rules with distinct custody orchestration. Supervised
+Web activation may admit ADR-164's separate pending native preparation handoff, not activation success.
+It first reserves idle admission; only the initiating HTTP response is exempt from settlement.
+After response handling and proven shutdown release shared runtime custody, the supported native
+owner acquires exclusive maintenance and revalidates the exact instance/history, plugin
+source/artifact/declarations and preserved HTTP actor/Origin authority. It invokes the shared adapter
+preparation and activation rules once; CLI authority is never substituted. Unsupported Web refuses
+before effects with an actionable maintenance path. Only durable activation outcome and verified
+new-runtime correspondence establish success; ambiguous outcomes never authorize automatic retry.
+Normalized intent, expected catalog objects and outcomes remain in the selected DB. Partial DDL requires
+exact native catalog reconciliation before retry; object existence or expiry proves neither completion nor replay
+authority. Historical declarations/tables survive uninstall; recovery inventory and mutation guards
+retain exact objects and unresolved intent, and a broad name prefix is not admission proof.
+Native fields/keys commit with canonical content, graph, events, current projection and idempotency.
+Per-declaration schema custody and deferred activation replace runtime DDL; no plugin-controlled restart,
+generic DDL, private fallback or shared JSON/EAV writer follows.
 
 ### Same-deployment restoration
 

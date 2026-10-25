@@ -41,9 +41,12 @@ class CredentialAccessTests(unittest.TestCase):
 
     def test_explicit_id_and_special_characters_use_direct_arguments_without_totp(self):
         values = ("user@example.invalid", 'a +/= &%" password', "selected-id")
-        with patch.dict(os.environ, {name: "private-secret" for name in access.SECRET_NAMES}), patch.object(
-            subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")
-        ) as run:
+        with (
+            patch.dict(os.environ, {name: "private-secret" for name in access.SECRET_NAMES}),
+            patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")
+            ) as run,
+        ):
             access.inspect_credential(Path("java.exe"), Path("vendor"), *values)
         args, kwargs = run.call_args
         self.assertEqual(

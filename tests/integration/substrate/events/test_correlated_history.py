@@ -24,7 +24,7 @@ def _event_database(directory):
     path = Path(directory) / "events.sqlite3"
     with closing(connect_database(path)) as connection:
         # This repository boundary needs only the canonical event schema.
-        run_migrations(connection, load_migrations()[:1])
+        run_migrations(connection, load_migrations())
     return path
 
 

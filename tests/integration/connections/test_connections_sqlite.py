@@ -28,11 +28,11 @@ class ConnectionSQLiteTests(unittest.TestCase):
     def test_migration_creates_connection_tables(self) -> None:
         migrations = load_migrations()
         connection_migrations = [
-            migration for migration in migrations if migration.version == "0006"
+            migration for migration in migrations if migration.name == "governance"
         ]
 
         self.assertEqual(len(connection_migrations), 1)
-        self.assertEqual(connection_migrations[0].name, "connections")
+        self.assertEqual(connection_migrations[0].name, "governance")
 
     def test_connection_round_trip_and_default_projection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

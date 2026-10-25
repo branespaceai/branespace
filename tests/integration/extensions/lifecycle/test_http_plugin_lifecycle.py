@@ -413,7 +413,22 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertNotIn("private requester failure", "\n".join(logged.output))
 
         app = route_app(command=RecordingLifecycleCommand(), requester=lambda: True)
-        self.assertIs(app.user_middleware[0].cls, RuntimeRolloverAfterResponseMiddleware)
+        from starlette.middleware.base import BaseHTTPMiddleware
+
+        from branespace.surfaces.http.application.update_admission import (
+            HttpUpdateAdmissionMiddleware,
+        )
+
+        layers = [middleware.cls for middleware in app.user_middleware]
+        finalizer = layers.index(RuntimeRolloverAfterResponseMiddleware)
+        self.assertLess(layers.index(HttpUpdateAdmissionMiddleware), finalizer)
+        self.assertTrue(
+            all(
+                finalizer < i
+                for i, layer in enumerate(layers)
+                if issubclass(layer, BaseHTTPMiddleware)
+            )
+        )
 
     def test_durable_success_still_requests_rollover_when_response_construction_fails(
         self,

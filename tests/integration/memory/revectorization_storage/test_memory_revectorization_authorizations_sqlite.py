@@ -175,10 +175,10 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
         self.runtime = SQLiteRuntimeStore(self.connection)
         self.store = SQLiteMemoryRevectorizeJobAuthorizationStore(self.connection)
 
-    def test_migration_is_exact_next_version_and_declares_physical_corpus_fence(self) -> None:
-        migrations = [migration for migration in load_migrations() if migration.version == "0009"]
+    def test_baseline_declares_physical_corpus_fence(self) -> None:
+        migrations = [migration for migration in load_migrations() if migration.name == "memory"]
         self.assertEqual(len(migrations), 1)
-        self.assertEqual(migrations[0].name, "memory_revectorization_job_authorizations")
+        self.assertEqual(migrations[0].name, "memory")
         indexes = {
             row["name"]: row
             for row in self.connection.execute(

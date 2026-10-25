@@ -212,6 +212,19 @@ operator and drain boundaries.
 Its 2026-10-12 inspection clarification permits an explicit selected-adapter
 connection probe with transient credentials, without vault or database writes;
 passing the probe grants no initialization authority.
+Its owner-directed 2026-10-25 amendment with ADR-001 consolidates private
+pre-release SQL histories into fresh-install baselines with equivalent final
+schemas. Existing development stores and receipts are not rewritten; their
+later reset remains a separate owner action. Native DDL uncertainty and receipt
+validation remain exact, and future changes append checksummed forward migrations.
+Its owner-approved 2026-10-24 amendment admits explicit same-tab setup renewal through
+separate memory-only proof within the original four-hour native session. Action credentials
+remain at most fifteen minutes; renewal rotates both credentials and never replays an effect.
+An initial link, expired action bearer or ordinary Shell authority cannot renew setup. Closing
+the owner or continuing to Core retires renewal custody. The concrete expired-setup experience,
+finite delegated-authority consequence and alternatives of repeated native relaunch or a new
+browser-to-native bridge establish the admission review. ADR-175 owns this bounded choice,
+with reciprocal ADR-162 metadata; no new number, companion or retired identity is needed.
 The same-deployment restoration amendment preserves immutable initialization,
 advances current history under an external admission anchor, and requires a
 captured complete current tail. ADR-143 known deletion exclusions survive; missing
@@ -280,6 +293,25 @@ review. ADR-150 owns record meaning and ADR-175 owns selected physical persisten
 the choice applies across engines and releases. No new number, normative companion
 or identity retirement is needed. Their existing scopes remain coherent after
 consolidation review; implementation and qualification remain separate.
+
+The owner-approved 2026-10-25 record-preparation handoff amendment, owned by
+ADR-175 with reciprocal ADR-013/164 metadata, admits an exact authenticated Web
+activation as pending native work before activation success. Admission reserves idle custody,
+exempting only the initiating HTTP response. Post-response proven shutdown releases shared
+runtime custody; a supported native supervisor obtains exclusive maintenance and revalidates
+instance/history, plugin source/artifact/declarations
+and preserved HTTP actor/Origin authority. CLI and Web share preparation and activation
+rules while retaining consumer-specific custody orchestration. Only durable outcome and
+verified new-runtime correspondence establish success; ambiguity grants no automatic retry.
+Installed and fixed-origin development supervisors may own the handoff only with a proven
+custody transition; unsupported or unsupervised Web refuses actionably before effects.
+No plugin restart control, generic DDL or online maintenance exception follows.
+A live Web runtime holding shared storage custody is the
+concrete pressure; bounded delegation and exact settlement are the durable consequences.
+Manual stop/CLI preparation and runtime DDL are the alternatives. Existing selected-storage,
+activation and supervisor owners govern this cross-consumer choice: no new number,
+companion or retired identity is needed. Shared readiness rules remain in shared services;
+transport and native process ownership do not move into those rules.
 
 Its owner-approved 2026-10-16 amendment permits an exact ADR-162 update action to
 delegate compatible admission of the already selected storage provider and store.
@@ -1196,6 +1228,13 @@ field-name inference, runtime writers, or synchronization. Its owner-approved
 explicit nested historical-version references, while the selected adapter owns
 schema preparation under ADR-013's activation ordering. External database choice
 remains optional under ADR-154; Core-managed records remain in the selected store.
+Its 2026-10-25 multiline projection clarification preserves canonical document
+whitespace while mapping CRLF pairs, then remaining CR/LF/HT, to one ASCII space
+per occurrence in selected summary and semantic leaves only, without trimming
+or collapsing whitespace. Labels, NFC validation, other control rejection,
+selector order and aggregate bounds remain unchanged; existing projection bytes
+and independent relevance-facet recipes retain their meaning. This bounded
+clarification belongs to ADR-150 and adds no authority, identity or companion.
 
 ADR-152 admits one inert `domain_record_presentations` family for host-rendered
 create, read, update, and logical-delete interactions. The trusted Shell owns
@@ -1365,7 +1404,7 @@ are refused before effects while this Core has admitted or durable pending
 agent activity. Host admission serializes the check with new submissions and
 Run starts; definite refusals release the Shell hold without rollover or retry.
 Concurrent out-of-band CLI administration is outside that process-local gate.
-The rollover occurs only
+Ordinary post-success rollover occurs only
 after an authenticated plugin lifecycle command has durably succeeded and its
 closed result requires process reconciliation. Only an installed supervised Core
 or a Core child of the explicit fixed-origin development coordinator receives
@@ -1387,6 +1426,8 @@ its exact hold; ambiguous results and failed cleanup stay locked in both modes.
 A successful exact `already_activated` repair may also request reconciliation
 only when canonical activated identity differs from the mounted generation.
 Onboarding lifecycle mutations share the same agent-activity fence.
+ADR-175's 2026-10-25 exception admits pending native record preparation separately
+from that success path; response admission is never durable activation success.
 No plugin-controlled restart, generic reload, retry, rollback, or uncertain-
 effect replay is admitted. The installed Shell atomically pre-arms a durable,
 owner-bound local hold, treats an ambiguous response as success-unknown, and

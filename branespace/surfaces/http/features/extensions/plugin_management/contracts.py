@@ -445,6 +445,15 @@ class PluginActivationCommandProjection:
     runtime_reconciliation_required: bool = False
 
 
+@dataclass(frozen=True)
+class PluginRecordPreparationProjection:
+    plugin_id: str
+    name: str
+    version: str
+    manifest_digest: str
+    runtime_artifact_revision: str | None
+
+
 class PluginLifecycleCommand(Protocol):
     def install(
         self,
@@ -484,4 +493,4 @@ class PluginLifecycleCommand(Protocol):
         expected_source_manifest_digest: str | None,
         expected_lifecycle_version: str | None,
         expected_lifecycle_state: str | None,
-    ) -> PluginActivationCommandProjection: ...
+    ) -> PluginActivationCommandProjection | PluginRecordPreparationProjection: ...

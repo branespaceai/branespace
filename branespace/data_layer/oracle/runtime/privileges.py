@@ -9,6 +9,7 @@ from branespace.data_layer.oracle.database.connection import (
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.plugin_api.infrastructure.core_storage_v1 import StorageSetupProbeFailure
 
 CORE_PROTECTED_TABLES = (
     *sorted(_RECORD_FIELD_TABLES),
@@ -60,7 +61,7 @@ def probe_initialization_credentials(operator, runtime):
         raise CoreStorageUnavailable("Oracle setup requires separate exact-target users.")
     with open_connection(operator, namespace_required=False) as connection:
         if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
-            raise CoreStorageUnavailable("Oracle setup requires an empty dedicated owner schema.")
+            raise StorageSetupProbeFailure("namespace_not_empty")
         require_maintenance_privileges(connection, runtime)
     with open_connection(runtime, namespace_required=False) as connection:
         require_runtime_privileges(connection, runtime)
@@ -98,7 +99,7 @@ def require_maintenance_privileges(connection, runtime):
         }
         <= privileges
     ):
-        raise CoreStorageUnavailable("Oracle maintenance owner lacks required schema privileges.")
+        raise StorageSetupProbeFailure("operator_permissions_required")
     lock_grant = row(
         connection,
         (
@@ -109,9 +110,7 @@ def require_maintenance_privileges(connection, runtime):
         ),
     )
     if lock_grant is None:
-        raise CoreStorageUnavailable(
-            "Oracle maintenance owner requires its provisioned native lock capability."
-        )
+        raise StorageSetupProbeFailure("operator_permissions_required")
 
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
@@ -187,7 +186,7 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         item["privilege"] != "CREATE SESSION"
         for item in rows(connection, "SELECT privilege FROM session_privs")
     ):
-        raise CoreStorageUnavailable("Oracle runtime has system maintenance authority.")
+        raise StorageSetupProbeFailure("runtime_permissions_excessive")
     grants = rows(
         connection,
         "SELECT table_name, type AS object_type, privilege, grantable FROM all_tab_privs "
@@ -233,7 +232,7 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         if grant["table_name"] == "EVENTS" or grant["table_name"] in record_tables:
             allowed = {"SELECT", "INSERT"}
         if grant["privilege"] not in allowed or grant["grantable"] != "NO":
-            raise CoreStorageUnavailable("Oracle runtime has native maintenance authority.")
+            raise StorageSetupProbeFailure("runtime_permissions_excessive")
     columns = rows(
         connection,
         "SELECT table_name, privilege FROM all_col_privs "
@@ -246,7 +245,7 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         or item["privilege"] not in {"INSERT", "UPDATE"}
         for item in columns
     ):
-        raise CoreStorageUnavailable("Oracle runtime has protected column authority.")
+        raise StorageSetupProbeFailure("runtime_permissions_excessive")
     lock_grant = row(
         connection,
         "SELECT 1 FROM all_tab_privs WHERE table_schema='SYS' "
@@ -255,6 +254,4 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         "OR grantee IN (SELECT role FROM session_roles)) FETCH FIRST 1 ROW ONLY",
     )
     if lock_grant is None:
-        raise CoreStorageUnavailable(
-            "Oracle runtime requires its provisioned native lock capability."
-        )
+        raise StorageSetupProbeFailure("runtime_permissions_required")

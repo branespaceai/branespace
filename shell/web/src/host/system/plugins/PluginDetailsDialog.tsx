@@ -110,7 +110,7 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
             <UiAlert severity="warning" role="status">
               {props.plugin.activated
                 ? "Confirm reload to request this exact activated release. Active work must finish before Core can reload."
-                : "Activation may stage artifacts and run plugin migrations. Select Confirm activation to proceed; disconnecting is not rollback."}
+                : "Activation may prepare the database and briefly reconnect Branespace. Select Confirm activation to proceed; disconnecting does not undo changes."}
             </UiAlert>
           </Show>
         </div>

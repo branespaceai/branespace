@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 from threading import RLock
 
 from starlette.responses import JSONResponse
 from starlette.routing import Match, Route
 
+_CURRENT_REQUEST = ContextVar("brane_http_admission", default=None)
 _ROLE = "_branespace_update_role"
 _ROLES = frozenset({"continuation", "observation", "new_work"})
 
@@ -48,25 +50,33 @@ class HttpUpdateAdmission:
         self._sealed = False
         self._closed = False
         self._active = set()
+        self._response_owner = None
         self._tasks = {}
 
-    def pause_for_update(self):
+    def pause_for_update(self, *, current_response=False):
         with self._lock:
             if self._closed or self._hold is not None:
                 raise HttpUpdateAdmissionUnavailable()
+            response_owner = None
+            if current_response:
+                current = _CURRENT_REQUEST.get()
+                if current is None or current[0] is not self or current[1] not in self._active:
+                    raise HttpUpdateAdmissionUnavailable()
+                response_owner = current[1]
             self._hold = hold = object()
+            self._response_owner = response_owner
             return hold
 
     def update_pause_settled(self, hold):
         with self._lock:
             self._require_hold(hold)
-            return not self._active
+            return not self._active.difference((self._response_owner,))
 
     def seal_for_update(self, hold):
         """Atomically stop continuations too, only between finite HTTP handlers."""
         with self._lock:
             self._require_hold(hold)
-            if self._active:
+            if self._active.difference((self._response_owner,)):
                 return False
             self._sealed = True
             return True
@@ -76,6 +86,7 @@ class HttpUpdateAdmission:
             self._require_hold(hold)
             self._hold = None
             self._sealed = False
+            self._response_owner = None
 
     def close(self):
         with self._lock:
@@ -136,11 +147,14 @@ class _UpdateRoute:
         if token is None:
             await self._app(scope, receive, send)
             return
+        context = _CURRENT_REQUEST.set((self._admission, token))
         try:
             task = asyncio.create_task(self._app(scope, receive, send))
         except BaseException:
             self._admission._completed(token)
             raise
+        finally:
+            _CURRENT_REQUEST.reset(context)
         self._admission._retain(token, task)
         # wait() leaves the owned task running when the caller is cancelled.
         # Unlike shield(), it does not log a detached handler's private exception.

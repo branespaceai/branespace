@@ -6,6 +6,11 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-175 on 2026-10-25 with owner approval, coordinated with ADR-164:
+supervised Web activation may admit pending native record preparation before
+activation success; shared readiness rules retain consumer-specific orchestration.
+Original HTTP authority, exclusive maintenance and no ambiguous replay remain binding.
+
 Amended by ADR-175 on 2026-10-17 with owner approval, coordinated with ADR-150:
 activation orchestrates or verifies exact adapter-owned relational record-schema
 preparation under exclusive maintenance before success. No runtime DDL, arbitrary
@@ -78,6 +83,16 @@ available after disablement or uninstall. This replaces the private SQL phase fo
 these Branespace-managed records; it does not repoint legacy SQL at shared tables.
 Separately owned external databases remain optional under their declared contracts,
 and their provisioning is not this instance-maintenance operation.
+
+CLI and Web consumers share candidate validation, adapter preparation and activation
+rules. CLI may hold exclusive maintenance directly. A supervised Web consumer may
+instead admit ADR-164's one-shot native preparation handoff; a pending response is
+not activation success. Native execution revalidates the exact instance/history,
+plugin source/artifact/declarations and preserved HTTP actor/Origin authority under
+exclusive maintenance after the old runtime has settled. It cannot substitute CLI
+authority. A supported native supervisor must prove the custody transition;
+unsupported or unsupervised Web refuses with an actionable maintenance path before
+effects. No plugin can request restart, generic DDL or an automatic retry.
 
 ## Storage Boundary
 

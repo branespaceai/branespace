@@ -287,7 +287,6 @@
 "tests.integration.agents.runs.sequential.computer.test_operation_approval_sqlite_projection" = "integration"
 "tests.integration.agents.runs.sequential.computer.test_operation_sqlite_integrity" = "integration"
 "tests.integration.agents.runs.sequential.computer.test_operation_sqlite_projection" = "integration"
-"tests.integration.agents.runs.sequential.computer.test_reservation_migration" = "integration"
 "tests.integration.agents.runs.sequential.computer.test_runtime_observation" = "integration"
 "tests.integration.agents.runs.sequential.computer.test_web_operation_approval" = "integration"
 "tests.integration.agents.runs.sequential.computer.test_web_operation_live_cancellation" = "integration"

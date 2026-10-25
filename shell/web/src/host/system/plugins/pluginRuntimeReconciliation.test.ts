@@ -42,6 +42,25 @@ describe("plugin lifecycle summaries", () => {
 });
 
 describe("plugin runtime reconciliation proof", () => {
+  test("accepted preparation requires exact eventual activation and mounted artifact proof", () => {
+    const submitted = projection({ activated: false, runtimeLoaded: false, runtimeState: "skipped_not_activated" });
+    const result = mutationResult({ preparationAccepted: true, activated: null });
+    const ready = projection();
+    const verified = (inventory: PluginInventory) => pluginRuntimeReconciliationVerified(inventory, submitted, "activate", result);
+    expect(verified(runtimeInventory(submitted))).toBe(false);
+    expect(verified(runtimeInventory(ready))).toBe(true);
+    for (const changes of [
+      { activated: false }, { runtimeLoaded: false }, { runtimeReconciliationRequired: true },
+      { runtimeReconciliationRequired: null }, { sourceVersion: "2.0.0" },
+      { sourceManifestDigest: REPLACEMENT_MANIFEST_DIGEST }, { runtimeState: "failed_import" },
+    ]) expect(verified(runtimeInventory({ ...ready, ...changes }))).toBe(false);
+    expect(verified(runtimeInventory(ready, { activatedRuntimeIdentities: [{
+      pluginId: ready.pluginId, manifestDigest: MANIFEST_DIGEST,
+      runtimeArtifactRevision: REPLACEMENT_MANIFEST_DIGEST,
+    }] }))).toBe(false);
+    expect(verified(runtimeInventory(ready, { activationError: "preparation outcome unknown" }))).toBe(false);
+  });
+
   test.each([null, undefined])("unknown Core correspondence %s cannot release an activated runtime hold", (runtimeReconciliationRequired) => {
     const plugin = projection({ runtimeReconciliationRequired });
     const inventory = runtimeInventory(plugin);

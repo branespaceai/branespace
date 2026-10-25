@@ -496,6 +496,7 @@ def project_domain_record_text(
             selector,
             field_name="display summary",
             allow_empty=True,
+            normalize_multiline=True,
         )
         for selector in declaration.display.summary_fields
     )
@@ -506,6 +507,7 @@ def project_domain_record_text(
             selector,
             field_name="semantic text",
             allow_empty=True,
+            normalize_multiline=True,
         )
         for selector in declaration.semantic_fields
     )

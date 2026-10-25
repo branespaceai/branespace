@@ -103,7 +103,7 @@ class ServerUpdatePreparation:
         if check:
             self._checks.append((owner, child))
 
-    def pause_for_update(self):
+    def pause_for_update(self, *, current_response=False):
         """Return ownership before any await, including partial acquisition.
 
         The caller keeps this handle if preparation or release fails. A failed
@@ -116,7 +116,11 @@ class ServerUpdatePreparation:
         self._incomplete = True
         self._ready = False
         try:
-            self._http_hold = self._http.pause_for_update()
+            self._http_hold = (
+                self._http.pause_for_update(current_response=True)
+                if current_response
+                else self._http.pause_for_update()
+            )
             self._record_hold(self._http, self._http_hold)
             for owner in self._owners:
                 self._record_hold(owner, owner.pause_for_update())
@@ -224,6 +228,38 @@ class ServerUpdatePreparation:
         self._http_hold = self._memory_hold = self._lifecycle_hold = None
         self._hold = None
         self._incomplete = False
+
+    def reserve_current_response(self, stage):
+        """Reserve idle preparation from the admitted HTTP worker, before acceptance.
+
+        Only its own retained response is exempt from finite HTTP settlement. All
+        work owners still pause, and native DDL requires subsequent child exit.
+        """
+        if self._loop is None or self._closed or not self._loop.is_running():
+            raise ServerUpdatePreparationUnavailable()
+        try:
+            same_loop = asyncio.get_running_loop() is self._loop
+        except RuntimeError:
+            same_loop = False
+        if same_loop:
+            raise ServerUpdatePreparationUnavailable()
+        operation = self._reserve_current_response(stage)
+        try:
+            future = asyncio.run_coroutine_threadsafe(operation, self._loop)
+        except RuntimeError:
+            operation.close()
+            raise ServerUpdatePreparationUnavailable() from None
+        # The owner bounds the idle probe. Losing the caller never abandons it.
+        return future.result()
+
+    async def _reserve_current_response(self, stage):
+        hold = self.pause_for_update(current_response=True)
+        if not await self.prepare_for_update(hold):
+            return None
+        if stage() is True:
+            return hold
+        self.resume_after_update(hold)
+        return None
 
     def request_native_update(self, request):
         """Bridge only the protected native control thread to the owning loop.

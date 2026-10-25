@@ -864,3 +864,109 @@ describe("SystemSurface Core projection boundary", () => {
     expect(activatePlugin).toHaveBeenCalledOnce();
   });
 });
+
+const accepted: PluginLifecycleMutationResult = {
+  operation: "activate", pluginId: PLUGIN_ID, version: "1.0.0", state: null,
+  activated: null, preparationAccepted: true, alreadyApplied: false,
+  manifestDigest: DIGEST, runtimeArtifactRevision: COMPUTER_SELECTION_ID,
+  runtimeReconciliation: "managed_reconnect", failureCode: null, failureDetail: null,
+};
+
+describe("plugin database preparation handoff", () => {
+  setupSystemSurfaceFixtures();
+
+  test.each([false, true])("waits for exact activation proof and never repeats preparation (verification pending: %s)", async (retryVerification) => {
+    useUnactivatedInventory();
+    const initial = await fetchPluginInventory();
+    const replacement = {
+      ...initial, runtimeGenerationId: "20000000-0000-4000-8000-000000000002",
+      activatedRuntimeIdentities: [...initial.activatedRuntimeIdentities, {
+        pluginId: PLUGIN_ID, manifestDigest: DIGEST, runtimeArtifactRevision: COMPUTER_SELECTION_ID,
+      }],
+      entries: initial.entries.map((plugin) => ({ ...plugin,
+        activated: true, runtimeLoaded: true, runtimeState: "loaded", runtimeReconciliationRequired: false,
+      })),
+    };
+    const activatePlugin = vi.fn<PluginLifecycleOperations["activatePlugin"]>().mockResolvedValue(accepted);
+    const gate = deferred<void>();
+    const onVerified = vi.fn(), onSettled = vi.fn();
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind === "mutation") {
+        await activatePlugin(request.options);
+        expect(await request.verify({ inspectPluginInventory: async () => initial }, initial.runtimeGenerationId, accepted)).toBe(false);
+        await gate.promise;
+        if (retryVerification) throw new ManagedRuntimeReconciliationPendingError("Preparation or activation is unconfirmed.");
+      }
+      expect(await request.verify({ inspectPluginInventory: async () => replacement }, replacement.runtimeGenerationId, accepted)).toBe(true);
+      return { result: accepted, responseLost: false, resolution: "verified" };
+    });
+    mount(lifecycleOperations({ activatePlugin }), reconcile, onVerified, onSettled);
+    await confirmActivation();
+    await waitFor(() => activatePlugin.mock.calls.length === 1);
+    expect(document.body.textContent).toContain("Applying activate");
+    expect(document.body.textContent).not.toContain("Activate completed");
+    expect(onVerified).not.toHaveBeenCalled();
+    expect(onSettled).not.toHaveBeenCalled();
+    gate.resolve();
+    if (retryVerification) {
+      await waitFor(() => document.body.textContent?.includes("workspace remains locked"));
+      expect(onVerified).not.toHaveBeenCalled();
+      expect(onSettled).not.toHaveBeenCalled();
+      expect(document.body.textContent).not.toContain("Activate completed");
+      clickButton(document, "Retry runtime verification");
+    }
+    await waitFor(() => onSettled.mock.calls.length === 1);
+    expect(document.body.textContent).toContain("Activate completed");
+    expect(onVerified).toHaveBeenCalledExactlyOnceWith(PLUGIN_ID);
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith([PLUGIN_ID]);
+    expect(activatePlugin).toHaveBeenCalledOnce();
+    expect(reconcile.mock.calls.map(([request]) => request.kind)).toEqual(
+      retryVerification ? ["mutation", "verification"] : ["mutation"],
+    );
+  });
+
+  test("an accepted response without managed verification cannot claim completion or enable another action", async () => {
+    useUnactivatedInventory();
+    const activatePlugin = vi.fn<PluginLifecycleOperations["activatePlugin"]>().mockResolvedValue(accepted);
+    const onVerified = vi.fn(), onSettled = vi.fn();
+    mount(lifecycleOperations({ activatePlugin }), undefined, onVerified, onSettled);
+    await confirmActivation();
+    await waitFor(() => document.body.textContent?.includes("activation has not been verified"));
+    expect(document.body.textContent).toContain("Restart Branespace and review this plugin");
+    expect(document.body.textContent).not.toContain("Activate completed");
+    expect(onVerified).not.toHaveBeenCalled();
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(buttonByLabel(document, "Activate").disabled).toBe(true);
+    expect(activatePlugin).toHaveBeenCalledOnce();
+  });
+});
+
+function useUnactivatedInventory() {
+  fetchMock.mockImplementation(async (input) => {
+    const path = String(input);
+    const projection = readProjection(path, { restartPending: true });
+    if (path === "/api/v1/plugins") {
+      (projection as { entries: Array<{ activated: boolean }> }).entries[0]!.activated = false;
+    }
+    return jsonResponse(projection);
+  });
+}
+
+function mount(operations: PluginLifecycleOperations, reconcile: ManagedRuntimeReconciler | undefined,
+  onVerified: (pluginId: string) => void, onSettled: (pluginIds: readonly string[]) => void) {
+  const host = document.createElement("div"); document.body.append(host);
+  const dispose = render(() => <SystemSurface pluginLifecycle={operations} pluginSettings={undefined}
+    reconcileManagedRuntime={reconcile} onPluginChangeVerified={onVerified} onPluginChangesSettled={onSettled} />, host);
+  activeDisposers.push(() => { dispose(); host.remove(); });
+}
+
+async function confirmActivation() {
+  await waitFor(() => document.body.textContent?.includes("Example plugin"));
+  clickButton(document, "Plugins");
+  clickButton(document, "Open details for Example plugin");
+  await waitFor(() => document.querySelector(".plugin-detail-dialog") !== null);
+  clickButton(document, "Activate");
+  await waitFor(() => document.body.textContent?.includes("Confirm activation"));
+  expect(document.body.textContent).toContain("prepare the database and briefly reconnect");
+  clickButton(document, "Confirm activation");
+}

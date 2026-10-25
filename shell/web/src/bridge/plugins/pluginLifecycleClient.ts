@@ -185,6 +185,32 @@ function parseMutationResult(
     };
   }
 
+  if (Object.hasOwn(record, "preparation_accepted")) {
+    requireExactKeys(record, [
+      "plugin_id", "name", "version", "manifest_digest",
+      "runtime_artifact_revision", "preparation_accepted", "runtime_reconciliation",
+    ]);
+    requireString(record.name);
+    const version = requireString(record.version);
+    const manifestDigest = requireNullableDigest(record.manifest_digest);
+    const runtimeArtifactRevision = requireNullableDigest(record.runtime_artifact_revision);
+    if (version !== expectedPlugin.sourceVersion) {
+      throw new TypeError("Plugin preparation source version is inconsistent.");
+    }
+    if (manifestDigest === null || manifestDigest !== expectedPlugin.sourceManifestDigest) {
+      throw new TypeError("Plugin preparation source identity is inconsistent.");
+    }
+    if (record.preparation_accepted !== true || record.runtime_reconciliation !== "managed_reconnect") {
+      throw new TypeError("Plugin preparation acceptance is inconsistent.");
+    }
+    return {
+      operation, pluginId, version, state: null, activated: null,
+      preparationAccepted: true, alreadyApplied: false,
+      manifestDigest, runtimeArtifactRevision, runtimeReconciliation: "managed_reconnect",
+      failureCode: null, failureDetail: null,
+    };
+  }
+
   requireExactKeys(record, [
     "plugin_id",
     "name",

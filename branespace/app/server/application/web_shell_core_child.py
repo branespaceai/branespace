@@ -27,12 +27,13 @@ class WebShellCoreChildError(RuntimeError):
 class SupervisedRuntimeRolloverLatch:
     """Coalesce concurrent rollover requests for one supervised Core generation."""
 
-    __slots__ = ("_armed", "_operator_restart", "_update_stop", "_lock")
+    __slots__ = ("_armed", "_operator_restart", "_update_stop", "_record_preparation", "_lock")
 
     def __init__(self) -> None:
         self._armed = False
         self._operator_restart = False
         self._update_stop = False
+        self._record_preparation = None
         self._lock = threading.Lock()
 
     @property
@@ -44,7 +45,7 @@ class SupervisedRuntimeRolloverLatch:
         """Arm once and report whether this call won the single-flight request."""
 
         with self._lock:
-            if self._armed:
+            if self._armed or self._record_preparation is not None:
                 return False
             self._armed = True
             return True
@@ -57,7 +58,7 @@ class SupervisedRuntimeRolloverLatch:
     def request_operator_restart(self) -> bool:
         """Coalesce confirmations; upgrade an already planned plugin rollover."""
         with self._lock:
-            if self._update_stop:
+            if self._update_stop or self._record_preparation is not None:
                 return False
             first = not self._operator_restart
             self._operator_restart = True
@@ -71,10 +72,36 @@ class SupervisedRuntimeRolloverLatch:
 
     def request_update_stop(self) -> bool:
         with self._lock:
-            if self._armed:
+            if self._armed or self._record_preparation is not None:
                 return False
             self._armed = self._update_stop = True
             return True
+
+    def stage_record_preparation(self, intent) -> bool:
+        from branespace.app.services.extensions.management.lifecycle.record_handoff import (
+            RecordPreparationIntent,
+        )
+
+        with self._lock:
+            if type(intent) is not RecordPreparationIntent:
+                return False
+            if self._armed or self._record_preparation is not None:
+                return False
+            self._record_preparation = intent
+            return True
+
+    def request_record_preparation(self) -> bool:
+        """Only the accepted response finalizer may arm an exact staged request."""
+        with self._lock:
+            if self._armed or self._record_preparation is None:
+                return False
+            self._armed = True
+            return True
+
+    @property
+    def record_preparation(self):
+        with self._lock:
+            return self._record_preparation if self._armed else None
 
 
 def serve_web_shell_core_child(

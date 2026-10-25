@@ -353,7 +353,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
     reviewedBatch = false,
   ): Promise<PluginInventory | undefined> {
     const operations = props.pluginLifecycle;
-    if (operations === undefined || lifecycleBusyPluginId() !== undefined || (!reviewedBatch && updateBatch.running())) {
+    if (operations === undefined || managedRuntimeReconciliationPending() || lifecycleBusyPluginId() !== undefined || (!reviewedBatch && updateBatch.running())) {
       return;
     }
     if (
@@ -474,6 +474,14 @@ export function SystemSurface(props: SystemSurfaceProps) {
         await refreshSystem();
       } else if (result === undefined) {
         throw new Error("Plugin lifecycle result is unavailable.");
+      } else if (result.preparationAccepted && !shouldCoordinate) {
+        enterManagedRuntimeReconciliation();
+        keepManagedHold = true;
+        setLifecycleFeedbackPluginId(plugin.pluginId);
+        setLifecycleError(
+          "Database preparation was accepted, but activation has not been verified. Restart Branespace and review this plugin before making another change.",
+        );
+        return;
       } else if (result.failureCode !== null || result.activated === false) {
         await refreshSystem();
         setLifecycleFeedbackPluginId(plugin.pluginId);
@@ -710,7 +718,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           }</Show>}>
           <SystemPluginsPanel
             detailsRequest={props.visible !== false && section() === "plugins" ? pluginDetailsRequest() : undefined}
-            authorityAvailable={props.pluginLifecycle !== undefined}
+            authorityAvailable={props.pluginLifecycle !== undefined && !managedRuntimeReconciliationPending()}
             registryOperations={props.pluginRegistries}
             inventory={inventory()}
             error={inventoryError()}

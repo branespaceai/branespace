@@ -6,6 +6,11 @@ Date: 2026-08-29
 
 Accepted
 
+Clarified in place on 2026-10-25 for the owner-requested multiline record fix:
+summary and semantic projections replace ordinary line breaks and tabs with
+ASCII spaces without changing canonical documents. Labels remain strict;
+NFC, other control rejection, selector order and byte bounds remain unchanged.
+
 Amended by ADR-175 on 2026-10-17 with owner approval, coordinated with ADR-013:
 the selected adapter prepares native relational fields and references from exact
 plugin-owned declarations under exclusive maintenance before activation succeeds.
@@ -282,8 +287,18 @@ exact `record_schema_id` and schema-valid record value. It is at most 64 KiB of
 canonical bytes.
 Record identity and revision are host-owned and are not accepted from the
 record body. Display selection is at most 4 KiB of UTF-8 in aggregate;
-semantic selection is at most 2 KiB in aggregate. Selected strings are NFC,
-printable, and assembled in declared order without field-name heuristics.
+semantic selection is at most 2 KiB in aggregate. Selected projection strings
+are NFC, printable, and assembled in declared order without field-name heuristics.
+Canonical document strings remain unchanged, including their original whitespace.
+For each selected summary or semantic leaf only, replace each CRLF pair with one
+ASCII space, then replace each remaining CR, LF or HT with one ASCII space before
+the printable-text check. Do not trim or collapse whitespace. Required labels
+receive no whitespace normalization. NFC validation remains required; every other
+non-printable character is still rejected. Assemble non-empty selected values
+in declaration order using LF separators and apply the existing aggregate byte
+bounds to the resulting projection. Previously accepted values retain identical
+projection bytes. This changes no record schema, declaration identity, canonical
+content encoding or independent relevance-facet representation recipe.
 
 Create stores one content object, creates the stable brane and revision-one
 version brane, creates both lifecycle relations and every present reference

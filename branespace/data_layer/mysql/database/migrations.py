@@ -4,13 +4,6 @@ import json
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 
-from branespace.data_layer.mysql.database.connection import (
-    _LEGACY_SUBSTRATE_TABLES,
-    _MEMORY_CORPUS_TABLES,
-    _MESSAGE_VECTOR_TABLES,
-    _RECORD_FIELD_TABLES,
-    _STRUCTURED_CONTENT_TABLES,
-)
 from branespace.data_layer.mysql.database.statements import execute, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.data_layer.native_files import resources
@@ -21,42 +14,17 @@ from branespace.kernel.domain.substrate.storage import (
 from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
 
 _SOURCES = (
-    "substrate/substrate",
-    "governance/commands",
-    "governance/identity",
-    "governance/connections",
-    "governance/permissions",
-    "agents/runtime",
-    "substrate/configuration",
-    "agents/conversations",
-    "agents/profiles",
-    "governance/nodes",
-    "agents/inputs",
-    "agents/intake",
-    "agents/deletions",
-    "substrate/operational",
-    "substrate/notifications",
-    "tools/authorizations",
-    "tools/operations",
-    "computer/operations",
-    "agents/delegations",
-    "agents/challenges",
-    "agents/challenge_admission",
-    "computer/approvals",
-    "relevance/queries",
-    "relevance/messages",
-    "relevance/feedback",
-    "extensions/domain_records",
-    "substrate/memory",
-    "relevance/projections",
-    "relevance/projection_guards",
-    "relevance/projection_sources",
-    "extensions/registry_sources",
-    "governance/browser_bindings",
-    "substrate/statistics",
-    "substrate/management",
-    "substrate/changes",
-    "substrate/writer",
+    "baseline/0001_substrate",
+    "baseline/0002_conversations",
+    "baseline/0003_operations",
+    "baseline/0004_challenges",
+    "baseline/0005_relevance",
+    "baseline/0006_projections",
+    "baseline/0007_configuration",
+    "baseline/0008_management",
+    "baseline/0009_structured_content",
+    "baseline/0010_vectors_records",
+    "baseline/0011_mutation_clock",
 )
 
 
@@ -72,99 +40,34 @@ class MySQLMigration:
 
 
 def load_migrations() -> tuple[MySQLMigration, ...]:
+    """Immutable fresh-install SQL; each native statement retains its own receipt."""
     root = resources.files("branespace.data_layer.mysql.migrations")
-    actual = {
-        group.name + "/" + item.name
-        for group in root.iterdir()
-        if group.is_dir() and group.name != "__pycache__"
-        for item in group.iterdir()
-        if item.is_file() and item.name.endswith(".sql")
-    }
-    if actual != {name + ".sql" for name in _SOURCES} | {
-        "substrate/structured_content.sql",
-        "relevance/message_vectors.sql",
-        "substrate/memory_corpus.sql",
-        "extensions/record_fields.sql",
-    }:
+    expected = {name + ".sql" for name in _SOURCES}
+    actual = set()
+    for entry in root.iterdir():
+        if entry.name == "__pycache__" and entry.is_dir():
+            continue
+        if entry.is_file() and not entry.name.endswith(".sql"):
+            continue
+        if entry.name not in {name.split("/", 1)[0] for name in expected} or not entry.is_dir():
+            raise CoreStorageUnavailable("MySQL migration resource inventory differs.")
+        for item in entry.iterdir():
+            if not item.is_file():
+                raise CoreStorageUnavailable("MySQL migration resource inventory differs.")
+            if item.name.endswith(".sql"):
+                actual.add(entry.name + "/" + item.name)
+    if actual != expected:
         raise CoreStorageUnavailable("MySQL migration resource inventory differs.")
     result = []
-    for group, name in enumerate(_SOURCES, 1):
+    for name in _SOURCES:
+        version = name.rsplit("/", 1)[1].split("_", 1)[0]
         source = root.joinpath(name + ".sql").read_text(encoding="utf-8")
-        if not source or len(source.encode()) > 1024 * 1024:
+        if not source or len(source.encode("utf-8")) > 1024 * 1024:
             raise CoreStorageUnavailable("MySQL migration resource is invalid.")
         for index, statement in enumerate(
-            (s.strip() for s in source.split("\n/\n") if s.strip()), 1
+            (value.strip() for value in source.split("\n/\n") if value.strip()), 1
         ):
-            result.append(MySQLMigration(f"{group:04d}.{index:04d}", name, statement))
-    from branespace.data_layer.mysql.database.change_tracking import change_tracking_statements
-
-    for index, statement in enumerate(
-        change_tracking_statements(tables=_LEGACY_SUBSTRATE_TABLES), 1
-    ):
-        result.append(
-            MySQLMigration(f"{len(_SOURCES) + 1:04d}.{index:04d}", "mutation-clock", statement)
-        )
-    # Append after the immutable legacy mutation-clock cohort. Adding tables
-    # must not renumber or rehash already-applied native DDL receipts.
-    source = root.joinpath("substrate/structured_content.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("MySQL content migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    guards = change_tracking_statements(tables=_STRUCTURED_CONTENT_TABLES, include_inventory=False)
-    for index, statement in enumerate((*statements, *guards), 1):
-        result.append(
-            MySQLMigration(
-                f"{len(_SOURCES) + 2:04d}.{index:04d}", "substrate/structured_content", statement
-            )
-        )
-    source = root.joinpath("relevance/message_vectors.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("Message vector migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    for index, statement in enumerate(
-        (
-            *statements,
-            *change_tracking_statements(tables=_MESSAGE_VECTOR_TABLES, include_inventory=False),
-        ),
-        1,
-    ):
-        result.append(
-            MySQLMigration(
-                f"{len(_SOURCES) + 3:04d}.{index:04d}", "relevance/message_vectors", statement
-            )
-        )
-    source = root.joinpath("substrate/memory_corpus.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("Memory corpus migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    for index, statement in enumerate(
-        (
-            *statements,
-            *change_tracking_statements(tables=_MEMORY_CORPUS_TABLES, include_inventory=False),
-        ),
-        1,
-    ):
-        result.append(
-            MySQLMigration(
-                f"{len(_SOURCES) + 4:04d}.{index:04d}", "substrate/memory_corpus", statement
-            )
-        )
-    source = root.joinpath("extensions/record_fields.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("Record field migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    for index, statement in enumerate(
-        (
-            *statements,
-            *change_tracking_statements(tables=_RECORD_FIELD_TABLES, include_inventory=False),
-        ),
-        1,
-    ):
-        result.append(
-            MySQLMigration(
-                f"{len(_SOURCES) + 5:04d}.{index:04d}", "extensions/record_fields", statement
-            )
-        )
+            result.append(MySQLMigration(f"{version}.{index:04d}", name, statement))
     return tuple(result)
 
 

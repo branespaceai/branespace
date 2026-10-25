@@ -184,14 +184,14 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 self.assertEqual(SQLiteEventStore(connection).list_events(), before_events)
 
-    def test_migration_0021_is_discovered_once_with_separate_family_tables(self) -> None:
+    def test_baseline_has_separate_family_tables(self) -> None:
         migrations = tuple(
-            migration for migration in load_migrations() if migration.version == "0021"
+            migration for migration in load_migrations() if migration.name == "agent_configuration"
         )
         self.assertEqual(len(migrations), 1)
         self.assertEqual(
             migrations[0].name,
-            "agent_run_sequential_composition_presets",
+            "agent_configuration",
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -27,7 +27,10 @@ function response() {
 }
 
 describe("Vite browser-binding proxy boundary", () => {
-  test("the real Vite proxy preserves authority responses and distinguishes a Core outage", async () => {
+  test.each([
+    "/api/v1/storage-setup/authority-handoff",
+    "/api/v2/shell/browser-bindings/registration-challenges",
+  ])("the real Vite proxy forwards the exact authority tuple and preserves responses for %s", async (apiPath) => {
     // A second Vite server can replace the live server's dependency cache.
     // Isolate generated files as well as listeners, including failed setup.
     const cacheDir = await mkdtemp(join(tmpdir(), "branespace-proxy-test-"));
@@ -47,6 +50,7 @@ describe("Vite browser-binding proxy boundary", () => {
         return;
       }
       outgoing.end(JSON.stringify({
+        transportHost: incoming.headers.host,
         host: incoming.headers["branespace-shell-host"],
         origin: incoming.headers.origin,
       }));
@@ -67,7 +71,7 @@ describe("Vite browser-binding proxy boundary", () => {
           middlewareMode: true,
           hmr: false,
           proxy: {
-            "/api": { target: `http://127.0.0.1:${backendPort}`, changeOrigin: false },
+            "/api": { target: `http://127.0.0.1:${backendPort}` },
           },
         },
       });
@@ -82,7 +86,7 @@ describe("Vite browser-binding proxy boundary", () => {
         const call = httpRequest({
           hostname: "127.0.0.1",
           port,
-          path: "/api/v2/shell/browser-bindings/registration-challenges",
+          path: apiPath,
           method: "POST",
           headers: {
             Host: host,
@@ -101,6 +105,7 @@ describe("Vite browser-binding proxy boundary", () => {
       const accepted = await send(`127.0.0.1:${port}`);
       expect(accepted.status).toBe(200);
       expect(JSON.parse(accepted.body)).toEqual({
+        transportHost: `127.0.0.1:${backendPort}`,
         host: `127.0.0.1:${port}`,
         origin: `http://127.0.0.1:${port}`,
       });

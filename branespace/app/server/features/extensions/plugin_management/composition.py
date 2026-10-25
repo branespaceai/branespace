@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from branespace.app.server.application.update_preparation import ServerUpdatePreparationUnavailable
 from branespace.app.services.extensions.management.activated_contracts import (
     ActivatedPluginContractCatalogResult,
     list_activated_plugin_contracts,
@@ -62,10 +63,14 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     current_runtime_loading_result,
 )
+from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import (
+    ACTIVATION_RECORD_SCHEMA_REQUIRED,
+    manifest_contract_digest,
+)
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     ActivatedCapabilityDeclarationProjection,
     ActivatedContractSourceConflictProjection,
@@ -94,6 +99,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginPreflightBlockerProjection,
     PluginPreflightEntryProjection,
     PluginPreflightProjection,
+    PluginRecordPreparationProjection,
     PluginSettingsListProjection,
     PluginSettingsNotFound,
     PluginSettingsOutcomeUnknown,
@@ -405,6 +411,7 @@ class AppPluginLifecycleCommand:
         plugin_source_roots: Iterable[str | Path],
         lifecycle_admission: PluginLifecycleAdmission | None = None,
         mounted_runtime: MountedPluginRuntime | None = None,
+        record_preparation=None,
         storage_provider: PluginConfigurationProvider,
     ) -> None:
         if storage_provider is None:
@@ -418,6 +425,7 @@ class AppPluginLifecycleCommand:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
+        self._record_preparation = record_preparation
 
     def install(
         self,
@@ -535,7 +543,7 @@ class AppPluginLifecycleCommand:
         expected_source_manifest_digest: str | None,
         expected_lifecycle_version: str | None,
         expected_lifecycle_state: str | None,
-    ) -> PluginActivationCommandProjection:
+    ) -> PluginActivationCommandProjection | PluginRecordPreparationProjection:
         try:
             with self._lifecycle_admission.plugin_change():
                 result = activate_plugin(
@@ -553,6 +561,20 @@ class AppPluginLifecycleCommand:
                     ),
                 )
                 reconcile = _activated_release_is_unmounted(result, self._mounted_runtime)
+            # Release the process-local change lock before idle reservation waits
+            # on the same admission owner. New work racing here causes refusal.
+            if (
+                result.failure_code == ACTIVATION_RECORD_SCHEMA_REQUIRED
+                and self._record_preparation is not None
+            ):
+                return self._record_preparation.prepare(
+                    home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    result=result,
+                    actor_id=LOCAL_HTTP_PLUGIN_LIFECYCLE_ACTOR_ID,
+                )
+        except RecordSchemaUnavailable, ServerUpdatePreparationUnavailable:
+            raise PluginLifecycleCommandRejected from None
         except PluginLifecycleAdmissionUnavailable:
             raise PluginLifecycleCommandRejected from None
         except PluginLifecycleAgentActivity:
@@ -561,10 +583,19 @@ class AppPluginLifecycleCommand:
             raise PluginLifecycleIdentityConflict from None
         except PluginActivationCommandError:
             raise PluginLifecycleCommandRejected from None
-        return replace(
-            plugin_activation_command_projection(result),
-            runtime_reconciliation_required=reconcile is True,
-        )
+        projection = plugin_activation_command_projection(result)
+        if result.failure_code == ACTIVATION_RECORD_SCHEMA_REQUIRED:
+            projection = replace(
+                projection,
+                # Failed HTTP responses retain their existing public contract;
+                # the verified pin belongs to the pending native intent instead.
+                runtime_artifact_revision=None,
+                failure_detail=(
+                    "This launch cannot prepare the database automatically. Stop this runtime, "
+                    "activate the plugin with the native Branespace CLI, then reopen Branespace."
+                ),
+            )
+        return replace(projection, runtime_reconciliation_required=reconcile is True)
 
 
 def _activated_release_is_unmounted(

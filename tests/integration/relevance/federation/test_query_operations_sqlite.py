@@ -7,18 +7,15 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
 from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
     connect_existing_database,
     database_path,
     initialize_database,
-    load_migrations,
-    run_migrations,
 )
 from branespace.data_layer.sqlite.relevance.queries import (
     RelevanceQueryOperationConflict,
@@ -471,167 +468,6 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
                 self.assertRaises(RelevanceQueryOperationValidationError),
             ):
                 self._create(route="f", focus_session_id=focus)
-
-    def test_forward_migration_preserves_old_rows_indexes_and_unknown_facts(self) -> None:
-        path = Path(self._temporary.name) / "legacy.sqlite3"
-        connection = connect_database(path)
-        try:
-            migrations = load_migrations()
-            prior = tuple(item for item in migrations if int(item.version) < 71)
-            run_migrations(connection, prior)
-            for number, state in enumerate(
-                ("prepared", "in_flight", "succeeded", "failed", "outcome_unknown")
-            ):
-                dispatched = state in ("in_flight", "succeeded", "outcome_unknown")
-                connection.execute(
-                    """INSERT INTO relevance_query_operations VALUES
-                       (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        _uuid(),
-                        _uuid(),
-                        "query",
-                        self._runtime,
-                        _sha("abcde"[number]),
-                        _sha("f"),
-                        "example.records",
-                        "example.records/local",
-                        "example.caller",
-                        "example.purpose",
-                        _sha("a"),
-                        _sha("b") if dispatched else None,
-                        state,
-                        "relevance.legacy_failure"
-                        if state in ("failed", "outcome_unknown")
-                        else None,
-                        "created",
-                        "updated",
-                        "dispatched" if dispatched else None,
-                        "terminal" if state in ("succeeded", "failed", "outcome_unknown") else None,
-                    ),
-                )
-            legacy = tuple(
-                dict(row)
-                for row in connection.execute(
-                    "SELECT * FROM relevance_query_operations ORDER BY operation_id"
-                )
-            )
-            indexes = {
-                row["name"]: row["sql"]
-                for row in connection.execute(
-                    "SELECT name,sql FROM sqlite_master WHERE type='index' "
-                    "AND tbl_name='relevance_query_operations' AND sql IS NOT NULL"
-                )
-            }
-            run_migrations(connection, migrations)
-            upgraded = tuple(
-                dict(row)
-                for row in connection.execute(
-                    "SELECT * FROM relevance_query_operations ORDER BY operation_id"
-                )
-            )
-            self.assertEqual(
-                upgraded,
-                tuple(
-                    {
-                        **row,
-                        "focus_session_id": None,
-                        "availability_proven": 0,
-                        "provider_plugin_id": None,
-                    }
-                    for row in legacy
-                ),
-            )
-            self.assertEqual(
-                indexes,
-                {
-                    row["name"]: row["sql"]
-                    for row in connection.execute(
-                        "SELECT name,sql FROM sqlite_master WHERE type='index' "
-                        "AND tbl_name='relevance_query_operations' AND sql IS NOT NULL"
-                    )
-                },
-            )
-            store = SQLiteRelevanceQueryOperationStore(connection)
-            for row in legacy:
-                # New instances require canonical custody. Historical schema
-                # upgrades retain rows but cannot invent their missing history.
-                with self.assertRaises(RelevanceQueryOperationValidationError):
-                    store.get(row["operation_id"])
-            prepared = next(row for row in legacy if row["state"] == "prepared")
-            repeated_route = {
-                key: prepared[key]
-                for key in (
-                    "operation_kind",
-                    "runtime_generation",
-                    "route_key_digest",
-                    "operation_route_digest",
-                    "source_plugin_id",
-                    "authority_id",
-                    "caller_plugin_id",
-                    "purpose_id",
-                    "focus_digest",
-                )
-            }
-            with self.assertRaises(RelevanceQueryRouteBusy):
-                store.create(
-                    **repeated_route,
-                    operation_id=_uuid(),
-                    operation_nonce=_uuid(),
-                    now="after migration",
-                )
-            with self.assertRaises(RelevanceQueryOperationConflict):
-                store.create(
-                    **{**repeated_route, "route_key_digest": _sha("f")},
-                    operation_id=_uuid(),
-                    operation_nonce=prepared["operation_nonce"],
-                    now="after migration",
-                )
-            with self.assertRaises(RelevanceQueryOperationValidationError):
-                store.recover_prior_runtime(runtime_generation=_uuid(), now="restart")
-            self.assertEqual(
-                tuple(
-                    dict(row)
-                    for row in connection.execute(
-                        "SELECT * FROM relevance_query_operations ORDER BY operation_id"
-                    )
-                ),
-                upgraded,
-            )
-            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
-        finally:
-            connection.close()
-
-    def test_provider_migration_preserves_existing_focus_and_availability_proof(self) -> None:
-        prepared = self._create(focus_session_id=_uuid(), provider_plugin_id="example.vector")
-        self._dispatch(prepared)
-        succeeded = self._store.terminalize(
-            operation_id=prepared.operation_id,
-            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-            terminal_state=RelevanceQueryOperationState.SUCCEEDED,
-            failure_code=None,
-            availability_proven=True,
-            now="completed",
-        )
-        path = Path(self._temporary.name) / "before-provider-identity.sqlite3"
-        connection = connect_database(path)
-        try:
-            migrations = load_migrations()
-            run_migrations(connection, tuple(item for item in migrations if int(item.version) < 77))
-            fields = asdict(succeeded)
-            del fields["provider_plugin_id"]
-            connection.execute(
-                f"INSERT INTO relevance_query_operations ({','.join(fields)}) "
-                f"VALUES ({','.join('?' for _ in fields)})",
-                tuple(fields.values()),
-            )
-            before = dict(connection.execute("SELECT * FROM relevance_query_operations").fetchone())
-            run_migrations(connection, migrations)
-            after = dict(connection.execute("SELECT * FROM relevance_query_operations").fetchone())
-            self.assertEqual(after, before | {"provider_plugin_id": None})
-            with self.assertRaises(RelevanceQueryOperationValidationError):
-                SQLiteRelevanceQueryOperationStore(connection).get(succeeded.operation_id)
-        finally:
-            connection.close()
 
     def test_scope_binding_nonce_consumption_and_success_are_exact_cas_steps(self) -> None:
         prepared = self._create()

@@ -255,10 +255,10 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
     def _model_storage_reference_findings(self, relative_path: Path, source: str) -> list[str]:
         if not any(term in source.lower() for term in ("model_invocation", "model invocation")):
             return []
-        # These migrations index canonical events; neither creates another fact store.
+        # Baselines also contain unrelated DDL. Model facts must remain event indexes.
         lineage_indexes = {
-            Path("data_layer/sqlite/migrations/models/0106_model_callback_lineage.sql"),
-            Path("data_layer/postgresql/migrations/substrate/0026_model_callback_lineage.sql"),
+            Path("data_layer/sqlite/migrations/baseline/0001_substrate.sql"),
+            Path("data_layer/postgresql/migrations/baseline/0003_execution.sql"),
         }
         if relative_path in lineage_indexes:
             statements = re.sub(r"--[^\n]*", "", source).split(";")
@@ -266,6 +266,15 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                 f"{relative_path}: model lineage may only index canonical events"
                 for statement in statements
                 if statement.strip()
+                and (
+                    "model_invocation" in statement.lower()
+                    or "model invocation" in statement.lower()
+                    or re.search(
+                        r"\b(?:DELETE\s+FROM|UPDATE|INSERT\s+INTO|TRUNCATE)\s+events\b",
+                        statement,
+                        re.I,
+                    )
+                )
                 and re.fullmatch(
                     r"\s*CREATE\s+INDEX\s+\w+\s+ON\s+events\s*\([^;]+\)"
                     r"\s*(?:WHERE\s+[^;]+)?\s*",
@@ -336,15 +345,15 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                 "sql = 'CREATE TABLE model_invocations(id TEXT)'",
             ),
             (
-                "data_layer/sqlite/migrations/models/0106_model_callback_lineage.sql",
+                "data_layer/sqlite/migrations/baseline/0001_substrate.sql",
                 "CREATE TABLE model_invocations(id TEXT);",
             ),
             (
-                "data_layer/postgresql/migrations/substrate/0026_model_callback_lineage.sql",
+                "data_layer/postgresql/migrations/baseline/0003_execution.sql",
                 "CREATE INDEX model_invocation_idx ON other_facts(id);",
             ),
             (
-                "data_layer/postgresql/migrations/substrate/0026_model_callback_lineage.sql",
+                "data_layer/postgresql/migrations/baseline/0003_execution.sql",
                 "CREATE INDEX model_invocation_idx ON events(id); DELETE FROM events;",
             ),
             (

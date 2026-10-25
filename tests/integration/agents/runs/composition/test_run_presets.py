@@ -221,10 +221,10 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
 
     def test_migration_is_discovered_once_with_family_specific_tables(self) -> None:
         migrations = tuple(
-            migration for migration in load_migrations() if migration.version == "0016"
+            migration for migration in load_migrations() if migration.name == "agent_configuration"
         )
         self.assertEqual(len(migrations), 1)
-        self.assertEqual(migrations[0].name, "agent_run_model_only_composition_presets")
+        self.assertEqual(migrations[0].name, "agent_configuration")
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))

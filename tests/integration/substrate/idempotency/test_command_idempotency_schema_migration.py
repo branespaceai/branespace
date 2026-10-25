@@ -27,13 +27,10 @@ from tests.support.substrate.command_idempotency import (
 
 
 class CommandIdempotencySchemaMigrationTests(unittest.TestCase):
-    def test_profile_namespace_migration_backfills_legacy_rows_as_none(self) -> None:
+    def test_fresh_baseline_preserves_absent_profile_namespace_as_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "branespace.sqlite3"
             migrations = load_migrations()
-            profile_namespace_migration_index = next(
-                index for index, migration in enumerate(migrations) if migration.version == "0010"
-            )
 
             scope = CommandIdempotencyScope(
                 command_name="kernel.agent_runs.invoke",
@@ -47,9 +44,9 @@ class CommandIdempotencySchemaMigrationTests(unittest.TestCase):
             with closing(connect_database(db_path)) as connection:
                 run_migrations(
                     connection,
-                    migrations[:profile_namespace_migration_index],
+                    migrations,
                 )
-                self.assertNotIn("profile_namespace", table_columns(connection))
+                self.assertIn("profile_namespace", table_columns(connection))
                 connection.execute(
                     """
                     INSERT INTO command_idempotency (

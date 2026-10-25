@@ -1,3 +1,4 @@
+import { onCleanup } from "solid-js";
 import { render } from "solid-js/web";
 import { vi } from "vitest";
 import type { StorageSetupChoice, StorageSetupIntent, StorageSetupOperations, StorageSetupSnapshot } from "../../../contracts/onboarding/storageSetup";
@@ -29,6 +30,10 @@ export const blank: StorageSetupSnapshot = { schema: "branespace.storage_setup.s
 export const prepared = (intent = personal): StorageSetupSnapshot => ({ ...blank, state: "setup", intent });
 export const operations = (initial = blank) => ({
   expiresAt: new Date(Date.now() + 900_000).toISOString(),
+  renewalExpiresAt: new Date(Date.now() + 4 * 60 * 60_000).toISOString(),
+  canRenew: vi.fn<StorageSetupOperations["canRenew"]>().mockReturnValue(true),
+  renew: vi.fn<StorageSetupOperations["renew"]>().mockResolvedValue(initial),
+  expire: vi.fn<StorageSetupOperations["expire"]>(),
   inspect: vi.fn<StorageSetupOperations["inspect"]>().mockResolvedValue(initial),
   prepare: vi.fn<StorageSetupOperations["prepare"]>().mockResolvedValue(prepared()),
   testConnection: vi.fn<StorageSetupOperations["testConnection"]>().mockImplementation(async (_choice, _destination, _passwords, id) =>
@@ -43,7 +48,8 @@ export const operations = (initial = blank) => ({
 export const disposers: (() => void)[] = [];
 export function mount(api?: StorageSetupOperations) {
   const host = document.createElement("div"); document.body.append(host);
-  const dispose = render(() => <StorageSetup operations={api} />, host); disposers.push(dispose); return dispose;
+  const dispose = render(() => { onCleanup(() => api?.dispose()); return <StorageSetup operations={api} />; }, host);
+  disposers.push(dispose); return dispose;
 }
 export function button(label: string): HTMLButtonElement {
   const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent?.trim() === label || item.getAttribute("aria-label") === label);

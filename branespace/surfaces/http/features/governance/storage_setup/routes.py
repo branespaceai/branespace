@@ -92,34 +92,39 @@ def _validate(model, value):
         return _INVALID
 
 
-def _authorized(request: Request, authority: StorageSetupAuthority) -> bool:
-    return authority.authorize(
+def _authorized(
+    request: Request, authority: StorageSetupAuthority, *, renewal: bool = False
+) -> bool:
+    authorize = authority.authorize_renewal if renewal else authority.authorize
+    return authorize(
         request.headers.getlist("authorization"),
         request.headers.getlist("origin"),
         request.headers.getlist("host"),
     )
 
 
-async def _parse(request: Request, model, authority: StorageSetupAuthority, *, handoff=False):
+async def _parse(
+    request: Request, model, authority: StorageSetupAuthority, *, handoff=False, renewal=False
+):
     accepted = (
         authority.check_transport(
             request.headers.getlist("origin"), request.headers.getlist("host")
         )
         if handoff
-        else _authorized(request, authority)
+        else _authorized(request, authority, renewal=renewal)
     )
     if not accepted:
         return _error("setup_authority_required", 401)
     if request.scope.get("query_string"):
         return _error("invalid_request", 400)
-    body = await _body(request, MAX_HANDOFF_BYTES if handoff else MAX_BODY_BYTES)
+    body = await _body(request, MAX_HANDOFF_BYTES if handoff or renewal else MAX_BODY_BYTES)
     if isinstance(body, JSONResponse):
         return body
     value = _validate(model, body)
     if value is _INVALID:
         return _error("invalid_request", 400)
     # A slow upload cannot extend authority or admit work after teardown.
-    if not handoff and not _authorized(request, authority):
+    if not handoff and not _authorized(request, authority, renewal=renewal):
         return _error("setup_authority_required", 401)
     return value
 
@@ -158,6 +163,21 @@ async def handoff(request: Request, services: _SERVICES):
         return body
     value = services.authority.redeem(
         body.handoff_code, request.headers.getlist("origin"), request.headers.getlist("host")
+    )
+    if value is None:
+        return _error("setup_authority_required", 401)
+    return _response(value)
+
+
+@router.post("/authority-renew")
+async def renew_authority(request: Request, services: _SERVICES):
+    body = await _parse(request, EmptyRequest, services.authority, renewal=True)
+    if isinstance(body, JSONResponse):
+        return body
+    value = services.authority.renew(
+        request.headers.getlist("authorization"),
+        request.headers.getlist("origin"),
+        request.headers.getlist("host"),
     )
     if value is None:
         return _error("setup_authority_required", 401)
