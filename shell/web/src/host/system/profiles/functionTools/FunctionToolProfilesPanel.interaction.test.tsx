@@ -31,6 +31,7 @@ import { createFunctionToolProfilesController } from "./functionToolProfilesCont
 import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";
 import { createOnboardingOperations } from "../../../../bridge/onboarding/onboardingClient";
 import type { TrustedRouteClient } from "../../../../bridge/transport/trustedRouteClient";
+import { COMPACTION_PROVIDER, COMPACTION_SELECTION } from "./functionToolProfileEditor.test.fixture";
 import {
   GRANT_PROFILE,
   GRANT_REVIEW,
@@ -39,7 +40,7 @@ import {
 vi.mock("../../../../bridge/agents/agenticClient", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../bridge/agents/agenticClient")>()),
   agenticRuntimeOperations: {
-    listProviders: vi.fn().mockResolvedValue({
+    listProviders: vi.fn(async () => ({
       runtimeStarted: true,
       lifecycleError: null,
       activationError: null,
@@ -48,7 +49,8 @@ vi.mock("../../../../bridge/agents/agenticClient", async (importOriginal) => ({
       embeddingProviders: [],
       memoryRecallProviders: [],
       memoryObserveProviders: [],
-    }),
+      compactionProviders: [COMPACTION_PROVIDER],
+    })),
   },
 }));
 const disposers: (() => void)[] = [];
@@ -59,7 +61,7 @@ afterEach(() => {
 });
 
 function plainAgent(overrides: Partial<SequentialCompositionPresetV5> = {}): SequentialCompositionPresetV5 {
-  const { functionToolBindings: _bindings, functionToolBindingSetDigest: _digest, ...preset } = fixtureProfile();
+  const { functionToolBindings: _bindings, functionToolBindingSetDigest: _digest, ...preset } = fixtureProfile(COMPACTION_SELECTION);
   return fixtureFields({ ...preset, family: "agent.run.composition_preset.sequential_trusted_host.v5" as const,
     executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4" as const }, overrides);
 }
@@ -278,7 +280,7 @@ describe("function-tool profiles in Settings", () => {
   });
 
   test("unknown recovery save opens the saved grid for inspection without closing Settings or retrying", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const current = fixture([profile], [], undefined, { id: 31, target: {
       presetId: profile.presetId, expectedRevision: profile.revision, mode: "tools", computerAllowance: 16, delegationLifetimeSeconds: 1800,
     } });
@@ -299,7 +301,7 @@ describe("function-tool profiles in Settings", () => {
   });
 
   test("navigation recovery receives native operations from Settings and accepts freshly supported saved tools", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
       imageGenerationProviderId: "image-provider", imageGenerationProviderPluginId: "image-plugin", imageGenerationModelId: "image-model" });
     const current = fixture([profile], [], undefined, { id: 32, target: {
       presetId: profile.presetId, expectedRevision: profile.revision, mode: "tools", computerAllowance: 16, delegationLifetimeSeconds: 1800,
@@ -324,7 +326,7 @@ describe("function-tool profiles in Settings", () => {
   });
 
   test("a navigation recovery save refreshes the profile and a later return refreshes composer readiness", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const current = fixture([profile], [], undefined, { id: 32, target: {
       presetId: profile.presetId, expectedRevision: profile.revision, mode: "tools", computerAllowance: 16, delegationLifetimeSeconds: 1800,
     } });
@@ -640,6 +642,7 @@ describe("function-tool profiles in Settings", () => {
     change(host, "Profile name", DRAFT.displayName);
     change(host, "Agent provider", DRAFT.agentProviderId);
     await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
+    change(host, "Context compaction", COMPACTION_PROVIDER.providerId);
     profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     if (withTools) {
       button(document.body, "Browse installed tools").click();

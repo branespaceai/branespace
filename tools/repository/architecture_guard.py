@@ -76,6 +76,7 @@ PLUGIN_AUTHOR_API_LEAVES: Final = frozenset(
 )
 EXCEPTION_RULES: Final = frozenset(
     {
+        "directory_entries",
         "package_direct_children",
         "source_file_lines",
         "tracked_generated_source",
@@ -563,6 +564,7 @@ def evaluate_architecture(
     directories = inspect_owned_directories(owned_paths)
     source_by_path = {source.path: source for source in sources}
     package_by_path = {package.path: package for package in packages}
+    directory_by_path = {directory.path: directory for directory in directories}
     errors = [
         *inspection_errors,
         *inspect_plugin_runtime_import_boundaries(project_root, owned_paths),
@@ -570,10 +572,27 @@ def evaluate_architecture(
     warnings: list[Finding] = []
     valid_exception_keys: set[tuple[str, str]] = set()
 
+    for entry in exceptions:
+        entry_errors = _validate_exception_against_repository(
+            entry,
+            source_by_path=source_by_path,
+            package_by_path=package_by_path,
+            directory_by_path=directory_by_path,
+            config=config,
+            tracked_paths=frozenset(tracked_paths),
+            today=current_date,
+        )
+        errors.extend(entry_errors)
+        if not entry_errors:
+            valid_exception_keys.add((entry.rule, entry.path))
+
     # Legacy Python-package budgets keep their original counting semantics.
     # They grant no waiver of this strict all-owned-files directory policy.
     for directory in directories:
-        if directory.entry_count > OWNED_DIRECTORY_ENTRY_LIMIT:
+        if (
+            directory.entry_count > OWNED_DIRECTORY_ENTRY_LIMIT
+            and ("directory_entries", directory.path) not in valid_exception_keys
+        ):
             errors.append(
                 Finding(
                     "error",
@@ -596,19 +615,6 @@ def evaluate_architecture(
                     "require exact policy review, not automatic exclusion",
                 )
             )
-
-    for entry in exceptions:
-        entry_errors = _validate_exception_against_repository(
-            entry,
-            source_by_path=source_by_path,
-            package_by_path=package_by_path,
-            config=config,
-            tracked_paths=frozenset(tracked_paths),
-            today=current_date,
-        )
-        errors.extend(entry_errors)
-        if not entry_errors:
-            valid_exception_keys.add((entry.rule, entry.path))
 
     for source in sources:
         if source.line_count > config.source_line_warning:
@@ -763,6 +769,7 @@ def _validate_exception_against_repository(
     *,
     source_by_path: dict[str, SourceFile],
     package_by_path: dict[str, PythonPackage],
+    directory_by_path: dict[str, OwnedDirectory],
     config: ArchitectureConfig,
     tracked_paths: frozenset[str],
     today: date,
@@ -829,36 +836,45 @@ def _validate_exception_against_repository(
                         f"{key} is not a git-tracked source path",
                     )
                 )
-    elif entry.rule == "package_direct_children":
-        package = package_by_path.get(entry.path)
-        if package is None:
+    elif entry.rule in {"directory_entries", "package_direct_children"}:
+        is_directory = entry.rule == "directory_entries"
+        target = (directory_by_path if is_directory else package_by_path).get(entry.path)
+        target_kind = "directory" if is_directory else "Python package"
+        count_kind = "owned immediate entries" if is_directory else "direct children"
+        threshold = (
+            OWNED_DIRECTORY_ENTRY_LIMIT if is_directory else config.package_direct_child_review
+        )
+        if target is None:
             errors.append(
                 Finding(
                     "error",
                     "exception_ledger",
                     entry.path,
-                    f"{key} does not target an owned Python package",
+                    f"{key} does not target an owned {target_kind}",
                 )
             )
         else:
-            if package.direct_child_count != entry.ceiling:
+            count = (
+                target.entry_count
+                if isinstance(target, OwnedDirectory)
+                else target.direct_child_count
+            )
+            if count != entry.ceiling:
                 errors.append(
                     Finding(
                         "error",
                         "exception_ledger",
                         entry.path,
-                        f"{key} records {entry.ceiling} direct children but current count is "
-                        f"{package.direct_child_count}",
+                        f"{key} records {entry.ceiling} {count_kind} but current count is {count}",
                     )
                 )
-            if package.direct_child_count <= config.package_direct_child_review:
+            if count <= threshold:
                 errors.append(
                     Finding(
                         "error",
                         "exception_ledger",
                         entry.path,
-                        f"{key} is resolved at {package.direct_child_count} direct children "
-                        "and must be removed",
+                        f"{key} is resolved at {count} {count_kind} and must be removed",
                     )
                 )
     return tuple(errors)

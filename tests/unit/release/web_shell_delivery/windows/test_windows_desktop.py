@@ -750,6 +750,15 @@ class WindowsDesktopEntryTests(unittest.TestCase):
         self.application = self.root / "application with spaces"
         self.executable = self.application / "runtime/pythonw.exe"
         self.script = self.application / "desktop/desktop_ui.py"
+        # Exercise launcher path semantics independently of the CI runner's
+        # elevated account. Runtime context rejection remains fail-closed below.
+        self.context = self.enterContext(
+            patch.object(
+                ui,
+                "windows_context",
+                return_value=(self.root / "user", self.root / "local", self.root / "system"),
+            )
+        )
 
     def enter_window(self, executable, script):
         class WindowReached(Exception):
@@ -771,6 +780,9 @@ class WindowsDesktopEntryTests(unittest.TestCase):
                 self.assertEqual(error.code, 2)
                 create_window.assert_not_called()
                 return False
+            except files.DesktopServiceError:
+                create_window.assert_not_called()
+                raise
         self.fail("Desktop entry did not reach its guarded window boundary")
 
     def test_native_verbatim_interpreter_reaches_window_entry(self):
@@ -778,6 +790,11 @@ class WindowsDesktopEntryTests(unittest.TestCase):
 
     def test_native_verbatim_script_reaches_window_entry(self):
         self.assertTrue(self.enter_window(str(self.executable), "\\\\?\\" + str(self.script)))
+
+    def test_rejected_user_context_fails_before_tk(self):
+        self.context.side_effect = files.DesktopServiceError("desktop_user_required")
+        with self.assertRaisesRegex(files.DesktopServiceError, "desktop_user_required"):
+            self.enter_window(str(self.executable), str(self.script))
 
     def test_other_interpreters_scripts_and_remote_roots_fail_before_tk(self):
         for executable, script in (
