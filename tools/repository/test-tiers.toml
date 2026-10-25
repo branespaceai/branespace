@@ -1,6 +1,6 @@
 schema_version = 3
-test_count = 22676
-test_id_sha256 = "f6dd20f9d0255c8554a8fbd062cfda7caa767c9f9b3a038f507d114231539b45"
+test_count = 22705
+test_id_sha256 = "7021cc8229a645e5b4c7ceaac3354dfd3168d4a827ed37c9ce8c71007ad5c00c"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 module_files = [
   "test-modules-architecture.toml",
@@ -12,32 +12,32 @@ module_files = [
 ]
 
 [lanes.unit]
-test_count = 4400
-test_id_sha256 = "c97c0cddce49c6e3efc0b154fdb7273e964d497d68a8d881879441ab44dea212"
+test_count = 4442
+test_id_sha256 = "1b147dad846af34882df5586a6d7014893884cafed045ad9dbc303b41e4e9be3"
 
 [lanes.contract]
 test_count = 1013
 test_id_sha256 = "6ee2dc9b5cf6138fd5e6d266d81d84690f6cdeaf80ca57448b68c16be853531c"
 
 [lanes.architecture]
-test_count = 675
-test_id_sha256 = "457efe5b17e6bed0251859594e2b11c5a124559f0fcee2784acc9d0ddfa57a63"
+test_count = 679
+test_id_sha256 = "dc1655eb7343ab7a7b5f40178d10a7439af6347e5ae4b539785db202f73f9202"
 
 [lanes.fast]
-test_count = 6088
-test_id_sha256 = "8121026609079e24cef905ef535e4732d1e230fe48f7ee854a77050cc06a01ad"
+test_count = 6134
+test_id_sha256 = "d8943e986c15d5c2dce7cd6aad1cbc5d6e4774025b029bbf6444284d30208184"
 
 [lanes.integration]
-test_count = 15476
-test_id_sha256 = "ecd42f3bfdd51858ecf3da366048e921dd2e45b963a356ac52185eb569cf3fc2"
+test_count = 15492
+test_id_sha256 = "77d34b9c4578f992b55addf994ae71395b8e3960bea17dd9ba4376c954f33214"
 
 [lanes.system]
-test_count = 1111
-test_id_sha256 = "bf5b974068c415eb688a35436f005a68e31258cd368defe4ca9b0c65ff82cec2"
+test_count = 1078
+test_id_sha256 = "727413dbdef85224b45744e1f7816c3b3f7e8d75fbc2dbf5bb2e01230cc8d2b8"
 
 [lanes.extended]
-test_count = 16587
-test_id_sha256 = "99025b387c1b59dc4c14fea2d82028dc9ba3457611b2dacb98e5121b377088fe"
+test_count = 16570
+test_id_sha256 = "98743934fecacd280c429c1dad30096df93c6778b36ec4bbb06ff12d5cd24819"
 
 [lanes.live]
 test_count = 1

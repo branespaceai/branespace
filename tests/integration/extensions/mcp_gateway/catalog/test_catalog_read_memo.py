@@ -642,15 +642,15 @@ class CatalogReadMemoTests(unittest.TestCase):
                 self.assertEqual(store.get_many((self.identity,)), (expected,))
                 self.assertEqual(calls, [self.identity, self.identity])
 
-    def test_adjacency_index_migration_upgrades_existing_rows_once(self):
+    def test_baseline_adjacency_index_and_rows_survive_reinitialization(self):
         from branespace.data_layer.sqlite.database.manager import load_migrations, run_migrations
         from branespace.kernel.domain.substrate.branes import RelationParticipant
 
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as database:
             database.row_factory = sqlite3.Row
-            # Exercise this index's upgrade independently of later schema changes.
-            migrations = tuple(item for item in load_migrations() if int(item.version) <= 56)
-            before = tuple(item for item in migrations if int(item.version) < 56)
+            # The final baseline includes the index immediately.
+            migrations = load_migrations()
+            before = migrations
             self.assertEqual(run_migrations(database, before), len(before))
             events = SQLiteEventStore(database)
             first = events.append(
@@ -673,7 +673,7 @@ class CatalogReadMemoTests(unittest.TestCase):
                 "SELECT * FROM relation_adjacency WHERE relation_id IN (?, ?) ORDER BY relation_id"
             )
             rows = database.execute(sql, (identity, identity)).fetchall()
-            self.assertEqual(run_migrations(database, migrations), 1)
+            self.assertEqual(run_migrations(database, migrations), 0)
             self.assertEqual(run_migrations(database, migrations), 0)
             self.assertEqual(database.execute(sql, (identity, identity)).fetchall(), rows)
             plan = database.execute("EXPLAIN QUERY PLAN " + sql, (identity, identity)).fetchall()

@@ -18,6 +18,7 @@ from branespace.kernel.domain.governance.http_command_authority import (
 )
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.runtime_reconciliation import (
+    arm_record_preparation_after_response,
     arm_runtime_rollover_after_response,
 )
 from branespace.surfaces.http.application.services import HttpServices
@@ -33,6 +34,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginLifecycleCommand,
     PluginLifecycleCommandRejected,
     PluginLifecycleIdentityConflict,
+    PluginRecordPreparationProjection,
     PluginSettingsEndpoint,
     PluginSettingsNotFound,
     PluginSettingsOutcomeUnknown,
@@ -45,6 +47,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.lifecycle_sc
     PluginInstallCommandResponse,
     PluginLifecycleChangeResponse,
     PluginLifecycleIdentityRequest,
+    PluginRecordPreparationResponse,
     RuntimeReconciliation,
 )
 from branespace.surfaces.http.features.extensions.plugin_management.settings_schemas import (
@@ -451,6 +454,7 @@ async def post_plugin_lifecycle_change(
 @plugins_router.post(
     "/plugins/{plugin_id}/activate",
     response_model=PluginActivationCommandResponse,
+    responses={202: {"model": PluginRecordPreparationResponse}},
 )
 async def post_plugin_activate(
     request: Request,
@@ -474,6 +478,15 @@ async def post_plugin_activate(
         raise_http_error(422, PLUGIN_AGENT_ACTIVITY_CODE)
     except PluginLifecycleCommandRejected:
         raise_http_error(422, "Plugin activation was rejected.")
+    if isinstance(projection, PluginRecordPreparationProjection):
+        arm_record_preparation_after_response(request.scope)
+        if cancellation is not None:
+            raise cancellation
+        return JSONResponse(
+            PluginRecordPreparationResponse.from_projection(projection).model_dump(),
+            status_code=202,
+            headers=NO_STORE_HEADERS,
+        )
     reconciliation = runtime_reconciliation(
         required=projection.activated
         and (not projection.already_activated or projection.runtime_reconciliation_required)

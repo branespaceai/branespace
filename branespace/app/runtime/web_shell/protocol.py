@@ -6,6 +6,7 @@ import json
 import os
 import re
 import select
+import socket
 import struct
 import threading
 import time
@@ -441,3 +442,80 @@ def _require_trusted_launch_url(value: object, *, shell_origin: str | None) -> s
     ):
         raise WebShellProtocolError("trusted Web Shell launch origin differs.")
     return value
+
+
+CORE_RECORD_PREPARATION_EXIT_CODE = 78
+MAX_RECORD_PREPARATION_BYTES = 4096
+_RECORD_PREPARATION_HEADER = struct.Struct("!I")
+
+
+class RecordPreparationHandoffUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("Native record preparation needs attention; the launch stopped.")
+
+
+def send_record_preparation(channel, intent):
+    """Publish once after graceful Core settlement, with a finite write budget."""
+    from branespace.app.services.extensions.management.lifecycle.record_handoff import (
+        RecordPreparationIntent,
+    )
+
+    try:
+        if type(intent) is not RecordPreparationIntent:
+            raise ValueError
+        raw = _encode_record_preparation(intent.to_payload())
+        if not 0 < len(raw) <= MAX_RECORD_PREPARATION_BYTES:
+            raise ValueError
+        channel.settimeout(1.0)
+        channel.sendall(_RECORD_PREPARATION_HEADER.pack(len(raw)) + raw)
+        channel.shutdown(socket.SHUT_WR)
+    except (OSError, TypeError, ValueError) as error:
+        raise RecordPreparationHandoffUnavailable() from error
+    finally:
+        channel.close()
+
+
+def receive_record_preparation(child):
+    """Consume only the exact exited child; EOF and canonical closed JSON are required."""
+    from branespace.app.services.extensions.management.lifecycle.record_handoff import (
+        RecordPreparationIntent,
+    )
+
+    if child.role != "Core" or child.process.poll() != CORE_RECORD_PREPARATION_EXIT_CODE:
+        raise RecordPreparationHandoffUnavailable()
+    channel, child.record_preparation = child.record_preparation, None
+    if channel is None:
+        raise RecordPreparationHandoffUnavailable()
+    try:
+        channel.settimeout(1.0)
+        (size,) = _RECORD_PREPARATION_HEADER.unpack(
+            _read_record_preparation_exact(channel, _RECORD_PREPARATION_HEADER.size)
+        )
+        if not 0 < size <= MAX_RECORD_PREPARATION_BYTES:
+            raise ValueError
+        raw = _read_record_preparation_exact(channel, size)
+        if channel.recv(1):
+            raise ValueError
+        payload = json.loads(raw)
+        if _encode_record_preparation(payload) != raw:
+            raise ValueError
+        return RecordPreparationIntent.from_payload(payload)
+    except (OSError, TypeError, ValueError) as error:
+        raise RecordPreparationHandoffUnavailable() from error
+    finally:
+        channel.close()
+
+
+def _encode_record_preparation(payload):
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _read_record_preparation_exact(channel, size):
+    parts = []
+    while size:
+        part = channel.recv(size)
+        if not part:
+            raise ValueError
+        parts.append(part)
+        size -= len(part)
+    return b"".join(parts)

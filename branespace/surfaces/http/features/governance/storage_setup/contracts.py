@@ -21,6 +21,20 @@ class StorageSetupAuthority(Protocol):
         hosts: Sequence[str],
     ) -> bool: ...
 
+    def authorize_renewal(
+        self,
+        authorizations: Sequence[str],
+        origins: Sequence[str],
+        hosts: Sequence[str],
+    ) -> bool: ...
+
+    def renew(
+        self,
+        authorizations: Sequence[str],
+        origins: Sequence[str],
+        hosts: Sequence[str],
+    ) -> dict[str, str] | None: ...
+
     def close(self) -> None: ...
 
 

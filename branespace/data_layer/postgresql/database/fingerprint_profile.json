@@ -1,9 +1,9 @@
 {
   "catalog_digest": "e1a9466f5f3291b000c0e9f2e7e62af8ae13406d520fa638689a698b3f1612a2",
-  "migration_digest": "6b83f9c1f1edc7159f36c69feb61b2aa2ae0700b75c94834041df439cbcd65f1",
+  "migration_digest": "b12fd2291295d9c919cbc2805e46d0496b91f2a9c0d0d710d8a2264c1ba796e6",
   "personal": {
     "catalog_digest": "f268eb7cb64b68e1da9ab7f3b4d1836334602e9780d42f69fb748e2f19a08041",
-    "migration_digest": "6b83f9c1f1edc7159f36c69feb61b2aa2ae0700b75c94834041df439cbcd65f1",
+    "migration_digest": "b12fd2291295d9c919cbc2805e46d0496b91f2a9c0d0d710d8a2264c1ba796e6",
     "postgres_major": 17,
     "schema_version": 1,
     "sequences": [

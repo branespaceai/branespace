@@ -133,6 +133,7 @@ def _projected_selector_text(
     *,
     field_name: str,
     allow_empty: bool,
+    normalize_multiline: bool = False,
 ) -> str:
     value: Any = document
     for token in _json_pointer_tokens(selector, field_name=field_name):
@@ -145,6 +146,9 @@ def _projected_selector_text(
         raise DomainRecordValidationError(f"{field_name} must resolve to a string.")
     if unicodedata.normalize("NFC", value) != value:
         raise DomainRecordValidationError(f"{field_name} must be NFC-normalized.")
+    if normalize_multiline:
+        # Normalize only this derived text; the canonical document stays exact.
+        value = value.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ")
     if any(not character.isprintable() for character in value):
         raise DomainRecordValidationError(f"{field_name} must contain only printable text.")
     return value

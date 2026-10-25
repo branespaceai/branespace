@@ -34,6 +34,30 @@ from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMaint
 CORE_STORAGE_CONTRACT = "branespace.core-storage.v1"
 
 
+class StorageSetupProbeFailure(CoreStorageUnavailable):
+    """A known prerequisite failure with no native error or destination details.
+
+    Personal and managed setup probes may report only these closed facts. The
+    host revalidates the code before projection; arbitrary exceptions stay hidden.
+    This diagnostic grants no initialization, credential or recovery authority.
+    """
+
+    CODES = frozenset(
+        {
+            "operator_permissions_required",
+            "runtime_permissions_required",
+            "runtime_permissions_excessive",
+            "namespace_not_empty",
+        }
+    )
+
+    def __init__(self, code: str):
+        if type(code) is not str or code not in self.CODES:
+            raise CoreStorageUnavailable("Storage setup probe diagnostic is invalid.")
+        super().__init__(code)
+        self.code = code
+
+
 class CoreStorageCredentials(Protocol):
     """Read a provisioned reference; ownership and vault mutation remain with the host."""
 
@@ -100,4 +124,5 @@ __all__ = (
     "CoreStorageCredentials",
     "CoreStorageFactory",
     "CoreStorageServices",
+    "StorageSetupProbeFailure",
 )

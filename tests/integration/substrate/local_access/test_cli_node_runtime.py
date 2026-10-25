@@ -602,6 +602,61 @@ class BranespaceCliTests(LocalCliTestCase):
                 before_records_and_events,
             )
 
+    def test_supervised_serve_releases_only_preflight_custody_before_native_owner(self):
+        from branespace.app.cli.main import node
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(home)])[0], 0)
+            original = node.validate_existing_database_before_serve
+            seen = []
+
+            def preflight(app_home):
+                with (
+                    self.assertRaises(CoreStorageUnavailable),
+                    personal_storage_maintenance(app_home),
+                ):
+                    pass
+                seen.append("protected preflight")
+                original(app_home)
+
+            for supervised in (False, True):
+                with self.subTest(supervised=supervised):
+
+                    def runner(*, supervised=supervised, **kwargs):
+                        if supervised:
+                            with personal_storage_maintenance(kwargs["app_home"]):
+                                seen.append("native owns custody")
+                        else:
+                            with (
+                                self.assertRaises(CoreStorageUnavailable),
+                                personal_storage_maintenance(kwargs["app_home"]),
+                            ):
+                                pass
+                            seen.append("plain serve retains custody")
+                        return 0
+
+                    arguments = ["serve", "--home", str(home)]
+                    if supervised:
+                        arguments += ["--shell-url", "http://127.0.0.1:5173/"]
+                    with (
+                        patch.object(node, "validate_existing_database_before_serve", preflight),
+                        patch("branespace.app.cli.main.run_server", runner),
+                    ):
+                        code, _, stderr = self.run_cli(arguments)
+                    self.assertEqual(code, 0, stderr)
+            self.assertEqual(
+                seen,
+                [
+                    "protected preflight",
+                    "plain serve retains custody",
+                    "protected preflight",
+                    "native owns custody",
+                ],
+            )
+
     def test_serve_command_forwards_shell_url(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

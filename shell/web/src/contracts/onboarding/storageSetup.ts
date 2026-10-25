@@ -36,7 +36,7 @@ export interface StorageSetupIntent {
 }
 export type StorageSetupErrorCode = "setup_busy" | "setup_conflict" | "setup_recovery_required" |
   "credential_unavailable" | "credential_outcome_unknown" | "credential_ownership_conflict" |
-  "target_unavailable" | "storage_outcome_unknown" | "maintenance_required" | "setup_capacity";
+  "target_unavailable" | "operator_permissions_required" | "runtime_permissions_required" | "runtime_permissions_excessive" | "namespace_not_empty" | "storage_outcome_unknown" | "maintenance_required" | "setup_capacity";
 export interface StorageSetupSnapshot {
   readonly schema: "branespace.storage_setup.snapshot.v1";
   readonly generation_id: string;
@@ -49,6 +49,10 @@ export interface StorageSetupSnapshot {
 }
 export interface StorageSetupOperations {
   readonly expiresAt: string;
+  readonly renewalExpiresAt: string;
+  canRenew(): boolean;
+  renew(): Promise<StorageSetupSnapshot>;
+  expire(): void;
   inspect(): Promise<StorageSetupSnapshot>;
   prepare(choice: StorageSetupChoice, destination: StorageSetupDestination | null): Promise<StorageSetupSnapshot>;
   testConnection(choice: StorageSetupChoice, destination: StorageSetupDestination, passwords: Readonly<Record<"runtime" | "operator", string>>, testId: string): Promise<StorageSetupSnapshot>;

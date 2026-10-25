@@ -2,15 +2,51 @@
 
 import json
 import tempfile
+import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
+from branespace.app.runtime.storage.managed_history import HistoryBoundStorage
+from branespace.app.runtime.storage.selection import (
+    _initialize_admitted_core,
+    admitted_provider,
+    select_core_storage,
+)
+from branespace.app.services.extensions.management.lifecycle import (
+    record_handoff,
+    record_preparation,
+)
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.extensions.runtime.loading.runtime_loading import (
+    load_plugin_runtime_providers,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.storage.runtime import (
+    personal_storage_maintenance,
+    personal_storage_runtime,
+)
+from branespace.data_layer.oracle.database.destination import OracleCoreDestination
+from branespace.data_layer.oracle.extensions import record_preparation as native_preparation
 from branespace.kernel.domain.domain_records.storage import (
     RecordSchemaRequest,
     RecordSchemaUnavailable,
 )
+from branespace.kernel.domain.extensions.plugins import PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.services.extensions.plugins.activation import (
+    ACTIVATION_RECORD_SCHEMA_REQUIRED,
+)
+from tests.integration.domain_records.test_domain_record_commands import PLUGIN_ID, _write_plugin
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.oracle_identity import initialize_fixture
 from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
 
 
@@ -207,3 +243,159 @@ class OraclePersonalRecordPreparationTests(OracleRestoreFixture):
         self.addCleanup(stale.conversations.close)
         with self.assertRaises(CoreStorageUnavailable):
             stale.record_schemas.prepare(request)
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleRecordPreparationHandoffTests(unittest.TestCase):
+    def setUp(self):
+        self.native = initialize_fixture(self, initialize=False)
+        operator, runtime = self.native.owner, self.native.runtime
+        # Every native target belongs to this fixture's generated schema pair.
+        for name in (operator.namespace, operator.user, runtime.user):
+            self.assertIn(name, self.native.created_users)
+            self.assertRegex(name, r"^BRANE_[TR]_[0-9A-F]{12}$")
+            self.assertNotIn(name, {"BRANE_CORE", "BRANE_RUNTIME"})
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = ensure_home(self.root / "home")
+        target = OracleCoreDestination(
+            host=operator.host,
+            port=operator.port,
+            service_name=operator.service_name,
+            namespace=operator.namespace,
+            operator_user=operator.user,
+            runtime_user=runtime.user,
+            operator_secret_ref="env:TEST_OPERATOR",
+            runtime_secret_ref="env:TEST_RUNTIME",
+            transport="local-tcp",
+        )
+        passwords = {"TEST_OPERATOR": operator.password, "TEST_RUNTIME": runtime.password}
+        self.vault = SimpleNamespace(
+            require_home=lambda home: self.assertEqual(home, self.home),
+            read_secret=lambda ref: SimpleNamespace(reveal=passwords[ref.name]),
+        )
+        with personal_storage_runtime(self.home):
+            _initialize_admitted_core(
+                self.home,
+                admitted_provider(engine="oracle"),
+                destination=target.to_bytes(),
+                vault=self.vault,
+            )
+        self.selected = self.select(self.home)
+        self.provider = self.selected.conversation_storage()
+        self.sources = self.root / "sources"
+        _write_plugin(self.sources)
+        manifest_path = self.sources / "catalog_item" / "plugin.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["entrypoints"] = {"python": "runtime_fixture:register"}
+        manifest["runtime_artifacts"] = ["runtime_fixture.py"]
+        (manifest_path.parent / "runtime_fixture.py").write_text(
+            "def register(context):\n    pass\n"
+        )
+        manifest_path.write_text(json.dumps(manifest))
+        self.arguments = dict(
+            home=self.home,
+            plugin_id=PLUGIN_ID,
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            actor_id="local.http.plugin.lifecycle",
+            storage_provider=self.provider,
+        )
+        with personal_storage_runtime(self.home):
+            install_plugin(**self.arguments, plugin_source_roots=(self.sources,))
+            enable_plugin(**self.arguments)
+
+    def select(self, home, *, vault=None):
+        self.assertEqual(home, self.home)
+        selected = select_core_storage(home, vault=self.vault)
+        provider = selected.conversation_storage()
+        if isinstance(provider, HistoryBoundStorage):
+            provider = provider.native
+        self.addCleanup(provider.close)
+        return selected
+
+    def activate(self):
+        return activate_plugin(**self.arguments, plugin_source_roots=(self.sources,))
+
+    def test_native_handoff_prepares_activates_and_loads_the_exact_oracle_release(self):
+        # Supply only fixture vault custody; selected binding, Oracle adapter,
+        # host maintenance, preparation and activation all remain real.
+        with (
+            patch.object(record_handoff, "select_core_storage", self.select),
+            patch.object(record_preparation, "select_core_storage", self.select),
+        ):
+            with personal_storage_runtime(self.home):
+                rejected = self.activate()
+                self.assertFalse(rejected.activated)
+                self.assertEqual(rejected.failure_code, ACTIVATION_RECORD_SCHEMA_REQUIRED)
+                self.assertIsNotNone(rejected.runtime_artifact_revision)
+                intent = record_handoff.capture_record_preparation_intent(
+                    home=self.home,
+                    plugin_source_roots=(self.sources,),
+                    result=rejected,
+                    core_generation_id=str(uuid4()),
+                    actor_id=self.arguments["actor_id"],
+                )
+                received = record_handoff.RecordPreparationIntent.from_payload(intent.to_payload())
+                self.assertEqual(received, intent)
+                request = record_preparation.inspect_record_schema_preparation(
+                    home=self.home,
+                    plugin_id=PLUGIN_ID,
+                    plugin_source_roots=(self.sources,),
+                    selected=self.selected,
+                )
+            with personal_storage_maintenance(self.home) as custody:
+                activated = record_handoff.execute_record_preparation_intent(
+                    home=self.home,
+                    plugin_source_roots=(self.sources,),
+                    intent=received,
+                    custody=custody,
+                )
+            self.assertTrue(activated.activated)
+            self.assertEqual(activated.manifest_digest, intent.manifest_digest)
+            self.assertEqual(activated.runtime_artifact_revision, intent.runtime_artifact_revision)
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                receipt = session.record_fields.require_prepared(request)
+                successes = session.events.list_events_by_type(
+                    event_types=(PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,)
+                )
+            self.assertEqual(len(successes), 1)
+            self.assertEqual(successes[0].actor_id, intent.actor_id)
+
+            with personal_storage_runtime(self.home):
+                loaded = load_plugin_runtime_providers(
+                    home=self.home,
+                    plugin_source_roots=(self.sources,),
+                    included_plugin_ids=(PLUGIN_ID,),
+                    storage_provider=self.provider,
+                )
+                self.assertEqual(
+                    [(item.plugin_id, item.state) for item in loaded.plugin_results],
+                    [(PLUGIN_ID, "loaded")],
+                )
+                self.assertTrue(self.activate().already_activated)
+
+            original_execute = native_preparation.execute
+
+            def refuse_repeated_ddl(connection, statement, *args, **kwargs):
+                if statement.startswith(("CREATE ", "ALTER ", "DROP ", "GRANT ")):
+                    self.fail("Exact explicit preparation reuse must not replay native DDL")
+                return original_execute(connection, statement, *args, **kwargs)
+
+            with (
+                personal_storage_maintenance(self.home) as custody,
+                patch.object(native_preparation, "execute", side_effect=refuse_repeated_ddl),
+            ):
+                reused = record_preparation.prepare_record_schema_under_maintenance(
+                    home=self.home,
+                    plugin_id=PLUGIN_ID,
+                    plugin_source_roots=(self.sources,),
+                    custody=custody,
+                    expected_request=request,
+                )
+            self.assertEqual(reused, receipt)
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertEqual(
+                    session.events.list_events_by_type(
+                        event_types=(PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,)
+                    ),
+                    successes,
+                )

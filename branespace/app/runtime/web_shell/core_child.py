@@ -21,9 +21,11 @@ from branespace.app.runtime.web_shell.control import (
     send_control_payload,
 )
 from branespace.app.runtime.web_shell.protocol import (
+    CORE_RECORD_PREPARATION_EXIT_CODE,
     TrustedWebShellLaunch,
     WebShellCoreReadyV2,
     send_core_ready_v2_frame,
+    send_record_preparation,
     start_parent_death_watcher,
 )
 from branespace.app.server.application.web_shell_core_child import (
@@ -61,6 +63,11 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
         allow_accepting=args.listener_already_active,
     )
     control = _adopt_core_control_socket(args.control_fd)
+    preparation_channel = (
+        None
+        if args.record_preparation_fd is None
+        else _adopt_core_control_socket(args.record_preparation_fd)
+    )
     shell_origin = f"http://127.0.0.1:{args.shell_port}"
     core_origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
     request_drain_signal = asyncio.Event()
@@ -69,6 +76,10 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
     ready_sent = False
     control_thread: threading.Thread | None = None
     try:
+        from branespace.app.server.features.extensions.plugin_management.preparation import (
+            WebRecordPreparation,
+        )
+
         _require_supervision_pipe(args.ready_fd, label="Core ready")
         _require_supervision_pipe(args.parent_death_fd, label="Core parent-death")
         start_parent_death_watcher(
@@ -87,6 +98,14 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
             request_drain_signal=request_drain_signal,
             request_runtime_rollover=runtime_rollover_latch.request,
             request_runtime_restart=runtime_rollover_latch.request_operator_restart,
+            record_preparation=(
+                None
+                if preparation_channel is None
+                else WebRecordPreparation(
+                    stage=runtime_rollover_latch.stage_record_preparation,
+                    request=runtime_rollover_latch.request_record_preparation,
+                )
+            ),
             reconcile_standard_agentic_foundation_on_start=args.development_foundation,
         )
         launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
@@ -126,6 +145,11 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
         )
         if not runtime_rollover_completed:
             return 0
+        if runtime_rollover_latch.record_preparation is not None:
+            if preparation_channel is None:
+                raise WebShellCoreChildError("Native record preparation is unavailable.")
+            send_record_preparation(preparation_channel, runtime_rollover_latch.record_preparation)
+            return CORE_RECORD_PREPARATION_EXIT_CODE
         if runtime_rollover_latch.update_stop:
             return CORE_UPDATE_STOP_EXIT_CODE
         return (
@@ -136,6 +160,8 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
     finally:
         listener.close()
         control.close()
+        if preparation_channel is not None:
+            preparation_channel.close()
         if control_thread is not None:
             control_thread.join(timeout=1.0)
         if not ready_sent:
@@ -321,6 +347,7 @@ def _parse_core_child_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--installation-id", required=True)
     parser.add_argument("--supervisor-lifetime-id", required=True)
     parser.add_argument("--control-fd", type=int, required=True)
+    parser.add_argument("--record-preparation-fd", type=int)
     parser.add_argument("--issue-initial-pairing", action="store_true")
     parser.add_argument("--listener-already-active", action="store_true")
     parser.add_argument("--development-foundation", action="store_true")
@@ -340,6 +367,10 @@ def _parse_core_child_args(argv: list[str] | None) -> argparse.Namespace:
         args.parent_death_fd,
         args.control_fd,
     )
+    if args.record_preparation_fd is not None:
+        if os.name != "posix":
+            raise WebShellCoreChildError("Native record preparation is unavailable.")
+        descriptors += (args.record_preparation_fd,)
     if os.name == "nt":
         try:
             _adopt_windows_child_pipes(args, sockets=(args.listen_fd, args.control_fd))

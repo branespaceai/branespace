@@ -12,6 +12,52 @@ import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
 describe("plugin lifecycle trusted route client", () => {
+  test.each([null, `sha256:${"b".repeat(64)}`])("keeps HTTP202 preparation acceptance separate from activation success (%s)", async (artifact) => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(preparationResponse({
+      runtime_artifact_revision: artifact,
+    })), { status: 202, headers: { "Content-Type": "application/json" } }));
+    const post: TrustedRouteClient["post"] = (path, options) => postJson(path, { ...options, fetchImpl });
+    const result = await createPluginLifecycleOperations(routeClient(post)).activatePlugin({ plugin: projection() });
+    expect(result).toEqual({
+      operation: "activate", pluginId: "ai.branespace.example", version: "1.0.0",
+      state: null, activated: null, preparationAccepted: true, alreadyApplied: false,
+      manifestDigest: DIGEST, runtimeArtifactRevision: artifact,
+      runtimeReconciliation: "managed_reconnect", failureCode: null, failureDetail: null,
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    { plugin_id: "ai.branespace.other" },
+    { version: "2.0.0" },
+    { manifest_digest: null },
+    { manifest_digest: `sha256:${"c".repeat(64)}` },
+    { runtime_artifact_revision: "unverified" },
+    { preparation_accepted: false },
+    { preparation_accepted: "true" },
+    { runtime_reconciliation: "not_required" },
+    { runtime_reconciliation: "manual_development_restart" },
+    { activated: true },
+    { event_appended: true },
+    { failure_code: null },
+  ])("rejects inconsistent or mixed preparation response %j without retry", async (overrides) => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(preparationResponse(overrides));
+    await expect(createPluginLifecycleOperations(routeClient(post)).activatePlugin({ plugin: projection() }))
+      .rejects.toBeInstanceOf(TypeError);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  test("does not accept preparation on another lifecycle operation or with missing pins", async () => {
+    const missingPin = preparationResponse();
+    delete missingPin.runtime_artifact_revision;
+    const post = vi.fn<TrustedRouteClient["post"]>()
+      .mockResolvedValueOnce(preparationResponse()).mockResolvedValueOnce(missingPin);
+    const operations = createPluginLifecycleOperations(routeClient(post));
+    await expect(operations.enablePlugin({ plugin: projection() })).rejects.toBeInstanceOf(TypeError);
+    await expect(operations.activatePlugin({ plugin: projection() })).rejects.toBeInstanceOf(TypeError);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
   test("preserves a real HTTP busy refusal as a bounded definite rejection", async () => {
     const post: TrustedRouteClient["post"] = (path, options) => postJson(path, {
       ...options,
@@ -418,6 +464,14 @@ describe("plugin lifecycle trusted route client", () => {
     ).resolves.toMatchObject({ alreadyApplied: true });
   });
 });
+
+function preparationResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    plugin_id: "ai.branespace.example", name: "Example", version: "1.0.0",
+    manifest_digest: DIGEST, runtime_artifact_revision: `sha256:${"b".repeat(64)}`,
+    preparation_accepted: true, runtime_reconciliation: "managed_reconnect", ...overrides,
+  };
+}
 
 function activationResponse() {
   return {

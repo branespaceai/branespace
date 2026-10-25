@@ -98,8 +98,8 @@ _CONNECTION_FIELDS = (
         help=(
             "A separate existing Oracle user for everyday Core reads and writes, for example "
             "BRANE_RUNTIME. Use uppercase letters, digits and underscores. It must differ from "
-            "the schema owner and have no broad administrator or schema-changing privileges. Do "
-            "not use SYS or SYSTEM."
+            "the schema owner. It needs CREATE SESSION and EXECUTE on SYS.DBMS_LOCK, with no "
+            "other system privileges or schema-changing authority. Do not use SYS or SYSTEM."
         ),
         section="accounts",
     ),
@@ -112,8 +112,9 @@ _CONNECTION_FIELDS = (
         help=(
             "The existing Oracle schema-owner account used for setup and schema updates, for "
             "example BRANE_CORE. Enter exactly the same uppercase name as Core schema owner. "
-            "Your administrator must provision it with the adapter-required privileges and "
-            "tablespace quota before setup."
+            "Use an empty dedicated schema with sufficient tablespace quota. It needs CREATE "
+            "SESSION, CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW, and EXECUTE "
+            "on SYS.DBMS_LOCK. Your administrator must provision these before setup."
         ),
         section="accounts",
     ),

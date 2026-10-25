@@ -6,7 +6,7 @@ from branespace.data_layer.native_files import resources
 
 SCHEMA = (
     resources.files("branespace.data_layer.sqlserver.migrations")
-    .joinpath("substrate/management.sql")
+    .joinpath("baseline/0005_management.sql")
     .read_text(encoding="utf-8")
 )
 SCHEMA_CHECKSUM = sha256(SCHEMA.encode("utf-8")).hexdigest()

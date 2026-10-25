@@ -187,6 +187,7 @@ class StorageSetupHTTPTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.token = response.json()["authority_token"]
+        self.renewal_token = response.json()["renewal_token"]
         return response
 
     def headers(self):
@@ -269,6 +270,136 @@ class StorageSetupHTTPTests(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertEqual(self.owner.inspections, 0)
         self.assertEqual(self.owner.calls, [])
+
+    def renewal_headers(self):
+        return {"Origin": ORIGIN, "Authorization": f"Bearer {self.renewal_token}"}
+
+    def raw_renewal_headers(self):
+        return [
+            ("host", HOST),
+            ("origin", ORIGIN),
+            ("authorization", f"Bearer {self.renewal_token}"),
+            ("content-type", "application/json"),
+        ]
+
+    def test_renewal_after_expiry_rotates_authority_without_owner_work(self):
+        original = self.exchange().json()
+        self.now = 900
+        reply = self.client.post(
+            PREFIX + "/authority-renew", headers=self.renewal_headers(), json={}
+        )
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.headers["cache-control"], "no-store")
+        renewed = reply.json()
+        self.assertEqual(renewed["schema"], "branespace.storage_setup.authority.v2")
+        self.assertEqual(renewed["generation_id"], original["generation_id"])
+        self.assertEqual(renewed["renewal_expires_at"], original["renewal_expires_at"])
+        self.assertEqual(self.owner.inspections, 0)
+        self.assertEqual(self.owner.calls, [])
+        replay = self.client.post(
+            PREFIX + "/authority-renew", headers=self.renewal_headers(), json={}
+        )
+        self.assertEqual(replay.status_code, 401)
+        self.assertEqual(
+            self.client.post(PREFIX + "/inspect", headers=self.headers(), json={}).status_code, 401
+        )
+        self.token = renewed["authority_token"]
+        self.assertEqual(
+            self.client.post(PREFIX + "/inspect", headers=self.headers(), json={}).status_code, 200
+        )
+        self.assertEqual(self.owner.inspections, 1)
+
+    def test_renewal_proof_precedes_body_and_cannot_dispatch_ordinary_setup(self):
+        self.exchange()
+        valid = self.raw_renewal_headers()
+        variants = [
+            [("host", HOST), ("origin", ORIGIN)],
+            self.raw_headers(),
+            valid + [("authorization", f"Bearer {self.renewal_token}")],
+            valid + [("origin", ORIGIN)],
+            valid + [("host", HOST)],
+            [(key, "http://localhost:39281" if key == "origin" else value) for key, value in valid],
+            [(key, "localhost:39281" if key == "host" else value) for key, value in valid],
+        ]
+        for headers in variants:
+            messages, count = asyncio.run(_request(self.app, PREFIX + "/authority-renew", headers))
+            self.assertEqual(messages[0]["status"], 401)
+            self.assertEqual(count, 0)
+        for operation in (
+            "inspect",
+            "prepare",
+            "test-connection",
+            "create",
+            "reconcile",
+            "cleanup",
+            "abandon",
+            "maintain",
+            "continue",
+        ):
+            messages, count = asyncio.run(_request(self.app, PREFIX + "/" + operation, valid))
+            self.assertEqual(messages[0]["status"], 401)
+            self.assertEqual(count, 0)
+        self.assertEqual(self.owner.inspections, 0)
+        self.assertEqual(self.owner.calls, [])
+
+    def test_renewal_closed_body_does_not_consume_and_slow_upload_cannot_extend_limit(self):
+        self.exchange()
+        for body in (b'{"home":"/other"}', b'{"password":"synthetic-private"}', b"null", b"{"):
+            messages, count = asyncio.run(
+                _request(self.app, PREFIX + "/authority-renew", self.raw_renewal_headers(), body)
+            )
+            self.assertEqual(messages[0]["status"], 400)
+            self.assertEqual(count, 1)
+            self.assertNotIn(b"synthetic-private", messages[-1]["body"])
+        messages, _ = asyncio.run(
+            _request(self.app, PREFIX + "/authority-renew", self.raw_renewal_headers(), b"x" * 4097)
+        )
+        self.assertEqual(messages[0]["status"], 413)
+        self.assertTrue(
+            self.authority.authorize_renewal([f"Bearer {self.renewal_token}"], [ORIGIN], [HOST])
+        )
+        messages, count = asyncio.run(
+            _request(
+                self.app,
+                PREFIX + "/authority-renew",
+                self.raw_renewal_headers(),
+                before_receive=lambda: setattr(self, "now", 14_400),
+            )
+        )
+        self.assertEqual(count, 1)
+        self.assertEqual(messages[0]["status"], 401)
+        self.assertEqual(self.owner.inspections, 0)
+        self.assertEqual(self.owner.calls, [])
+
+    def test_lost_renewal_reply_retires_both_old_proofs_without_replay(self):
+        self.exchange()
+        with self.assertRaises(ConnectionResetError):
+            asyncio.run(
+                _request(
+                    self.app,
+                    PREFIX + "/authority-renew",
+                    self.raw_renewal_headers(),
+                    fail_send=True,
+                )
+            )
+        replay = self.client.post(
+            PREFIX + "/authority-renew", headers=self.renewal_headers(), json={}
+        )
+        self.assertEqual(replay.status_code, 401)
+        self.assertEqual(
+            self.client.post(PREFIX + "/inspect", headers=self.headers(), json={}).status_code, 401
+        )
+        self.assertEqual(self.owner.inspections, 0)
+        self.assertEqual(self.owner.calls, [])
+
+    def test_closed_native_owner_refuses_renewal_before_body(self):
+        self.exchange()
+        self.authority.close()
+        messages, count = asyncio.run(
+            _request(self.app, PREFIX + "/authority-renew", self.raw_renewal_headers())
+        )
+        self.assertEqual(messages[0]["status"], 401)
+        self.assertEqual(count, 0)
 
     def test_connection_test_has_closed_credentials_and_no_secret_response(self):
         self.exchange()
@@ -481,6 +612,12 @@ class StorageSetupHTTPTests(unittest.TestCase):
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(set(reply.json()), {"schema", "generation_id", "state"})
         self.assertEqual(self.continued, [True])
+        self.assertEqual(
+            self.client.post(
+                PREFIX + "/authority-renew", headers=self.renewal_headers(), json={}
+            ).status_code,
+            401,
+        )
         self.assertEqual(
             self.client.post(PREFIX + "/inspect", headers=self.headers(), json={}).status_code, 401
         )

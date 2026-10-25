@@ -8,6 +8,7 @@ Accepted
 
 Amended by ADR-175 on 2026-10-05 for temporary native pre-Core setup authority, unavailable through ordinary open, pairing or renewal.
 Installation/origin and listeners may span both modes; setup authority retires before fresh normal authority. The v2 proof is unchanged, without an external binding registry or restored-history shortcut.
+Amended by ADR-175 on 2026-10-24: an already-authorized setup tab may explicitly renew through separate memory-only proof within the original four-hour native session. This is setup-only delegation; ordinary browser bindings, open and renewal still grant no setup authority.
 
 Accepted on 2026-09-05 after the owner approved stable origins, browser-profile credentials, explicit pairing, bearer-free renewal, scoped revocation and transient composition locks.
 

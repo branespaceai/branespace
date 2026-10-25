@@ -106,6 +106,25 @@ class StorageRuntimeCustody:
             os.close(directory)
             raise
 
+    @contextmanager
+    def maintenance_after_settlement(self):
+        """Borrow exclusive custody after the native owner settles every child.
+
+        The caller proves settlement and admits the exact operation. A failed
+        operation retains exclusive custody until this runtime owner closes;
+        it never resumes normal startup or repeats the operation implicitly.
+        """
+        directory, descriptor = self.duplicate_native_update_handles()
+        try:
+            with borrow_native_storage_maintenance(
+                self._home, directory=directory, descriptor=descriptor
+            ) as custody:
+                yield custody
+            self._resume_after_native_update()
+        finally:
+            os.close(descriptor)
+            os.close(directory)
+
     def _resume_after_native_update(self):
         """Return settled exclusive custody to runtime without an admission gap."""
         import fcntl

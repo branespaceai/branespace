@@ -390,7 +390,10 @@ class PostgreSQLNativeStatisticsTests(unittest.TestCase):
 
     def test_incomplete_migration_receipt_denies_before_write(self):
         with self.open(self.destination) as connection, self.uow(connection).transaction():
-            connection.execute("DELETE FROM core_schema_migrations WHERE version='0010'")
+            connection.execute(
+                "DELETE FROM core_schema_migrations WHERE version = "
+                "(SELECT MAX(version) FROM core_schema_migrations)"
+            )
         with self.assertRaises(ConversationStorageError):
             self.repo.record(self.observation())
 

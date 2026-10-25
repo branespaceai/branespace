@@ -70,10 +70,10 @@ _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
 
 
 class SequentialResponseConstructionChallengePersistenceTests(unittest.TestCase):
-    def test_migration_preserves_exact_v1_rows_and_recreates_invariants(self) -> None:
+    def test_baseline_preserves_exact_v1_rows_and_existing_invariants(self) -> None:
         challenge = _v1_challenge()
         migrations = load_migrations()
-        through_v1 = tuple(item for item in migrations if int(item.version) <= 14)
+        through_v1 = migrations
 
         with (
             tempfile.TemporaryDirectory() as tmpdir,
@@ -90,7 +90,7 @@ class SequentialResponseConstructionChallengePersistenceTests(unittest.TestCase)
             )
             connection.commit()
 
-            self.assertEqual(run_migrations(connection, migrations), 1)
+            self.assertEqual(run_migrations(connection, migrations), 0)
             store = SQLiteSequentialRunChallengeStore(
                 connection,
                 transactions=SQLiteUnitOfWork(connection),

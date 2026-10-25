@@ -8,6 +8,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginActivationCommandProjection,
     PluginInstallCommandProjection,
     PluginLifecycleChangeProjection,
+    PluginRecordPreparationProjection,
 )
 
 RuntimeReconciliation = Literal[
@@ -117,4 +118,24 @@ class PluginActivationCommandResponse(BaseModel):
             failure_code=projection.failure_code,
             failure_detail=projection.failure_detail,
             runtime_reconciliation=runtime_reconciliation,
+        )
+
+
+class PluginRecordPreparationResponse(BaseModel):
+    plugin_id: str
+    name: str
+    version: str
+    manifest_digest: str
+    runtime_artifact_revision: str | None
+    preparation_accepted: Literal[True] = True
+    runtime_reconciliation: Literal["managed_reconnect"] = "managed_reconnect"
+
+    @classmethod
+    def from_projection(cls, projection: PluginRecordPreparationProjection):
+        return cls(
+            plugin_id=projection.plugin_id,
+            name=projection.name,
+            version=projection.version,
+            manifest_digest=projection.manifest_digest,
+            runtime_artifact_revision=projection.runtime_artifact_revision,
         )

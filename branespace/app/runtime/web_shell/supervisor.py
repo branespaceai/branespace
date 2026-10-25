@@ -39,9 +39,11 @@ from branespace.app.runtime.web_shell.control import (
     send_control_payload,
 )
 from branespace.app.runtime.web_shell.protocol import (
+    CORE_RECORD_PREPARATION_EXIT_CODE,
     TrustedWebShellLaunch,
     WebShellProtocolError,
     receive_core_ready_v2_frame,
+    receive_record_preparation,
     receive_shell_ready_frame,
 )
 from branespace.app.runtime.web_shell.release_custody import (
@@ -87,6 +89,7 @@ from .processes import (
     _shutdown_children,
     _spawn_core,
     _spawn_shell,
+    complete_record_preparation,
 )
 from .processes import (
     WebShellLaunchError as WebShellLaunchError,
@@ -118,6 +121,7 @@ class WebShellSession:
         "_lock",
         "_materialized",
         "_native_handoff",
+        "_native_storage_custody",
         "_runtime_lock",
         "_runtime_parent",
         "_restart_history",
@@ -163,6 +167,7 @@ class WebShellSession:
         self._installation_id = installation_id
         self._supervisor_lifetime_id = supervisor_lifetime_id
         self._storage_runtime_gate = storage_runtime_gate
+        self._native_storage_custody = native_storage_custody
         self._native_handoff = prepare_update_handoff(
             directory=runtime_parent,
             application=spec.compatibility_record_path.parent.parent,
@@ -216,6 +221,10 @@ class WebShellSession:
                 for child in children:
                     status = child.process.poll()
                     if status is not None:
+                        if child.role == "Core" and status == CORE_RECORD_PREPARATION_EXIT_CODE:
+                            if self._finish_record_preparation(child):
+                                break
+                            return 1
                         planned_rollover = child.role == "Core" and status in {
                             _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
                             _CORE_OPERATOR_RESTART_EXIT_CODE,
@@ -240,6 +249,34 @@ class WebShellSession:
             return 0
         except KeyboardInterrupt:
             return 0
+
+    def _finish_record_preparation(self, child) -> bool:
+        """One native attempt; failures never enter the crash-restart loop."""
+        with self._lifecycle_lock:
+            try:
+                with self._lock:
+                    if self._closed or self._shutdown_requested.is_set():
+                        return False
+                    if self._update_shutdown is not None or child not in self._children:
+                        return False
+                    children = list(self._children)
+                intent = receive_record_preparation(child)
+                _shutdown_children(children)
+                if any(item.process.poll() is None for item in children):
+                    return False
+                with self._lock:
+                    self._children = []
+                if self._shutdown_requested.is_set():
+                    return False
+                complete_record_preparation(
+                    home=self._spec.app_home,
+                    plugin_source_roots=self._spec.plugin_source_roots,
+                    intent=intent,
+                    storage_custody=self._native_storage_custody,
+                )
+                return self._restart_children_with_custody(consume_restart_budget=False)
+            except Exception:
+                return False
 
     def _restart_children_until_ready(
         self,

@@ -49,7 +49,6 @@
 .storage-setup__footer > div { display: flex; gap: .5rem; }
 .storage-setup__footer button { min-width: 82px; }
 .storage-setup__actions, .storage-setup__retained { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
-.storage-setup__recovery { justify-self: start; }
 .storage-setup__retained code, .storage-setup .ui-key-value-table td { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .storage-setup__databases, .storage-setup__fields { grid-template-columns: 1fr; }

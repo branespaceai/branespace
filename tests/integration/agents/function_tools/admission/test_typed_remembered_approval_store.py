@@ -49,11 +49,11 @@ def execution_approval_payload(bindings):
 
 
 class TypedRememberedApprovalStoreTests(unittest.TestCase):
-    def configure(self, *, typed=True, legacy=False):
+    def configure(self, *, typed=True):
         f = fixture.ToolInvocationJournalTests()
         self.addCleanup(f.doCleanups)
         migrations = manager.load_migrations()
-        selected = tuple(m for m in migrations if int(m.version) < 78) if legacy else migrations
+        selected = migrations
         configure = fixture.ToolInvocationJournalTests.configure
         with (
             patch.object(manager, "load_migrations", return_value=selected),
@@ -138,8 +138,8 @@ class TypedRememberedApprovalStoreTests(unittest.TestCase):
                 storage_provider=sqlite_storage_provider(f.home), profile_id=PROFILE
             )
 
-    def test_populated_pre78_upgrade_preserves_mcp_bytes_and_admits_typed_variant(self):
-        f, migrations = self.configure(typed=False, legacy=True)
+    def test_reinitialization_preserves_mcp_bytes_and_admits_typed_variant(self):
+        f, migrations = self.configure(typed=False)
         record = self.first_consent(f, typed=False)
         derived = self.next_derived(f, record)
         before_rows = tuple(
@@ -157,7 +157,7 @@ class TypedRememberedApprovalStoreTests(unittest.TestCase):
         ).fetchone()[0]
         self.assertEqual(
             manager.run_migrations(f.connection, migrations),
-            sum(int(m.version) >= 78 for m in migrations),
+            0,
         )
         self.assertEqual(
             tuple(

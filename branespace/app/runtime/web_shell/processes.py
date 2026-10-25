@@ -77,6 +77,7 @@ class _Child:
     output: _BoundedTail
     errors: _BoundedTail
     control: socket.socket | None = None
+    record_preparation: socket.socket | None = None
 
     def __repr__(self) -> str:
         return f"_Child(role={self.role!r}, pid={self.process.pid}, diagnostics=<private>)"
@@ -256,6 +257,7 @@ def _child(
     liveness: int,
     *,
     control: socket.socket | None = None,
+    record_preparation: socket.socket | None = None,
     forward_output: bool = False,
 ) -> _Child:
     if process.stdout is None or process.stderr is None:
@@ -269,6 +271,7 @@ def _child(
         output=_BoundedTail(process.stdout, forward=sys.stdout if forward_output else None),
         errors=_BoundedTail(process.stderr, forward=sys.stderr if forward_output else None),
         control=control,
+        record_preparation=record_preparation,
     )
 
 
@@ -351,6 +354,10 @@ def _shutdown_children(children: list[_Child]) -> None:
         if channel is not None:
             with suppress(OSError):
                 channel.close()
+        preparation, child.record_preparation = child.record_preparation, None
+        if preparation is not None:
+            with suppress(OSError):
+                preparation.close()
     failure: BaseException | None = None
     for child in ordered:
         grace = CORE_SHUTDOWN_SECONDS if child.role == "Core" else WEB_SHELL_SHUTDOWN_SECONDS
@@ -499,6 +506,11 @@ def _spawn_core(
     control_parent, control_child = socket.socketpair()
     control_parent.set_inheritable(False)
     control_child.set_inheritable(False)
+    preparation_parent = preparation_child = None
+    if os.name == "posix":
+        preparation_parent, preparation_child = socket.socketpair()
+        preparation_parent.set_inheritable(False)
+        preparation_child.set_inheritable(False)
     command = [
         sys.executable,
         "-I",
@@ -525,6 +537,8 @@ def _spawn_core(
     ]
     if issue_initial_pairing:
         command.append("--issue-initial-pairing")
+    if preparation_child is not None:
+        command.extend(("--record-preparation-fd", str(preparation_child.fileno())))
     if listener_already_active:
         command.append("--listener-already-active")
     if development_mode:
@@ -535,7 +549,8 @@ def _spawn_core(
         process = _popen(
             command,
             pass_fds=(ready_write, parent_death_read),
-            pass_sockets=(listener, control_child),
+            pass_sockets=(listener, control_child)
+            + (() if preparation_child is None else (preparation_child,)),
             environment=_core_environment(),
         )
     except BaseException:
@@ -543,15 +558,21 @@ def _spawn_core(
             _close_quietly(descriptor)
         control_parent.close()
         control_child.close()
+        if preparation_parent is not None:
+            preparation_parent.close()
+            preparation_child.close()
         raise
     _close_quietly(ready_write)
     _close_quietly(parent_death_read)
     control_child.close()
+    if preparation_child is not None:
+        preparation_child.close()
     return _child(
         "Core",
         process,
         parent_death_write,
         control=control_parent,
+        record_preparation=preparation_parent,
         forward_output=development_mode,
     ), ready_read
 
@@ -603,3 +624,22 @@ def _spawn_shell(
     _close_quietly(parent_death_read)
     del release  # The child receives only the verified materialization and exact coordinates.
     return _child("Shell", process, parent_death_write), ready_read
+
+
+def complete_record_preparation(*, home, plugin_source_roots, intent, storage_custody):
+    """Complete one Web request only after the native supervisor settles all children."""
+    from branespace.app.services.extensions.management.lifecycle.record_handoff import (
+        execute_record_preparation_intent,
+    )
+    from branespace.bootstrap.storage.runtime import StorageRuntimeCustody
+    from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+    if type(storage_custody) is not StorageRuntimeCustody:
+        raise RecordSchemaUnavailable("Native record preparation custody is unavailable.")
+    with storage_custody.maintenance_after_settlement() as custody:
+        return execute_record_preparation_intent(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            intent=intent,
+            custody=custody,
+        )

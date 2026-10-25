@@ -1,4 +1,4 @@
-import { BraneMark, Button, Collapsible, DialogWindow, Icon } from "@brane-uikit";
+import { Accordion, BraneMark, Button, DialogWindow, Icon } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, createUniqueId, on, onCleanup, onMount, createMemo } from "solid-js";
 import type { StorageSetupChoice, StorageSetupDestination, StorageSetupErrorCode, StorageSetupIntent, StorageSetupOperations, StorageSetupSnapshot, StorageSetupProfile } from "../../../contracts/onboarding/storageSetup";
 import { parseSetupDestination } from "../../../bridge/onboarding/storageSetupClient";
@@ -16,6 +16,10 @@ const ERROR_TEXT: Record<StorageSetupErrorCode, string> = {
   credential_outcome_unknown: "A password save or cleanup was not confirmed. Reconcile the saved attempt; do not repeat the write.",
   credential_ownership_conflict: "The saved credential does not match this setup attempt. It has not been replaced or removed.",
   target_unavailable: "The database could not be verified. Check its address, TLS trust, accounts and permissions.",
+  operator_permissions_required: "The migration account is missing required setup permissions. Ask your database administrator to check its schema and database-lock permissions.",
+  runtime_permissions_required: "The runtime account is missing required access. Ask your database administrator to check its login and database-lock permissions.",
+  runtime_permissions_excessive: "The runtime account has administrator or schema-changing permissions. Use a separate account with only the required everyday access.",
+  namespace_not_empty: "The selected schema already contains objects. Choose an empty, dedicated schema for this new Branespace instance.",
   storage_outcome_unknown: "Database initialization was not confirmed. Reconcile this exact setup attempt before continuing.",
   maintenance_required: "This selected database needs an administrator's maintenance operation.",
   setup_capacity: "Too many unresolved setup attempts are retained. Review their credential cleanup before preparing another.",
@@ -34,6 +38,8 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
   const [operatorPassword, setOperatorPassword] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [expired, setExpired] = createSignal(false);
+  const [sessionExpiresAt, setSessionExpiresAt] = createSignal(props.operations?.expiresAt);
+  const [renewalAllowed, setRenewalAllowed] = createSignal(props.operations?.canRenew() ?? false);
   const [error, setError] = createSignal<string>();
   const [unconfirmed, setUnconfirmed] = createSignal(false);
   const [handoffRequested, setHandoffRequested] = createSignal(false);
@@ -68,14 +74,27 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
   };
   async function perform(work: () => Promise<StorageSetupSnapshot>, mutation = false) {
     if (!props.operations || expired() || busy()) return;
-    const request = ++sequence; setBusy(true); setError(undefined);
+    const request = ++sequence; const requestExpiry = props.operations.expiresAt;
+    setBusy(true); setError(undefined);
     try {
       const value = await work();
-      if (!disposed && request === sequence) { setSnapshot(value); setUnconfirmed(false); }
+      if (!disposed && request === sequence) {
+        setSnapshot(value); setUnconfirmed(false);
+        const currentExpiry = props.operations?.expiresAt;
+        if (currentExpiry && currentExpiry !== sessionExpiresAt() && Date.parse(currentExpiry) > Date.now()) {
+          setSessionExpiresAt(currentExpiry); setExpired(false); setRenewalAllowed(props.operations?.canRenew() ?? false);
+        }
+      }
     } catch {
       if (!disposed && request === sequence) {
-        if (mutation) setUnconfirmed(true);
-        setError("The result could not be confirmed. Check setup status before taking another action. No request has been retried.");
+        const currentExpiry = props.operations.expiresAt;
+        if (currentExpiry !== requestExpiry && Date.parse(currentExpiry) > Date.now() && props.operations.canRenew()) {
+          setSessionExpiresAt(currentExpiry); setExpired(false); setRenewalAllowed(true); setUnconfirmed(true);
+          setError("Setup access was renewed, but its status could not be read. Check setup status before continuing. No database action has been repeated.");
+        } else {
+          if (mutation) setUnconfirmed(true);
+          setError("The result could not be confirmed. Check setup status before taking another action. No request has been retried.");
+        }
       }
     } finally { if (!disposed && request === sequence) setBusy(false); }
   }
@@ -85,16 +104,56 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
     void inspect();
     const timer = window.setTimeout(() => {
       if (handoffRequested()) return;
-      clearPasswords(); setExpired(true); props.operations?.dispose();
-    }, Math.max(0, Date.parse(props.operations.expiresAt) - Date.now()));
+      clearPasswords(); setExpired(true); setRenewalAllowed(false); props.operations?.dispose();
+    }, Math.max(0, Date.parse(props.operations.renewalExpiresAt) - Date.now()));
     onCleanup(() => window.clearTimeout(timer));
   });
+  createEffect(() => {
+    const expiresAt = sessionExpiresAt();
+    if (!props.operations || !expiresAt) return;
+    const timer = window.setTimeout(() => {
+      if (handoffRequested()) return;
+      const currentExpiry = props.operations?.expiresAt;
+      // A shared renewal can settle after this view captured its old deadline.
+      // Retire only the credential belonging to that deadline, not its replacement.
+      if (currentExpiry && currentExpiry !== expiresAt && Date.parse(currentExpiry) > Date.now()) {
+        setSessionExpiresAt(currentExpiry); return;
+      }
+      clearPasswords(); setExpired(true); props.operations?.expire();
+      setRenewalAllowed(props.operations?.canRenew() ?? false);
+    }, Math.max(0, Date.parse(expiresAt) - Date.now()));
+    onCleanup(() => window.clearTimeout(timer));
+  });
+  async function resumeSetup() {
+    if (!props.operations || busy() || !expired() || !renewalAllowed() || !props.operations.canRenew()) return;
+    clearPasswords(); setBusy(true); setError(undefined);
+    const previousExpiry = props.operations.expiresAt;
+    const request = ++sequence;
+    try {
+      const value = await props.operations.renew();
+      if (!disposed && request === sequence) {
+        setSnapshot(value); setUnconfirmed(false); setExpired(false);
+        setSessionExpiresAt(props.operations.expiresAt); setRenewalAllowed(props.operations.canRenew());
+      }
+    } catch {
+      if (!disposed && request === sequence) {
+        const renewed = props.operations.expiresAt !== previousExpiry && Date.parse(props.operations.expiresAt) > Date.now();
+        if (renewed && props.operations.canRenew()) {
+          setExpired(false); setSessionExpiresAt(props.operations.expiresAt); setUnconfirmed(true);
+          setError("Setup access was renewed, but its status could not be read. Check setup status before continuing. No database action has been repeated.");
+        } else {
+          setError("Setup access could not be renewed. Reopen Branespace to get a new setup link. No database action has been repeated.");
+        }
+        setRenewalAllowed(props.operations.canRenew());
+      }
+    } finally { if (!disposed && request === sequence) setBusy(false); }
+  }
   createEffect(() => {
     if (snapshot()?.operation.state !== "running" || busy() || expired()) return;
     const timer = window.setTimeout(() => void inspect(), 1_000);
     onCleanup(() => window.clearTimeout(timer));
   });
-  onCleanup(() => { disposed = true; ++sequence; clearPasswords(); props.operations?.dispose(); });
+  onCleanup(() => { disposed = true; ++sequence; clearPasswords(); });
   function prepare() {
     if (disabled()) return;
     const target = selected(); if (!target || !selectedCurrent()) return;
@@ -140,7 +199,7 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
   let stepTitle: HTMLHeadingElement | undefined;
   let connectionForm: HTMLFormElement | undefined;
   createEffect(() => {
-    activeStep(); editing(); open();
+    activeStep(); editing(); open(); expired();
     queueMicrotask(() => {
       if (disposed || !open() || !stepTitle?.isConnected) return;
       const viewport = stepTitle?.closest<HTMLElement>(".br-dialog-window__body");
@@ -236,9 +295,16 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
       </div>}>
     <div class="storage-setup__content" aria-busy={busy()}>
     <Show when={props.operations && (!expired() || handoffRequested())} fallback={
-      <UiAlert severity="warning" title="Open a new setup link">
-        Open database setup from Branespace on this computer. This link may have expired or already been used.
-        Any operation already started keeps its saved recovery state.
+      <UiAlert severity="warning" title={props.operations && expired() ? "Setup session expired" : "Open a new setup link"}>
+        <Show when={props.operations && expired() && renewalAllowed()} fallback={<>
+          <p>Close and reopen Branespace on this computer to get a new setup link. If you started Core in a terminal, stop and rerun that same launch command.</p>
+          <p>Any operation already started keeps its saved recovery state. Inspect it after reopening; do not repeat database creation.</p>
+        </>}>
+          <p>Continue in this tab to renew setup access and check the current status. Your connection details stay here; enter passwords again when needed.</p>
+          <Button variant="primary" class="ui-async-button" aria-busy={busy()} disabled={busy()} onClick={() => void resumeSetup()}>
+            Continue setup<span class="ui-async-button__spinner" aria-hidden="true" hidden={!busy()} />
+          </Button>
+        </Show>
       </UiAlert>
     }>
       <Show when={snapshot()} fallback={<Show when={busy()} fallback={<p>Storage status is unavailable. Check setup status to continue.</p>}><UiLoadingIndicator label="Reading storage setup…" /></Show>}>
@@ -283,12 +349,19 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
             </Show>
             <Show when={state().state === "managed_storage_ready"}><UiAlert severity="success" title="Managed storage is ready">Configure the service’s TLS listener and trusted identity provider before inviting teammates. This home runs the managed service.</UiAlert></Show>
               <Show when={!["planned", "published", "abandoned"].includes(target().state)}><Button variant="secondary" disabled={disabled()} onClick={() => void perform(() => props.operations!.reconcile(target()), true)}>Reconcile setup</Button></Show>
-            <Show when={planned()}><Collapsible class="storage-setup__recovery"><Collapsible.Trigger as={Button} variant="quiet">Recovery options<Icon name="chevron" /></Collapsible.Trigger><Collapsible.Content><div class="storage-setup__actions">
-              <Show when={planned()}>
-                <Show when={target().destination}><Button variant="quiet" disabled={disabled()} onClick={() => setDecision({ action: "cleanup", intent: target() })}>Clean up unused credentials…</Button></Show>
-                <Button variant="quiet" disabled={disabled()} onClick={() => setDecision({ action: "abandon", intent: target() })}>Abandon this setup…</Button>
-              </Show>
-            </div></Collapsible.Content></Collapsible></Show>
+            <Show when={planned()}><Accordion class="br-accordion" collapsible>
+              <Accordion.Item class="br-accordion__item" value="recovery">
+                <Accordion.Header class="br-accordion__heading">
+                  <Accordion.Trigger class="br-accordion__trigger">Recovery options<Icon name="plus" /></Accordion.Trigger>
+                </Accordion.Header>
+                <Accordion.Content class="br-accordion__content"><div class="storage-setup__actions">
+                  <Show when={planned()}>
+                    <Show when={target().destination}><Button variant="secondary" disabled={disabled()} onClick={() => setDecision({ action: "cleanup", intent: target() })}>Clean up unused credentials…</Button></Show>
+                    <Button variant="secondary" disabled={disabled()} onClick={() => setDecision({ action: "abandon", intent: target() })}>Abandon this setup…</Button>
+                  </Show>
+                </div></Accordion.Content>
+              </Accordion.Item>
+            </Accordion></Show>
           </section>}</Show>
           <Show when={state().state === "personal_ready"}><UiAlert severity="success" title="Personal storage is ready" actions={
             <Show when={handoffRequested()} fallback={

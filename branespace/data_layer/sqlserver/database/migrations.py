@@ -5,13 +5,6 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 
 from branespace.data_layer.native_files import resources
-from branespace.data_layer.sqlserver.database.connection import (
-    _LEGACY_SUBSTRATE_TABLES,
-    _MEMORY_CORPUS_TABLES,
-    _MESSAGE_VECTOR_TABLES,
-    _RECORD_PREPARATION_TABLES,
-    _STRUCTURED_CONTENT_TABLES,
-)
 from branespace.data_layer.sqlserver.database.statements import execute, rows
 from branespace.data_layer.sqlserver.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.storage import (
@@ -21,104 +14,20 @@ from branespace.kernel.domain.substrate.storage import (
 from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
 
 _SOURCES = (
-    "substrate/json",
-    "substrate/substrate",
-    "governance/commands",
-    "governance/identity",
-    "governance/connections",
-    "governance/permissions",
-    "agents/runtime",
-    "substrate/configuration",
-    "agents/conversations",
-    "agents/profiles",
-    "governance/nodes",
-    "agents/inputs",
-    "agents/intake",
-    "agents/deletions",
-    "substrate/operational",
-    "substrate/notifications",
-    "tools/authorizations",
-    "tools/operations",
-    "computer/operations",
-    "agents/delegations",
-    "agents/challenges",
-    "computer/approvals",
-    "relevance/queries",
-    "relevance/messages",
-    "relevance/feedback",
-    "extensions/domain_records",
-    "substrate/memory",
-    "relevance/projections",
-    "extensions/registry_sources",
-    "governance/browser_bindings",
-    "substrate/statistics",
-    "substrate/management",
-    "substrate/changes",
-    "guards/agents/agent_run_sequential_delegations/after_insert",
-    "guards/agents/agent_run_sequential_delegations/before_delete",
-    "guards/agents/agent_run_sequential_delegations/before_insert",
-    "guards/agents/agent_run_sequential_delegations/before_update",
-    "guards/agents/agent_run_sequential_supervised_challenges/before_insert",
-    "guards/agents/agent_run_sequential_supervised_challenges/before_update",
-    "guards/agents/computer_supervised_challenges/before_insert",
-    "guards/agents/computer_supervised_challenges/before_update",
-    "guards/agents/conversation_agent_turns/before_insert",
-    "guards/agents/conversation_agent_turns/before_update",
-    "guards/agents/conversation_input_controls/before_insert",
-    "guards/agents/conversation_input_controls/before_update",
-    "guards/agents/moves/after_insert",
-    "guards/agents/moves/after_update",
-    "guards/agents/moves/before_delete",
-    "guards/agents/moves/before_insert",
-    "guards/agents/moves/before_update",
-    "guards/computer/agent_run_sequential_computer_operation_approvals/before_insert",
-    "guards/computer/agent_run_sequential_computer_operation_approvals/before_update",
-    "guards/extensions/plugin_domain_record_corpus_events/before_delete",
-    "guards/extensions/plugin_domain_record_corpus_events/before_insert",
-    "guards/extensions/plugin_domain_record_corpus_events/before_update",
-    "guards/extensions/plugin_domain_record_current/before_insert",
-    "guards/extensions/plugin_domain_record_current/before_update",
-    "guards/governance/core_history_deletion_exclusions/before_delete",
-    "guards/governance/core_history_deletion_exclusions/before_update",
-    "guards/governance/core_storage_history_receipts/before_delete",
-    "guards/governance/core_storage_history_receipts/before_update",
-    "guards/governance/core_storage_identity/before_delete",
-    "guards/governance/core_storage_identity/before_update",
-    "guards/governance/local_shell_browser_bindings/before_update",
-    "guards/relevance/conversation_relevance_messages/after_insert",
-    "guards/relevance/conversation_relevance_messages/after_update",
-    "guards/relevance/events/after_insert",
-    "guards/relevance/relevance_host_projection_abandonments/before_delete",
-    "guards/relevance/relevance_host_projection_abandonments/before_insert",
-    "guards/relevance/relevance_host_projection_abandonments/before_update",
-    "guards/relevance/relevance_host_projection_coordination/after_insert",
-    "guards/relevance/relevance_host_projection_coordination/after_update",
-    "guards/relevance/relevance_host_projection_coordination/before_delete",
-    "guards/relevance/relevance_host_projection_coordination/before_insert",
-    "guards/relevance/relevance_host_projection_coordination/before_update",
-    "guards/substrate/events/before_delete",
-    "guards/substrate/events/before_insert",
-    "guards/substrate/events/before_update",
-    "guards/substrate/jobs/before_insert",
-    "guards/substrate/jobs/before_update",
-    "guards/substrate/managed_migration_steps/before_delete",
-    "guards/substrate/managed_migration_steps/before_update",
-    "guards/substrate/managed_namespace_history/before_delete",
-    "guards/substrate/managed_namespace_history/before_update",
-    "guards/substrate/memory_revectorization_job_authorizations/before_delete",
-    "guards/substrate/memory_revectorization_job_authorizations/before_insert",
-    "guards/substrate/memory_revectorization_job_authorizations/before_update",
-    "guards/substrate/native_stat_observations/before_insert",
-    "guards/substrate/native_stat_observations/before_update",
-    "guards/substrate/native_stat_values/before_insert",
-    "guards/substrate/native_stat_values/before_update",
-    "guards/substrate/relation_participants/before_insert",
-    "guards/substrate/relation_participants/before_update",
-    "guards/substrate/settings/before_delete",
-    "guards/substrate/settings/before_insert",
-    "guards/substrate/settings/before_update",
-    "guards/tools/agent_tool_operation_approvals/before_insert",
-    "guards/tools/agent_tool_operation_approvals/before_update",
+    "baseline/0001_substrate",
+    "baseline/0002_conversations",
+    "baseline/0003_operations",
+    "baseline/0004_relevance",
+    "baseline/0005_management",
+    "baseline/0006_structured_content",
+    "baseline/0007_vectors_records",
+    "baseline/0008_guards_execution",
+    "baseline/0009_guards_turn_authority",
+    "baseline/0010_guards_projection_transitions",
+    "baseline/0011_guards_projection_integrity",
+    "baseline/0012_guards_substrate",
+    "baseline/0013_guards_memory_settings",
+    "baseline/0014_mutation_clock",
 )
 
 # Trigger execution defaults XACT_ABORT to ON even when the calling session
@@ -138,93 +47,34 @@ class SQLServerMigration:
 
 
 def load_migrations() -> tuple[SQLServerMigration, ...]:
+    """Immutable fresh-install SQL; each native statement retains its own receipt."""
     root = resources.files("branespace.data_layer.sqlserver.migrations")
-
-    def inventory(node, prefix=""):
-        result = set()
-        for item in node.iterdir():
-            if item.is_dir() and item.name != "__pycache__":
-                result |= inventory(item, prefix + item.name + "/")
-            elif item.is_file() and item.name.endswith(".sql"):
-                result.add(prefix + item.name)
-        return result
-
-    actual = inventory(root)
-    if actual != {name + ".sql" for name in _SOURCES} | {
-        "substrate/structured_content.sql",
-        "relevance/message_vectors.sql",
-        "substrate/memory_corpus.sql",
-        "extensions/record_fields.sql",
-    }:
+    expected = {name + ".sql" for name in _SOURCES}
+    actual = set()
+    for entry in root.iterdir():
+        if entry.name == "__pycache__" and entry.is_dir():
+            continue
+        if entry.is_file() and not entry.name.endswith(".sql"):
+            continue
+        if entry.name not in {name.split("/", 1)[0] for name in expected} or not entry.is_dir():
+            raise CoreStorageUnavailable("SQLServer migration resource inventory differs.")
+        for item in entry.iterdir():
+            if not item.is_file():
+                raise CoreStorageUnavailable("SQLServer migration resource inventory differs.")
+            if item.name.endswith(".sql"):
+                actual.add(entry.name + "/" + item.name)
+    if actual != expected:
         raise CoreStorageUnavailable("SQLServer migration resource inventory differs.")
     result = []
-    for group, name in enumerate(_SOURCES, 1):
+    for name in _SOURCES:
+        version = name.rsplit("/", 1)[1].split("_", 1)[0]
         source = root.joinpath(name + ".sql").read_text(encoding="utf-8")
-        if not source or len(source.encode()) > 1024 * 1024:
+        if not source or len(source.encode("utf-8")) > 1024 * 1024:
             raise CoreStorageUnavailable("SQLServer migration resource is invalid.")
         for index, statement in enumerate(
-            (s.strip() for s in source.split("\n/\n") if s.strip()), 1
+            (value.strip() for value in source.split("\n/\n") if value.strip()), 1
         ):
-            result.append(SQLServerMigration(f"{group:04d}.{index:04d}", name, statement))
-    from branespace.data_layer.sqlserver.database.change_tracking import change_tracking_statements
-
-    for index, statement in enumerate(
-        change_tracking_statements(tables=_LEGACY_SUBSTRATE_TABLES), 1
-    ):
-        result.append(
-            SQLServerMigration(f"{len(_SOURCES) + 1:04d}.{index:04d}", "mutation-clock", statement)
-        )
-    # Append after the immutable legacy mutation-clock cohort. Adding tables
-    # must not renumber or rehash already-applied native DDL receipts.
-    source = root.joinpath("substrate/structured_content.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("SQLServer content migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    guards = change_tracking_statements(tables=_STRUCTURED_CONTENT_TABLES)
-    for index, statement in enumerate((*statements, *guards), 1):
-        result.append(
-            SQLServerMigration(
-                f"{len(_SOURCES) + 2:04d}.{index:04d}", "substrate/structured_content", statement
-            )
-        )
-    source = root.joinpath("relevance/message_vectors.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("Message vector migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    for index, statement in enumerate(
-        (*statements, *change_tracking_statements(tables=_MESSAGE_VECTOR_TABLES)), 1
-    ):
-        result.append(
-            SQLServerMigration(
-                f"{len(_SOURCES) + 3:04d}.{index:04d}", "relevance/message_vectors", statement
-            )
-        )
-    source = root.joinpath("substrate/memory_corpus.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("Memory corpus migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    for index, statement in enumerate(
-        (*statements, *change_tracking_statements(tables=_MEMORY_CORPUS_TABLES)), 1
-    ):
-        result.append(
-            SQLServerMigration(
-                f"{len(_SOURCES) + 4:04d}.{index:04d}", "substrate/memory_corpus", statement
-            )
-        )
-    source = root.joinpath("extensions/record_fields.sql").read_text(encoding="utf-8")
-    if not source or len(source.encode("utf-8")) > 1024 * 1024:
-        raise CoreStorageUnavailable("Record preparation migration resource is invalid.")
-    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
-    for index, statement in enumerate(
-        (*statements, *change_tracking_statements(tables=_RECORD_PREPARATION_TABLES)), 1
-    ):
-        result.append(
-            SQLServerMigration(
-                f"{len(_SOURCES) + 5:04d}.{index:04d}",
-                "extensions/record_fields",
-                statement,
-            )
-        )
+            result.append(SQLServerMigration(f"{version}.{index:04d}", name, statement))
     return tuple(result)
 
 

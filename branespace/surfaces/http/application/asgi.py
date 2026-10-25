@@ -353,6 +353,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.add_middleware(
         RuntimeRolloverAfterResponseMiddleware,
         requester=services.request_runtime_rollover,
+        preparation_requester=services.request_record_preparation,
         restart_requester=(
             services.runtime_restart_command.request_after_response
             if services.runtime_restart_command is not None

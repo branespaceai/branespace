@@ -238,6 +238,7 @@ def create_server_app(
     request_drain_signal: asyncio.Event | None = None,
     request_runtime_rollover: Callable[[], bool] | None = None,
     request_runtime_restart: Callable[[], bool] | None = None,
+    record_preparation=None,
     reconcile_standard_agentic_foundation_on_start: bool = False,
     relevance_federation_query_service: RelevanceFederationQueryService | None = None,
 ) -> Any:
@@ -668,6 +669,9 @@ def create_server_app(
         lifespan_startup_service=lifespan_service,
         request_drain_signal=request_drain_signal,
         request_runtime_rollover=request_runtime_rollover,
+        request_record_preparation=(
+            record_preparation.request_after_response if record_preparation else None
+        ),
         runtime_restart_command=AppRuntimeRestartCommand(
             mounted_runtime.computer_resources.host_generation_id,
             request_runtime_restart,
@@ -850,6 +854,7 @@ def create_server_app(
             plugin_source_roots=source_roots,
             lifecycle_admission=lifecycle_admission,
             mounted_runtime=mounted_runtime,
+            record_preparation=record_preparation,
         ),
         plugin_settings_service=AppPluginSettingsService(
             app_home=app_home,
@@ -921,6 +926,8 @@ def create_server_app(
         computer=computer_execution_process_gates,
         generation_id=mounted_runtime.computer_resources.host_generation_id,
     )
+    if record_preparation is not None:
+        record_preparation.bind(app.state.update_preparation)
     app.state.begin_request_drain = lifespan_service.begin_request_drain
     if shell_authority_handoff_url is not None:
         app.state.shell_authority_handoff_launch_url = shell_authority_handoff_url

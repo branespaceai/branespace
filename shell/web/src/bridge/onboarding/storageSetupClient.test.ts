@@ -22,11 +22,41 @@ const snapshot: StorageSetupSnapshot = { schema: "branespace.storage_setup.snaps
   profiles: [localChoice, remoteChoice],
   intent, retained_intents: [], recovery: null, operation: { state: "idle", error_code: null } };
 function fixture(value: unknown = snapshot) {
-  const authority = { generationId: id, expiresAt: "2026-10-05T12:15:00Z", request: vi.fn().mockResolvedValue(value), dispose: vi.fn() } satisfies StorageSetupAuthority;
+  const authority = { generationId: id, expiresAt: "2026-10-05T12:15:00Z", renewalExpiresAt: "2026-10-05T16:00:00Z", canRenew: vi.fn().mockReturnValue(true), renew: vi.fn().mockResolvedValue(undefined), expire: vi.fn(), request: vi.fn().mockResolvedValue(value), dispose: vi.fn() } satisfies StorageSetupAuthority;
   return { authority, operations: createStorageSetupOperations(authority) };
 }
 
 describe("pre-Core setup protocol", () => {
+  test("explicit renewal updates expiry and only inspects current state", async () => {
+    const f = fixture();
+    f.authority.renew.mockImplementation(async () => { f.authority.expiresAt = "2026-10-05T12:30:00Z"; });
+    expect(await f.operations.renew()).toEqual(parseStorageSetupSnapshot(snapshot, id));
+    expect(f.authority.renew).toHaveBeenCalledOnce();
+    expect(f.authority.request).toHaveBeenCalledExactlyOnceWith("inspect", {});
+    expect(f.operations.expiresAt).toBe("2026-10-05T12:30:00Z");
+    f.operations.expire(); expect(f.authority.expire).toHaveBeenCalledOnce();
+    f.operations.dispose(); expect(f.authority.dispose).toHaveBeenCalledOnce();
+  });
+  test("inspection during explicit renewal joins its status read without issuing another renewal", async () => {
+    const f = fixture(); let release!: () => void;
+    f.authority.renew.mockReturnValue(new Promise<void>(resolve => { release = resolve; }));
+    const renewed = f.operations.renew(); const inspected = f.operations.inspect();
+    expect(f.authority.renew).toHaveBeenCalledOnce(); expect(f.authority.request).not.toHaveBeenCalled();
+    await expect(f.operations.renew()).rejects.toThrow();
+    release();
+    expect(await inspected).toEqual(await renewed);
+    expect(f.authority.renew).toHaveBeenCalledOnce();
+    expect(f.authority.request).toHaveBeenCalledExactlyOnceWith("inspect", {});
+  });
+  test("failed renewal never inspects or repeats database work", async () => {
+    const f = fixture(); f.authority.renew.mockRejectedValue(new Error("synthetic renewal failure"));
+    await expect(f.operations.renew()).rejects.toThrow();
+    expect(f.authority.request).not.toHaveBeenCalled();
+  });
+  test.each(["operator_permissions_required", "runtime_permissions_required", "runtime_permissions_excessive", "namespace_not_empty"])("accepts closed probe diagnostic %s", code => {
+    const result = parseStorageSetupSnapshot({ ...snapshot, operation: { state: "unavailable", error_code: code } }, id);
+    expect(result.operation.error_code).toBe(code);
+  });
   test("conditional required fields validate only the active identifier and reject hidden values", () => {
     const fields: StorageSetupChoice["fields"] = [
       { key: "kind", label: "Identifier", kind: "choice", default: "service", choices: [{ value: "service", label: "Service" }, { value: "sid", label: "SID" }] },

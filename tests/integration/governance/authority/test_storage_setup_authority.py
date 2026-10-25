@@ -40,10 +40,22 @@ class StorageSetupAuthorityTests(unittest.TestCase):
         self.assertEqual(len(base64.urlsafe_b64decode(self.grant + "=")), 32)
         value = self.redeem()
         self.assertEqual(
-            set(value), {"schema", "scheme", "authority_token", "expires_at", "generation_id"}
+            set(value),
+            {
+                "schema",
+                "scheme",
+                "authority_token",
+                "expires_at",
+                "generation_id",
+                "renewal_token",
+                "renewal_expires_at",
+            },
         )
-        self.assertEqual(value["schema"], "branespace.storage_setup.authority.v1")
+        self.assertEqual(value["schema"], "branespace.storage_setup.authority.v2")
         self.assertEqual(value["expires_at"], "2026-10-05T00:15:00Z")
+        self.assertEqual(value["renewal_expires_at"], "2026-10-05T04:00:00Z")
+        self.assertNotEqual(value["authority_token"], value["renewal_token"])
+        self.assertFalse(self.allowed(value["renewal_token"]))
         self.assertEqual(value["generation_id"], self.authority.generation_id)
         self.assertIsNone(self.redeem())
         self.assertFalse(self.allowed(self.grant))
@@ -108,3 +120,67 @@ class StorageSetupAuthorityTests(unittest.TestCase):
                 StorageSetupAuthority(Path(self.home.name), origin, host)
             self.assertIsNone(caught.exception.__context__)
             self.assertNotIn("password", str(caught.exception))
+
+    def renew(self, token):
+        return self.authority.renew([f"Bearer {token}"], [ORIGIN], [HOST])
+
+    def test_explicit_renewal_rotates_both_proofs_without_extending_native_lifetime(self):
+        self.now = 50
+        original = self.redeem()
+        self.assertEqual(original["expires_at"], "2026-10-05T00:15:50Z")
+        self.now = 950
+        self.assertFalse(self.allowed(original["authority_token"]))
+        renewed = self.renew(original["renewal_token"])
+        self.assertEqual(renewed["generation_id"], original["generation_id"])
+        self.assertEqual(renewed["renewal_expires_at"], original["renewal_expires_at"])
+        self.assertEqual(renewed["expires_at"], "2026-10-05T00:30:50Z")
+        self.assertNotEqual(renewed["authority_token"], original["authority_token"])
+        self.assertNotEqual(renewed["renewal_token"], original["renewal_token"])
+        self.assertIsNone(self.renew(original["renewal_token"]))
+        self.assertTrue(self.allowed(renewed["authority_token"]))
+        self.assertFalse(self.allowed(renewed["renewal_token"]))
+        self.now = 14_300
+        final = self.renew(renewed["renewal_token"])
+        self.assertEqual(final["expires_at"], "2026-10-05T04:00:00Z")
+        self.assertEqual(final["renewal_expires_at"], original["renewal_expires_at"])
+        self.now = 14_400
+        self.assertFalse(self.allowed(final["authority_token"]))
+        self.assertIsNone(self.renew(final["renewal_token"]))
+        self.assertEqual(list(Path(self.home.name).iterdir()), [])
+
+    def test_renewal_requires_separate_exact_origin_proof_and_never_consumes_on_rejection(self):
+        value = self.redeem()
+        proof = [f"Bearer {value['renewal_token']}"]
+        for authorizations, origins, hosts in (
+            ([], [ORIGIN], [HOST]),
+            ([f"Bearer {self.grant}"], [ORIGIN], [HOST]),
+            ([f"Bearer {value['authority_token']}"], [ORIGIN], [HOST]),
+            (proof * 2, [ORIGIN], [HOST]),
+            (proof, [ORIGIN] * 2, [HOST]),
+            (proof, [ORIGIN], [HOST] * 2),
+            (proof, ["http://localhost:39281"], [HOST]),
+            (proof, [ORIGIN], ["localhost:39281"]),
+            (["Bearer " + "B" * 43], [ORIGIN], [HOST]),
+        ):
+            self.assertFalse(self.authority.authorize_renewal(authorizations, origins, hosts))
+            self.assertIsNone(self.authority.renew(authorizations, origins, hosts))
+        other = StorageSetupAuthority(Path(self.home.name) / "other", ORIGIN, HOST)
+        self.assertIsNone(other.renew(proof, [ORIGIN], [HOST]))
+        self.assertIsNotNone(self.renew(value["renewal_token"]))
+
+    def test_concurrent_renewal_consumes_proof_once_and_retires_unexpired_bearer(self):
+        value = self.redeem()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            replies = list(pool.map(lambda _: self.renew(value["renewal_token"]), range(16)))
+        self.assertEqual(sum(reply is not None for reply in replies), 1)
+        self.assertFalse(self.allowed(value["authority_token"]))
+        self.assertIsNone(self.renew(value["renewal_token"]))
+
+    def test_renewal_stops_with_native_close_or_process_change(self):
+        value = self.redeem()
+        self.pid += 1
+        self.assertIsNone(self.renew(value["renewal_token"]))
+        self.pid -= 1
+        self.authority.close()
+        self.assertIsNone(self.renew(value["renewal_token"]))
+        self.assertFalse(self.allowed(value["authority_token"]))

@@ -44,10 +44,11 @@ describe("stable Shell authority controller", () => {
     }
   });
 
-  test("holds the recovered generation locked until managed runtime verification", async () => {
+  test.each([false, true])("holds the recovered generation locked until managed runtime verification (preparation accepted: %s)", async (preparationAccepted) => {
     vi.useFakeTimers();
     try {
-      const first = fakeSession("first");
+      const result = mutationResult(preparationAccepted ? { preparationAccepted: true, activated: null } : {});
+      const first = fakeSession("first", { lifecycleMutation: async () => result });
       const second = fakeSession("second");
       const recoveryGate = deferred<TrustedShellSession>();
       const verificationGate = deferred<boolean>();
@@ -90,6 +91,8 @@ describe("stable Shell authority controller", () => {
         state: "reconnecting",
       });
       expect(verify).toHaveBeenCalledOnce();
+      expect(verify).toHaveBeenCalledWith(second.session.commands, "runtime-second", result);
+      expect(recovery.clearManagedRuntimeHold).not.toHaveBeenCalled();
       await expect(
         controller.commands.queryMemoryItems({ limit: 1 }),
       ).rejects.toBeInstanceOf(ShellAuthorityUnavailableError);
@@ -103,6 +106,7 @@ describe("stable Shell authority controller", () => {
       ).resolves.toBe("second");
       expect(recovery.renew).toHaveBeenCalledOnce();
       expect(first.activatePlugin).toHaveBeenCalledOnce();
+      expect(second.activatePlugin).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

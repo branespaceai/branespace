@@ -69,6 +69,16 @@ computer output, or other sensitive user data.
   provider never authorizes an empty SQLite fallback. Late execution evidence
   grants no new access and never silently rewrites `outcome_unknown` as success.
 
+- Native database setup may delegate explicit renewal to its already-authorized tab.
+  A separate memory-only credential lasts at most four hours from the original
+  native launch, within the same process, home, generation, Origin and purpose.
+  Renewal rotates both it and the fifteen-minute action credential; neither an
+  expired action bearer nor a page URL suffices. No credential is persisted, and
+  a lost renewal reply is never replayed. Continue setup clears passwords and
+  reads current state without repeating an effect. Native close or transition to
+  normal Core retires renewal authority. Same-user host and trusted-Shell limits
+  still apply; this is no browser compromise or memory-confidentiality guarantee.
+
 - ADR-172 admits local scheduled submissions from canonical occurrence claims.
   The replaceable calendar provider receives only a recurrence and UTC bound,
   without prompts, credentials or an execution callback. Saving a task delegates
@@ -1215,8 +1225,8 @@ Branespace is currently a local-first, same-user, trusted-host system:
   admitted or durable pending agent work. The check and complete mutation share
   a process-local gate with new submissions/Run starts. Refusals neither retry
   work nor request restart; they release the exact Shell hold. This is not a
-  cross-process lock against concurrent CLI administration. The Core requests
-  rollover only after an authenticated plugin lifecycle command has durably
+  cross-process lock against concurrent CLI administration. For ordinary runtime
+  reconciliation, Core requests rollover only after an authenticated plugin lifecycle command has durably
   succeeded and its host-owned result requires process reconciliation. The
   request is one-shot and occurs only after durable lifecycle success, when
   outer response handling returns or fails. No supported plugin or lifecycle
@@ -1280,6 +1290,24 @@ Branespace is currently a local-first, same-user, trusted-host system:
   managed reconnection exists. Supervised development uses the same exact
   generation verification and durable reconciliation hold as installed Core.
   This is not generic runtime reload or plugin-controlled restart authority.
+- ADR-175/013/164's 2026-10-25 record-preparation amendment permits an authenticated
+  exact Web activation to admit a separate pending native handoff before activation
+  success. This does not report successful activation or grant generic maintenance.
+  Admission reserves idle custody before responding, exempting only the initiating
+  HTTP response; all other finite HTTP work, workers and agents must settle. After
+  response handling, proven shutdown ends the old generation and releases shared
+  storage custody. A supported native supervisor acquires exclusive maintenance,
+  revalidates the exact instance/history, plugin source/artifact/declarations and
+  preserved HTTP actor/Origin authority, then
+  invokes shared adapter preparation and activation rules once. It never substitutes
+  CLI authority. The current custody transition is supported for POSIX installed and
+  fixed-origin source launches; unsupported hosts, including Windows, and unsupervised
+  Web refuse before effects with an actionable maintenance path. Durable activation
+  outcome and exact new-runtime verification are required for success; lost delivery,
+  failed preparation and ambiguous settlement never authorize
+  automatic retry or rollback. Native schema intent and partial outcomes remain with
+  the selected adapter. No plugin-controlled restart, generic DDL or online exception
+  is introduced; ordinary runtime credentials retain no schema-changing authority.
 - System → Restart is a fixed, authenticated operator command with explicit
   confirmation and an exact expected Core generation. It reuses graceful
   shutdown and settlement; it cannot force termination, repair storage, select

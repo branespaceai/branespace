@@ -19,6 +19,55 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
 class DevelopmentSupervisorTests(unittest.TestCase):
+    def test_record_preparation_runs_once_after_cleanup_then_replaces_core(self):
+        first, second = Mock(), Mock()
+        first.process.poll.return_value = 78
+        second.process.poll.return_value = 0
+        captured = object()
+
+        def prepare(**kwargs):
+            self.assertEqual(self.cleanup, [[first]])
+            self.assertIs(kwargs["intent"], captured)
+
+        with (
+            patch.object(subject, "receive_record_preparation", return_value=captured) as receive,
+            patch.object(subject, "complete_record_preparation", side_effect=prepare) as complete,
+        ):
+            calls, _, output = self.run_generations([first, second])
+        self.assertEqual(len(calls), 2)
+        receive.assert_called_once_with(first)
+        complete.assert_called_once()
+        self.assertIn("Plugin preparation completed", output)
+        self.assertEqual(
+            calls[0].kwargs["supervisor_lifetime_id"], calls[1].kwargs["supervisor_lifetime_id"]
+        )
+
+    def test_failed_preparation_never_restarts_or_replays(self):
+        first = Mock()
+        first.process.poll.return_value = 78
+        with (
+            patch.object(subject, "receive_record_preparation", return_value=object()),
+            patch.object(
+                subject, "complete_record_preparation", side_effect=RuntimeError("private detail")
+            ) as complete,
+        ):
+            calls, _, output = self.run_generations([first])
+        self.assertEqual(len(calls), 1)
+        complete.assert_called_once()
+        self.assertNotIn("Plugin preparation completed", output)
+        self.assertNotIn("private detail", self.errors.getvalue())
+
+    def test_missing_preparation_frame_never_accesses_owner_or_restarts(self):
+        first = Mock()
+        first.process.poll.return_value = 78
+        with (
+            patch.object(subject, "receive_record_preparation", side_effect=ValueError),
+            patch.object(subject, "complete_record_preparation") as complete,
+        ):
+            calls, _, _ = self.run_generations([first])
+        self.assertEqual(len(calls), 1)
+        complete.assert_not_called()
+
     def test_supervised_source_drift_guidance_points_to_plugin_manager(self):
         entry = SimpleNamespace(
             installed=True,

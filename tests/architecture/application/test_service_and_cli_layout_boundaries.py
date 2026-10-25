@@ -395,7 +395,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         registry_paths = (
-            PACKAGE_ROOT / "data_layer/sqlite/migrations/governance/0004_command_idempotency.sql",
+            PACKAGE_ROOT / "data_layer/sqlite/migrations/baseline/0004_work_execution.sql",
             PACKAGE_ROOT / "data_layer/sqlite/governance/command_idempotency/store.py",
         )
         forbidden_symbols = (
@@ -413,7 +413,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = []
 
         for path in registry_paths:
-            offenders.extend(text_symbol_references(path, forbidden_symbols))
+            if path.suffix == ".sql":
+                # The governance baseline also owns unrelated tables. Inspect
+                # only the idempotency table and its indexes at this boundary.
+                statements = path.read_text(encoding="utf-8").split(";")
+                selected = [value for value in statements if "command_idempotency" in value]
+                self.assertTrue(selected)
+                for statement in selected:
+                    offenders.extend(symbol for symbol in forbidden_symbols if symbol in statement)
+            else:
+                offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
 

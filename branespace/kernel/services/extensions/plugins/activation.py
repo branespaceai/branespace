@@ -572,6 +572,7 @@ class PluginActivationService:
                         failure_code=ACTIVATION_RECORD_SCHEMA_REQUIRED,
                         failure_detail="Native record schema preparation is required before activation.",
                         actor_id=actor_id,
+                        runtime_artifact_revision=runtime_artifact_revision,
                     )
             if plugin_is_currently_activated(
                 lifecycle_record=lifecycle_record,
@@ -632,6 +633,7 @@ class PluginActivationService:
         failure_code: str,
         failure_detail: str,
         actor_id: str | None,
+        runtime_artifact_revision: str | None = None,
     ) -> PluginActivationResult:
         event = self._events.append(
             event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
@@ -645,6 +647,11 @@ class PluginActivationService:
                 "manifest_digest": manifest_digest or "none",
                 "failure_code": validate_lifecycle_string("failure_code", failure_code),
                 "failure_detail": validate_lifecycle_string("failure_detail", failure_detail),
+                **(
+                    {"runtime_artifact_revision": runtime_artifact_revision}
+                    if runtime_artifact_revision is not None
+                    else {}
+                ),
             },
         )
         return PluginActivationResult(
@@ -658,6 +665,7 @@ class PluginActivationService:
             already_activated=False,
             failure_code=failure_code,
             failure_detail=failure_detail,
+            runtime_artifact_revision=runtime_artifact_revision,
         )
 
 

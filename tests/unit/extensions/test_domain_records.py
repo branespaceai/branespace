@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
+from dataclasses import replace
 
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordDisplayDeclaration,
@@ -231,6 +232,64 @@ class DomainRecordTests(unittest.TestCase):
             project_domain_record_text(declaration, {**base, "name": "line one\nline two"})
         with self.assertRaisesRegex(DomainRecordValidationError, "display text"):
             project_domain_record_text(declaration, {**base, "name": "x" * 4_096})
+
+    def test_multiline_projection_preserves_document_and_normalizes_only_selected_text(
+        self,
+    ) -> None:
+        declaration = domain_record_declaration()
+        for text, expected in (
+            ("First\nSecond", "First Second"),
+            ("First\r\nSecond", "First Second"),
+            ("First\rSecond", "First Second"),
+            ("First\tSecond", "First Second"),
+            (" First\n\n\t Second ", " First    Second "),
+        ):
+            with self.subTest(text=text):
+                value = {
+                    "name": "Example",
+                    "organization": text,
+                    "status": "active",
+                    "tags": [],
+                }
+                document = validate_domain_record_document(declaration, value)
+                self.assertEqual(
+                    project_domain_record_text(declaration, document),
+                    ("Example", f"{expected}\nactive", f"Example\n{expected}\nactive"),
+                )
+                self.assertEqual(document["organization"], text)
+                self.assertEqual(value["organization"], text)
+
+    def test_multiline_projection_retains_label_nfc_and_other_control_rejections(self) -> None:
+        declaration = domain_record_declaration()
+        base = {"name": "Example", "organization": "Example", "status": "active", "tags": []}
+        for field, invalid in (
+            *(("name", f"First{separator}Second") for separator in ("\n", "\r", "\r\n", "\t")),
+            *(
+                ("organization", f"First{control}Second")
+                for control in ("\x00", "\x1b", "\v", "\f", "\u202e")
+            ),
+            ("organization", "Cafe\u0301\nSecond"),
+        ):
+            with (
+                self.subTest(field=field, invalid=invalid),
+                self.assertRaises(DomainRecordValidationError),
+            ):
+                project_domain_record_text(declaration, base | {field: invalid})
+
+    def test_multiline_projection_retains_semantic_byte_limit(self) -> None:
+        declaration = domain_record_declaration(maximum_name_length=5_000)
+        declaration = replace(
+            declaration,
+            display=DomainRecordDisplayDeclaration(label_field="/status", summary_fields=()),
+            semantic_fields=("/name",),
+        )
+        base = {"organization": "Label", "status": "active", "tags": []}
+        self.assertEqual(
+            project_domain_record_text(declaration, base | {"name": "x\r\n" * 1_024})[2],
+            "x " * 1_024,
+        )
+        with self.assertRaisesRegex(DomainRecordValidationError, "semantic text.*byte limit"):
+            project_domain_record_text(declaration, base | {"name": "x\r\n" * 1_025})
 
     def test_declaration_digest_binds_plugin_and_normalized_declaration(self) -> None:
         declaration = domain_record_declaration()

@@ -25,6 +25,8 @@ export interface PluginLifecycleMutationResult {
   readonly version: string;
   readonly state: string | null;
   readonly activated: boolean | null;
+  /** Native preparation accepted; activation still requires current runtime proof. */
+  readonly preparationAccepted?: true;
   readonly alreadyApplied: boolean;
   readonly manifestDigest: string | null;
   readonly runtimeArtifactRevision: string | null;

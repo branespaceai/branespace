@@ -1,11 +1,23 @@
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.features.extensions.domain_records.composition import (
+    AppDomainRecordEndpoint,
+)
+from branespace.app.services.extensions.domain_records.catalog import (
+    list_activated_domain_record_types,
+)
+from branespace.app.services.extensions.domain_records.queries import (
+    read_domain_record_semantic_snapshot,
+)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -21,11 +33,100 @@ from branespace.surfaces.http.features.extensions.domain_records.contracts impor
     DomainRecordTypeCatalogProjection,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+
+from . import test_domain_record_commands as record_fixture
 
 AUTHORIZATION = {"Authorization": "Bearer domain-record-test"}
 
 
 class HttpDomainRecordTests(unittest.TestCase):
+    def test_multiline_notes_keep_canonical_text_through_create_replace_read_and_replay(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app_home = initialized_home(root)
+        sources = root / "sources"
+        record_fixture._write_plugin(sources)
+        manifest_path = sources / "catalog_item" / "plugin.json"
+        manifest = json.loads(manifest_path.read_text())
+        schema = manifest["domain_record_types"][0]["record_schema"]
+        schema["properties"]["tags"] = {
+            "type": "array",
+            "maxItems": 10,
+            "items": {"type": "string", "maxLength": 40},
+        }
+        manifest_path.write_text(json.dumps(manifest))
+        install_enable_activate_plugin(app_home, record_fixture.PLUGIN_ID, sources)
+        (activated,) = list_activated_domain_record_types(
+            app_home=app_home, plugin_source_roots=(sources,)
+        )
+        endpoint = AppDomainRecordEndpoint(app_home=app_home, plugin_source_roots=(sources,))
+        client = self.enterContext(TestClient(_route_app(endpoint)))
+        identity = {
+            "declaring_plugin_id": record_fixture.PLUGIN_ID,
+            "record_type_id": record_fixture.RECORD_TYPE_ID,
+            "declaration_digest": activated.declaration_digest,
+        }
+        record_id = None
+        cases = (
+            (
+                "create",
+                "Original",
+                "First\r\nSecond\tvalue\nThird\rFourth",
+                "First Second value Third Fourth",
+            ),
+            (
+                "replace",
+                "Revised",
+                "Updated\r\n\r\nline\tvalue\nFinal",
+                "Updated  line value Final",
+            ),
+        )
+        for revision, (operation, title, note, flattened) in enumerate(cases, start=1):
+            with self.subTest(operation=operation):
+                action_id = str(uuid.uuid4())
+                document = {"title": title, "note": note, "tags": []}
+                body = identity | {"action_id": action_id, "document": document}
+                if record_id is not None:
+                    body |= {"record_id": record_id, "expected_revision": revision - 1}
+                headers = AUTHORIZATION | {"Idempotency-Key": action_id}
+                mutation = client.post(
+                    f"/api/v1/domain-records/{operation}", headers=headers, json=body
+                )
+                self.assertEqual(
+                    mutation.status_code, 201 if operation == "create" else 200, mutation.text
+                )
+                self.assertFalse(mutation.json()["replayed"])
+                self.assertEqual(mutation.json()["revision"], revision)
+                record_id = mutation.json()["record_id"]
+                read = client.post(
+                    "/api/v1/domain-records/read",
+                    headers=AUTHORIZATION,
+                    json=identity | {"record_id": record_id},
+                )
+                self.assertEqual(read.status_code, 200, read.text)
+                self.assertEqual(read.json()["document"], document)
+                self.assertEqual(read.json()["record"]["label"], title)
+                self.assertEqual(read.json()["record"]["summary"], flattened)
+                semantic = read_domain_record_semantic_snapshot(
+                    app_home=app_home, plugin_source_roots=(sources,)
+                )
+                self.assertEqual(len(semantic.rows), 1)
+                self.assertEqual(semantic.rows[0].semantic_text, title + "\n" + flattened)
+                self.assertEqual(semantic.rows[0].revision, revision)
+                replay = client.post(
+                    f"/api/v1/domain-records/{operation}", headers=headers, json=body
+                )
+                self.assertEqual(replay.status_code, 200, replay.text)
+                self.assertTrue(replay.json()["replayed"])
+                self.assertEqual(replay.json()["record_id"], record_id)
+                self.assertEqual(replay.json()["revision"], revision)
+                self.assertEqual(
+                    read_domain_record_semantic_snapshot(
+                        app_home=app_home, plugin_source_roots=(sources,)
+                    ),
+                    semantic,
+                )
+
     def test_expected_authority_is_exact_optional_and_conflict_is_not_unknown(self) -> None:
         endpoint = _Endpoint()
         endpoint.read = Mock(side_effect=DomainRecordEndpointConflict("private sentinel"))

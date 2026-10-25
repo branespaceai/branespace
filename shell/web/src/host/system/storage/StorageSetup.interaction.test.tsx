@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHash, webcrypto } from "node:crypto";
+import { Show, createSignal, onCleanup } from "solid-js";
+import { render } from "solid-js/web";
+import { redeemStorageSetupAuthority } from "../../../bridge/onboarding/storageSetupAuthority";
+import { createStorageSetupOperations } from "../../../bridge/onboarding/storageSetupClient";
+import { StorageSetup } from "./StorageSetup";
 import type { StorageSetupChoice, StorageSetupSnapshot } from "../../../contracts/onboarding/storageSetup";
 import { blank, button, deferred, disposers, input, localChoice, managed, mount, operations, personal, personalPostgresql, prepared, type } from "./storageSetupFixtures";
 
@@ -20,6 +25,70 @@ async function connectionStep(api = operations()) {
 }
 
 describe("native database setup", () => {
+  test.each([
+    { duringRenewal: false, inspectFails: false },
+    { duringRenewal: true, inspectFails: false },
+    { duringRenewal: true, inspectFails: true },
+  ])("presentation replacement preserves custody (renewing=$duringRenewal, failed inspection=$inspectFails)", async ({ duringRenewal, inspectFails }) => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-24T12:00:00Z"));
+    const grant = "A".repeat(43); const token = "B".repeat(42) + "A";
+    const renewalToken = "C".repeat(42) + "A"; const nextToken = "D".repeat(42) + "A"; const nextRenewal = "E".repeat(42) + "A";
+    const payload = { schema: "branespace.storage_setup.authority.v2", scheme: "Bearer", authority_token: token,
+      expires_at: "2026-10-24T12:00:01Z", generation_id: blank.generation_id,
+      renewal_token: renewalToken, renewal_expires_at: "2026-10-24T16:00:00Z" };
+    const response = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Cache-Control": "no-store" } });
+    const pendingRenewal = deferred<Response>(); const pendingInspection = deferred<Response>();
+    let renewalDispatched = false; let inspectionHeld = false;
+    const renewed = () => response({ ...payload, authority_token: nextToken,
+      renewal_token: nextRenewal, expires_at: "2026-10-24T12:15:01Z" });
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async path => {
+      if (path === "/api/v1/storage-setup/authority-handoff") return response(payload);
+      if (path === "/api/v1/storage-setup/authority-renew") {
+        renewalDispatched = true; return duringRenewal ? pendingRenewal.promise : renewed();
+      }
+      if (path === "/api/v1/storage-setup/inspect") {
+        if (duringRenewal && renewalDispatched && !inspectionHeld) { inspectionHeld = true; return pendingInspection.promise; }
+        return response(blank);
+      }
+      throw new Error("Unexpected setup action");
+    });
+    const authority = await redeemStorageSetupAuthority({ state: "captured", consume: () => grant }, { fetchImpl });
+    const api = createStorageSetupOperations(authority);
+    const [view, setView] = createSignal(1);
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => {
+      onCleanup(() => api.dispose());
+      return <Show when={view()} keyed>{_revision => <StorageSetup operations={api} />}</Show>;
+    }, host);
+    disposers.push(dispose); await vi.advanceTimersByTimeAsync(0);
+    expect(button("Next: Review").disabled).toBe(false);
+    setView(2); await vi.advanceTimersByTimeAsync(0);
+    expect(authority.canRenew()).toBe(true); expect(button("Next: Review").disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000); button("Continue setup").click();
+    if (duringRenewal) {
+      setView(3); pendingRenewal.resolve(renewed());
+      // Let the response replace the proof before the remounted view's old,
+      // already-expired timer runs; keep the renewal's status read pending.
+      for (let turn = 0; turn < 50 && !inspectionHeld; turn++) await Promise.resolve();
+      expect(inspectionHeld).toBe(true); expect(api.expiresAt).toBe("2026-10-24T12:15:01Z");
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(authority.request("inspect", {})).resolves.toMatchObject({ state: "blank" });
+      if (inspectFails) pendingInspection.reject(new Error("synthetic status read failure"));
+      else pendingInspection.resolve(response(blank));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    if (inspectFails) {
+      expect(document.body.textContent).toContain("Setup access was renewed, but its status could not be read");
+      expect(document.querySelector("form")).toBeNull(); expect(button("Check setup status").disabled).toBe(false);
+      button("Check setup status").click(); await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(button("Next: Review").disabled).toBe(false);
+    expect(fetchImpl.mock.calls.filter(([path]) => path === "/api/v1/storage-setup/authority-renew")).toHaveLength(1);
+    expect(fetchImpl.mock.calls.every(([path]) => ["/api/v1/storage-setup/authority-handoff", "/api/v1/storage-setup/authority-renew", "/api/v1/storage-setup/inspect"].includes(String(path)))).toBe(true);
+    dispose(); expect(authority.canRenew()).toBe(false);
+    await expect(authority.renew()).rejects.toThrow();
+  });
+
   test("Oracle switches between service name and SID without retaining an inactive identifier", async () => {
     const choice: StorageSetupChoice = { ...localChoice, engine: "oracle", provider_id: "fixture.oracle", is_default: false,
       label: "Personal Oracle", destination_kind: "coordinates", fields: [
@@ -92,8 +161,83 @@ describe("native database setup", () => {
     type("Runtime account password", "synthetic-transient");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(document.querySelector('input[type="password"]')).toBeNull();
-    expect(document.body.textContent).toContain("Open a new setup link");
+    expect(document.body.textContent).toContain("Setup session expired");
+    expect(api.expire).toHaveBeenCalledOnce(); expect(api.dispose).not.toHaveBeenCalled();
     expect(api.testConnection).not.toHaveBeenCalled();
+  });
+  test("Continue setup preserves connection drafts, clears passwords and does not repeat work", async () => {
+    vi.useFakeTimers(); const api = operations(); api.expiresAt = new Date(Date.now() + 1000).toISOString();
+    await connectionStep(api); type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(button("Continue setup").disabled).toBe(false); expect(api.renew).not.toHaveBeenCalled();
+    const pending = deferred<StorageSetupSnapshot>();
+    api.renew.mockImplementation(async () => {
+      const result = await pending.promise; api.expiresAt = new Date(Date.now() + 900_000).toISOString(); return result;
+    });
+    button("Continue setup").click();
+    expect(button("Continue setup").disabled).toBe(true); expect(button("Continue setup").getAttribute("aria-busy")).toBe("true");
+    pending.resolve(blank); await vi.advanceTimersByTimeAsync(0);
+    expect(input("Database host").value).toBe(personalPostgresql.destination!.host);
+    expect(input("Runtime account password").value).toBe(""); expect(input("Migration account password").value).toBe("");
+    expect(button("Next: Review").disabled).toBe(false); expect(api.renew).toHaveBeenCalledOnce();
+    expect(api.testConnection).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled(); expect(api.create).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(900_000);
+    expect(document.body.textContent).toContain("Setup session expired"); expect(button("Continue setup").disabled).toBe(false);
+  });
+  test("renewal inspects retained uncertain work without repeating its mutation", async () => {
+    vi.useFakeTimers(); const prior = { ...prepared(managed), operation: { state: "outcome_unknown" as const, error_code: "storage_outcome_unknown" as const } };
+    const api = operations(prior); api.expiresAt = new Date(Date.now() + 1000).toISOString(); mount(api);
+    await vi.advanceTimersByTimeAsync(1000);
+    api.renew.mockImplementation(async () => { api.expiresAt = new Date(Date.now() + 900_000).toISOString(); return prior; });
+    button("Continue setup").click(); await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("Database initialization was not confirmed");
+    expect(api.renew).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled(); expect(api.reconcile).not.toHaveBeenCalled();
+  });
+  test("lost renewal removes its button and gives actionable native launch instructions", async () => {
+    vi.useFakeTimers(); const api = operations(); api.expiresAt = new Date(Date.now() + 1000).toISOString(); mount(api);
+    await vi.advanceTimersByTimeAsync(1000);
+    api.renew.mockImplementation(async () => { api.canRenew.mockReturnValue(false); throw new Error("synthetic lost renewal"); });
+    button("Continue setup").click(); await vi.advanceTimersByTimeAsync(0);
+    expect(() => button("Continue setup")).toThrow();
+    expect(document.body.textContent).toContain("stop and rerun that same launch command");
+    expect(document.body.textContent).toContain("No database action has been repeated");
+    expect(api.renew).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+  });
+  test("a renewed session with unreadable status permits inspection before further actions", async () => {
+    vi.useFakeTimers(); const api = operations(); api.expiresAt = new Date(Date.now() + 1000).toISOString(); mount(api);
+    await vi.advanceTimersByTimeAsync(1000);
+    api.renew.mockImplementation(async () => { api.expiresAt = new Date(Date.now() + 900_000).toISOString(); throw new Error("synthetic inspection failure"); });
+    button("Continue setup").click(); await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("Setup access was renewed, but its status could not be read");
+    expect(button("Next: Review").disabled).toBe(true); expect(button("Check setup status").disabled).toBe(false);
+    button("Check setup status").click(); await vi.advanceTimersByTimeAsync(0);
+    expect(button("Next: Review").disabled).toBe(false); expect(api.renew).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+  });
+  test("disposing during renewal retires the session and ignores its late reply", async () => {
+    vi.useFakeTimers(); const api = operations(); api.expiresAt = new Date(Date.now() + 1000).toISOString();
+    const dispose = mount(api); await vi.advanceTimersByTimeAsync(1000);
+    const pending = deferred<StorageSetupSnapshot>(); api.renew.mockReturnValue(pending.promise);
+    button("Continue setup").click(); dispose();
+    expect(api.dispose).toHaveBeenCalledOnce();
+    pending.resolve(blank); await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector(".storage-setup")).toBeNull();
+    expect(api.renew).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled();
+  });
+  test("the absolute setup limit removes renewal without making a request", async () => {
+    vi.useFakeTimers(); const api = operations(); api.expiresAt = new Date(Date.now() + 1000).toISOString();
+    api.renewalExpiresAt = new Date(Date.now() + 2000).toISOString(); mount(api);
+    await vi.advanceTimersByTimeAsync(1000); expect(button("Continue setup").disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000); expect(() => button("Continue setup")).toThrow();
+    expect(api.dispose).toHaveBeenCalledOnce(); expect(api.renew).not.toHaveBeenCalled();
+  });
+  test.each([
+    ["operator_permissions_required", "migration account is missing required setup permissions"],
+    ["runtime_permissions_required", "runtime account is missing required access"],
+    ["runtime_permissions_excessive", "runtime account has administrator or schema-changing permissions"],
+    ["namespace_not_empty", "selected schema already contains objects"],
+  ] as const)("probe diagnostic %s gives actionable guidance", async (code, expected) => {
+    mount(operations({ ...blank, operation: { state: "unavailable", error_code: code } }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain(expected));
   });
   test("transport choices clear hidden trust and credentials while defaults need no CA", async () => {
     const api = operations(); const choice = await connectionStep(api);
@@ -407,8 +551,8 @@ describe("native database setup", () => {
     vi.useFakeTimers(); const api = operations(prepared(managed)); api.expiresAt = new Date(Date.now() + 1000).toISOString(); mount(api);
     await vi.advanceTimersByTimeAsync(0); type("Runtime account password", "synthetic-transient");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(document.body.textContent).toContain("Open a new setup link");
-    expect(document.querySelector('input[type="password"]')).toBeNull(); expect(api.create).not.toHaveBeenCalled(); expect(api.dispose).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain("Setup session expired");
+    expect(document.querySelector('input[type="password"]')).toBeNull(); expect(api.create).not.toHaveBeenCalled(); expect(api.expire).toHaveBeenCalledOnce(); expect(api.dispose).not.toHaveBeenCalled();
   });
   test("running operations poll only inspection and never repeat Create", async () => {
     vi.useFakeTimers(); const api = operations({ ...prepared(), operation: { state: "running", error_code: null } }); mount(api);

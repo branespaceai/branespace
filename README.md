@@ -166,6 +166,13 @@ migrations while preserving the store, local principal and existing data. If
 interrupted, retain those exact artifact bytes and rerun the command; reinstalling
 older bytes does not roll back schema changes. Managed namespaces require their
 separate drain and maintenance authority and are refused by this personal command.
+The pre-release SQL baseline cutover on 2026-10-25 supports fresh stores only.
+Development databases and backups created with the retired migration history are
+incompatible with this baseline. Keep their matching source checkout to inspect
+them; reset or replace a development home and its dedicated database only when
+explicitly chosen. Setup and maintenance never rewrite old migration receipts.
+Future schema changes append checksummed migrations to this immutable baseline.
+
 This fresh-instance R&D path does not adopt earlier unbound development databases.
 An independent Core can also select PostgreSQL through the CLI. Install the
 `postgres` extra, provision a dedicated namespace destination with separate

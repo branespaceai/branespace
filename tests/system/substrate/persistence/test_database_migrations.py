@@ -17,9 +17,6 @@ from branespace.data_layer.sqlite.database.manager import (
     run_migrations,
     split_sql_statements,
 )
-from tests.system.substrate.migration_profiles.fixtures import (
-    _DatabaseMigrationFixtures,
-)
 
 
 class MigrationStatementSplittingTests(unittest.TestCase):
@@ -68,102 +65,7 @@ class MigrationStatementSplittingTests(unittest.TestCase):
                 split_sql_statements(Migration("0001", "incomplete", sql))
 
 
-class DatabaseMigrationTests(_DatabaseMigrationFixtures, unittest.TestCase):
-    def test_migration_0008_home_upgrades_to_current_with_representative_data(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = Path(tmpdir) / "upgrade.sqlite3"
-            migrations = load_migrations()
-            expected_versions = tuple(migration.version for migration in migrations)
-            self.assertEqual(
-                expected_versions[:8],
-                tuple(f"{version:04d}" for version in range(1, 9)),
-            )
-
-            with closing(connect_database(db_path)) as connection:
-                self.assertEqual(run_migrations(connection, migrations[:7]), 7)
-                self._insert_representative_0007_data(connection)
-                self.assertEqual(run_migrations(connection, migrations[:8]), 1)
-                self.assertEqual(
-                    tuple(
-                        connection.execute(
-                            "SELECT peer_target_type, peer_target_id FROM relation_adjacency "
-                            "WHERE anchor_target_type = 'brane' "
-                            "AND anchor_target_id = 'brane-floor'"
-                        ).fetchone()
-                    ),
-                    ("job", "job-floor"),
-                )
-
-            with closing(connect_database(db_path)) as connection:
-                self.assertEqual(run_migrations(connection, migrations), len(migrations) - 8)
-                self.assertEqual(
-                    tuple(migration.version for migration in applied_migrations(connection)),
-                    expected_versions,
-                )
-                self.assertEqual(
-                    tuple(
-                        connection.execute(
-                            "SELECT event_type, payload_json FROM events WHERE id = 'event-floor'"
-                        ).fetchone()
-                    ),
-                    ("release.upgrade.floor", '{"preserved":true}'),
-                )
-                self.assertEqual(
-                    tuple(
-                        connection.execute(
-                            "SELECT brane_type, source_event_id FROM branes "
-                            "WHERE id = 'brane-floor'"
-                        ).fetchone()
-                    ),
-                    ("release.fixture", "event-floor"),
-                )
-                self.assertEqual(
-                    tuple(
-                        connection.execute(
-                            "SELECT state, payload_json FROM jobs WHERE id = 'job-floor'"
-                        ).fetchone()
-                    ),
-                    ("running", '{"preserved":true}'),
-                )
-                self.assertEqual(
-                    connection.execute("SELECT state FROM runs WHERE id = 'run-floor'").fetchone()[
-                        0
-                    ],
-                    "running",
-                )
-                self.assertEqual(
-                    tuple(
-                        connection.execute(
-                            "SELECT move_type, state FROM moves WHERE id = 'move-floor'"
-                        ).fetchone()
-                    ),
-                    ("release.fixture", "completed"),
-                )
-                self.assertEqual(
-                    tuple(
-                        connection.execute(
-                            "SELECT profile_namespace, state FROM command_idempotency "
-                            "WHERE idempotency_key = 'upgrade-floor-key'"
-                        ).fetchone()
-                    ),
-                    ("", "in_progress"),
-                )
-                self.assertEqual(
-                    tuple(
-                        connection.execute(
-                            "SELECT peer_target_type, peer_target_id FROM relation_adjacency "
-                            "WHERE anchor_target_type = 'brane' "
-                            "AND anchor_target_id = 'brane-floor'"
-                        ).fetchone()
-                    ),
-                    ("job", "job-floor"),
-                )
-                self.assertEqual(connection.execute("PRAGMA quick_check").fetchone()[0], "ok")
-                self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
-
-                with self.assertRaisesRegex(MigrationError, "unexpected migration 0009"):
-                    run_migrations(connection, migrations[:8])
-
+class DatabaseMigrationTests(unittest.TestCase):
     def test_old_pre_squash_migration_history_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.sqlite3"

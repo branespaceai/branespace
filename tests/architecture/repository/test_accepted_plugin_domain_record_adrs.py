@@ -35,6 +35,28 @@ def _normalized_decision(number: str) -> str:
 
 
 class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
+    def test_multiline_projection_preserves_canonical_text_and_strict_labels(self):
+        text = _read_adr("150")
+        self.assertEqual(adr_status(text), "Accepted")
+        self.assertIn("Clarified in place on 2026-10-25", markdown_section(text, "Status"))
+        self.assertNotIn("Normative companion:", markdown_section(text, "Status"))
+        decision = _normalized_decision("150")
+        for clause in (
+            "Canonical document strings remain unchanged, including their original whitespace",
+            "replace each CRLF pair with one ASCII space",
+            "replace each remaining CR, LF or HT with one ASCII space",
+            "Do not trim or collapse whitespace",
+            "Required labels receive no whitespace normalization",
+            "NFC validation remains required",
+            "every other non-printable character is still rejected",
+            "apply the existing aggregate byte bounds to the resulting projection",
+            "Previously accepted values retain identical projection bytes",
+            "independent relevance-facet representation recipe",
+        ):
+            self.assertIn(clause, decision)
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("2026-10-25 multiline projection clarification", register)
+
     def test_native_record_preparation_has_accepted_owners_and_exclusive_custody(self):
         records = {number: text for number, _, text in adr_records()}
         storage = " ".join(markdown_section(records["175"], "Decision").split())
@@ -69,6 +91,43 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         self.assertIn("owner-approved 2026-10-17 record-storage amendment", register)
         for number in ("013", "150", "154", "175"):
             self.assertNotIn("Normative companion:", markdown_section(records[number], "Status"))
+
+    def test_web_native_record_preparation_preserves_authority_and_exclusive_custody(self):
+        records = {number: text for number, _, text in adr_records()}
+        for number in ("013", "164", "175"):
+            with self.subTest(number=number):
+                self.assertEqual(adr_status(records[number]), "Accepted")
+                status = markdown_section(records[number], "Status")
+                self.assertIn("2026-10-25", status)
+                self.assertNotIn("Normative companion:", status)
+        for target in ("013", "164"):
+            self.assertIn(target, adr_declared_amendment_targets(records["175"]))
+            self.assertIn(
+                "Amended by ADR-175 on 2026-10-25",
+                markdown_section(records[target], "Status"),
+            )
+        storage = " ".join(markdown_section(records["175"], "Decision").split())
+        rollover = " ".join(markdown_section(records["164"], "Decision").split())
+        for clause in (
+            "separate pending native preparation handoff, not activation success",
+            "only the initiating HTTP response is exempt from settlement",
+            "proven shutdown release shared runtime custody",
+            "preserved HTTP actor/Origin authority",
+            "CLI authority is never substituted",
+            "ambiguous outcomes never authorize automatic retry",
+        ):
+            self.assertIn(clause, storage)
+        for clause in (
+            "all other finite HTTP work, workers and agents must settle",
+            "unsupported or unsupervised hosts refuse actionably before effects",
+            "Lost or cancelled responses and ambiguous settlement never authorize automatic replay",
+            "Only durable activation outcome and verified new-runtime correspondence prove success",
+            "marks the request only after durable lifecycle success",
+        ):
+            self.assertIn(clause, rollover)
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("owner-approved 2026-10-25 record-preparation handoff amendment", register)
+        self.assertIn("consumer-specific custody orchestration", register)
 
     def test_selected_database_does_not_forbid_optional_external_plugin_databases(self):
         records = {number: text for number, _, text in adr_records()}

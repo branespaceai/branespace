@@ -92,7 +92,9 @@ export default defineConfig(({ mode }) => {
       proxy: {
         "/api": {
           target: apiTarget,
-          changeOrigin: false,
+          // Match the installed proxy: transport Host names Core; the validated
+          // public Shell Host remains in Branespace-Shell-Host.
+          changeOrigin: true,
           configure(proxy) {
             proxy.on("error", (_error, _request, response) => {
               if (!("setHeader" in response) || response.writableEnded) return;

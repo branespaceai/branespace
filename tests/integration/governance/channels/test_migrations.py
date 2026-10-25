@@ -1,4 +1,4 @@
-"""Upgrade populated local approval tables through the additive channel migrations."""
+"""Fresh-baseline initialization preserves local approval state without new events."""
 
 import unittest
 from unittest.mock import patch
@@ -16,16 +16,15 @@ from tests.unit.agents.run_contracts import test_sequential_run_challenges as in
 
 
 class RemoteChannelMigrationTests(unittest.TestCase):
-    def test_local_pending_approvals_and_run_survive_upgrade_without_new_events(self):
+    def test_local_pending_approvals_survive_reinitialization_without_new_events(self):
         migrations = manager.load_migrations()
-        legacy = tuple(m for m in migrations if int(m.version) <= 71)
+        legacy = migrations
         f = fixture.SequentialComputerOperationApprovalSQLiteTests()
         with patch.object(manager, "load_migrations", return_value=legacy):
             f.setUp()
         self.addCleanup(f.tearDown)
         _, approval = fixture._prepared(f.active, ordinal=1)
-        # Current stores require the new columns. Seed the closed legacy row
-        # with the same already validated local payload, under its old triggers.
+        # Seed already validated local payloads under the current baseline guards.
         columns = tuple(approval.payload)
         f.connection.execute(
             "INSERT INTO agent_run_sequential_computer_operation_approvals ("

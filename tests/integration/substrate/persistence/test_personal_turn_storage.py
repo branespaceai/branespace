@@ -881,35 +881,14 @@ class PostgreSQLPersonalTurnTests(PersonalTurnContract, restore_fixture.PostgreS
 
 
 class PostgreSQLMigrationResourceTests(unittest.TestCase):
-    def test_original_migration_names_and_bytes_survive_domain_subdivision(self):
+    def test_baseline_resources_have_unique_contiguous_identities(self):
         from branespace.data_layer.postgresql.database.migrations import load_migrations
 
         migrations = load_migrations()
-        self.assertGreaterEqual(len(migrations), 15)
+        self.assertGreaterEqual(len(migrations), 7)
         self.assertEqual(
             [item.version for item in migrations],
             [f"{value:04d}" for value in range(1, len(migrations) + 1)],
-        )
-        old = {
-            "0001_conversation_proof.sql": "d43d8346e0226b48e5205e3231e5c9494f78bf17e656ba9afd197720549f0f03",
-            "0002_plugin_configuration_proof.sql": "46974e827a1acb12ac2037219fdebe531800d8ecfec5e90d6e1f3c55fea57db1",
-            "0003_runtime_proof.sql": "f17a989335af74264a08afae0e4f13bc89bf67c4b717302982831776e6c5be73",
-            "0004_authority_proof.sql": "5d9cfb9317008187f565dbda97ed467d694629265211bd0f11a682aeff3b5e1c",
-            "0005_direct_turn_proof.sql": "701acac16e651ac81bfbac8ef5af0ebe10e26d9b695cf82db12537a3e41b9d77",
-            "0006_enrolled_nodes.sql": "50db68c9714846a9f1f9248d8f1705217b4a69fcfda93054aca1a9365f86f46a",
-            "0007_operational_failures.sql": "f09dec3461d046236760e59e78a549f9c7ff0048ff1990eb4b75280674aae972",
-            "0008_private_conversation_deletions.sql": (
-                "d53d3fcfe8af3dc7d9806e21c30af4b56dee83c86e5f20f8c1c2fb0232e00a34"
-            ),
-            "0009_managed_pending_inputs.sql": "faee31ea9d6c006b19551d1fd34f4ff1c9bd250e5bbfa9b1cb7ac17f5eb2cd34",
-            "0010_native_statistics.sql": "bd198b8e773676c36e176463304ff1a028d4f51cc37a6c33462f5443723d880c",
-            "0011_storage_history.sql": "732aac4c4248c63d2d9c1dd0ec198ed33b2239e53f98531eff843b9b4bd1d1f5",
-            "0012_current_work_cohorts.sql": "93997fef717a0c3e50b903d6259dee4dcc66c21bba49781484e3f33f2e44fb45",
-            "0013_restore_deletion_exclusions.sql": "bc066006808d41dbc3031fe0cb1771ac9ebd45f5fd5dbe2424425a5afd756085",
-            "0014_local_identity.sql": "8842124af601d1c628a42be1861747d588434425686c80b23bc766b00afaf565",
-        }
-        self.assertEqual(
-            {f"{item.version}_{item.name}.sql": item.checksum for item in migrations[:14]}, old
         )
 
     def test_misplaced_missing_nested_or_duplicate_resources_fail_closed(self):
@@ -918,26 +897,19 @@ class PostgreSQLMigrationResourceTests(unittest.TestCase):
         for fault in ("root", "unknown", "nested", "missing", "duplicate"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                for group in (
-                    "conversations",
-                    "extensions",
-                    "governance",
-                    "profiles",
-                    "substrate",
-                    "tools",
-                ):
-                    (root / group).mkdir()
-                (root / "conversations/0001_example.sql").write_text("SELECT 1;")
+                (root / "baseline").mkdir()
+                (root / "baseline/0001_example.sql").write_text("SELECT 1;")
                 if fault == "missing":
-                    (root / "substrate").rmdir()
+                    (root / "baseline/0001_example.sql").unlink()
+                    (root / "baseline").rmdir()
                 else:
                     target = (
                         root
                         / {
                             "root": "9999_wrong.sql",
                             "unknown": "other/9999_wrong.sql",
-                            "nested": "substrate/nested/9999_wrong.sql",
-                            "duplicate": "extensions/0001_duplicate.sql",
+                            "nested": "baseline/nested/9999_wrong.sql",
+                            "duplicate": "baseline/0001_duplicate.sql",
                         }[fault]
                     )
                     target.parent.mkdir(parents=True, exist_ok=True)

@@ -331,28 +331,32 @@ def run_serve(args: argparse.Namespace, *, server_runner: ServerRunner) -> int:
     setup = args.shell_url is not None and is_storage_setup_launch(
         app_home, explicit=explicit_setup
     )
+    options = dict(
+        server_runner=server_runner,
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        setup=setup,
+    )
     with nullcontext() if setup else personal_storage_runtime(app_home):
-        return _run_serve(
-            args,
-            server_runner=server_runner,
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            setup=setup,
-        )
+        if not setup:
+            validate_existing_database_before_serve(app_home)
+        print(f"Starting Branespace HTTP server at http://{args.host}:{args.port}")
+        print(f"Branespace home: {app_home}")
+        if not setup:
+            warn_pending_plugin_release_replacements(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                managed_shell=args.shell_url is not None,
+            )
+        if args.shell_url is None:
+            return _run_serve(args, **options)
+    # The native supervisor owns the long-lived gate and its maintenance
+    # transition. These CLI checks are preflight, not startup authority; the
+    # supervisor and child independently acquire custody and validate storage.
+    return _run_serve(args, **options)
 
 
 def _run_serve(args, *, server_runner, app_home, plugin_source_roots, setup):
-    if not setup:
-        validate_existing_database_before_serve(app_home)
-
-    print(f"Starting Branespace HTTP server at http://{args.host}:{args.port}")
-    print(f"Branespace home: {app_home}")
-    if not setup:
-        warn_pending_plugin_release_replacements(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            managed_shell=args.shell_url is not None,
-        )
     try:
         setup_options = {"storage_setup": True} if setup else {}
         return server_runner(
