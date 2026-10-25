@@ -8,6 +8,7 @@ from branespace.app.services.agents.runs.core import (
     prepare_agent_run_surface_binding,
 )
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.models.context.provider import compaction_configuration_error
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE,
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
@@ -55,6 +56,8 @@ def inspect_agent_run_composition_preset_availability(
         return _unavailable(AGENT_PLUGIN_DRIFT_REASON)
     if binding.model_provider_plugin_id != preset.model_provider_plugin_id:
         return _unavailable(MODEL_PLUGIN_DRIFT_REASON)
+    if (reason := compaction_configuration_error(runtime_snapshot, preset)) is not None:
+        return _unavailable(reason)
 
     inspection = inspect_model_provider_option(
         home=home,

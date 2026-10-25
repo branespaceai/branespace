@@ -129,15 +129,34 @@
           "schema": {
             "type": "object",
             "properties": {
-              "schema_version": { "type": "integer", "const": 1 },
-              "prompt": { "type": "string", "minLength": 1, "maxLength": 32768 },
-              "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
               "model": {
                 "type": "object",
                 "properties": {
-                  "requested_model_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true }
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
                 },
-                "required": ["requested_model_id"],
+                "required": [
+                  "requested_model_id"
+                ],
                 "additionalProperties": false
               },
               "generation": {
@@ -153,7 +172,12 @@
                 "additionalProperties": false
               }
             },
-            "required": ["schema_version", "prompt", "display_name", "model"],
+            "required": [
+              "schema_version",
+              "prompt",
+              "display_name",
+              "model"
+            ],
             "additionalProperties": false
           }
         },
@@ -163,33 +187,97 @@
           "schema": {
             "type": "object",
             "properties": {
-              "schema_version": { "type": "integer", "const": 1 },
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
               "image": {
                 "type": "object",
                 "properties": {
-                  "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "media_type": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
-                  "encoding": { "type": "string", "const": "base64" },
-                  "data_base64": { "type": "string", "minLength": 1, "maxLength": 1048576, "unpadded": true },
-                  "size_bytes": { "type": "integer", "minimum": 1, "maximum": 786432 },
-                  "sha256": { "type": "string", "minLength": 71, "maxLength": 71, "unpadded": true }
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "enum": [
+                      "image/png",
+                      "image/jpeg",
+                      "image/webp"
+                    ]
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64"
+                  },
+                  "data_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1048576,
+                    "unpadded": true
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 786432
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
                 },
-                "required": ["display_name", "media_type", "encoding", "data_base64", "size_bytes", "sha256"],
+                "required": [
+                  "display_name",
+                  "media_type",
+                  "encoding",
+                  "data_base64",
+                  "size_bytes",
+                  "sha256"
+                ],
                 "additionalProperties": false
               },
               "provider_trace": {
                 "type": "object",
                 "properties": {
-                  "provider_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "provider_plugin_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "request_schema": { "type": "string", "const": "image.generate.request.v1" },
-                  "response_schema": { "type": "string", "const": "image.generate.response.v1" }
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "const": "image.generate.request.v1"
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "const": "image.generate.response.v1"
+                  }
                 },
-                "required": ["provider_id", "provider_plugin_id", "request_schema", "response_schema"],
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
                 "additionalProperties": false
               }
             },
-            "required": ["schema_version", "image", "provider_trace"],
+            "required": [
+              "schema_version",
+              "image",
+              "provider_trace"
+            ],
             "additionalProperties": false
           }
         }
@@ -208,15 +296,34 @@
           "schema": {
             "type": "object",
             "properties": {
-              "schema_version": { "type": "integer", "const": 2 },
-              "prompt": { "type": "string", "minLength": 1, "maxLength": 32768 },
-              "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
+              "schema_version": {
+                "type": "integer",
+                "const": 2
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
               "model": {
                 "type": "object",
                 "properties": {
-                  "requested_model_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true }
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
                 },
-                "required": ["requested_model_id"],
+                "required": [
+                  "requested_model_id"
+                ],
                 "additionalProperties": false
               },
               "generation": {
@@ -232,7 +339,12 @@
                 "additionalProperties": false
               }
             },
-            "required": ["schema_version", "prompt", "display_name", "model"],
+            "required": [
+              "schema_version",
+              "prompt",
+              "display_name",
+              "model"
+            ],
             "additionalProperties": false
           }
         },
@@ -242,38 +354,102 @@
           "schema": {
             "type": "object",
             "properties": {
-              "schema_version": { "type": "integer", "const": 2 },
+              "schema_version": {
+                "type": "integer",
+                "const": 2
+              },
               "image": {
                 "type": "object",
                 "properties": {
-                  "display_name": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "media_type": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
-                  "encoding": { "type": "string", "const": "base64_chunks" },
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "enum": [
+                      "image/png",
+                      "image/jpeg",
+                      "image/webp"
+                    ]
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64_chunks"
+                  },
                   "data_base64_chunks": {
                     "type": "array",
-                    "items": { "type": "string", "minLength": 1, "maxLength": 1048576, "unpadded": true },
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1048576,
+                      "unpadded": true
+                    },
                     "minItems": 1,
                     "maxItems": 11
                   },
-                  "size_bytes": { "type": "integer", "minimum": 1, "maximum": 8388608 },
-                  "sha256": { "type": "string", "minLength": 71, "maxLength": 71, "unpadded": true }
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8388608
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
                 },
-                "required": ["display_name", "media_type", "encoding", "data_base64_chunks", "size_bytes", "sha256"],
+                "required": [
+                  "display_name",
+                  "media_type",
+                  "encoding",
+                  "data_base64_chunks",
+                  "size_bytes",
+                  "sha256"
+                ],
                 "additionalProperties": false
               },
               "provider_trace": {
                 "type": "object",
                 "properties": {
-                  "provider_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "provider_plugin_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "request_schema": { "type": "string", "const": "image.generate.request.v2" },
-                  "response_schema": { "type": "string", "const": "image.generate.response.v2" }
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "const": "image.generate.request.v2"
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "const": "image.generate.response.v2"
+                  }
                 },
-                "required": ["provider_id", "provider_plugin_id", "request_schema", "response_schema"],
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
                 "additionalProperties": false
               }
             },
-            "required": ["schema_version", "image", "provider_trace"],
+            "required": [
+              "schema_version",
+              "image",
+              "provider_trace"
+            ],
             "additionalProperties": false
           }
         }
@@ -292,22 +468,42 @@
           "schema": {
             "type": "object",
             "properties": {
-              "schema_version": { "type": "integer", "const": 1 },
-              "query": { "type": "string", "minLength": 1, "maxLength": 32768 },
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "query": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              },
               "model": {
                 "type": "object",
                 "properties": {
-                  "requested_model_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true }
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
                 },
-                "required": ["requested_model_id"],
+                "required": [
+                  "requested_model_id"
+                ],
                 "additionalProperties": false
               },
               "search": {
                 "type": "object",
                 "properties": {
-                  "max_sources": { "type": "integer", "minimum": 1, "maximum": 8 }
+                  "max_sources": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8
+                  }
                 },
-                "required": ["max_sources"],
+                "required": [
+                  "max_sources"
+                ],
                 "additionalProperties": false
               },
               "metadata": {
@@ -317,7 +513,12 @@
                 "additionalProperties": false
               }
             },
-            "required": ["schema_version", "query", "model", "search"],
+            "required": [
+              "schema_version",
+              "query",
+              "model",
+              "search"
+            ],
             "additionalProperties": false
           }
         },
@@ -327,17 +528,37 @@
           "schema": {
             "type": "object",
             "properties": {
-              "schema_version": { "type": "integer", "const": 1 },
-              "answer": { "type": "string", "minLength": 1, "maxLength": 65536 },
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "answer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536
+              },
               "sources": {
                 "type": "array",
                 "items": {
                   "type": "object",
                   "properties": {
-                    "url": { "type": "string", "minLength": 1, "maxLength": 2048, "unpadded": true },
-                    "title": { "type": "string", "minLength": 1, "maxLength": 512, "unpadded": true }
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "unpadded": true
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "unpadded": true
+                    }
                   },
-                  "required": ["url", "title"],
+                  "required": [
+                    "url",
+                    "title"
+                  ],
                   "additionalProperties": false
                 },
                 "minItems": 1,
@@ -346,16 +567,42 @@
               "provider_trace": {
                 "type": "object",
                 "properties": {
-                  "provider_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "provider_plugin_id": { "type": "string", "minLength": 1, "maxLength": 255, "unpadded": true },
-                  "request_schema": { "type": "string", "const": "web.search.request.v1" },
-                  "response_schema": { "type": "string", "const": "web.search.response.v1" }
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "const": "web.search.request.v1"
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "const": "web.search.response.v1"
+                  }
                 },
-                "required": ["provider_id", "provider_plugin_id", "request_schema", "response_schema"],
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
                 "additionalProperties": false
               }
             },
-            "required": ["schema_version", "answer", "sources", "provider_trace"],
+            "required": [
+              "schema_version",
+              "answer",
+              "sources",
+              "provider_trace"
+            ],
             "additionalProperties": false
           }
         }
@@ -588,7 +835,7 @@
         "semantic_profile": {
           "profile_id": "profile.route.semantics.v1",
           "media_type": "text/markdown;charset=utf-8",
-          "document": "# profile.route.semantics.v1\n\n- Purpose: one pre-execution decision selects one alias from the host-sealed exact candidate Profile set or returns valid uncertainty; it neither invokes a Profile nor returns an inference answer.\n- Request: exact version-one task_text, context_text, candidates, attachments and previous_alias. Task and authorized recent canonical context are bounded to 262144 and 65536 UTF-8 bytes; an empty or whitespace-only task requires at least one attachment.\n- Candidates: one to 32 closed alias/label/description objects. Aliases are unique, nonempty and unpadded, at most 64 UTF-8 bytes; labels are nonempty and unpadded at most 128 bytes; descriptions are at most 4096 bytes. A nonempty previous_alias must be an exact candidate alias and conveys no authority.\n- Attachments: zero to eight metadata-only media_type/size_bytes objects, with the contextual input bounds of 127 media-type bytes, 16777216 bytes per item and in aggregate. No names, paths, content, credentials, Memory or executable target configuration are disclosed.\n- Result: exact schema_version, outcome and target_alias; selected requires one exact request alias, uncertain requires an empty target_alias. Unknown fields, invented aliases, malformed values and nonfinite numbers are rejected; all text consists of Unicode scalar values. Byte limits are additional to schema character bounds.\n- Classifier: the live host context exposes immutable plugin_settings and at most one optional invoke_bound_classifier(prompt) attempt against the captured, separately authorized model.infer.structured.v1 leaf. The nonempty, non-whitespace prompt is at most 524288 UTF-8 bytes; its result uses this same closed response and exact candidate membership. There is no provider, model, schema or authority override.\n- Custody: host admission binds the exact routing Profile, router release/settings, candidate revisions, input disclosure and optional classifier authority. A repeated callback, malformed callback, authority failure, provider failure or uncertain classifier effect poisons the routing operation even if caught; handler completion revokes callback custody.\n- Uncertainty: only a validated uncertain result may use the already configured exact fallback candidate. Provider failures, timeout, cancellation, malformed output and unknown outcomes cannot trigger fallback, rerouting or automatic replay.\n- Separation: the host durably records content-free decision provenance and independently admits the selected executable Profile under its existing current grants and approvals. Routing grants authorize no destination effect, recursion, generic dispatcher, registry access, credential access or direct cross-plugin call.\n"
+          "document": "# profile.route.semantics.v1\n\n- Purpose: one pre-execution decision selects one alias from the host-sealed exact candidate Profile set or returns valid uncertainty; it neither invokes a Profile nor returns an inference answer.\n- Request: exact version-one task_text, history_handle, task_handle, candidates, attachments and previous_alias. Distinct invocation-scoped handles identify canonical history and the protected task/candidates/attachments; the router receives no historical bodies. Task ingress is bounded to 262144 UTF-8 bytes; an empty or whitespace-only task requires at least one attachment.\n- Candidates: one to 32 closed alias/label/description objects. Aliases are unique, nonempty and unpadded, at most 64 UTF-8 bytes; labels are nonempty and unpadded at most 128 bytes; descriptions are at most 4096 bytes. A nonempty previous_alias must be an exact candidate alias and conveys no authority.\n- Attachments: zero to eight metadata-only media_type/size_bytes objects, with the contextual input bounds of 127 media-type bytes, 16777216 bytes per item and in aggregate. No names, paths, content, credentials, Memory or executable target configuration are disclosed.\n- Result: exact schema_version, outcome and target_alias; selected requires one exact request alias, uncertain requires an empty target_alias. Unknown fields, invented aliases, malformed values and nonfinite numbers are rejected; all text consists of Unicode scalar values. Byte limits are additional to schema character bounds.\n- Classifier: the live host context exposes immutable plugin_settings and at most one optional invoke_bound_classifier(instructions, layout=(history_handle, task_handle)) attempt against the captured, separately authorized model.infer.structured.v1 leaf. The host measures the complete native request against the selected classifier capacity, including instructions, protected task/candidates/attachments, structured schema and output reservation. The exact routing Profile selects compact or recent context: compact summarizes lazily; recent selects an authorized suffix locally before any remote count, records omitted source spans and never invokes summary inference; its result uses this same closed response and exact candidate membership. There is no provider, model, schema or authority override.\n- Custody: host admission binds the exact routing Profile, router release/settings, candidate revisions, input disclosure and optional classifier authority. A repeated callback, malformed callback, authority failure, provider failure or uncertain classifier effect poisons the routing operation even if caught; handler completion revokes callback custody.\n- Uncertainty: only a validated uncertain result may use the already configured exact fallback candidate. Provider failures, timeout, cancellation, malformed output and unknown outcomes cannot trigger fallback, rerouting or automatic replay.\n- Separation: the host durably records content-free decision provenance and independently admits the selected executable Profile under its existing current grants and approvals. The single reviewed save workflow may authorize separately disclosed compaction rights for exact candidate Profiles, deduplicating identical grant identities and rejecting payload collisions. Routing grants themselves authorize no destination effect, recursion, generic dispatcher, registry access, credential access or direct cross-plugin call.\n"
         },
         "request_schema": {
           "schema_id": "profile.route.request.v1",
@@ -604,11 +851,6 @@
                 "type": "string",
                 "minLength": 0,
                 "maxLength": 262144
-              },
-              "context_text": {
-                "type": "string",
-                "minLength": 0,
-                "maxLength": 65536
               },
               "candidates": {
                 "type": "array",
@@ -672,15 +914,28 @@
                 "type": "string",
                 "minLength": 0,
                 "maxLength": 64
+              },
+              "history_handle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "unpadded": true
+              },
+              "task_handle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "unpadded": true
               }
             },
             "required": [
               "schema_version",
               "task_text",
-              "context_text",
               "candidates",
               "attachments",
-              "previous_alias"
+              "previous_alias",
+              "history_handle",
+              "task_handle"
             ],
             "additionalProperties": false
           }

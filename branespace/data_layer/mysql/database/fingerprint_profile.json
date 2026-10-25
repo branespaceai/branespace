@@ -1,8 +1,8 @@
 {
-  "catalog_digest": "bbccb18febd83da2565f86e529043c8f4a2a15f2fb51c0f511f29900f65fc914",
-  "migration_digest": "fb177ae1056d314b8df1e0c48b0d6134daab6830f67d68449956f6109276ab1a",
-  "mysql_series": "8.4",
   "schema_version": 1,
+  "mysql_series": "8.4",
+  "migration_digest": "faa5a155465d068c3e3be9d377bd5c6242aa3354dd293671df3d0fee216e49e4",
+  "catalog_digest": "60e2886c63b9e0892e88d87d2194f8895a29815f6fc9d8f3ddb8f54fed663ba9",
   "tables": [
     "agent_run_function_tool_preset_bindings",
     "agent_run_model_only_composition_preset_default",

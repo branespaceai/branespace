@@ -6,6 +6,9 @@ Date: 2026-08-23
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
+see the dated amendment below and coordinated ADR-071/095 ownership.
+
 Accepted on 2026-08-23 after the owner required real model token streaming and
 Codex-style Agentic progress that survives ordinary Shell refresh without
 making the browser execution owner.
@@ -19,6 +22,9 @@ ADR-159 retains the exact response-construction disclosure boundary.
 Amends: ADR-116, ADR-123, ADR-134
 
 Builds on ADR-040, ADR-042, ADR-105, ADR-125, ADR-126, and ADR-136.
+
+Amended by ADR-171 on 2026-10-25 for private pre-execution context-operation
+progress with durable revisions, without a fabricated accepted turn.
 
 ## Context
 
@@ -194,3 +200,14 @@ Users receive real token deltas for direct model output and meaningful,
 sanitized progress for agentic work while Core remains the execution owner.
 Refresh and reconnect are safe, terminal results remain durable, and the UI can
 be responsive without confusing transient transport with canonical truth.
+
+### Compaction progress (2026-10-25)
+
+ADR-095's owner-approved compaction operation adds a typed content-free progress
+projection for both Basic Inference and Agent rounds. It joins the existing turn
+snapshot/activity transport and is backed by retained operation state for readback.
+Transient progress is not canonical truth; restart reports retained/interrupted
+state without replaying unknown effects. Counts distinguish measured/estimated
+values and provider/configured capacity; unknown progress has no fake percentage.
+Host-owned compaction status remains visible when response construction suppresses
+provider output. Activity never grants disclosure or bypasses the output gate.

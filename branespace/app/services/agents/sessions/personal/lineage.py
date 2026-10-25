@@ -15,6 +15,7 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
 from branespace.app.services.agents.sessions.context.history import (
     _require_history_candidate_graph,
 )
+from branespace.app.services.agents.sessions.context.selection import read_context_selection
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionUnavailable,
@@ -32,14 +33,10 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_INVOKE_COMMAND,
     agent_run_execution_profile_uses_conversation_history,
 )
-from branespace.kernel.domain.agents.sessions.context_selection import (
-    context_selection_event_payload,
-)
 from branespace.kernel.domain.agents.sessions.history import (
     ConversationHistoryTurnCandidate,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -62,7 +59,6 @@ from branespace.kernel.domain.models.model_invocations import (
     ModelInvocationValidationError,
     parse_model_invocation_terminal_payload,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
 from branespace.kernel.ports.agents.direct_turns import DirectConversationTurnStore
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
@@ -99,11 +95,7 @@ def _validated_model_input_lineage(
         )
     except TypeError as exc:
         raise AgentSessionConflict("model input lineage is invalid.") from exc
-    if (
-        len(history) > AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT * 2
-        or len(set(history)) != len(history)
-        or submitted_message_id in history
-    ):
+    if len(set(history)) != len(history) or submitted_message_id in history:
         raise AgentSessionConflict("model input lineage is invalid.")
     if terminal_event_id is None:
         if terminal_required or history:
@@ -378,7 +370,7 @@ def _require_exact_model_input_lineage_facts(
         raise AgentSessionConflict("conversation context selection fact is invalid.")
     context_event = context_events[0]
     try:
-        context_payload = context_selection_event_payload(to_json_compatible(context_event.payload))
+        context_payload = read_context_selection(events, context_event)
     except AgentSessionTurnValidationError as exc:
         raise AgentSessionConflict("conversation context selection fact is malformed.") from exc
     if (
@@ -425,5 +417,21 @@ def _require_exact_model_input_lineage_facts(
         selected_message_ids.append(prior.submitted_message_id)
         if prior.output_message_id is not None:
             selected_message_ids.append(prior.output_message_id)
+    from branespace.app.services.models.context.readback import require_recorded_generation_use
+
+    if require_recorded_generation_use(
+        events=events,
+        relations=participants.relations,
+        branes=participants.branes,
+        terminal_id=terminal_event_id,
+        conversation_id=current.conversation_id,
+        turn_id=current.turn_id,
+        source_message_ids=tuple(selected_message_ids),
+    ):
+        if message_ids != (current.submitted_message_id,):
+            raise AgentSessionConflict(
+                "derived input cannot be recorded as original message input."
+            )
+        return
     if message_ids != (*selected_message_ids, current.submitted_message_id):
         raise AgentSessionConflict("model input lineage does not match durable selection.")

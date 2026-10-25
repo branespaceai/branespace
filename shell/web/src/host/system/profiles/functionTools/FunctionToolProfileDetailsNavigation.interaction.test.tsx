@@ -4,12 +4,13 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../../../../test-support/functionToolGrants";
 import { CHOICES, OPTIONS, PRESET_ID, REVISION, TOOL_OPTIONS, UUID, fixtureProfile } from "../../../../../test-support/functionTools";
-import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations, type FunctionToolGrantRequirement } from "../../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { NativeToolOption, OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import { FunctionToolProfileDetailsNavigation } from "./FunctionToolProfileDetailsNavigation";
+import { COMPACTION_CATALOG, COMPACTION_SELECTION } from "./functionToolProfileEditor.test.fixture";
 
 const REQUEST: FunctionToolProfileDetailsNavigationRequest = {
   id: 1,
@@ -94,6 +95,7 @@ function fixture(options: {
     <FunctionToolProfileDetailsNavigation request={request()} operations={currentOperations()}
       grants={grants} defaultPresetId={PRESET_ID} onClose={onClose}
       nativeToolOperations={nativeToolOperations}
+      providers={COMPACTION_CATALOG}
       onSaved={onSaved} onReviewFinished={onReviewFinished} onInspectSaved={onInspectSaved}
       runControls={runControls} onOpenRunControls={openSettings} onOpenConnectionTools={openConnectionTools} />
   );
@@ -226,7 +228,7 @@ describe("conversation navigation to exact tool profile details", () => {
   });
 
   test("an explicit recovery save refreshes the model observation while preserving unchanged selections", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
     const snapshotId = UUID("e");
@@ -234,8 +236,20 @@ describe("conversation navigation to exact tool profile details", () => {
     current.operations.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, snapshotId,
       presetId: profile.presetId, presetRevision: profile.revision, options: [{ ...TOOL_OPTIONS[0]!, bindingId }] });
     current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
+    const model = GRANT_REVIEW.requirements[0]!;
+    const requirements: FunctionToolGrantRequirement[] = [
+      ...GRANT_REVIEW.requirements.slice(0, 2),
+      { ...model, requirementId: UUID("c"), role: "context_compaction", destination: COMPACTION_SELECTION.compactionProviderId,
+        grant: { ...model.grant, riskClass: "high", capabilityName: "context.compact",
+          authorityScopeSchemaId: "context.compact.authority_scope.v1", authorityScopeDigest: `sha256:${"c".repeat(64)}` },
+        effectClass: "private_context_retention", dataEgressClass: "none" },
+      { ...model, requirementId: UUID("d"), role: "compaction_summary",
+        grant: { ...model.grant, callerPluginId: COMPACTION_SELECTION.compactionProviderPluginId, riskClass: "high",
+          authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: `sha256:${"d".repeat(64)}` } },
+      ...GRANT_REVIEW.requirements.slice(2),
+    ];
     current.grants.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, presetRevision: saved.revision,
-      computerAllowance: 3, delegationLifetimeSeconds: 420, requirements: GRANT_REVIEW.requirements.map(item => ({
+      computerAllowance: 3, delegationLifetimeSeconds: 420, requirements: requirements.map(item => ({
         ...item, toolBindingId: item.toolBindingId === null ? null : saved.functionToolBindings[0]!.bindingId,
       })) });
     await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
@@ -252,12 +266,12 @@ describe("conversation navigation to exact tool profile details", () => {
     }));
     expect(current.operations.createFunctionToolProfile).not.toHaveBeenCalled();
     expect(current.onClose).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(button(current.host, "Allow 4 permissions").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(current.host, "Allow 6 permissions").disabled).toBe(false));
     expect(current.grants.inspectFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision }));
     expect(current.grants.refreshFunctionToolCatalogs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision }));
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     current.grants.authorizeFunctionToolGrants.mockResolvedValue({ presetId: saved.presetId, presetRevision: saved.revision, operation: "authorize_all", duplicate: false });
-    button(current.host, "Allow 4 permissions").click();
+    button(current.host, "Allow 6 permissions").click();
     await vi.waitFor(() => expect(current.host.textContent).toContain("Access allowed"));
     expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedPresetRevision: saved.revision }));
     expect(current.onReviewFinished).not.toHaveBeenCalled();
@@ -267,7 +281,7 @@ describe("conversation navigation to exact tool profile details", () => {
   });
 
   test("a post-save tool block reopens tools for the newly saved revision", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
     current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
@@ -287,7 +301,7 @@ describe("conversation navigation to exact tool profile details", () => {
   });
 
   test.each(["unknown save", "closed", "authority replaced"] as const)("%s cannot continue into permissions from a late repair save", async scenario => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
     const pending = deferred<{ preset: FunctionToolProfile; changed: boolean }>();
@@ -310,7 +324,7 @@ describe("conversation navigation to exact tool profile details", () => {
   });
 
   test("provider-change recovery explicitly fetches and checks both saved native roles before saving", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
       imageGenerationProviderId: "image-provider", imageGenerationProviderPluginId: "image-plugin", imageGenerationModelId: "image-model",
       webSearchProviderId: "search-provider", webSearchProviderPluginId: "search-plugin", webSearchModelId: "search-model" });
     const current = fixture({ inspection: Promise.resolve(profile) });

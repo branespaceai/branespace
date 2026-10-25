@@ -85,6 +85,8 @@ export function FunctionToolGrantPanel(props: {
     switch (requirement.role) {
       case "model_tools": return "Use the selected model";
       case "conversation_context": return "Share conversation context";
+      case "context_compaction": return "Retain and compact conversation context";
+      case "compaction_summary": return "Generate context summaries";
       case "agent_use": return `${name} · Agent use`;
       case "leaf_effect": return `${name} · Tool invocation`;
       case "native_image_generation": return "Generate images";
@@ -114,6 +116,8 @@ export function FunctionToolGrantPanel(props: {
         </div>}
       </Show>
       <Show when={row.requirement.role === "model_tools"}><p>Send the conversation and tool definitions to the selected model.</p></Show>
+      <Show when={row.requirement.role === "context_compaction"}><p>Keep private summaries and settled tool exchanges in this conversation’s database so long conversations can continue. Original messages remain unchanged.</p></Show>
+      <Show when={row.requirement.role === "compaction_summary"}><p>Let the selected compactor send conversation context to this model for summarization when needed. These are separate model calls and may incur usage charges.</p></Show>
       <Show when={row.requirement.role === "agent_use"}><p>Let the agent choose this tool while working on your request.</p></Show>
       <Show when={row.requirement.role === "leaf_effect"}><p>Let this tool perform its declared operation after any required approval.</p></Show>
       <PermissionDisclosure title="Permission details" class="function-tool-grants__permission-details">

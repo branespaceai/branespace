@@ -66,6 +66,7 @@ function parseEmbeddingModelOptions(
       "availability",
       "vector_space_digest",
       "vector_space",
+      "context_facts",
     ]);
     const modelId = requireString(
       item.model_id,
@@ -85,6 +86,7 @@ function parseEmbeddingModelOptions(
     );
     const vectorSpace = requireRecord(item.vector_space, "Embedding vector space");
     if (
+      item.context_facts !== null ||
       digest === null ||
       (vectorSpace.schema_id !== "model.embed.vector_space.v1" &&
         vectorSpace.schema_id !== "model.embed.multimodal.vector_space.v1") ||

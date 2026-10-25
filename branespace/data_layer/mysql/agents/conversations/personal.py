@@ -362,10 +362,10 @@ class MySQLPersonalTurnStore:
         terminal,
     ):
         from branespace.kernel.domain.agents.sessions.history_contracts import (
-            AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+            CONVERSATION_HISTORY_PAGE_SIZE,
         )
 
-        maximum = AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT if terminal else 101
+        maximum = CONVERSATION_HISTORY_PAGE_SIZE if terminal else 101
         if type(limit) is not int or not 1 <= limit <= maximum:
             raise AgentSessionTurnValidationError("Personal turn inventory limit is invalid.")
         for value, minimum in ((after_sequence, 0), (before_sequence, 1)):

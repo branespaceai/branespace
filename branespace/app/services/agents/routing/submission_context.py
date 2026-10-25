@@ -1,13 +1,20 @@
 """Release only current-authorized, bounded canonical text to routing."""
 
+from dataclasses import replace
+
+from branespace.app.services.agents.routing.context import RoutingContextOwner
 from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
+    iter_history_before,
+)
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_personal_scope,
 )
 from branespace.app.services.agents.sessions.personal.projections import candidate
 
 
-def routing_context(*, home, execution, record, profile, binding):
+def routing_context(*, home, execution, record, profile, binding, generation_id):
     from branespace.app.services.agents.routing_profiles.authority import (
         require_routing_profile_authority,
     )
@@ -22,26 +29,35 @@ def routing_context(*, home, execution, record, profile, binding):
         current = attempts.get(record.attempt_id)
         if current != record or current.cancellation_requested:
             raise ValueError("Routing context custody changed.")
-        candidates = tuple(
-            candidate(turn)
-            for turn in context.turns.history_before(
-                conversation_id=record.session_id,
-                before_sequence=None,
-                limit=8,
+        source = None
+        if binding.classifier is not None:
+            owner = RoutingContextOwner(
+                execution.provider,
+                require_personal_scope(session),
+                record.session_id,
+                record.attempt_id,
+                profile,
+                binding,
+                generation_id,
             )
-        )
-        source, _ = _materialize_bounded_conversation_history(
-            branes=session.branes,
-            relations=session.relations,
-            objects=session.structured_content,
-            conversation_id=record.session_id,
-            candidates=candidates,
-        )
-        blocks = tuple(
-            f"{message.role}: " + "\n".join(message.text_blocks) for message in source.messages
-        )
-        if source.truncated or len("\n\n".join(blocks).encode("utf-8")) > 65_536:
-            raise ValueError("Selected routing context exceeds its bound.")
+            owner.require_in_session(session)
+            candidates = tuple(
+                candidate(turn)
+                for turn in iter_history_before(
+                    context.turns.history_before,
+                    conversation_id=record.session_id,
+                    before_sequence=None,
+                )
+            )
+            source, _ = _materialize_bounded_conversation_history(
+                branes=session.branes,
+                relations=session.relations,
+                objects=session.structured_content,
+                conversation_id=record.session_id,
+                candidates=candidates,
+                defer_bodies=True,
+            )
+            source = replace(source, context_owner=owner)
         previous = attempts.previous_submission(record.session_id)
         alias = None
         if previous is not None:
@@ -52,4 +68,4 @@ def routing_context(*, home, execution, record, profile, binding):
                 for item in profile.document.candidates
             ):
                 alias = chosen.alias
-        return blocks, alias
+        return source, alias

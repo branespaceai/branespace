@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -18,24 +17,13 @@ from branespace.app.services.governance.capabilities.invocation_envelopes import
 )
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
-    decide_capability_invocation_command,
     generic_capability_invocation_unsupported_reason,
 )
-from branespace.app.services.governance.connection_context import ProviderInvocationContext
-from branespace.app.services.operational_failures.fallback import observe_provider_invocation
-from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
-)
-from branespace.kernel.domain.capabilities.provider_failures import (
-    CapabilityProviderFailure,
-    CapabilityProviderFailureCode,
-)
-from branespace.kernel.domain.construction_flows.primitives import (
-    CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import (
@@ -50,23 +38,14 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from branespace.kernel.domain.substrate.connections import ConnectionRecord
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
-from .activity_secrets import (
-    _ProviderActivityRejected,
-    _ProviderActivitySecretGuard,
-)
-from .diagnostics import report_invocation_failure
 from .dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
 from .handler_selection import selected_provider_handler
-from .native_stats import invocation_native_stats
-from .prepared_checks import (
-    _pre_handler_revalidation_result,
-)
+from .membrane import _invoke_provider_handler_membrane as _invoke_provider_handler_membrane
 from .prepared_checks import (
     prepared_capability_name as prepared_capability_name,
 )
@@ -78,14 +57,13 @@ from .prepared_checks import (
 )
 from .results import (
     HANDLER_MISSING_AT_INVOCATION_REASON,
-    _close_escaped_provider_return,
-    _is_escaped_provider_return,
-    _provider_failure_result,
     _typed_model_inference_denied_result,
     handler_missing_result,
     provider_payload_contains_revealed_secret,  # noqa: F401
     result_from_preparation,
-    result_from_provider_return,
+)
+from .results import (
+    generic_capability_denied_invocation_result as generic_capability_denied_invocation_result,
 )
 
 REVALIDATION_DRIFT_REASON = "prepared invocation no longer matches current capability admission."
@@ -340,39 +318,6 @@ def generic_model_embedding_denied_invocation_result(
     )
 
 
-def generic_capability_denied_invocation_result(
-    *,
-    caller_plugin_id: str,
-    capability_name: str,
-    command_origin: str,
-    requested_provider_id: str | None,
-    preparation: Any | None = None,
-) -> CapabilityProviderInvocationResult:
-    decision = decide_capability_invocation_command(command_origin=command_origin)
-    unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
-    if unsupported_reason is None:
-        raise ValueError("capability is not excluded from generic invocation.")
-    reason = unsupported_reason if decision.allowed else decision.reason
-    return CapabilityProviderInvocationResult(
-        app_home=None,
-        command_name=CAPABILITY_INVOCATION_COMMAND,
-        command_origin=decision.origin,
-        command_allowed=False,
-        command_reason=reason,
-        caller_plugin_id=caller_plugin_id,
-        capability_name=capability_name,
-        requested_provider_id=requested_provider_id,
-        invocation_state="command_denied",
-        invocation_reason=reason,
-        preparation=preparation,
-        request_envelope=None,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-    )
-
-
 def _invoke_untyped_prepared_capability_provider(
     prepared: PreparedCapabilityProviderInvocation,
     *,
@@ -381,6 +326,10 @@ def _invoke_untyped_prepared_capability_provider(
     pre_handler_check: Callable[[], str | None] | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     provider_exception_is_outcome_unknown: bool = False,
+    compaction_context=None,
+    native_model_request=None,
+    operation_authority_guard=None,
+    connection_record_validator=None,
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
@@ -442,6 +391,10 @@ def _invoke_untyped_prepared_capability_provider(
         storage_provider=prepared._storage_provider,
         native_stats_repository=prepared._native_stats_repository,
         operation_binding_context=prepared.operation_binding_context,
+        compaction_context=compaction_context,
+        native_model_request=native_model_request,
+        operation_authority_guard=operation_authority_guard,
+        connection_record_validator=connection_record_validator,
         bound_model_inference_invoker=bound_model_inference_invoker,
         activity_sink=activity_sink,
         pre_handler_check=pre_handler_check,
@@ -498,6 +451,9 @@ def _invoke_typed_model_inference_provider(
     expected_command_origin: str,
     expected_authority_scope: ModelInferenceAuthorityScope,
     before_provider_dispatch: Callable[[], None] | None = None,
+    native_model_request=None,
+    operation_authority_guard=None,
+    connection_record_validator=None,
 ) -> CapabilityProviderInvocationResult:
     """Invoke one exact primary-only provider, retaining admitted-parent provenance."""
 
@@ -627,6 +583,9 @@ def _invoke_typed_model_inference_provider(
         ],
         provider_exception_is_outcome_unknown=True,
         pre_handler_check=observe_dispatch if before_provider_dispatch is not None else None,
+        native_model_request=native_model_request,
+        operation_authority_guard=operation_authority_guard,
+        connection_record_validator=connection_record_validator,
     )
 
 
@@ -768,6 +727,10 @@ def invoke_provider_handler(
     pre_handler_check: Callable[[], str | None] | None = None,
     provider_exception_is_outcome_unknown: bool = False,
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
+    compaction_context=None,
+    native_model_request=None,
+    operation_authority_guard=None,
+    connection_record_validator=None,
 ) -> CapabilityProviderInvocationResult:
     unsupported_capability_name = first_unsupported_capability_name(
         request_envelope.capability_name,
@@ -798,6 +761,10 @@ def invoke_provider_handler(
         pre_handler_check=pre_handler_check,
         provider_exception_is_outcome_unknown=provider_exception_is_outcome_unknown,
         response_validator=response_validator,
+        compaction_context=compaction_context,
+        native_model_request=native_model_request,
+        operation_authority_guard=operation_authority_guard,
+        connection_record_validator=connection_record_validator,
     )
 
 
@@ -809,190 +776,3 @@ def first_unsupported_capability_name(*candidates: object) -> str | None:
         ):
             return candidate
     return None
-
-
-@observe_provider_invocation
-def _invoke_provider_handler_membrane(
-    *,
-    preparation: Any,
-    request_envelope: CapabilityInvocationRequestEnvelope,
-    handler_ref: ProviderHandlerReference,
-    plugin_source_roots: tuple[Path, ...],
-    vault: SecretVault | None,
-    storage_provider=None,
-    operation_binding_context: Any | None = None,
-    bound_model_inference_invoker: Callable[[Any], Any] | None = None,
-    enforce_bound_connection_type: bool = False,
-    bound_connection_type_id: str | None = None,
-    provider_exception_is_outcome_unknown: bool = False,
-    activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
-    pre_handler_check: Callable[[], str | None] | None = None,
-    operation_authority_guard: Callable[[], bool] | None = None,
-    connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
-    response_validator: Callable[[Mapping[str, Any]], None] | None = None,
-    channel_receive_context=None,
-    native_stats_repository=None,
-) -> CapabilityProviderInvocationResult:
-    if any(
-        isinstance(candidate, str)
-        and str.__eq__(candidate, CONSTRUCTION_TRANSFORM_CAPABILITY_NAME) is True
-        for candidate in (
-            getattr(preparation, "capability_name", None),
-            request_envelope.capability_name,
-            request_envelope.selected_capability_name,
-            getattr(handler_ref, "capability_name", None),
-        )
-    ):
-        return generic_capability_denied_invocation_result(
-            caller_plugin_id=request_envelope.caller_plugin_id,
-            capability_name=CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
-            command_origin=request_envelope.command_origin,
-            requested_provider_id=request_envelope.requested_provider_id,
-            preparation=preparation,
-        )
-    activity_guard = _ProviderActivitySecretGuard(activity_sink)
-    phase, handler_entered = "context_setup", False
-    try:
-        # An explicit conversation provider does not attest a statistics store.
-        # Omit optional diagnostics instead of selecting another store by home.
-        statistics = (
-            None
-            if storage_provider is not None and native_stats_repository is None
-            else invocation_native_stats(
-                preparation.app_home, request_envelope, repository=native_stats_repository
-            )
-        )
-        if handler_ref.accepts_context:
-            context = ProviderInvocationContext(
-                app_home=preparation.app_home,
-                plugin_source_roots=plugin_source_roots,
-                selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
-                vault=vault if vault is not None else default_secret_vault_registry(),
-                storage_provider=storage_provider,
-                secret_value_recorder=activity_guard.record_revealed_secret,
-                operation_binding_context=operation_binding_context,
-                bound_model_inference_invoker=bound_model_inference_invoker,
-                enforce_bound_connection_type=enforce_bound_connection_type,
-                bound_connection_type_id=bound_connection_type_id,
-                activity_sink=activity_guard.activity_sink,
-                operation_authority_guard=operation_authority_guard,
-                connection_record_validator=connection_record_validator,
-                native_stats_sink=None if statistics is None else statistics.record,
-                channel_receive_context=channel_receive_context,
-            )
-            try:
-                pre_handler_result = _pre_handler_revalidation_result(
-                    preparation=preparation,
-                    request_envelope=request_envelope,
-                    pre_handler_check=pre_handler_check,
-                )
-                if pre_handler_result is not None:
-                    return pre_handler_result
-                phase, handler_entered = "provider_handler", True
-                provider_return = handler_ref.handler(request_envelope, context)
-            finally:
-                try:
-                    context._invalidate_operation_scope()
-                    if statistics is not None:
-                        statistics.finish()
-                except Exception:
-                    phase = "context_cleanup"
-                    raise
-        else:
-            pre_handler_result = _pre_handler_revalidation_result(
-                preparation=preparation,
-                request_envelope=request_envelope,
-                pre_handler_check=pre_handler_check,
-            )
-            if pre_handler_result is not None:
-                return pre_handler_result
-            phase, handler_entered = "provider_handler", True
-            provider_return = handler_ref.handler(request_envelope)
-    except Exception:
-        activity_guard.discard()
-        state = (
-            "outcome_unknown"
-            if handler_entered and provider_exception_is_outcome_unknown
-            else "provider_failed"
-        )
-        report_invocation_failure(
-            invocation_id=request_envelope.invocation_id, phase=phase, outcome=state
-        )
-        return _provider_failure_result(
-            preparation=preparation,
-            request_envelope=request_envelope,
-            invocation_state=state,
-            provider_failure_code=CapabilityProviderFailureCode.PROVIDER_FAILED.value,
-        )
-
-    uncertain_state = (
-        "outcome_unknown" if provider_exception_is_outcome_unknown else "provider_failed"
-    )
-    if activity_guard.rejected:
-        activity_guard.discard()
-        report_invocation_failure(
-            invocation_id=request_envelope.invocation_id,
-            phase="activity_validation",
-            outcome=uncertain_state,
-        )
-        return _provider_failure_result(
-            preparation=preparation,
-            request_envelope=request_envelope,
-            invocation_state=uncertain_state,
-            provider_failure_code=CapabilityProviderFailureCode.PROVIDER_FAILED.value,
-        )
-
-    provider_return_type = type(provider_return)
-    if (
-        provider_return_type is CapabilityProviderFailure
-        or CapabilityProviderFailure in provider_return_type.__mro__[1:]
-    ):
-        activity_guard.discard()
-        provider_failure_code = CapabilityProviderFailureCode.PROVIDER_FAILED.value
-        if provider_return_type is CapabilityProviderFailure:
-            returned_code = getattr(provider_return, "code", None)
-            if type(returned_code) is CapabilityProviderFailureCode:
-                provider_failure_code = returned_code.value
-        report_invocation_failure(
-            invocation_id=request_envelope.invocation_id,
-            phase="provider_result",
-            outcome="provider_failed",
-            code=provider_failure_code,
-        )
-        return _provider_failure_result(
-            preparation=preparation,
-            request_envelope=request_envelope,
-            invocation_state="provider_failed",
-            provider_failure_code=provider_failure_code,
-        )
-
-    if _is_escaped_provider_return(provider_return):
-        with suppress(Exception):
-            _close_escaped_provider_return(provider_return)
-        provider_return = None
-
-    result = result_from_provider_return(
-        preparation=preparation,
-        request_envelope=request_envelope,
-        provider_return=provider_return,
-        revealed_secret_values=activity_guard.revealed_secret_values,
-        response_validator=response_validator,
-    )
-    if result.invocation_state != "succeeded":
-        activity_guard.discard()
-        return result
-    try:
-        activity_guard.complete()
-    except _ProviderActivityRejected:
-        report_invocation_failure(
-            invocation_id=request_envelope.invocation_id,
-            phase="activity_release",
-            outcome=uncertain_state,
-        )
-        return _provider_failure_result(
-            preparation=preparation,
-            request_envelope=request_envelope,
-            invocation_state=uncertain_state,
-            provider_failure_code=CapabilityProviderFailureCode.PROVIDER_FAILED.value,
-        )
-    return result

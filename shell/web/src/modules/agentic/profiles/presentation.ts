@@ -299,6 +299,8 @@ function renderToolGrantManagement(
 
 export function authorityGrantLabel(kind: AgentRunAuthorityGrantKind): string {
   if (kind === "leaf_model") return "Leaf model";
+  if (kind === "context_compaction") return "Private context retention";
+  if (kind === "compaction_summary") return "Context summary model calls";
   if (kind === "conversation_history") return "Conversation context";
   if (kind === "memory_retention") return "Memory retention";
   if (kind === "memory_embedding") return "Memory embedding";
@@ -314,6 +316,7 @@ export function authoritySelection(
 ): ModelOnlyRunAuthorityInput {
   if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v1") {
     return {
+      ...(basePreset.compactionProviderId ? { presetId: basePreset.presetId, expectedPresetRevision: basePreset.revision } : {}),
       agentProviderId: basePreset.agentProviderId,
       expectedAgentProviderPluginId: basePreset.agentProviderPluginId,
       modelProviderId: basePreset.modelProviderId,
@@ -335,6 +338,7 @@ export function authoritySelection(
     );
   }
   return {
+    ...(preset.compactionProviderId ? { presetId: preset.presetId, expectedPresetRevision: preset.revision } : {}),
     agentProviderId: preset.agentProviderId,
     expectedAgentProviderPluginId: preset.agentProviderPluginId,
     modelProviderId: preset.modelProviderId,
@@ -359,6 +363,13 @@ export function authoritySelection(
     webSearchProviderPluginId: preset.webSearchProviderPluginId,
     webSearchModelId: preset.webSearchModelId,
   };
+}
+
+export function reviewedAuthoritySelection<T extends ModelOnlyRunAuthorityInput>(selection: T, authority: ModelOnlyRunAuthority): T {
+  if (!selection.presetId) return selection;
+  const digest = authority.requiredGrants.find(item => item.kind === "context_compaction")?.authorityScopeDigest;
+  if (!digest) throw new TypeError("Review the Profile’s context compaction permissions.");
+  return { ...selection, expectedCompactionScopeDigest: digest };
 }
 
 export function agentSessionExecutionProfile(

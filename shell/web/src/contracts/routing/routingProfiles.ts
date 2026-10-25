@@ -13,6 +13,12 @@ export interface RoutingCandidate {
 }
 
 export interface RoutingProfile {
+  readonly compactionProviderId?: string | null;
+  readonly compactionProviderPluginId?: string | null;
+  readonly contextStrategy?: "compact" | "recent";
+  readonly recentContextTokens?: number;
+  readonly preparationTimeoutSeconds?: number;
+
   readonly family: typeof ROUTING_PROFILE_FAMILY;
   readonly profileId: string;
   readonly revision: string;
@@ -38,6 +44,12 @@ export interface RoutingProfilePage {
 }
 
 export interface RoutingProfileWrite {
+  readonly compactionProviderId?: string | null;
+  readonly compactionProviderPluginId?: string | null;
+  readonly contextStrategy?: "compact" | "recent";
+  readonly recentContextTokens?: number;
+  readonly preparationTimeoutSeconds?: number;
+
   readonly displayName: string;
   readonly routerProviderId: string;
   readonly candidates: readonly RoutingCandidate[];
@@ -57,6 +69,7 @@ export interface RoutingClassifier {
   readonly dataEgressClass: string;
 }
 export interface RoutingChoices {
+  readonly compactionProviders?: readonly { readonly providerId: string; readonly providerPluginId: string }[];
   readonly routers: readonly {
     readonly routerProviderId: string;
     readonly routerPluginId: string;
@@ -79,7 +92,9 @@ export interface RoutingProfileReview {
   readonly reviewId: string;
   readonly expiresInSeconds: number;
   readonly requirements: readonly {
-    readonly role: "routing_disclosure" | "classifier_model";
+    readonly profileId?: string;
+    readonly profileDisplayName?: string;
+    readonly role: "routing_disclosure" | "classifier_model" | "context_compaction" | "compaction_summary";
     readonly callerPluginId: string;
     readonly capabilityName: string;
     readonly riskClass: "high";

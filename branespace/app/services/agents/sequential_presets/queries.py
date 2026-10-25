@@ -108,6 +108,8 @@ def preset_result(
         model_provider_id=document.model_provider_id,
         model_provider_plugin_id=document.model_provider_plugin_id,
         model_id=document.model_id,
+        compaction_provider_id=document.compaction_provider_id,
+        compaction_provider_plugin_id=document.compaction_provider_plugin_id,
         memory_mode=document.memory_mode.value,
         memory_plugin_id=document.memory_plugin_id,
         memory_recall_provider_id=document.memory_recall_provider_id,

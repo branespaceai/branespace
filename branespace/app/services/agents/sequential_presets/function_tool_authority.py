@@ -40,6 +40,7 @@ from branespace.app.services.agents.tools.preparation.storage import (
     profile_read_session,
     runtime_storage_provider,
 )
+from branespace.app.services.models.context.provider import read_compaction_selection
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_revision
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
@@ -274,6 +275,7 @@ class FunctionToolProfileAuthority:
         self._memory_children = None
         self._memory_child_currentness = None
         self._requirements = ()
+        self._compaction_selection = None
 
     def _detach_review(self, snapshot_id):
         with self._entry():
@@ -645,6 +647,32 @@ class FunctionToolProfileAuthority:
                 model.authority_scope.payload["data_egress"]["class"],
                 None,
             )
+        self._compaction_selection = self._read_compaction()
+        if self._compaction_selection is not None:
+            compact = self._compaction_selection
+            append(
+                "context_compaction",
+                "context.compact",
+                RiskClass.HIGH,
+                compact.authority,
+                None,
+                compact.authority.provider_id,
+                "private_context_retention",
+                "none",
+                None,
+            )
+            append(
+                "compaction_summary",
+                "model.infer",
+                RiskClass.HIGH,
+                compact.summary_authority,
+                None,
+                binding["model_provider_id"] + ":" + binding["model_id"],
+                "model_inference",
+                compact.summary_authority.payload["data_egress"]["class"],
+                None,
+                grant_caller=compact.authority.provider_plugin_id,
+            )
         for saved, leaf_scope, leaf_risk, destination in prepared_function_tool_leaves(profile):
             tool = saved.payload
             policy = tool["effective_policy"]
@@ -803,6 +831,15 @@ class FunctionToolProfileAuthority:
             },
         )
 
+    def _read_compaction(self):
+        profile = self._profile
+        if profile.record.document.compaction_provider_id is None:
+            return None
+        with profile_read_session(profile.home, profile.agent.generation) as session:
+            return read_compaction_selection(
+                session=session, runtime=profile.agent.generation, record=profile.record
+            )
+
     def _require_current(self):
         if self._closed.is_set() or self._profile is None:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
@@ -813,6 +850,8 @@ class FunctionToolProfileAuthority:
         self._profile.require_binding_current(
             self._binding, computer=self._computer, memory=self._memory
         )
+        if self._read_compaction() != self._compaction_selection:
+            raise FunctionToolAuthorityUnavailable("tool_profile_compaction_changed")
         if self._memory_child_currentness is not None:
             self._memory_child_currentness.require_current(self._memory_children)
             self._require_memory_disclosure_requirements()

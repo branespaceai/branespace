@@ -22,7 +22,10 @@ from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes
 )
 from branespace.app.services.agents.debugging.capture import AgentModelInputCaptureStore
 from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
-from branespace.app.services.agents.runs.core.model_authority import grant_agent_run_model_authority
+from branespace.app.services.agents.runs.core.model_authority import (
+    grant_agent_run_model_authority,
+    inspect_agent_run_model_authority,
+)
 from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
@@ -135,6 +138,12 @@ class _ExecutionModelHandler(onboarding.fixture._OllamaHandler):
                 self.server.computer_request = None
             self.server.retention_calls += retention
             content = json.dumps(answer)
+            if getattr(self.server, "basic_inference", False) and not retention:
+                content = self.server.response_text
+            summary = '"source_context"' in request.get("prompt", "")
+            if summary:
+                content = "Remembered conversation facts."
+                self.server.summary_calls += 1
             if not retention and getattr(self.server, "invalid_model_response", False):
                 content = "invalid-json"
             self._send_json(
@@ -147,7 +156,9 @@ class _ExecutionModelHandler(onboarding.fixture._OllamaHandler):
                         else {}
                     ),
                     "done": True,
-                    "done_reason": "stop",
+                    "done_reason": (
+                        getattr(self.server, "summary_stop_reason", "stop") if summary else "stop"
+                    ),
                     "prompt_eval_count": 1,
                     "eval_count": 1,
                 }
@@ -159,8 +170,11 @@ class _ExecutionModelHandler(onboarding.fixture._OllamaHandler):
 class _ExecutionModel(onboarding.fixture.ollama_fixture):
     def __enter__(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _ExecutionModelHandler)
+        # Native request accounting includes the complete Agent instructions.
+        self.server.context_window_tokens = 32768
         self.server.calls = []
         self.server.retention_calls = 0
+        self.server.summary_calls = 0
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         return f"http://127.0.0.1:{self.server.server_port}"
@@ -243,18 +257,19 @@ class SelectedStandardAgentFixture:
             host_generation_id=self.generation,
         )
         document = standard.document
-        granted = grant_agent_run_model_authority(
+        authority_selection = dict(
             home=self.home,
             storage_provider=self.provider,
             runtime_snapshot=self.mounted,
             plugin_source_roots=self.roots,
             command_origin="local.http",
-            actor_id="local.node.operator",
             agent_provider_id=document.agent_provider_id,
             expected_agent_provider_plugin_id=document.agent_provider_plugin_id,
             model_provider_id=document.model_provider_id,
             expected_model_provider_plugin_id=document.model_provider_plugin_id,
             model_id=document.model_id,
+            preset_id=standard.preset_id,
+            expected_preset_revision=standard.revision,
             execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
             conversation_authority_agent_provider_id=basic.document.agent_provider_id,
             expected_conversation_authority_agent_provider_plugin_id=(
@@ -266,13 +281,26 @@ class SelectedStandardAgentFixture:
             memory_observe_provider_id=document.memory_observe_provider_id,
             memory_scope_id=document.memory_scope_id,
         )
+        review = inspect_agent_run_model_authority(**authority_selection)
+        digest = next(
+            grant.authority_scope_digest
+            for grant in review.required_grants
+            if grant.kind == "context_compaction"
+        )
+        granted = grant_agent_run_model_authority(
+            **authority_selection,
+            actor_id="local.node.operator",
+            expected_compaction_scope_digest=digest,
+        )
         self.assertTrue(granted.conjunction_active, granted)
         self.save_settings(max_moves=max_moves)
         self.service = AgentSessionService(
             app_home=self.home,
             plugin_source_roots=self.roots,
             storage_provider=self.provider,
-            execution_storage=PersonalExecutionStorage(self.provider, _legacy_allowed=True),
+            execution_storage=PersonalExecutionStorage(
+                self.provider, _legacy_allowed=True, statistics=self.statistics
+            ),
         )
         created = self.service.create_session(
             command_origin="local.http", authority_scope=authority, idempotency_key="create"
@@ -423,7 +451,11 @@ class SelectedStandardAgentFixture:
         model.server.computer_request = {
             "schema_version": 1,
             "executable": "/usr/bin/env",
-            "arguments": ["/bin/sh", "-c", "printf executed >> approval-effect.txt"],
+            "arguments": [
+                "/bin/sh",
+                "-c",
+                getattr(self, "computer_command", "printf executed >> approval-effect.txt"),
+            ],
             "cwd": str(self.workspace.work),
         }
         outcomes, failures = [], []

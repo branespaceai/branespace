@@ -333,8 +333,9 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertEqual(context_class.bases, [])
         self.assertEqual(context_class.keywords, [])
 
-        # ADR-168/170 add only scoped statistics/receive callbacks. Storage and
-        # captured-record validation inputs remain host construction data.
+        # ADR-168/170 add scoped statistics/receive callbacks; ADR-071/095 add
+        # exact prepared-request custody and explicit compaction operations.
+        # No generic downstream provider selector is exposed.
         expected_slots = (
             "_activity_emitter",
             "_bound_model_inference_invoker",
@@ -342,6 +343,10 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             "_require_default_connection_by_type",
             "_native_stats_recorder",
             "_channel_receive_context",
+            "_compaction_context",
+            "_prepared_model_request",
+            "requested_model_context_tokens",
+            "model_response_streaming",
         )
         slots = None
         public_methods = []
@@ -366,6 +371,9 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "__init__",
                 "record_native_stats",
                 "operation_binding_context",
+                "compaction",
+                "model_request_prepared",
+                "consume_prepared_model_request",
                 "channel_receive",
                 "activity_available",
                 "require_default_connection",
@@ -430,6 +438,10 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "connection_record_validator",
                 "native_stats_sink",
                 "channel_receive_context",
+                "compaction_context",
+                "native_model_request",
+                "requested_model_context_tokens",
+                "model_response_streaming",
             ),
         )
         self.assertEqual(
@@ -452,6 +464,10 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 None,
                 None,
                 None,
+                None,
+                None,
+                None,
+                False,
             ),
         )
         self.assertIsNone(init_method.args.vararg)

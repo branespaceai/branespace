@@ -32,19 +32,12 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
     CAPABILITY_INVOCATION_COMMAND,
 )
 from branespace.app.services.governance.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_typed_model_inference_provider,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
-    CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
-    CAPABILITY_INVOCATION_SUCCEEDED_REASON,
-)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -86,6 +79,7 @@ from ._bound_contracts import (
     _validate_child_evidence,
     _validated_provider_response,
 )
+from ._local_invocation_values import _attempt_generic_trace
 from .authority_queries import read_exact_model_inference_grant
 from .bindings import (
     ModelInferenceProviderBindingContext,
@@ -304,6 +298,8 @@ def _invoke_presealed_structured_model_inference(
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
     invocation_id: str | None = None,
+    prepare_context=None,
+    on_provider_entry=None,
 ) -> _BoundModelInferenceInvocationResult:
     """Invoke an exact structured child and release only a complete validated result."""
 
@@ -319,6 +315,8 @@ def _invoke_presealed_structured_model_inference(
         pre_provider_revalidation=pre_provider_revalidation,
         structured_result=(result_schema_canonical_json, max_result_bytes),
         invocation_id=invocation_id,
+        prepare_context=prepare_context,
+        on_provider_entry=on_provider_entry,
     )
 
 
@@ -335,6 +333,8 @@ def _invoke_presealed_child(
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
     invocation_id: str | None = None,
+    prepare_context=None,
+    on_provider_entry=None,
 ) -> _BoundModelInferenceInvocationResult:
     """Invoke one exact child without accepting route or model overrides."""
 
@@ -397,6 +397,28 @@ def _invoke_presealed_child(
     except Exception:
         return _bound_result("unavailable")
 
+    native, journal, validate_connection = None, None, None
+    if prepare_context is not None:
+        from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+
+        try:
+            native, journal, validate_connection = prepare_context(prepared)
+            request = type(request)(native.payload)
+            prepared = _prepared_child_invocation(
+                app_home=resolved_home,
+                plugin_source_roots=source_roots,
+                runtime=current.runtime,
+                child=child,
+                request=request,
+                command_origin=command_origin,
+                vault=vault,
+                invocation_id=invocation_id,
+            )
+        except CompactionOutcomeUnknown, TransactionOutcomeUnknownError:
+            return _bound_result("outcome_unknown")
+        except Exception:
+            return _bound_result("unavailable")
+
     try:
         model_invocation_events.record_model_invocation_started_event(
             app_home=resolved_home,
@@ -455,11 +477,24 @@ def _invoke_presealed_child(
         )
 
     report_failure = model_invocation_events.capture_operational_failure(prepared, event_context)
+
+    def native_current():
+        if pre_provider_revalidation() is not None:
+            raise ValueError("model authority changed")
+        if native is not None:
+            native.require_dispatch()
+        return True
+
     try:
+        if on_provider_entry is not None:
+            on_provider_entry()
         provider_result = _invoke_typed_model_inference_provider(
             _replace_runtime(prepared, runtime=current.runtime),
             expected_command_origin=command_origin,
             expected_authority_scope=child.authority_scope,
+            native_model_request=None if native is None else native.native_request,
+            operation_authority_guard=native_current if native is not None else None,
+            connection_record_validator=validate_connection,
         )
     except Exception:
         report_failure("outcome_unknown")
@@ -478,7 +513,7 @@ def _invoke_presealed_child(
     if result_state == "unavailable":
         return _bound_result("unavailable")
     try:
-        model_invocation_events.record_model_invocation_terminal_event(
+        terminal = model_invocation_events.record_model_invocation_terminal_event(
             app_home=resolved_home,
             context=event_context,
             runtime_snapshot=prepared.runtime_loading_result,
@@ -487,6 +522,8 @@ def _invoke_presealed_child(
                 provider_failure_code=provider_failure_code,
             ),
         )
+        if native is not None:
+            journal.record_model_use(native, terminal)
     except TransactionOutcomeUnknownError:
         report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
@@ -499,7 +536,7 @@ def _invoke_presealed_child(
         report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
             prepared=prepared,
-            state="unavailable",
+            state="outcome_unknown",
             trace_state=generic_trace_state,
             provider_failure_code=provider_failure_code,
         )
@@ -918,69 +955,6 @@ def _bound_result_with_trace(
         provider_failure_code=provider_failure_code,
     )
     return _bound_result(state, response=response)
-
-
-def _attempt_generic_trace(
-    *,
-    prepared: PreparedCapabilityProviderInvocation,
-    state: str,
-    provider_failure_code: str | None,
-) -> None:
-    try:
-        trace_state, trace_reason, provider_error_type, provider_error_reason, response_error = (
-            _generic_trace_metadata(
-                state,
-                provider_failure_code=provider_failure_code,
-            )
-        )
-        preparation = prepared.preparation
-        result = CapabilityProviderInvocationResult(
-            app_home=preparation.app_home,
-            command_name=preparation.command_name,
-            command_origin=preparation.command_origin,
-            command_allowed=preparation.command_allowed,
-            command_reason=preparation.command_reason,
-            caller_plugin_id=preparation.caller_plugin_id,
-            capability_name=preparation.capability_name,
-            requested_provider_id=preparation.requested_provider_id,
-            invocation_state=trace_state,
-            invocation_reason=trace_reason,
-            preparation=preparation,
-            request_envelope=prepared.request_envelope,
-            response_envelope=None,
-            provider_error_type=provider_error_type,
-            provider_error_reason=provider_error_reason,
-            response_error=response_error,
-        )
-        model_invocation_events.record_bound_inference_trace(prepared, result)
-    except Exception:
-        return
-
-
-def _generic_trace_metadata(
-    state: str,
-    *,
-    provider_failure_code: str | None,
-) -> tuple[str, str, str | None, str | None, str | None]:
-    if state == "succeeded":
-        return "succeeded", CAPABILITY_INVOCATION_SUCCEEDED_REASON, None, None, None
-    if state in {"provider_failed", "outcome_unknown"}:
-        return (
-            "provider_failed",
-            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
-            CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-            provider_failure_code_or_default(provider_failure_code),
-            None,
-        )
-    if state == "response_invalid":
-        return (
-            "response_invalid",
-            CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
-            None,
-            None,
-            CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
-        )
-    raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON)
 
 
 def _bound_result(

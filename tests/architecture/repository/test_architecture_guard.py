@@ -241,6 +241,59 @@ class ArchitectureGuardTests(unittest.TestCase):
         self.assertEqual(directory.directories, ("browser",))
         self.assertEqual(directory.entry_count, 3)
 
+    def test_directory_entry_exception_is_exact_and_does_not_waive_shape(self) -> None:
+        paths = tuple(
+            self.write_source(f"{directory}/item-{index}.ts")
+            for directory in ("approved", "unrelated", "approved/child")
+            for index in range(16 if directory != "approved" else 15)
+        )
+        report = self.evaluate(paths, (self.exception("directory_entries", "approved", 16),))
+        self.assertEqual(
+            {(finding.rule, finding.path) for finding in report.errors},
+            {
+                ("directory_shape", "approved"),
+                ("directory_entries", "unrelated"),
+                ("directory_entries", "approved/child"),
+            },
+        )
+
+    def test_directory_entry_exception_fails_on_count_change_resolution_and_missing_path(
+        self,
+    ) -> None:
+        for count, ceiling, expected in (
+            (16, 16, None),
+            (17, 16, "records 16 owned immediate entries but current count is 17"),
+            (16, 17, "records 17 owned immediate entries but current count is 16"),
+            (15, 15, "is resolved at 15 owned immediate entries"),
+            (0, 16, "does not target an owned directory"),
+        ):
+            with self.subTest(count=count, ceiling=ceiling):
+                paths = tuple(self.write_source(f"approved/item-{i}.ts") for i in range(count))
+                report = self.evaluate(
+                    paths, (self.exception("directory_entries", "approved", ceiling),)
+                )
+                if expected is None:
+                    self.assertFalse(report.errors)
+                else:
+                    self.assertIn(expected, "\n".join(item.message for item in report.errors))
+                    if count > 15:
+                        self.assertIn("directory_entries", {item.rule for item in report.errors})
+
+    def test_directory_entry_exception_expires_without_weakening_the_strict_limit(self) -> None:
+        paths = tuple(self.write_source(f"approved/item-{i}.ts") for i in range(16))
+        report = self.evaluate(
+            paths,
+            (
+                self.exception(
+                    "directory_entries", "approved", 16, review_by=TODAY - timedelta(days=1)
+                ),
+            ),
+        )
+        self.assertEqual(
+            {item.rule for item in report.errors}, {"exception_ledger", "directory_entries"}
+        )
+        self.assertIn("expired", "\n".join(item.message for item in report.errors))
+
     def test_python_conventions_only_waive_mixing_and_still_count_toward_fifteen(self) -> None:
         paths = [self.write_source("hub/__init__.py"), self.write_source("hub/__main__.py")]
         paths += [self.write_source(f"hub/child-{index}/schema.json") for index in range(13)]

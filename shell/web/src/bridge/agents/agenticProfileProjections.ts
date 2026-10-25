@@ -11,6 +11,7 @@ import {
   requireArray,
   requireBoolean,
   requireExactRecord,
+  requireRecord,
   requireIdentity,
   requireNullableDigest,
   requireNullableIdentity,
@@ -171,7 +172,11 @@ export function parseModelOnlyRunAuthority(
   );
   const requiredGrants = isToolAuthoritySelection(selection)
     ? parseToolAwareRequiredGrants(requiredGrantValues, selection)
-    : parseLegacyRequiredGrants(requiredGrantValues);
+    : parseLegacyRequiredGrants(requiredGrantValues, selection.presetId !== undefined);
+  if (selection.expectedCompactionScopeDigest !== undefined &&
+      requiredGrants.find(item => item.kind === "context_compaction")?.authorityScopeDigest !== selection.expectedCompactionScopeDigest) {
+    throw new TypeError("Compaction authorization review changed.");
+  }
   const conjunctionActive = requireBoolean(
     record.conjunction_active,
     "Exact model authorization conjunction",
@@ -251,6 +256,20 @@ export function validateAuthoritySelection(
     ),
     modelId: requireString(selection.modelId, 1, 255, "Model identity"),
   };
+  const sourceSelection = selection as ModelOnlyRunAuthorityInput;
+  const saved = sourceSelection.presetId !== undefined || sourceSelection.expectedPresetRevision !== undefined;
+  const reviewed = sourceSelection.expectedCompactionScopeDigest !== undefined;
+  if (reviewed && !saved) throw new TypeError("Compaction review requires a saved profile.");
+  const expectedCompactionScopeDigest = reviewed
+    ? requireNullableDigest(sourceSelection.expectedCompactionScopeDigest, "Compaction review digest") : undefined;
+  if (reviewed && expectedCompactionScopeDigest === null) throw new TypeError("Compaction review digest is invalid.");
+  const profile = {
+    ...(saved ? { presetId: requireIdentity(sourceSelection.presetId, "Saved profile"),
+      expectedPresetRevision: requireIdentity(sourceSelection.expectedPresetRevision, "Saved profile revision") } : {}),
+    ...(expectedCompactionScopeDigest ? { expectedCompactionScopeDigest } : {}),
+  };
+  const profileKeys = [...(saved ? ["presetId", "expectedPresetRevision"] : []),
+    ...(reviewed ? ["expectedCompactionScopeDigest"] : [])];
   if (!isToolExecutionProfile(executionProfile)) {
     requireExactSelectionKeys(selection, [
       "agentProviderId",
@@ -259,10 +278,13 @@ export function validateAuthoritySelection(
       "expectedModelProviderPluginId",
       "modelId",
       "executionProfile",
+      ...(saved ? ["presetId", "expectedPresetRevision"] : []),
+      ...(reviewed ? ["expectedCompactionScopeDigest"] : []),
     ]);
-    return { ...common, executionProfile };
+    return { ...common, ...profile, executionProfile };
   }
   requireExactSelectionKeys(selection, [
+    ...profileKeys,
     "agentProviderId",
     "expectedAgentProviderPluginId",
     "modelProviderId",
@@ -300,6 +322,7 @@ export function validateAuthoritySelection(
   const webSearch = validateNullableProviderTriple(source, "webSearch");
   return {
     ...common,
+    ...profile,
     executionProfile,
     conversationAuthorityAgentProviderId,
     expectedConversationAuthorityAgentProviderPluginId,
@@ -327,6 +350,8 @@ export function authorityRequestBody(
     expected_model_provider_plugin_id: selection.expectedModelProviderPluginId,
     model_id: selection.modelId,
     execution_profile: selection.executionProfile,
+    ...(selection.presetId ? { preset_id: selection.presetId, expected_preset_revision: selection.expectedPresetRevision! } : {}),
+    ...(selection.expectedCompactionScopeDigest ? { expected_compaction_scope_digest: selection.expectedCompactionScopeDigest } : {}),
   };
   if (!isToolAuthoritySelection(selection)) return common;
   return {
@@ -366,19 +391,22 @@ function requireAgentSessionExecutionProfile(
 
 function parseLegacyRequiredGrants(
   values: readonly unknown[],
+  compaction: boolean,
 ): readonly ModelOnlyRunAuthorityGrant[] {
-  if (values.length !== 2) {
+  if (values.length !== (compaction ? 4 : 2)) {
     throw new TypeError("Exact model authorization grants are incomplete.");
   }
   return [
     parseLegacyRequiredGrant(values[0], "leaf_model"),
     parseLegacyRequiredGrant(values[1], "conversation_history"),
+    ...(compaction ? [parseLegacyRequiredGrant(values[2], "context_compaction"),
+      parseLegacyRequiredGrant(values[3], "compaction_summary")] : []),
   ];
 }
 
 function parseLegacyRequiredGrant(
   value: unknown,
-  expectedKind: "leaf_model" | "conversation_history",
+  expectedKind: "leaf_model" | "conversation_history" | "context_compaction" | "compaction_summary",
 ): ModelOnlyRunAuthorityGrant {
   const record = requireExactRecord(value, [
     "kind",
@@ -387,9 +415,9 @@ function parseLegacyRequiredGrant(
     "authority_scope_digest",
   ]);
   const expectedSchemaId =
-    expectedKind === "leaf_model"
-      ? MODEL_AUTHORITY_SCOPE_SCHEMA_ID
-      : HISTORY_AUTHORITY_SCOPE_SCHEMA_ID;
+    expectedKind === "conversation_history" ? HISTORY_AUTHORITY_SCOPE_SCHEMA_ID
+      : expectedKind === "context_compaction" ? "context.compact.authority_scope.v1"
+        : MODEL_AUTHORITY_SCOPE_SCHEMA_ID;
   const state = requireString(
     record.state,
     1,
@@ -433,6 +461,7 @@ function parseToolAwareRequiredGrants(
     readonly kind: AgentRunAuthorityGrantKind;
     readonly callerPluginId: string;
     readonly capabilityName:
+      | "context.compact"
       | "model.infer"
       | "model.embed"
       | "image.generate"
@@ -508,6 +537,16 @@ function parseToolAwareRequiredGrants(
       modelId: selection.webSearchModelId,
     });
   }
+  if (selection.presetId !== undefined) {
+    const compact = requireRecord(values[expected.length], "Compaction authority grant");
+    const pluginId = requireIdentity(compact.provider_plugin_id, "Compaction provider plugin");
+    expected.push({ kind: "context_compaction", callerPluginId: selection.expectedAgentProviderPluginId,
+      capabilityName: "context.compact", schemaId: "context.compact.authority_scope.v1",
+      modelId: selection.modelId },
+    { kind: "compaction_summary", callerPluginId: pluginId, capabilityName: "model.infer",
+      schemaId: MODEL_AUTHORITY_SCOPE_SCHEMA_ID, providerId: selection.modelProviderId,
+      providerPluginId: selection.expectedModelProviderPluginId, modelId: selection.modelId });
+  }
   if (values.length !== expected.length) {
     throw new TypeError("Exact tool-aware authorization grants are incomplete.");
   }
@@ -522,6 +561,7 @@ function parseToolAwareRequiredGrant(
     readonly kind: AgentRunAuthorityGrantKind;
     readonly callerPluginId: string;
     readonly capabilityName:
+      | "context.compact"
       | "model.infer"
       | "model.embed"
       | "image.generate"
@@ -742,6 +782,8 @@ function parseCompositionPreset(value: unknown): ModelOnlyCompositionPreset {
     "model_provider_id",
     "model_provider_plugin_id",
     "model_id",
+    "compaction_provider_id",
+    "compaction_provider_plugin_id",
     "revision",
     "status",
     "created_at",
@@ -802,6 +844,8 @@ function parseCompositionPreset(value: unknown): ModelOnlyCompositionPreset {
       "Model provider plugin identity",
     ),
     modelId: requireString(record.model_id, 1, 255, "Model identity"),
+    compactionProviderId: requireNullableIdentity(record.compaction_provider_id, "Compaction provider"),
+    compactionProviderPluginId: requireNullableIdentity(record.compaction_provider_plugin_id, "Compaction plugin"),
     revision: requirePattern(
       record.revision,
       REVISION,

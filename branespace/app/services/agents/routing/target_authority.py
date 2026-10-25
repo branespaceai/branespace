@@ -82,6 +82,8 @@ def require_routed_destination_authority(
             expected_model_provider_plugin_id=document.model_provider_plugin_id,
             model_id=document.model_id,
             execution_profile=profile,
+            preset_id=selected.record.preset_id,
+            expected_preset_revision=selected.record.revision,
             **extra,
         )
     except AgentRunModelAuthorityError as error:

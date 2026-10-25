@@ -640,6 +640,7 @@ def _resolve_current_memory_provider_database_evidence(
             provider_plugin_id=handler.provider_plugin_id,
             capability_name=handler.capability_name,
             handler=handler.handler,
+            model_request_preparer=handler.model_request_preparer,
         )
         != handler
     ):

@@ -68,6 +68,11 @@ class AgentRunModelAuthorityRequest(BaseModel):
     model_provider_id: str = Field(min_length=1, max_length=255)
     expected_model_provider_plugin_id: str = Field(min_length=1, max_length=255)
     model_id: str = Field(min_length=1, max_length=255)
+    preset_id: str | None = Field(default=None, min_length=1, max_length=255)
+    expected_preset_revision: str | None = Field(default=None, min_length=1, max_length=255)
+    expected_compaction_scope_digest: str | None = Field(
+        default=None, pattern=r"^sha256:[0-9a-f]{64}$"
+    )
     execution_profile: str = Field(
         default=AGENT_RUN_EXECUTION_PROFILE,
         min_length=1,
@@ -100,6 +105,8 @@ class AgentRunModelAuthorityRequest(BaseModel):
             "memory_embedding",
             "image_generation",
             "web_search",
+            "context_compaction",
+            "compaction_summary",
         ]
         | None
     ) = None
@@ -109,6 +116,13 @@ class AgentRunModelAuthorityRequest(BaseModel):
     def validate_profile_fields(cls, value: Any) -> Any:
         if type(value) is not dict:
             return value
+        if (value.get("preset_id") is None) != (value.get("expected_preset_revision") is None):
+            raise ValueError("Saved Profile authority requires its exact revision.")
+        if (
+            value.get("expected_compaction_scope_digest") is not None
+            and value.get("preset_id") is None
+        ):
+            raise ValueError("Compaction review requires a saved Profile.")
         profile = value.get("execution_profile", AGENT_RUN_EXECUTION_PROFILE)
         tool_profiles = {
             AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -131,6 +145,8 @@ class AgentRunModelAuthorityRequest(BaseModel):
             "grant_kind",
         }
         if profile not in tool_profiles:
+            if value.get("preset_id") is not None:
+                tool_fields.remove("grant_kind")
             if any(field in value for field in tool_fields):
                 raise ValueError("Legacy model authorization does not accept v2 fields.")
             return value

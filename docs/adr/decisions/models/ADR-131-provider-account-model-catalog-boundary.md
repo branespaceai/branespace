@@ -6,6 +6,9 @@ Date: 2026-08-21
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
+see the dated amendment below and coordinated ADR-071/095 ownership.
+
 Amended in place on 2026-09-29, with ADR-148 and ADR-159, to admit
 provider-declared catalog links for native tools and exact observed compatibility.
 Bounded process-local metadata caches may coalesce reads for an unchanged
@@ -195,3 +198,10 @@ File/image inputs, provider file uploads, multimodal request blocks, pricing,
 background synchronization, pagination beyond the bounded first result, and
 persistent account-catalog caches remain separate decisions. Exact native-tool
 check receipts are durable facts under ADR-148, not account-catalog persistence.
+
+### Context metadata (2026-10-25)
+
+Under ADR-071's owner-approved context-budget amendment, catalog/options evidence
+may carry typed provider-reported context/input/output limits and evidence revision.
+Metadata observation is not model disclosure authority or proof of a current runtime
+allocation. Request counting sends content and remains outside this catalog boundary.

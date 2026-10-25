@@ -348,6 +348,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     transient_text=tuple(self._transient_text),
                     memory_text=self._memory_text,
                     memory_move=self._memory_move,
+                    history_text=self._callbacks._model._bound.history_text,
                 )
                 if operation in (
                     "tool_model_composed_inference",

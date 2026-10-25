@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+
 from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     MAX_WORKSPACE_OUTPUT_AGGREGATE_BYTES,
@@ -30,16 +32,15 @@ def turn_binding(claimed):
 def conversation_context(source):
     if type(source) is not AgentRunConversationHistorySource:
         raise TypeError("conversation history source is invalid")
+    # No transcript body or growing identity array crosses the worker IPC or
+    # enters its consent packet. The host retains exact canonical custody.
+    digest = sha256()
+    for message in source.messages:
+        digest.update(f"{message.message_id}:{message.content_object_id}:{message.role}\n".encode())
     return {
-        "schema_version": 1,
-        "truncated": source.truncated,
-        "messages": [
-            {
-                "role": message.role,
-                "content": [{"type": "text", "text": text} for text in message.text_blocks],
-            }
-            for message in source.messages
-        ],
+        "schema_version": 2,
+        "message_count": len(source.messages),
+        "coverage_digest": "sha256:" + digest.hexdigest(),
     }
 
 

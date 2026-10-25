@@ -96,6 +96,8 @@ export const DRAFT: FunctionToolProfileWrite = {
   modelProviderId: OPTIONS.modelProviderId,
   modelProviderPluginId: "fixture.model",
   modelId: OPTIONS.modelId,
+  compactionProviderId: null,
+  compactionProviderPluginId: null,
   memoryMode: "disabled",
   memoryPluginId: null,
   memoryRecallProviderId: null,

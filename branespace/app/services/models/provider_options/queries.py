@@ -32,6 +32,7 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     resolve_activated_connection_type,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.model_context.metadata import parse_model_context_facts
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     ModelEmbeddingContractValidationError,
@@ -730,9 +731,12 @@ def _validated_options(
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         resolved_target = raw_option["resolved_target"]
         vector_space = None
+        context_facts = None
         if provider.capability_name == MODEL_INFER_CAPABILITY_NAME:
-            if resolved_target is not None:
-                raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+            try:
+                context_facts = parse_model_context_facts(resolved_target)
+            except ValueError:
+                raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
         elif availability == MODEL_PROVIDER_OPTION_AVAILABLE:
             if type(resolved_target) is not dict:
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
@@ -762,6 +766,7 @@ def _validated_options(
                 model_id=model_id,
                 availability=availability,
                 vector_space=vector_space,
+                context_facts=context_facts,
             )
         )
     return tuple(sorted(options, key=lambda option: option.model_id))

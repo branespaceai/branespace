@@ -120,6 +120,8 @@ export function sequentialPresetCatalogResponse() {
         model_provider_id: MODEL_PROVIDER,
         model_provider_plugin_id: "ai.branespace.model",
         model_id: MODEL_ID,
+        compaction_provider_id: null,
+        compaction_provider_plugin_id: null,
         memory_mode: "bound",
         memory_plugin_id: "ai.branespace.memory",
         memory_recall_provider_id: "ai.branespace.memory.recall",
@@ -317,6 +319,8 @@ export function compositionPresets() {
         model_provider_id: MODEL_PROVIDER,
         model_provider_plugin_id: "ai.branespace.model",
         model_id: MODEL_ID,
+        compaction_provider_id: null,
+        compaction_provider_plugin_id: null,
         revision: PRESET_REVISION,
         status: "active",
         created_at: "2026-08-21T10:00:00Z",
@@ -347,18 +351,21 @@ export function providerAccountModels() {
         classification: "recommended",
         owned_by: "openai",
         created_at: 3,
+        context_facts: null,
       },
       {
         model_id: "gpt-4.1",
         classification: "adapter_supported",
         owned_by: "openai",
         created_at: 2,
+        context_facts: null,
       },
       {
         model_id: "text-embedding-3-small",
         classification: "account_available",
         owned_by: "openai",
         created_at: 1,
+        context_facts: null,
       },
     ],
   };
@@ -611,6 +618,7 @@ export function modelOptions() {
       {
         model_id: MODEL_ID,
         availability: "available",
+        context_facts: null,
         vector_space_digest: null,
         vector_space: null,
       },
@@ -634,6 +642,7 @@ export function embeddingModelOptions() {
       {
         model_id: EMBEDDING_MODEL_ID,
         availability: "available",
+        context_facts: null,
         vector_space_digest: VECTOR_SPACE_DIGEST,
         vector_space: {
           schema_id: "model.embed.vector_space.v1",

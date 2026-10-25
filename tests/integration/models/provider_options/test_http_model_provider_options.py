@@ -103,6 +103,7 @@ class HttpModelProviderOptionsTests(unittest.TestCase):
                     {
                         "model_id": "nomic-embed-text-v2-moe:latest",
                         "availability": "available",
+                        "context_facts": None,
                         "vector_space_digest": VECTOR_SPACE_DIGEST,
                         "vector_space": {
                             "schema_id": "model.embed.vector_space.v1",

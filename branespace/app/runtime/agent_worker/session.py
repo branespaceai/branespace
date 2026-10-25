@@ -271,6 +271,9 @@ class AgentRunSequentialWorkerBootstrapSession:
 
         callback_failed = False
         operation_state = _AgentRunSequentialWorkerOperationState()
+        operation_state.history_count = int(
+            "branespace.conversation_context.v2" in semantic_input.request.get("metadata", {})
+        )
         try:
             deadline = time.monotonic_ns() + _HANDSHAKE_MAX_WAIT_NS
             _send_semantic_start(

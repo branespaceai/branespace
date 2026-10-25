@@ -22,9 +22,10 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
     def test_one_new_decision_is_accepted_reciprocal_and_in_the_spine(self):
         self.assertEqual(adr_status(self.owner), "Accepted")
         self.assertEqual(
-            adr_declared_amendment_targets(self.owner), {"034", "064", "097", "127", "134", "135"}
+            adr_declared_amendment_targets(self.owner),
+            {"034", "064", "095", "097", "127", "134", "135", "137"},
         )
-        for number in ("034", "064", "097", "127", "134", "135"):
+        for number in ("034", "064", "095", "097", "127", "134", "135", "137"):
             self.assertIn("Amended by ADR-171", markdown_section(self.records[number], "Status"))
         self.assertLess(len(self.owner.splitlines()), 350)
         self.assertNotIn("Normative companion:", self.owner)
@@ -102,8 +103,9 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
         for rule in (
             '`plugin_settings={"settings": captured_snapshot}`',
             "an immutable settings view, `classifier_available`",
-            "`invoke_bound_classifier(prompt: str, /, *, max_output_tokens: int | None = None)`",
-            "at most 524,288 UTF-8 bytes",
+            "`invoke_bound_classifier(instructions, /, *, "
+            "layout=(history_handle, task_handle), max_output_tokens=None)`",
+            "measures the complete native request",
             "ordinary text input to the exact `model.infer.structured.v1` contract",
             "At most one classifier attempt is admitted",
             "Zero attempts permits a deterministic routing implementation",
@@ -118,10 +120,9 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
     def test_classifier_generation_budget_is_optional_without_widening_the_callback(self):
         for rule in (
             "Owner-approved in-place amendment on 2026-10-01",
-            "An omitted `max_output_tokens` or explicit `None` omits the generation cap",
-            "defers to the selected model-provider plugin's defaults",
+            "An omitted `max_output_tokens` or explicit `None` uses the compactor's exposed output reserve",
             "positive non-Boolean integer",
-            "is passed unchanged",
+            "remains covered by the complete native budget",
             "Core introduces no replacement token default or retry on truncation",
             "`max_result_bytes=2,048` bound remain independent of the generation limit",
             "An invalid limit poisons the single callback attempt before model egress",
@@ -132,7 +133,7 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
         spine = markdown_section(
             (ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"
         )
-        self.assertIn("omission defers to model-provider defaults", " ".join(spine.split()))
+        self.assertIn("model-aware router context", " ".join(spine.split()))
 
     def test_route_receipt_precedes_handoff_and_reuses_identity_without_reclassification(self):
         for rule in (
@@ -180,13 +181,14 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
     def test_disclosure_and_overflow_do_not_reinterpret_context_custody(self):
         for rule in (
             "`task_text`",
-            "`context_text`",
+            "`history_handle`",
+            "`task_handle`",
             "`candidates`",
             "`attachments`",
             "`previous_alias`",
             "at most 262,144 UTF-8 bytes",
-            "at most 65,536 UTF-8 bytes",
-            "it is never silently truncated",
+            "remaining model capacity",
+            "records the omitted prefix explicitly",
             "No attachment name, path, content, credential, Memory recall, raw tool transcript",
             "classifier prompts, raw responses and reasoning are not copied into routing audit",
         ):

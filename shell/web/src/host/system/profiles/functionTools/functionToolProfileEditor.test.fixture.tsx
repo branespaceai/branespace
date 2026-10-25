@@ -26,6 +26,20 @@ import {
 import { FunctionToolProfileEditor } from "./FunctionToolProfileEditor";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 
+export const COMPACTION_PROVIDER = {
+  providerId: "fixture.compaction.default", providerPluginId: "fixture.compaction",
+  capabilityName: "context.compact" as const, riskClass: "high",
+};
+export const COMPACTION_CATALOG = {
+  runtimeStarted: true, lifecycleError: null, activationError: null,
+  agentProviders: [], modelProviders: [], embeddingProviders: [],
+  memoryRecallProviders: [], memoryObserveProviders: [], compactionProviders: [COMPACTION_PROVIDER],
+};
+export const COMPACTION_SELECTION = {
+  compactionProviderId: COMPACTION_PROVIDER.providerId,
+  compactionProviderPluginId: COMPACTION_PROVIDER.providerPluginId,
+};
+
 export const disposers: (() => void)[] = [];
 
 export function fixture(preset?: FunctionToolProfile, oauth = false) {
@@ -167,9 +181,9 @@ export function fixture(preset?: FunctionToolProfile, oauth = false) {
     render(
       () => (
         <FunctionToolProfileEditor
-          preset={preset}
+          preset={preset ? { ...preset, ...COMPACTION_SELECTION } : undefined}
           services={services()}
-          providers={undefined}
+          providers={COMPACTION_CATALOG}
           onSaved={saved}
           onInspectSaved={inspect}
           onBusyChange={busy}
@@ -220,6 +234,7 @@ export async function chooseComposition(host: HTMLElement) {
   expect(profileValue(select(host, "Function-tool model"))).toBe("");
   expect(profileValue(select(host, "Function-tool computer"))).toBe("");
   change(select(host, "Agent provider"), DRAFT.agentProviderId);
+  change(select(host, "Context compaction"), COMPACTION_PROVIDER.providerId);
   change(
     select(host, "Function-tool model"),
     JSON.stringify([DRAFT.modelProviderId, DRAFT.modelId]),

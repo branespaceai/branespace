@@ -28,6 +28,8 @@ class SequentialAgentRunCompositionPresetDocumentRequest(BaseModel):
     model_provider_id: str = Field(min_length=1, max_length=255)
     model_provider_plugin_id: str = Field(min_length=1, max_length=255)
     model_id: str = Field(min_length=1, max_length=255)
+    compaction_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    compaction_provider_plugin_id: str | None = Field(default=None, min_length=1, max_length=255)
     memory_mode: Literal["disabled", "bound"]
     memory_plugin_id: str | None = Field(default=None, min_length=1, max_length=255)
     memory_recall_provider_id: str | None = Field(
@@ -126,6 +128,8 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None
+    compaction_provider_plugin_id: str | None
     memory_mode: Literal["disabled", "bound"]
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None
@@ -172,6 +176,8 @@ class SequentialAgentRunCompositionPresetResponseV2(BaseModel):
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None
+    compaction_provider_plugin_id: str | None
     memory_mode: Literal["disabled", "bound"]
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None
@@ -203,6 +209,8 @@ class SequentialAgentRunCompositionPresetResponseV3(BaseModel):
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None
+    compaction_provider_plugin_id: str | None
     memory_mode: Literal["disabled", "bound"]
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None
@@ -238,6 +246,8 @@ class SequentialAgentRunCompositionPresetResponseV5(BaseModel):
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None
+    compaction_provider_plugin_id: str | None
     memory_mode: Literal["disabled", "bound"]
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None

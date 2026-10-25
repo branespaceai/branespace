@@ -477,7 +477,7 @@ def validate_agent_run_sequential_model_input_selection_payload(payload: Any) ->
     for expected_position, item in enumerate(entries, start=1):
         entry = exact_object(item, _MODEL_INPUT_LAYOUT_ENTRY_FIELDS, "layout entry")
         literal("position", entry["position"], expected_position)
-        kind = enum("kind", entry["kind"], {"base", "memory", "transient"})
+        kind = enum("kind", entry["kind"], {"base", "memory", "transient", "history"})
         ordinal = integer("handle_ordinal", entry["handle_ordinal"], minimum=0)
         key = (kind, ordinal)
         if key in seen:

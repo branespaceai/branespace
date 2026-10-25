@@ -234,7 +234,7 @@ assert ids and all(isinstance(value, str) for value in ids)
 assert 'branespace.app.services.onboarding.commands' not in sys.modules
 assert 'branespace.app.services.onboarding.queries' not in sys.modules
 assert not any(name.startswith('branespace.app.services.agents.') for name in sys.modules)
-print(json.dumps({'starter_plugins': len(ids), 'execution_imported': False}))
+print(json.dumps({'starter_plugins': sorted(ids), 'execution_imported': False}))
 """
         with tempfile.TemporaryDirectory() as temporary:
             result = subprocess.run(
@@ -245,10 +245,33 @@ print(json.dumps({'starter_plugins': len(ids), 'execution_imported': False}))
                 timeout=30,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
+        observed = json.loads(result.stdout)
+        self.assertEqual(len(observed["starter_plugins"]), len(set(observed["starter_plugins"])))
+        host = {"darwin": "macos", "win32": "windows", "linux": "linux"}[sys.platform]
         self.assertEqual(
-            json.loads(result.stdout),
+            set(observed["starter_plugins"]),
             {
-                "starter_plugins": 19,
-                "execution_imported": False,
+                "ai.branespace.core.context_assembly",
+                "ai.branespace.context.compaction",
+                "ai.branespace.core.conversations",
+                "ai.branespace.core.artifacts",
+                "ai.branespace.core.models",
+                "ai.branespace.core.agent_runtime",
+                "ai.branespace.core.memory",
+                "ai.branespace.core.computer_resources",
+                "ai.branespace.core.tools",
+                "ai.branespace.core.spatial_semantics",
+                "ai.branespace.core.domain_records",
+                "ai.branespace.core.relevance",
+                "ai.branespace.core.agentic_engine",
+                "ai.branespace.memory.local_vector",
+                "ai.branespace.scheduler.local",
+                "ai.branespace.relevance.local_vector",
+                f"ai.branespace.provider.computer.local_{host}",
+                "ai.branespace.provider.openai",
+                "ai.branespace.provider.ollama",
+                "ai.branespace.provider.anthropic",
+                "ai.branespace.provider.gemini",
             },
         )
+        self.assertFalse(observed["execution_imported"])

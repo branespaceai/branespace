@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from threading import current_thread
 from time import monotonic_ns
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from branespace.app.services.agents.routing_profiles.authority import (
     require_routing_profile_authority,
@@ -59,7 +59,7 @@ def invoke_profile_route(
     storage_provider: ConversationStorageProvider,
     profile,
     task_text_blocks,
-    context_text_blocks,
+    context_source,
     previous_target_alias,
     attachments,
     deadline_ns,
@@ -85,7 +85,8 @@ def invoke_profile_route(
             {
                 "schema_version": 1,
                 "task_text": "\n\n".join(task_text_blocks),
-                "context_text": "\n\n".join(context_text_blocks),
+                "history_handle": uuid4().hex,
+                "task_handle": uuid4().hex,
                 "candidates": [
                     {"alias": item.alias, "label": item.alias, "description": item.description}
                     for item in profile.document.candidates
@@ -103,6 +104,7 @@ def invoke_profile_route(
                 binding=binding,
                 storage_provider=storage_provider,
                 request=request,
+                context_source=context_source,
                 deadline=deadline_ns,
                 cancellation=cancellation,
                 invocation_id=invocation_id,
@@ -130,7 +132,13 @@ def invoke_profile_route(
             finally:
                 context.close()
     except Exception:
-        if cancellation.is_set():
+        if (
+            context is not None
+            and context.failure is not None
+            and context.failure[0] == "outcome_unknown"
+        ):
+            state, reason = context.failure
+        elif cancellation.is_set():
             state, reason = "cancelled", "routing_cancelled"
         elif context is not None and context.failure is not None:
             state, reason = context.failure
@@ -159,6 +167,7 @@ class _RoutingContext:
         binding,
         storage_provider,
         request,
+        context_source,
         deadline,
         cancellation,
         invocation_id,
@@ -168,10 +177,12 @@ class _RoutingContext:
         self.home, self.roots, self.mounted = home, roots, mounted
         self.profile, self.binding, self.request = profile, binding, request
         self.storage_provider = storage_provider
+        self.context_source = context_source
         self.deadline, self.cancellation, self.scope = deadline, cancellation, scope
         self.child_id, self.vault = classifier_invocation_id(invocation_id), vault
         self.owner = current_thread()
         self.active, self.used, self.failure = True, False, None
+        self.phase = "preparing"
 
     def _live(self):
         if not self.active or current_thread() is not self.owner:
@@ -182,10 +193,12 @@ class _RoutingContext:
         if self.cancellation.is_set():
             self._fail("cancelled", "routing_cancelled")
         if monotonic_ns() >= self.deadline:
-            self._fail("outcome_unknown" if self.used else "failed", "routing_deadline")
+            self._fail(
+                "outcome_unknown" if self.phase == "dispatching" else "failed", "routing_deadline"
+            )
 
     def _fail(self, state, reason):
-        if self.failure is None:
+        if self.failure is None or state == "outcome_unknown":
             self.failure = (state, reason)
         raise _RoutingStopped("Routing context is unavailable.")
 
@@ -233,7 +246,7 @@ class _RoutingContext:
         if decision.selected_provider is None or not command.allowed:
             self._fail("failed", "routing_authority_denied")
 
-    def invoke_bound_classifier(self, prompt, /, *, max_output_tokens=None):
+    def invoke_bound_classifier(self, prompt, /, *, layout=None, max_output_tokens=None):
         try:
             self._live()
             if self.used:
@@ -242,6 +255,11 @@ class _RoutingContext:
             # cannot catch a malformed request and use that to retry classifier egress.
             self.used = True
             validate_profile_routing_classifier_prompt(prompt)
+            if type(layout) is not tuple or layout != (
+                self.request.history_handle,
+                self.request.task_handle,
+            ):
+                self._fail("failed", "routing_classifier_invalid")
             if max_output_tokens is not None and (
                 type(max_output_tokens) is not int or max_output_tokens <= 0
             ):
@@ -277,7 +295,10 @@ class _RoutingContext:
                 vault=self.vault,
                 pre_provider_revalidation=self._revalidate_for_model,
                 invocation_id=self.child_id,
+                on_provider_entry=lambda: setattr(self, "phase", "dispatching"),
+                prepare_context=lambda prepared: self._prepare_context(prepared, prompt, layout),
             )
+            self.phase = "settled"
             if result.invocation_state != "succeeded" or result.response is None:
                 self._fail(
                     "outcome_unknown" if result.invocation_state == "outcome_unknown" else "failed",
@@ -292,6 +313,33 @@ class _RoutingContext:
                 self.failure = ("failed", "routing_classifier_invalid")
             raise _RoutingStopped("Routing classifier is unavailable.") from None
 
+    def _prepare_context(self, prepared, instructions, handles):
+        from branespace.app.services.agents.routing.layout import RoutingContextLayout
+        from branespace.app.services.models.context.composition import prepare_conversation_request
+        from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+        try:
+            layout = RoutingContextLayout.capture(
+                source=self.context_source,
+                request=self.request,
+                layout=handles,
+                instructions=instructions,
+                payload=prepared.request_envelope.payload,
+            )
+            return prepare_conversation_request(
+                layout=layout,
+                home=self.home,
+                roots=self.roots,
+                runtime=self.binding.runtime,
+                request=prepared.request_envelope,
+                model_scope=self.binding.classifier.authority_scope,
+                require_model_current=self._revalidate_for_model,
+                vault=self.vault,
+            )
+        except CompactionOutcomeUnknown, TransactionOutcomeUnknownError:
+            self._fail("outcome_unknown", "routing_context_outcome_unknown")
+
     def _revalidate_for_model(self):
         try:
             self.require_current()
@@ -302,6 +350,7 @@ class _RoutingContext:
     def close(self):
         self.active = False
         self.request = None
+        self.context_source = None
         self.vault = None
 
 

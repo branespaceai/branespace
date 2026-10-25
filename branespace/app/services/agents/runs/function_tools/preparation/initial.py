@@ -115,6 +115,7 @@ class PreparedFunctionToolInitialConsent:
     construction: PreparedFunctionToolConstruction | None = field(default=None, repr=False)
     execution_facts: FunctionToolExecutionFacts | None = field(default=None, repr=False)
     remote: object | None = field(default=None, repr=False)
+    conversation_source: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def model_policy(self) -> AgentRunPolicySnapshot:

@@ -514,7 +514,7 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
         )
         self.assertEqual(
             requirement.digest,
-            "sha256:971f8292c9d3595e99d8de169bac584e80a7f23a1c730db13114c2a24b72307b",
+            "sha256:3c1fdf23c50d95d891691f1a9ad36cf708bfbbd24d5bf6840a2d6befdf562aad",
         )
 
     def test_unified_profile_requires_exact_new_model_scope_and_preserves_saved_context(self):

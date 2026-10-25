@@ -65,8 +65,9 @@ class SQLServerManagedInputContentStore:
         self._execute(
             "INSERT INTO captured_model_profile_revisions "
             "(revision,preset_id,source_event_id,display_name,agent_provider_id,"
-            "agent_provider_plugin_id,model_provider_id,model_provider_plugin_id,model_id) "
-            "VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s)",
+            "agent_provider_plugin_id,model_provider_id,model_provider_plugin_id,model_i"
+            "d,compaction_provider_id,compaction_provider_plugin_id) "
+            "VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s,%(10)s,%(11)s)",
             (
                 record.revision,
                 record.preset_id,
@@ -77,6 +78,8 @@ class SQLServerManagedInputContentStore:
                 record.document.model_provider_id,
                 record.document.model_provider_plugin_id,
                 record.document.model_id,
+                record.document.compaction_provider_id,
+                record.document.compaction_provider_plugin_id,
             ),
         )
 

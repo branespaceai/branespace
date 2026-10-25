@@ -301,6 +301,9 @@ def require_agent_run_model_authority_query(
         "model_id",
     )
     optional_fields = (
+        "preset_id",
+        "expected_preset_revision",
+        "expected_compaction_scope_digest",
         "execution_profile",
         "conversation_authority_agent_provider_id",
         "expected_conversation_authority_agent_provider_plugin_id",

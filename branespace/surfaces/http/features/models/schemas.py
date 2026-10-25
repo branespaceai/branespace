@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,6 +12,18 @@ from branespace.surfaces.http.features.models.contracts import (
 )
 
 
+class ModelContextFactsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    revision: str
+    model_revision: str | None
+    context_window_tokens: int | None
+    runtime_context_tokens: int | None
+    input_token_limit: int | None
+    output_token_limit: int | None
+    requires_runtime_allocation: bool
+
+
 class ModelProviderOptionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -18,6 +31,7 @@ class ModelProviderOptionResponse(BaseModel):
     availability: str
     vector_space_digest: str | None
     vector_space: dict[str, Any] | None
+    context_facts: ModelContextFactsResponse | None
 
 
 class ModelProviderOptionsResponse(BaseModel):
@@ -55,6 +69,11 @@ class ModelProviderOptionsResponse(BaseModel):
                 ModelProviderOptionResponse(
                     model_id=option.model_id,
                     availability=option.availability,
+                    context_facts=(
+                        None
+                        if option.context_facts is None
+                        else ModelContextFactsResponse(**asdict(option.context_facts))
+                    ),
                     vector_space_digest=option.vector_space_digest,
                     vector_space=(
                         None
@@ -87,6 +106,7 @@ class ProviderAccountModelResponse(BaseModel):
     classification: str
     owned_by: str | None
     created_at: int | None
+    context_facts: ModelContextFactsResponse | None
 
 
 class ModelProviderAccountCatalogResponse(BaseModel):
@@ -126,6 +146,11 @@ class ModelProviderAccountCatalogResponse(BaseModel):
                     classification=model.classification,
                     owned_by=model.owned_by,
                     created_at=model.created_at,
+                    context_facts=(
+                        None
+                        if model.context_facts is None
+                        else ModelContextFactsResponse(**asdict(model.context_facts))
+                    ),
                 )
                 for model in projection.models
             ],

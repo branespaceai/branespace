@@ -1,6 +1,7 @@
 """Shared exact grant derivation for Profile review and routing dispatch."""
 
 from dataclasses import asdict
+from types import SimpleNamespace
 
 from branespace.kernel.domain.agents.routing.disclosure import (
     ROUTING_DISCLOSURE_CALLER,
@@ -90,3 +91,81 @@ def require_routing_profile_authority(store, *, record, binding):
     if any(item is None or item.status.value != "active" for item, _ in states):
         raise RoutingProfileUnavailable("routing_permission_required")
     return requests
+
+
+def compaction_record(record, binding):
+    """Translate the exact routing selection for the shared context owner."""
+    classifier, document = binding.classifier, record.document
+    if classifier is None:
+        return None
+    return SimpleNamespace(
+        preset_id=record.profile_id,
+        revision=record.revision,
+        document=SimpleNamespace(
+            agent_provider_plugin_id=binding.plugin_id,
+            compaction_provider_id=document.compaction_provider_id,
+            compaction_provider_plugin_id=document.compaction_provider_plugin_id,
+            model_provider_id=classifier.provider_id,
+            model_provider_plugin_id=classifier.provider_plugin_id,
+            model_id=classifier.model_id,
+            context_strategy=document.context_strategy,
+            recent_context_tokens=document.recent_context_tokens,
+            context_source_policy="canonical_messages.v1",
+        ),
+    )
+
+
+def compaction_grants(record, runtime, session):
+    from branespace.app.services.models.context.provider import read_compaction_selection
+
+    selected = read_compaction_selection(session=session, runtime=runtime, record=record)
+    document = record.document
+    rights = [
+        (
+            "context_compaction",
+            document.agent_provider_plugin_id,
+            "context.compact",
+            selected.authority,
+            selected.authority.provider_id,
+            "none",
+        )
+    ]
+    if getattr(document, "context_strategy", "compact") == "compact":
+        rights.append(
+            (
+                "compaction_summary",
+                document.compaction_provider_plugin_id,
+                "model.infer",
+                selected.summary_authority,
+                document.model_provider_id + ":" + document.model_id,
+                selected.summary_authority.payload["data_egress"]["class"],
+            )
+        )
+    return tuple(
+        (
+            kind,
+            ScopedPermissionGrantRequest(
+                ScopedPermissionGrant(
+                    caller,
+                    capability,
+                    RiskClass.HIGH,
+                    scope.schema_id,
+                    scope.digest,
+                ),
+                scope.payload,
+            ),
+            destination,
+            egress,
+        )
+        for kind, caller, capability, scope, destination, egress in rights
+    ), selected.configuration_revision
+
+
+def canonical_grants(requests):
+    """Retain disclosure rows but commit each identical exact grant once."""
+    unique = {}
+    for _, request, _, _ in requests:
+        before = unique.setdefault(request.grant, request)
+        if before != request:
+            raise RoutingProfileConflict("routing_review_grant_collision")
+    return tuple(unique.values())

@@ -454,6 +454,7 @@ def _exact_handler(
             provider_plugin_id=provider.provider_plugin_id,
             capability_name=provider.capability_name,
             handler=handler.handler,
+            model_request_preparer=handler.model_request_preparer,
         )
     except (TypeError, ValueError) as exc:
         raise AgentRunBindingError(stale_reason) from exc

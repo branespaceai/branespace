@@ -34,6 +34,11 @@ _SCALARS = (
     "router_manifest_digest",
     "router_runtime_artifact_revision",
     "router_settings_revision",
+    "compaction_provider_id",
+    "compaction_provider_plugin_id",
+    "context_strategy",
+    "recent_context_tokens",
+    "preparation_timeout_seconds",
     "source_event_id",
 )
 
@@ -211,18 +216,19 @@ class RoutingProfileFields:
                 "INSERT INTO routing_profiles("
                 + ",".join(_SCALARS)
                 + ") VALUES ("
-                + "%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s,%(10)s,%(11)s,%(12)s,%(13)s"
-                + ")",
+                + "%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s,%(10)s,%(11)s,%(12)s,"
+                "%(13)s,%(14)s,%(15)s,%(16)s,%(17)s,%(18)s" + ")",
                 tuple(values[name] for name in _SCALARS),
             )
         else:
             models._execute(
                 "UPDATE routing_profiles SET "
-                + "revision=%(1)s,status=%(2)s,created_at=%(3)s,updated_at=%(4)s,deleted_at=%(5)s,"
-                "display_name=%(6)s,router_provider_id=%(7)s,router_plugin_id=%(8)s,"
-                "router_manifest_digest=%(9)s,router_runtime_artifact_revision=%(10)s,"
-                "router_settings_revision=%(11)s,source_event_id=%(12)s"
-                + " WHERE profile_id=%(13)s",
+                + "revision=%(1)s,status=%(2)s,created_at=%(3)s,updated_at=%(4)s,deleted_at=%("
+                "5)s,display_name=%(6)s,router_provider_id=%(7)s,router_plugin_id=%(8)s,rout"
+                "er_manifest_digest=%(9)s,router_runtime_artifact_revision=%(10)s,router_set"
+                "tings_revision=%(11)s,compaction_provider_id=%(12)s,compaction_provider_plu"
+                "gin_id=%(13)s,context_strategy=%(14)s,recent_context_tokens=%(15)s,preparat"
+                "ion_timeout_seconds=%(16)s,source_event_id=%(17)s" + " WHERE profile_id=%(18)s",
                 tuple(values[name] for name in _SCALARS[1:]) + (record.profile_id,),
             )
         for position, (candidate, pair) in enumerate(

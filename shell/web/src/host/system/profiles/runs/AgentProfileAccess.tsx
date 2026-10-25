@@ -5,7 +5,7 @@ import { withDeadline } from "../../../../composition/lifecycle";
 import type { AgenticHostOperations, AgenticViewOperations, ModelOnlyRunAuthority, ToolAwareRunAuthorityInput } from "../../../../contracts/agents/agentic";
 import type { SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../../../modules/agentic/profiles/catalog";
-import { authorityGrantLabel, authorityIsActiveForExecutionProfile, authoritySelection } from "../../../../modules/agentic/profiles/presentation";
+import { authorityGrantLabel, authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../../../modules/agentic/profiles/presentation";
 import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
 import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
 import { providerDisplayName } from "../../../ui/providerLabels";
@@ -80,7 +80,8 @@ export function AgentProfileAccess(props: {
       const kinds = ["leaf_model", "conversation_history",
         ...(selection.memoryMode === "bound" ? ["memory_retention", "memory_embedding"] : []),
         ...(selection.imageGenerationProviderId ? ["image_generation"] : []),
-        ...(selection.webSearchProviderId ? ["web_search"] : [])];
+        ...(selection.webSearchProviderId ? ["web_search"] : []),
+        ...(selection.presetId ? ["context_compaction", "compaction_summary"] : [])];
       if (authority.executionProfile !== selection.executionProfile || authority.requiredGrants.length !== kinds.length ||
           kinds.some((kind, index) => authority.requiredGrants[index]?.kind !== kind) ||
           authority.requiredGrants.some(grant => !("providerId" in grant))) throw new Error("incomplete Agent authority");
@@ -115,7 +116,7 @@ export function AgentProfileAccess(props: {
       setReview(latest);
       for (let index = 0; index < latest.length; index += 1) {
         if (isAllowed(latest[index]!)) continue;
-        await withDeadline(operations.grantModelOnlyRunAuthority({ selection: latest[index]!.selection, signal: active.signal }), 12_000, "Allow Agent permissions");
+        await withDeadline(operations.grantModelOnlyRunAuthority({ selection: reviewedAuthoritySelection(latest[index]!.selection, latest[index]!.authority), signal: active.signal }), 12_000, "Allow Agent permissions");
         if (disposed || current !== generation || active.signal.aborted) return;
         // Read back every outcome before another exact grant; uncertainty stops the batch.
         const confirmed = await inspect(operations, saved, withFiles, active.signal);

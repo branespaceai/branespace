@@ -34,6 +34,8 @@ import {
   button,
   change,
   chooseComposition,
+  COMPACTION_CATALOG,
+  COMPACTION_SELECTION,
   disposers,
   finishButton,
   fixture,
@@ -62,9 +64,7 @@ describe("function-tool Profile editor", () => {
     disposers.pop()!();
     context.host.replaceChildren();
     vi.mocked(agenticRuntimeOperations.listProviders).mockResolvedValue({
-      runtimeStarted: true, lifecycleError: null, activationError: null,
-      agentProviders: [], modelProviders: [], embeddingProviders: [],
-      memoryRecallProviders: [], memoryObserveProviders: [],
+      ...COMPACTION_CATALOG,
     });
     let load = 0;
     const definitions = ["docs", "execute", "search"].map((name, index) => ({
@@ -87,6 +87,7 @@ describe("function-tool Profile editor", () => {
       controller.setAgentProviderId(DRAFT.agentProviderId);
       controller.setModelProviderId(DRAFT.modelProviderId);
       controller.setModelId(DRAFT.modelId);
+      controller.setCompactionProviderId(COMPACTION_SELECTION.compactionProviderId);
       controller.setComputerSelectionId(CHOICES.computerOptions[0]!.computerSelectionId);
       controller.setSequentialOptions({
         hostGenerationId: CHOICES.hostGenerationId, agentProviderId: DRAFT.agentProviderId,
@@ -469,7 +470,7 @@ describe("function-tool Profile editor", () => {
     finishButton(host).click();
     await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
     expect(profiles.createFunctionToolProfile).toHaveBeenCalledWith(
-      expect.objectContaining(DRAFT),
+      expect.objectContaining({ ...DRAFT, ...COMPACTION_SELECTION }),
     );
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
     expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();

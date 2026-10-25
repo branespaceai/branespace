@@ -64,6 +64,8 @@ from .dtos import (
 )
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
+    COMPACTION_PLUGIN_ID,
+    COMPACTION_PROVIDER_ID,
     DEFAULT_MEMORY_SCOPE_ID,
     LOCAL_MEMORY_OBSERVE_PROVIDER_ID,
     LOCAL_MEMORY_PLUGIN_ID,
@@ -99,6 +101,8 @@ def _ensure_inference_preset(
             and preset.model_provider_id == plan.model_provider_id
             and preset.model_provider_plugin_id == plan.model_provider_plugin_id
             and preset.model_id == plan.model_id
+            and preset.compaction_provider_id == COMPACTION_PROVIDER_ID
+            and preset.compaction_provider_plugin_id == COMPACTION_PLUGIN_ID
         ),
         None,
     )
@@ -113,6 +117,8 @@ def _ensure_inference_preset(
             model_provider_id=plan.model_provider_id,
             model_provider_plugin_id=plan.model_provider_plugin_id,
             model_id=plan.model_id,
+            compaction_provider_id=COMPACTION_PROVIDER_ID,
+            compaction_provider_plugin_id=COMPACTION_PLUGIN_ID,
             command_origin=command_origin,
             actor_id=actor_id,
         ).preset
@@ -317,6 +323,8 @@ def _ensure_standard_sequential_preset(
     managed_preset_id = standard_sequential_preset_id(inference_preset_id)
     desired = {
         "display_name": f"Agent — {model.model_id}",
+        "compaction_provider_id": COMPACTION_PROVIDER_ID,
+        "compaction_provider_plugin_id": COMPACTION_PLUGIN_ID,
         "agent_provider_id": SEQUENTIAL_AGENT_PROVIDER_ID,
         "agent_provider_plugin_id": AGENT_PLUGIN_ID,
         "model_provider_id": model.model_provider_id,

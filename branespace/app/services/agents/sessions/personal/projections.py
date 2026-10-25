@@ -126,7 +126,10 @@ def turn_view(service, context, record):
         )
     )
     # Optional observations never fall back to another selected destination.
+    from branespace.app.services.models.context.progress import turn_context_progress
+
     return materialize_turn_view(
+        context_compaction=turn_context_progress(context.session, context.principal_scope, record),
         record=record,
         selection=_selection_view(record.selection),
         usage={},

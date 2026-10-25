@@ -12,7 +12,8 @@ export interface AgenticProvider {
     | "model.embed"
     | "memory.recall"
     | "memory.observe"
-    | "memory.revectorize";
+    | "memory.revectorize"
+    | "context.compact";
   readonly riskClass: string;
 }
 
@@ -26,11 +27,23 @@ export interface AgenticProviderCatalog {
   readonly memoryRecallProviders: readonly AgenticProvider[];
   readonly memoryObserveProviders: readonly AgenticProvider[];
   readonly memoryRevectorizeProviders?: readonly AgenticProvider[];
+  readonly compactionProviders?: readonly AgenticProvider[];
+}
+
+export interface ModelContextFacts {
+  readonly revision: string;
+  readonly modelRevision: string | null;
+  readonly contextWindowTokens: number | null;
+  readonly runtimeContextTokens: number | null;
+  readonly inputTokenLimit: number | null;
+  readonly outputTokenLimit: number | null;
+  readonly requiresRuntimeAllocation: boolean;
 }
 
 export interface ModelOption {
   readonly modelId: string;
   readonly availability: string;
+  readonly contextFacts?: ModelContextFacts | null;
 }
 
 export interface ModelOptionCatalog {
@@ -57,6 +70,7 @@ export interface ProviderAccountModel {
   readonly classification: ProviderAccountModelClassification;
   readonly ownedBy: string | null;
   readonly createdAt: number | null;
+  readonly contextFacts?: ModelContextFacts | null;
 }
 
 export interface ModelProviderAccountCatalog {
@@ -126,6 +140,8 @@ export interface ModelOnlyCompositionPreset {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly compactionProviderId?: string | null;
+  readonly compactionProviderPluginId?: string | null;
   readonly revision: string;
   readonly availability: "available" | "unavailable" | "indeterminate";
   readonly availabilityReason: string | null;
@@ -148,6 +164,9 @@ export type AgentSessionExecutionProfile =
   | "agent.run.sequential.conversation_contextual_tools_trusted_host.v5";
 
 interface ModelOnlyRunAuthorityInputBase {
+  readonly presetId?: string;
+  readonly expectedPresetRevision?: string;
+  readonly expectedCompactionScopeDigest?: string;
   readonly agentProviderId: string;
   readonly expectedAgentProviderPluginId: string;
   readonly modelProviderId: string;
@@ -189,6 +208,8 @@ export type ModelOnlyRunAuthorityInput =
 export type AgentRunAuthorityGrantKind =
   | "leaf_model"
   | "conversation_history"
+  | "context_compaction"
+  | "compaction_summary"
   | "memory_retention"
   | "memory_embedding"
   | "image_generation"
@@ -199,6 +220,7 @@ interface ModelOnlyRunAuthorityGrantBase {
   readonly state: "active" | "missing" | "revoked";
   readonly authorityScopeSchemaId:
     | "model.infer.authority_scope.v1"
+    | "context.compact.authority_scope.v1"
     | "model.embed.authority_scope.v1"
     | "agent.run.conversation_context_egress_authority_scope.v2"
     | "image.generate.authority_scope.v1"
@@ -209,13 +231,14 @@ interface ModelOnlyRunAuthorityGrantBase {
 
 export interface LegacyModelOnlyRunAuthorityGrant
   extends ModelOnlyRunAuthorityGrantBase {
-  readonly kind: "leaf_model" | "conversation_history";
+  readonly kind: "leaf_model" | "conversation_history" | "context_compaction" | "compaction_summary";
 }
 
 export interface ToolAwareRunAuthorityGrant
   extends ModelOnlyRunAuthorityGrantBase {
   readonly callerPluginId: string;
   readonly capabilityName:
+    | "context.compact"
     | "model.infer"
     | "model.embed"
     | "image.generate"
@@ -390,6 +413,10 @@ export interface AgentSessionTurn {
   readonly acquiredArtifactsError?: string | null;
   /** Optional on older Core; null means usage could not be read. */
   readonly tokenUsage?: AgentSessionTokenUsage | null;
+  readonly contextCompaction?: {
+    readonly timestamp: string;
+    readonly progress: Readonly<Record<string, unknown>>;
+  } | null;
   readonly agentRunInvocationId: string | null;
   readonly jobId: string | null;
   readonly runId: string | null;
@@ -508,7 +535,8 @@ export type AgentSessionActivityKind =
   | "tool_started"
   | "tool_progress"
   | "tool_completed"
-  | "tool_failed";
+  | "tool_failed"
+  | "context_compaction";
 
 export type AgentSessionActivitySourceClass =
   | "core"
@@ -527,6 +555,9 @@ export interface AgentSessionActivity {
 }
 
 export interface AgentSessionLiveActivityItem {
+  readonly contextOperationId?: string;
+  readonly contextRevision?: number;
+  readonly contextTerminal?: boolean;
   readonly kind: Exclude<AgentSessionActivityKind, "output_text_delta" | "output_text_snapshot">;
   readonly sourceClass: AgentSessionActivitySourceClass;
   readonly text: string;

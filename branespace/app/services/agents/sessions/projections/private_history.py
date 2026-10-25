@@ -25,8 +25,7 @@ from branespace.kernel.domain.agents.sessions.history import (
     PrivateHistoryTurn,
 )
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
-    AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT,
+    CONVERSATION_HISTORY_PAGE_SIZE,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
@@ -71,7 +70,7 @@ def read_private_history_in_transaction(
     turns = session.turns.history_before(
         conversation_id=conversation_id,
         before_sequence=before_sequence,
-        limit=AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+        limit=CONVERSATION_HISTORY_PAGE_SIZE,
     )
     candidates = []
     for turn in turns:
@@ -94,39 +93,35 @@ def read_private_history_in_transaction(
             turn.output_content_object_id,
             turn.state,
         )
-        # The extra row only establishes truncation; it is never disclosed.
-        if len(candidates) < AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT:
-            try:
-                operation = read_managed_operation(session, transaction_scope, job_id=turn.job_id)
-            except ManagedTurnUnavailable:
-                raise AgentSessionUnavailable(
-                    "Conversation history facts are unavailable."
-                ) from None
-            origin = operation.origin
-            if (
-                operation.turn != turn
-                or origin.principal_id != principal_scope.principal_id
-                or origin.private_space_id != principal_scope.private_space_id
-                or origin.store_id != store_id
-            ):
-                raise AgentSessionUnavailable("Conversation history authority is inconsistent.")
-            _require_history_lineage(
-                session,
-                transaction_scope,
-                turn,
-                origin.history_id,
-                store_id=store_id,
-                history_id=history_id,
-            )
-            facts = validate_agent_run_facts(
-                runtime=session.runtime,
-                events=session.events,
-                relations=session.relations,
-                job_id=turn.job_id,
-            )
-            if facts.validation_state != turn.state or facts.errors:
-                raise AgentSessionUnavailable("Conversation history lifecycle is inconsistent.")
-            _require_canonical_graph(session, conversation_id, candidate)
+        try:
+            operation = read_managed_operation(session, transaction_scope, job_id=turn.job_id)
+        except ManagedTurnUnavailable:
+            raise AgentSessionUnavailable("Conversation history facts are unavailable.") from None
+        origin = operation.origin
+        if (
+            operation.turn != turn
+            or origin.principal_id != principal_scope.principal_id
+            or origin.private_space_id != principal_scope.private_space_id
+            or origin.store_id != store_id
+        ):
+            raise AgentSessionUnavailable("Conversation history authority is inconsistent.")
+        _require_history_lineage(
+            session,
+            transaction_scope,
+            turn,
+            origin.history_id,
+            store_id=store_id,
+            history_id=history_id,
+        )
+        facts = validate_agent_run_facts(
+            runtime=session.runtime,
+            events=session.events,
+            relations=session.relations,
+            job_id=turn.job_id,
+        )
+        if facts.validation_state != turn.state or facts.errors:
+            raise AgentSessionUnavailable("Conversation history lifecycle is inconsistent.")
+        _require_canonical_graph(session, conversation_id, candidate)
         candidates.append(candidate)
     materialized, selected = _materialize_bounded_conversation_history(
         branes=session.branes,
@@ -151,7 +146,7 @@ def read_private_history_in_transaction(
     return PrivateConversationHistory(
         conversation_id,
         values,
-        materialized.truncated,
+        len(turns) == CONVERSATION_HISTORY_PAGE_SIZE,
         values[0].accepted_event_sequence if values else None,
     )
 

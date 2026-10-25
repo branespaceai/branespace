@@ -1,8 +1,7 @@
-"""Versioned, metadata-only conversation selection and disclosure contracts.
+"""Complete metadata-only source coverage before model-aware preparation.
 
-V1 remains readable with its original completed-pair meaning. Current V2 adds
-only submitted text from failed/cancelled turns; exact scope digests prevent
-older grants from authorizing that broader disclosure.
+The application persists individual ordered records plus a count and digest;
+this validator describes the reconstructed selection, not one growing event.
 """
 
 from __future__ import annotations
@@ -13,23 +12,16 @@ from typing import Any
 from branespace.kernel.domain.agents.sessions.history_contracts import (
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_VERSION,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
-    LEGACY_SELECTION_SCHEMA_ID,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     _CONTEXT_SELECTION_EVENT_SEQUENCE_LIMIT,
     _CONTEXT_SELECTION_EXECUTION_PROFILES,
     _CONTEXT_SELECTION_PROVIDER_ID_PATTERN,
-    AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
-    AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
-    AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
     MAX_SESSION_SELECTION_BYTES,
     AgentSessionTurnValidationError,
     validate_object_id,
     validate_uuid,
-)
-from branespace.kernel.domain.agents.sessions.session_turns import (
-    context_selection_event_payload as legacy_context_selection_event_payload,
 )
 from branespace.kernel.domain.substrate.events import validate_payload
 
@@ -43,7 +35,7 @@ _CONTEXT_SELECTION_EVENT_KEYS = frozenset(
         "agent_provider_id",
         "agent_provider_plugin_id",
         "candidate_watermark",
-        "hard_limit_digest",
+        "selection_contract_digest",
         "truncated",
         "selected_turns",
     }
@@ -69,8 +61,6 @@ _CONTEXT_SELECTION_TURN_KEYS = frozenset(
 
 
 def context_selection_event_payload(value: Mapping[str, Any]) -> Mapping[str, Any]:
-    if isinstance(value, Mapping) and value.get("schema_id") == LEGACY_SELECTION_SCHEMA_ID:
-        return legacy_context_selection_event_payload(value)
     if not isinstance(value, Mapping):
         raise AgentSessionTurnValidationError("context selection event payload must be an object.")
     input_keys = frozenset(value.keys())
@@ -121,25 +111,22 @@ def context_selection_event_payload(value: Mapping[str, Any]) -> Mapping[str, An
     ):
         raise AgentSessionTurnValidationError("context selection candidate watermark is invalid.")
     if (
-        type(payload["hard_limit_digest"]) is not str
-        or payload["hard_limit_digest"] != AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST
+        type(payload["selection_contract_digest"]) is not str
+        or payload["selection_contract_digest"] != CONVERSATION_HISTORY_SELECTION_DIGEST
     ):
         raise AgentSessionTurnValidationError("context selection hard-limit digest is invalid.")
-    if type(payload["truncated"]) is not bool:
-        raise AgentSessionTurnValidationError("context selection truncated flag is invalid.")
+    if payload["truncated"] is not False:
+        raise AgentSessionTurnValidationError(
+            "context selection may not silently truncate history."
+        )
     selected_turns = payload.get("selected_turns")
-    if (
-        type(selected_turns) is not list
-        or len(selected_turns) > AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT
-    ):
+    if type(selected_turns) is not list:
         raise AgentSessionTurnValidationError("context selection turns are invalid.")
 
     normalized_turns: list[Mapping[str, Any]] = []
     selected_turn_ids: set[str] = set()
     selected_message_ids: set[str] = set()
     previous_event_sequence = 0
-    aggregate_object_bytes = 0
-    aggregate_text_characters = 0
     for position, turn in enumerate(selected_turns, start=1):
         if not isinstance(turn, Mapping) or frozenset(turn.keys()) != (
             _CONTEXT_SELECTION_TURN_KEYS
@@ -218,29 +205,14 @@ def context_selection_event_payload(value: Mapping[str, Any]) -> Mapping[str, An
                 normalized_turn[object_field],
             )
         turn_object_bytes = normalized_turn["turn_object_bytes"]
-        if (
-            type(turn_object_bytes) is not int
-            or not 1 <= turn_object_bytes <= AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT
-        ):
+        if type(turn_object_bytes) is not int or turn_object_bytes < 1:
             raise AgentSessionTurnValidationError(
                 "context selection turn object bytes are invalid."
             )
         turn_text_characters = normalized_turn["turn_text_characters"]
-        if (
-            type(turn_text_characters) is not int
-            or not 1 <= turn_text_characters <= AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT
-        ):
+        if type(turn_text_characters) is not int or turn_text_characters < 1:
             raise AgentSessionTurnValidationError(
                 "context selection turn text characters are invalid."
-            )
-        aggregate_object_bytes += turn_object_bytes
-        aggregate_text_characters += turn_text_characters
-        if (
-            aggregate_object_bytes > AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT
-            or aggregate_text_characters > AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT
-        ):
-            raise AgentSessionTurnValidationError(
-                "context selection turn aggregates exceed the hard limits."
             )
         normalized_turns.append(normalized_turn)
     payload["selected_turns"] = normalized_turns

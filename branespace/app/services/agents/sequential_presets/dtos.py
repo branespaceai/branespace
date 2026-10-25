@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE = "available"
@@ -20,6 +20,8 @@ class SequentialAgentRunCompositionPresetResult:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
     memory_mode: str
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None
@@ -54,6 +56,8 @@ class SequentialAgentRunCompositionPresetResultV5:
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None = field(default=None, kw_only=True)
+    compaction_provider_plugin_id: str | None = field(default=None, kw_only=True)
     memory_mode: str
     memory_plugin_id: str | None
     memory_recall_provider_id: str | None

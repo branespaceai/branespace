@@ -7,6 +7,8 @@ from typing import Any
 
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
+    decide_capability_invocation_command,
+    generic_capability_invocation_unsupported_reason,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE as PROVIDER_FAILED_ERROR_TYPE,
@@ -316,6 +318,39 @@ def _typed_model_inference_denied_result(
         capability_name=MODEL_INFER_CAPABILITY_NAME,
         requested_provider_id=requested_provider_id,
         invocation_state="unavailable",
+        invocation_reason=reason,
+        preparation=preparation,
+        request_envelope=None,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
+def generic_capability_denied_invocation_result(
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    command_origin: str,
+    requested_provider_id: str | None,
+    preparation: Any | None = None,
+) -> CapabilityProviderInvocationResult:
+    decision = decide_capability_invocation_command(command_origin=command_origin)
+    unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
+    if unsupported_reason is None:
+        raise ValueError("capability is not excluded from generic invocation.")
+    reason = unsupported_reason if decision.allowed else decision.reason
+    return CapabilityProviderInvocationResult(
+        app_home=None,
+        command_name=CAPABILITY_INVOCATION_COMMAND,
+        command_origin=decision.origin,
+        command_allowed=False,
+        command_reason=reason,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        requested_provider_id=requested_provider_id,
+        invocation_state="command_denied",
         invocation_reason=reason,
         preparation=preparation,
         request_envelope=None,

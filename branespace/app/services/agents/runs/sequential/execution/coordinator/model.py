@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from branespace.app.services.agents.debugging.attribution import capture_profile_coordinates
@@ -38,6 +39,7 @@ def _compose_sequential_model_callback(
     branes: BraneRegistryService,
     lifecycle: SequentialAgentMoveLifecycleOwner,
     model_input_capture=None,
+    activity_sink=None,
     storage,
 ) -> SequentialAgentModelCallback:
     capture_profile = None
@@ -56,9 +58,18 @@ def _compose_sequential_model_callback(
             )
         except Exception:
             pass  # Missing diagnostic attribution cannot fail execution.
+    from branespace.app.services.models.context.sources import source_from_turn_metadata
+
+    source = source_from_turn_metadata(
+        storage_provider=prepared.session._storage_provider,
+        request=prepared.semantic_input.request,
+        binding=prepared.session.binding.payload,
+        progress_sink=None if activity_sink is None else activity_sink.emit,
+        run_id=prepared.session.run.id,
+    )
     return SequentialAgentModelCallback(
         identity=_model_identity(prepared, metadata),
-        custody=prepared.model,
+        custody=replace(prepared.model, conversation_source=source),
         session=prepared.currentness,
         ledger=SequentialAgentModelFactLedgerAdapter(
             transactions=transactions,

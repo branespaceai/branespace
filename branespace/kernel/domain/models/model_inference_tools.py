@@ -53,31 +53,30 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 
 MODEL_INFER_TOOLS_CONTRACT_ID = "model.infer.tools.v1"
 MODEL_INFER_TOOLS_CONTRACT_DIGEST = (
-    "sha256:cf4eb3448dec1a4c23c96311733add8a2a9dc3a6394f871d246eb3f6e7c52556"
+    "sha256:51f863ff7ef23c0546abf6cd3f93819a2f17127be81246a84ad484fe7f1ddda9"
 )
 MODEL_INFER_TOOLS_SEMANTIC_PROFILE_ID = "model.infer.semantics.tools.v1"
 MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID = "model.infer.request.tools.v1"
 MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID = "model.infer.contextual_tools.v1"
 MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST = (
-    "sha256:9c55a29be9de091c987d096ae9e27c4912dfbe85f786b15ba4bb1e25131f7abd"
+    "sha256:8499261f12bc32761f27a67db60dc0542bc8bc7c5c2065eb37e10c69016ed6af"
 )
 MODEL_INFER_CONTEXTUAL_TOOLS_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v1"
 MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v1"
 MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID = "model.infer.contextual_tools.v2"
 MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST = (
-    "sha256:7e30ebd748ae99242ed60010f9b71297f12547e8250ebfa793c3bcd9e3912062"
+    "sha256:70aba9ac0a17fec557b4f773d1e3c1ad4e1d9b1ae6b524ae514776131fce6934"
 )
 MODEL_INFER_CONTEXTUAL_TOOLS_V2_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v2"
 MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v2"
 MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID = "model.infer.contextual_tools.v3"
 MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST = (
-    "sha256:bc67f8a7cd97b373c82e499cbefd9c70ee39f04e65a74a031f0b2a16bad8687b"
+    "sha256:a01c4d6cb891ce07fa2bf996c912d76832b580a9ffb710b216a865e5a06edc28"
 )
 MODEL_INFER_CONTEXTUAL_TOOLS_V3_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v3"
 MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v3"
 MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID = "model.infer.response.tools.v1"
 MODEL_INFER_TOOLS_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
-MAX_MODEL_INSTRUCTIONS_BYTES = 262_144
 
 _TOOL_FIELDS = frozenset({"tool_definitions", "tool_definition_set_digest", "tool_exchange"})
 _BASE_FIELDS = frozenset({"schema_version", "input", "generation", "model", "metadata"})
@@ -98,12 +97,20 @@ def validate_contextual_model_infer_tools_v2_request_payload(value: Any) -> Mapp
     )
 
 
+def _model_instructions(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise AgentToolContractValidationError("invalid_model_tools_request")
+    try:
+        value.encode("utf-8", errors="strict")
+    except UnicodeError:
+        raise AgentToolContractValidationError("invalid_unicode") from None
+    return value
+
+
 def validate_contextual_model_infer_tools_v3_request_payload(value: Any) -> Mapping[str, Any]:
     if not isinstance(value, Mapping) or "instructions" not in value:
         raise AgentToolContractValidationError("invalid_model_tools_request")
-    instructions = bounded_text(value["instructions"], MAX_MODEL_INSTRUCTIONS_BYTES, minimum=1)
-    if not instructions.strip():
-        raise AgentToolContractValidationError("invalid_model_tools_request")
+    instructions = _model_instructions(value["instructions"])
     context = {key: item for key, item in value.items() if key != "instructions"}
     validated = _validate_model_infer_tools_request_payload(
         context, contextual=True, schema_version=3, require_artifact=False
@@ -121,18 +128,14 @@ def _validate_model_infer_tools_request_payload(
     if type(value.get("schema_version")) is not int or value["schema_version"] != schema_version:
         raise AgentToolContractValidationError("invalid_model_tools_request")
     blocks = value.get("input")
-    if (
-        not isinstance(blocks, Sequence)
-        or isinstance(blocks, str | bytes)
-        or not 1 <= len(blocks) <= 16
-    ):
+    if not isinstance(blocks, Sequence) or isinstance(blocks, str | bytes) or not blocks:
         raise AgentToolContractValidationError("invalid_model_tools_request")
     generation = value.get("generation", {})
     if not isinstance(generation, Mapping):
         raise AgentToolContractValidationError("invalid_model_tools_request")
     if "max_output_tokens" in generation:
         maximum = generation["max_output_tokens"]
-        if type(maximum) is not int or not 1 <= maximum <= 262_144:
+        if type(maximum) is not int or maximum <= 0:
             raise AgentToolContractValidationError("invalid_model_tools_request")
     model = value.get("model", {})
     if not isinstance(model, Mapping):
@@ -309,15 +312,13 @@ class ModelInferenceToolsResponse:
 # Additive unified catalogue. Existing validators and published digest domains stay exact.
 MODEL_INFER_CONTEXTUAL_TOOLS_V4_CONTRACT_ID = "model.infer.contextual_tools.v4"
 MODEL_INFER_CONTEXTUAL_TOOLS_V4_CONTRACT_DIGEST = (
-    "sha256:66c2c222f29dea6ffb045925d4c53b5ad84dfa0a21cc862ec9d0ac07385cd395"
+    "sha256:0ff1e7d108a70a4baff6fdd101a9b414a349a17c2fb835bf3b578f5afc28b185"
 )
 MODEL_INFER_CONTEXTUAL_TOOLS_V4_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v4"
 MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v4"
 MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID = "model.infer.response.tools.v2"
 MAX_UNIFIED_TOOL_DEFINITIONS = 37
 MAX_UNIFIED_DEFINITION_BYTES = 1_048_576
-MAX_UNIFIED_EXCHANGE_ENTRIES = 1024
-MAX_UNIFIED_EXCHANGE_BYTES = 16_777_216
 MAX_OPERATION_ARGUMENT_BYTES = 524_288
 MAX_OPERATION_RESULT_BYTES = 3_145_728
 UNIFIED_OPERATION_ARGUMENTS_SCHEMA_ID = "agent.operation.arguments_schema.v1"
@@ -480,21 +481,14 @@ def validate_unified_tool_exchange(value: Any, definitions: Any) -> Any:
     tools = {entry["tool_alias"]: entry for entry in validate_unified_tool_definitions(definitions)}
     if not isinstance(value, Sequence) or isinstance(value, str | bytes):
         raise AgentToolContractValidationError("invalid_tool_exchange")
-    if len(value) > MAX_UNIFIED_EXCHANGE_ENTRIES:
-        raise AgentToolContractValidationError("tool_exchange_limit_exceeded")
     pending = None
     seen = set()
     stopped = False
     entries = []
-    encoded_bytes = 2
     schemas = {}
     for raw in value:
-        # Validate each bounded entry separately: legacy JSON arrays/nodes stay bounded,
-        # while this explicitly admitted outer sequence may contain 1024 entries.
-        entry = bounded_json_value(raw, maximum_bytes=MAX_UNIFIED_EXCHANGE_BYTES)
-        encoded_bytes += len(canonical_json_bytes(entry)) + bool(entries)
-        if encoded_bytes > MAX_UNIFIED_EXCHANGE_BYTES:
-            raise AgentToolContractValidationError("tool_exchange_limit_exceeded")
+        # Per-effect material stays bounded; complete history is model-budgeted.
+        entry = bounded_json_value(raw, maximum_bytes=6 * MAX_OPERATION_RESULT_BYTES + 4096)
         if stopped or not isinstance(entry, Mapping) or not set(entry) >= _EXCHANGE_BASE:
             raise AgentToolContractValidationError("invalid_tool_exchange")
         if type(entry["schema_version"]) is not int or entry["schema_version"] != 1:
@@ -574,9 +568,7 @@ def validate_contextual_model_infer_tools_v4_request_payload(value: Any) -> Mapp
         or value["schema_version"] != 4
     ):
         raise AgentToolContractValidationError("invalid_model_tools_request")
-    instructions = bounded_text(value["instructions"], MAX_MODEL_INSTRUCTIONS_BYTES, minimum=1)
-    if not instructions.strip():
-        raise AgentToolContractValidationError("invalid_model_tools_request")
+    _model_instructions(value["instructions"])
     definitions = validate_unified_tool_definitions(value["tool_definitions"])
     exchange = validate_unified_tool_exchange(value["tool_exchange"], definitions)
     # Reuse v3 input/generation/artifact validation without widening its tools contract.

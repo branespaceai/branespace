@@ -40,9 +40,10 @@ class PostgreSQLAgentRunCompositionPresetStore:
         self._connection.execute(
             """INSERT INTO agent_run_model_only_composition_presets
             (preset_id, display_name, agent_provider_id, agent_provider_plugin_id,
-             model_provider_id, model_provider_plugin_id, model_id, revision, status,
+             model_provider_id, model_provider_plugin_id, model_id,
+             compaction_provider_id, compaction_provider_plugin_id, revision, status,
              created_at, updated_at, deleted_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'active', %s, %s, NULL)""",
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'active', %s, %s, NULL)""",
             (
                 record.preset_id,
                 *_document_values(record.document),
@@ -61,6 +62,7 @@ class PostgreSQLAgentRunCompositionPresetStore:
             """UPDATE agent_run_model_only_composition_presets SET
             display_name = %s, agent_provider_id = %s, agent_provider_plugin_id = %s,
             model_provider_id = %s, model_provider_plugin_id = %s, model_id = %s,
+            compaction_provider_id = %s, compaction_provider_plugin_id = %s,
             revision = %s, status = 'active', updated_at = %s, deleted_at = NULL
             WHERE preset_id = %s AND status = 'active'""",
             (
@@ -213,6 +215,8 @@ def _document_values(document):
         document.model_provider_id,
         document.model_provider_plugin_id,
         document.model_id,
+        document.compaction_provider_id,
+        document.compaction_provider_plugin_id,
     )
 
 
@@ -239,6 +243,8 @@ def _record(row):
                 "model_provider_id",
                 "model_provider_plugin_id",
                 "model_id",
+                "compaction_provider_id",
+                "compaction_provider_plugin_id",
             )
         }
     )

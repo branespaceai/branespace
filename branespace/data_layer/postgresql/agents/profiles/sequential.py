@@ -41,6 +41,8 @@ _DOCUMENT_COLUMNS = (
     "model_provider_id",
     "model_provider_plugin_id",
     "model_id",
+    "compaction_provider_id",
+    "compaction_provider_plugin_id",
     "memory_mode",
     "memory_plugin_id",
     "memory_recall_provider_id",
@@ -197,7 +199,7 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
                 "INSERT INTO agent_run_sequential_composition_presets (preset_id,"
                 + ",".join(_DOCUMENT_COLUMNS)
                 + ",revision,status,created_at,updated_at,deleted_at) VALUES ("
-                + ",".join(["%s"] * 24)
+                + ",".join(["%s"] * (len(_DOCUMENT_COLUMNS) + 2))
                 + ",'active',%s,%s,NULL)",
                 (
                     record.preset_id,

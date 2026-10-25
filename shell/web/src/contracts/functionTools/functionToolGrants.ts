@@ -16,6 +16,8 @@ export interface RememberedToolConsentOperations {
 export type FunctionToolGrantRole =
   | "model_tools"
   | "conversation_context"
+  | "context_compaction"
+  | "compaction_summary"
   | "agent_use"
   | "leaf_effect"
   | "native_image_generation"

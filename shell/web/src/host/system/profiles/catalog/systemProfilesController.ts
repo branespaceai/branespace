@@ -68,6 +68,7 @@ export function createSystemProfilesController(
   const [agentProviderId, setAgentProviderId] = createSignal("");
   const [modelProviderId, setModelProviderId] = createSignal("");
   const [modelId, setModelId] = createSignal("");
+  const [compactionProviderId, setCompactionProviderId] = createSignal("");
   const [compositionDisplayName, setCompositionDisplayName] = createSignal("");
   const [memoryMode, setMemoryMode] = createSignal<"disabled" | "bound">(
     "disabled",
@@ -116,6 +117,7 @@ export function createSystemProfilesController(
     props,
     agenticProviders,
     agentProviderId,
+    compactionProviderId,
     modelProviderId,
     modelId,
     compositionDisplayName,
@@ -275,6 +277,7 @@ export function createSystemProfilesController(
         setRunFamily("sequential");
         setAgentProviderId(defaultSequential.agentProviderId);
         setModelProviderId(defaultSequential.modelProviderId);
+        setCompactionProviderId(defaultSequential.compactionProviderId ?? "");
         setModelId(defaultSequential.modelId);
         setMemoryMode(defaultSequential.memoryMode);
         setMemoryRecallProviderId(
@@ -294,6 +297,7 @@ export function createSystemProfilesController(
         setRunFamily("model-only");
         setAgentProviderId(defaultComposition.agentProviderId);
         setModelProviderId(defaultComposition.modelProviderId);
+        setCompactionProviderId(defaultComposition.compactionProviderId ?? "");
         setModelId(defaultComposition.modelId);
         setModelOptions([]);
       }
@@ -505,6 +509,7 @@ export function createSystemProfilesController(
     const operations = props.operations;
     const providers = agenticProviders();
     const options = sequentialOptions();
+    const compactor = providers?.compactionProviders?.find(item => item.providerId === compactionProviderId());
     const agentProvider = providers?.agentProviders.find(
       (candidate) => candidate.providerId === agentProviderId(),
     );
@@ -532,7 +537,7 @@ export function createSystemProfilesController(
     if (
       operations === undefined || (tools !== undefined && toolOperations === undefined) ||
       agentProvider === undefined ||
-      modelProvider === undefined ||
+      modelProvider === undefined || compactor === undefined ||
       modelOption === undefined ||
       computer === undefined ||
       (memoryMode() === "bound" && memory === undefined) ||
@@ -556,6 +561,8 @@ export function createSystemProfilesController(
           modelProviderId: modelProvider.providerId,
           modelProviderPluginId: modelProvider.providerPluginId,
           modelId: modelOption.modelId,
+          compactionProviderId: compactor.providerId,
+          compactionProviderPluginId: compactor.providerPluginId,
           memoryMode: memoryMode(),
           memoryPluginId: memory?.memoryPluginId ?? null,
           memoryRecallProviderId: memory?.memoryRecallProviderId ?? null,
@@ -596,6 +603,7 @@ export function createSystemProfilesController(
     const operations = props.operations;
     const providers = agenticProviders();
     const options = sequentialOptions();
+    const compactor = providers?.compactionProviders?.find(item => item.providerId === compactionProviderId());
     const agentProvider = providers?.agentProviders.find(
       (candidate) => candidate.providerId === agentProviderId(),
     );
@@ -623,7 +631,7 @@ export function createSystemProfilesController(
     if (
       operations === undefined || (tools !== undefined && toolOperations === undefined) ||
       agentProvider === undefined ||
-      modelProvider === undefined ||
+      modelProvider === undefined || compactor === undefined ||
       modelOption === undefined ||
       computer === undefined ||
       (memoryMode() === "bound" && memory === undefined) ||
@@ -649,6 +657,8 @@ export function createSystemProfilesController(
           modelProviderId: modelProvider.providerId,
           modelProviderPluginId: modelProvider.providerPluginId,
           modelId: modelOption.modelId,
+          compactionProviderId: compactor.providerId,
+          compactionProviderPluginId: compactor.providerPluginId,
           memoryMode: memoryMode(),
           memoryPluginId: memory?.memoryPluginId ?? null,
           memoryRecallProviderId: memory?.memoryRecallProviderId ?? null,
@@ -849,6 +859,7 @@ export function createSystemProfilesController(
   return {
     agenda,
     agentProviderId,
+    compactionProviderId,
     agenticProviders,
     busyPresetId,
     compositionDisplayName,
@@ -917,6 +928,7 @@ export function createSystemProfilesController(
     setModelId,
     setModelOptions,
     setModelProviderId,
+    setCompactionProviderId,
     setRunFamily,
     setSequentialOptions,
     setSequentialPresetError,

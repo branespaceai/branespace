@@ -865,7 +865,7 @@ def register(context):
         private = "private context initialization failure"
         with (
             patch(
-                "branespace.app.services.governance.capabilities.invocations.queries."
+                "branespace.app.services.governance.capabilities.invocations.membrane."
                 "ProviderInvocationContext",
                 side_effect=ValueError(private),
             ) as constructor,

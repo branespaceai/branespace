@@ -59,7 +59,7 @@ describe("explicit routing destination repair", () => {
     expect(purpose.value).toBe("Writing and explanations");
     expect(document.activeElement).toBe(purpose);
     expect(button("Next").disabled).toBe(false);
-    button("Next").click(); button("Finish").click();
+    button("Next").click(); button("Save and review access").click();
     await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
     expect(operations.replaceProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       profileId: "router", expectedRevision: "r1", fallbackAlias: "writing",

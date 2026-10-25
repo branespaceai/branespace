@@ -84,6 +84,7 @@ def model_provider_options_projection_from_result(
             ModelProviderOptionProjection(
                 model_id=option.model_id,
                 availability=option.availability,
+                context_facts=option.context_facts,
                 vector_space_digest=(
                     None if option.vector_space is None else option.vector_space.digest
                 ),
@@ -144,6 +145,7 @@ def model_provider_account_catalog_projection_from_result(
                 classification=model.classification,
                 owned_by=model.owned_by,
                 created_at=model.created_at,
+                context_facts=model.context_facts,
             )
             for model in result.models
         ),

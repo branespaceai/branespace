@@ -107,6 +107,8 @@ class AppAgentRunCompositionPresetEndpoint:
         model_provider_id: str,
         model_provider_plugin_id: str,
         model_id: str,
+        compaction_provider_id: str | None = None,
+        compaction_provider_plugin_id: str | None = None,
     ) -> AgentRunCompositionPresetMutationProjection:
         return self._run_mutation(
             lambda: create_agent_run_composition_preset(
@@ -117,6 +119,8 @@ class AppAgentRunCompositionPresetEndpoint:
                 model_provider_id=model_provider_id,
                 model_provider_plugin_id=model_provider_plugin_id,
                 model_id=model_id,
+                compaction_provider_id=compaction_provider_id,
+                compaction_provider_plugin_id=compaction_provider_plugin_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id=LOCAL_OPERATOR_ACTOR_ID,
             )
@@ -133,6 +137,8 @@ class AppAgentRunCompositionPresetEndpoint:
         model_provider_id: str,
         model_provider_plugin_id: str,
         model_id: str,
+        compaction_provider_id: str | None = None,
+        compaction_provider_plugin_id: str | None = None,
     ) -> AgentRunCompositionPresetMutationProjection:
         return self._run_mutation(
             lambda: replace_agent_run_composition_preset(
@@ -145,6 +151,8 @@ class AppAgentRunCompositionPresetEndpoint:
                 model_provider_id=model_provider_id,
                 model_provider_plugin_id=model_provider_plugin_id,
                 model_id=model_id,
+                compaction_provider_id=compaction_provider_id,
+                compaction_provider_plugin_id=compaction_provider_plugin_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id=LOCAL_OPERATOR_ACTOR_ID,
             )
@@ -276,6 +284,8 @@ def _preset_projection(
         model_provider_id=result.model_provider_id,
         model_provider_plugin_id=result.model_provider_plugin_id,
         model_id=result.model_id,
+        compaction_provider_id=result.compaction_provider_id,
+        compaction_provider_plugin_id=result.compaction_provider_plugin_id,
         revision=result.revision,
         status=result.status,
         created_at=result.created_at,

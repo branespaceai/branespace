@@ -479,6 +479,7 @@ class AgentSessionService:
         generation_id: str,
         authority_revalidator: AgentRunConversationHistoryAuthorityRevalidator,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
+        context_activity_sink=None,
     ) -> AgentRunConversationHistorySource:
         from branespace.app.services.agents.sessions.personal.history import (
             read_bounded_conversation_history,
@@ -490,6 +491,7 @@ class AgentSessionService:
             generation_id=generation_id,
             authority_revalidator=authority_revalidator,
             actor_id=actor_id,
+            context_activity_sink=context_activity_sink,
         )
 
     def settle_requested_cancellation(

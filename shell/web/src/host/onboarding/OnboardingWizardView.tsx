@@ -402,7 +402,7 @@ function PermissionsStep(props: { model: OnboardingWizardViewModel }) {
       description="Your defaults are saved. Review the conversation profile, then the conversation relevance and semantic indexing permissions below. Each permission remains separately revocable." />
     <section aria-label="Default conversation profile permissions">
       <h4>Conversation profile</h4>
-      <p>Allows the selected model to use bounded prior requests (including failed and cancelled turns), completed replies, and the memory and optional tools listed below. Authorizing does not send a prompt. Selected files may need additional authorization when attached.</p>
+      <p>Allows the selected model to use prior requests (including failed and cancelled turns), completed replies, and the memory and optional tools listed below. Context compaction retains private summaries in your selected database and makes separate, potentially billable summary calls to the selected model. Authorizing does not send a prompt. Selected files may need additional authorization when attached.</p>
       <Show when={profile.error()}>{text => <UiAlert severity="error">{text()}</UiAlert>}</Show>
       <Show when={profile.busy()}><UiLoadingIndicator label="Checking current profile permissions…" variant="linear" /></Show>
       <Show when={profile.authority()}>{authority => <>

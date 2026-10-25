@@ -6,22 +6,25 @@ import type { CompositionPreset } from "../../../../contracts/onboarding/onboard
 import { ROUTING_PROFILE_FAMILY, type RoutingProfile, type RoutingProfileOperations, type RoutingProfileReview } from "../../../../contracts/routing/routingProfiles";
 import { SystemProfilesPanel, type SetupProfileRequest } from "../catalog/SystemProfilesPanel";
 import { onboardingOperations } from "../../composition/systemSurfaceFixtures";
-import { CHOICES, OPTIONS, TOOL_OPTIONS, fixtureProfile } from "../../../../../test-support/functionTools";
+import { CHOICES, OPTIONS, TOOL_OPTIONS, UUID, fixtureProfile } from "../../../../../test-support/functionTools";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../../../../test-support/functionToolGrants";
-import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations, type FunctionToolGrantReview } from "../../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { RoutingProfileNavigationRequest } from "../../../../contracts/routing/profileNavigation";
 import { chooseProfileOption, profileControl } from "../configuration/profileTestControls";
 import { defaultCatalog, sequentialPresetV5, toolAuthority } from "../../../../modules/agentic/interactionFixtures/profiles.test.fixture";
 
+const COMPACTION_PROVIDER = vi.hoisted(() => ({ providerId: "fixture.compactor", providerPluginId: "fixture.compactor.plugin", capabilityName: "context.compact", riskClass: "high" }));
+const COMPACTION_SELECTION = { compactionProviderId: COMPACTION_PROVIDER.providerId, compactionProviderPluginId: COMPACTION_PROVIDER.providerPluginId };
 vi.mock("../../../../bridge/agents/agenticClient", async importOriginal => ({
   ...(await importOriginal<typeof import("../../../../bridge/agents/agenticClient")>()),
-  agenticRuntimeOperations: { listProviders: vi.fn().mockResolvedValue({ runtimeStarted: true, lifecycleError: null, activationError: null, agentProviders: [], modelProviders: [], embeddingProviders: [], memoryRecallProviders: [], memoryObserveProviders: [] }) },
+  agenticRuntimeOperations: { listProviders: vi.fn().mockResolvedValue({ runtimeStarted: true, lifecycleError: null, activationError: null, agentProviders: [], modelProviders: [], embeddingProviders: [], memoryRecallProviders: [], memoryObserveProviders: [], compactionProviders: [COMPACTION_PROVIDER] }) },
 }));
 const BASIC: CompositionPreset = { presetId: "basic", revision: "r1", displayName: "Writing", agentProviderId: "engine", agentProviderPluginId: "engine-plugin", modelProviderId: "model", modelProviderPluginId: "model-plugin", modelId: "writer", availability: "available", availabilityReason: null };
 const NATIVE = sequentialPresetV5({ presetId: "native-agent", displayName: "Weather and images", imageGenerationProviderId: "ai.branespace.provider.openai.image", imageGenerationProviderPluginId: "ai.branespace.provider.openai", imageGenerationModelId: "gpt-image-1", webSearchProviderId: "ai.branespace.provider.openai.web_search", webSearchProviderPluginId: "ai.branespace.provider.openai", webSearchModelId: "gpt-5.6" });
 const PROFILE: RoutingProfile = {
+  compactionProviderId: "fixture.compactor", compactionProviderPluginId: "fixture.compactor.plugin",
   family: ROUTING_PROFILE_FAMILY, profileId: "router", revision: "r1", status: "active", displayName: "Choose for me",
   routerProviderId: "router-provider", routerPluginId: "router-plugin", routerManifestDigest: "manifest", routerRuntimeArtifactRevision: "runtime", routerSettingsRevision: "settings",
   candidates: [{ alias: "basic", family: "agent.run.composition_preset.model_only.v1", presetId: BASIC.presetId, presetRevision: BASIC.revision, description: "Writing" },
@@ -42,6 +45,18 @@ const REVIEW: RoutingProfileReview = { profile: PROFILE, reviewId: "review", exp
 const disposers: (() => void)[] = [];
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); vi.restoreAllMocks(); });
 function button(label: string) { const value = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(item => (item.getAttribute("aria-label") ?? item.textContent?.trim()) === label); if (!value) throw new Error(`Missing ${label}`); return value; }
+function savedToolReview(profile: ReturnType<typeof fixtureProfile>): FunctionToolGrantReview {
+  const requirements = GRANT_REVIEW.requirements.map(item => ({ ...item, toolBindingId: item.toolBindingId === null ? null : profile.functionToolBindings[0]!.bindingId }));
+  const model = requirements[0]!;
+  return { ...GRANT_REVIEW, presetRevision: profile.revision, requirements: [
+    ...requirements.slice(0, 2),
+    { ...model, requirementId: UUID("c"), role: "context_compaction", destination: profile.compactionProviderId!, effectClass: "private_context_retention", dataEgressClass: "none",
+      grant: { ...model.grant, capabilityName: "context.compact", riskClass: "high", authorityScopeSchemaId: "context.compact.authority_scope.v1", authorityScopeDigest: `sha256:${"c".repeat(64)}` } },
+    { ...model, requirementId: UUID("d"), role: "compaction_summary",
+      grant: { ...model.grant, callerPluginId: profile.compactionProviderPluginId!, riskClass: "high", authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: `sha256:${"d".repeat(64)}` } },
+    ...requirements.slice(2),
+  ] };
+}
 function fixture(setup?: SetupProfileRequest, toolProfile = GRANT_PROFILE) {
   const granted = new Set<string>();
   const [request, setRequest] = createSignal<RoutingProfileNavigationRequest | undefined>(setup ? undefined : { id: "review", target: { profileId: PROFILE.profileId, expectedRevision: PROFILE.revision } });
@@ -132,13 +147,12 @@ describe("router destination review round trip", () => {
     expect(routing.authorize).not.toHaveBeenCalled(); expect(routing.replaceProfile).not.toHaveBeenCalled();
   });
   test("repairing a destination reviews saved permissions, then marks the original router candidate changed", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     const current = fixture(undefined, profile);
     current.toolProfiles.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
     current.grants.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
-    current.grants.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, presetRevision: saved.revision,
-      requirements: GRANT_REVIEW.requirements.map(item => ({ ...item, toolBindingId: item.toolBindingId === null ? null : saved.functionToolBindings[0]!.bindingId })) });
+    current.grants.inspectFunctionToolGrants.mockResolvedValue(savedToolReview(saved));
     current.grants.authorizeFunctionToolGrants.mockResolvedValue({ presetId: saved.presetId, presetRevision: saved.revision, operation: "authorize_all", duplicate: false });
     await vi.waitFor(() => expect(button(`Review permissions for ${profile.displayName}`).disabled).toBe(false));
     button(`Review permissions for ${profile.displayName}`).click(); button("Review current permissions").click();
@@ -146,12 +160,12 @@ describe("router destination review round trip", () => {
     button("Review profile tools").click();
     await vi.waitFor(() => expect(button("Next").disabled).toBe(false));
     button("Next").click(); button("Save and review permissions").click();
-    await vi.waitFor(() => expect(button("Allow 4 permissions").disabled).toBe(false));
+    await vi.waitFor(() => expect(button("Allow 6 permissions").disabled).toBe(false));
     expect(document.activeElement?.textContent).toBe("Confirm this profile’s access");
     expect(current.toolProfiles.replaceFunctionToolProfile).toHaveBeenCalledOnce();
     expect(current.grants.inspectFunctionToolGrants).toHaveBeenLastCalledWith(expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision }));
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
-    button("Allow 4 permissions").click();
+    button("Allow 6 permissions").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Access allowed"));
     expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedPresetRevision: saved.revision }));
     current.routing.review.mockResolvedValue({ ...REVIEW, destinations: REVIEW.destinations.map(item => item.alias === "agent" ? { ...item, state: "unavailable", reason: "routing_destination_revision_changed" } : item) });
@@ -310,17 +324,16 @@ describe("Finish update saved profile navigation", () => {
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
   });
   test("setup repair save continues to exact saved permissions before returning to setup", async () => {
-    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     const current = fixture({ id: "agent-save", family: profile.family, profileId: profile.presetId, expectedRevision: profile.revision, mode: "edit" }, profile);
     current.toolProfiles.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
-    current.grants.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, presetRevision: saved.revision,
-      requirements: GRANT_REVIEW.requirements.map(item => ({ ...item, toolBindingId: item.toolBindingId === null ? null : saved.functionToolBindings[0]!.bindingId })) });
+    current.grants.inspectFunctionToolGrants.mockResolvedValue(savedToolReview(saved));
     for (let step = 0; step < 5; step += 1) {
       await vi.waitFor(() => expect(button("Next").disabled).toBe(false)); button("Next").click();
     }
     button("Save and review permissions").click();
-    await vi.waitFor(() => expect(button("Allow 4 permissions").disabled).toBe(false));
+    await vi.waitFor(() => expect(button("Allow 6 permissions").disabled).toBe(false));
     expect(current.onSetupClose).not.toHaveBeenCalled();
     expect(current.grants.inspectFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision }));
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
@@ -377,13 +390,20 @@ describe("Finish update saved profile navigation", () => {
     expect(document.body.textContent).toContain("Allow model and conversation access");
     expect(document.body.textContent).not.toContain("Review current permissions");
   });
-  test("returns to setup after saving the exact Router revision", async () => {
+  test("reviews the exact saved Router revision before returning to setup", async () => {
     const { routing, onSetupClose } = fixture({ id: "router-edit", family: PROFILE.family, profileId: PROFILE.profileId, expectedRevision: PROFILE.revision, mode: "edit" });
+    const saved = { ...PROFILE, revision: "r2" };
+    routing.review.mockResolvedValue({ ...REVIEW, profile: saved });
     await vi.waitFor(() => expect(document.body.textContent).toContain("Edit routing profile"));
     await vi.waitFor(() => expect(document.body.textContent).toContain("Classifier:"));
-    button("Next").click(); button("Next").click(); button("Finish").click();
-    await vi.waitFor(() => expect(onSetupClose).toHaveBeenCalledOnce());
+    button("Next").click(); button("Next").click(); button("Save and review access").click();
+    await vi.waitFor(() => expect(button("Done").disabled).toBe(false));
+    expect(onSetupClose).not.toHaveBeenCalled();
     expect(routing.replaceProfile).toHaveBeenCalledWith(expect.objectContaining({ profileId: PROFILE.profileId, expectedRevision: PROFILE.revision }));
+    expect(routing.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ profileId: saved.profileId, expectedRevision: saved.revision }));
+    expect(routing.authorize).not.toHaveBeenCalled();
+    button("Done").click();
+    expect(onSetupClose).toHaveBeenCalledOnce();
     expect(routing.authorize).not.toHaveBeenCalled();
   });
   test("closing a pending Router inspection cannot reopen the child", async () => {

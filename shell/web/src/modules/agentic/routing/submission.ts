@@ -183,7 +183,16 @@ export class RoutingTurnController {
     renderNotice(elements.result, uncertain
       ? "Routing outcome is not confirmed. Checking the original request; your message will not be sent again."
       : this.#cancelStarted ? "Stop requested. Checking the original routing attempt."
-        : "Choosing a destination Profile…", uncertain ? "warning" : "working");
+        : this.contextStatus(), uncertain ? "warning" : "working");
+  }
+
+  private contextStatus(): string {
+    switch (this.#receipt?.contextCompaction?.progress.phase) {
+      case "measuring": return "Measuring context for the routing model…";
+      case "compacting": return "Compacting context for the routing model…";
+      case "selecting": return "Selecting recent context for the routing model…";
+      default: return "Choosing a destination Profile…";
+    }
   }
 
   private accept(receipt: RoutingSubmission): void {

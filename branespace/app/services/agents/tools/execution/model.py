@@ -79,6 +79,7 @@ from branespace.kernel.domain.models.model_inference_tools import (
     unified_tool_definition_set_digest,
 )
 from branespace.kernel.domain.models.model_invocations import MODEL_RESPONSE_CONTRACT_INVALID_REASON
+from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
@@ -124,6 +125,8 @@ class _BoundFunctionToolModel:
         configured_profile: PreparedFunctionToolProfile | None = None,
         model_input_capture=None,
         capture_profile=None,
+        conversation_source=None,
+        context_activity=None,
     ):
         if (
             type(document) is not SequentialAgentRunFunctionToolPresetDocument
@@ -201,6 +204,17 @@ class _BoundFunctionToolModel:
         self.home, self.roots, self.document = home, plugin_source_roots, document
         self.prepared, self.admission, self.custody = prepared, admission, custody
         self._configured_profile = configured_profile
+        self._conversation_source = conversation_source
+        self._pending_context = None
+        self._retained_tools = None
+        if conversation_source is not None and context_activity is not None:
+            self._conversation_source = replace(
+                conversation_source,
+                context_owner=replace(
+                    conversation_source.context_owner,
+                    progress_sink=context_activity.emit,
+                ),
+            )
         self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         if configured_profile is not None:
             self._require_configured_model()
@@ -354,6 +368,14 @@ class _BoundFunctionToolModel:
             raise ValueError("function_tool_model_profile_mismatch")
         profile._require_configuration_current()
         self.prepared._require_loaded_route(self.document)
+
+    @property
+    def history_text(self):
+        if self._conversation_source is None:
+            return ()
+        from branespace.app.services.models.context.agent_layout import history_reference
+
+        return (history_reference(self._conversation_source),)
 
     def request(
         self, texts, artifacts, generation, exchange, *, text_composition=None, instructions=None
@@ -518,6 +540,71 @@ class _BoundFunctionToolModel:
             request_envelope=envelope,
         )
 
+        native = context_journal = validate_connection = None
+        if (
+            self._conversation_source is not None
+            and self._conversation_source.context_owner is not None
+        ):
+            from branespace.app.services.models.context.agent_layout import AgentContextLayout
+            from branespace.app.services.models.context.composition import (
+                prepare_conversation_request,
+            )
+            from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+
+            if self._conversation_source is None:
+                raise SequentialAgentModelCallbackUnavailable("unavailable")
+            from branespace.app.services.models.context.tool_retention import RetainedToolContext
+
+            if self._retained_tools is None:
+                self._retained_tools = RetainedToolContext(
+                    self._conversation_source.context_owner,
+                    self.identity.run_id,
+                )
+
+            def retain_sources(require_authority):
+                return self._retained_tools.units(
+                    request.payload["tool_exchange"],
+                    disclosure_move_id=move.id,
+                    disclosure_invocation_id=context.invocation_id,
+                    require_authority=require_authority,
+                )
+
+            context_layout = AgentContextLayout.capture(
+                source=self._conversation_source,
+                layout=layout,
+                updates=updates,
+                build_request=lambda texts: self.request(
+                    texts,
+                    artifacts,
+                    generation,
+                    exchange,
+                    text_composition=layout.text_composition,
+                    instructions="\n\n".join(layout.instruction_texts)
+                    if layout.instruction_texts
+                    else None,
+                ),
+            )
+            try:
+                native, context_journal, validate_connection = prepare_conversation_request(
+                    layout=context_layout,
+                    home=self.home,
+                    roots=self.roots,
+                    runtime=self.prepared.generation,
+                    request=envelope,
+                    model_scope=self.admission.model_scope,
+                    require_model_current=current,
+                    vault=self.vault,
+                    retain_sources=retain_sources,
+                    usage_scope=AgentRunStatsScope(
+                        self.identity.invocation_id, self.identity.job_id, self.identity.run_id
+                    ),
+                )
+            except CompactionOutcomeUnknown:
+                raise SequentialMoveOutcomeUnknown("context_compaction_outcome_unknown") from None
+            request = self.request_type(native.payload)
+            envelope = replace(envelope, payload=request.payload)
+            preparation = replace(preparation, request_envelope=envelope)
+
         fence_unknown = False
 
         def pre_handler():
@@ -544,6 +631,8 @@ class _BoundFunctionToolModel:
 
         def authority_guard():
             current()
+            if native is not None:
+                native.require_dispatch()
             return True
 
         try:
@@ -560,6 +649,8 @@ class _BoundFunctionToolModel:
                 provider_exception_is_outcome_unknown=True,
                 pre_handler_check=pre_handler,
                 operation_authority_guard=authority_guard,
+                native_model_request=None if native is None else native.native_request,
+                connection_record_validator=validate_connection,
             )
         except BaseException:
             report_invocation_failure(
@@ -607,7 +698,38 @@ class _BoundFunctionToolModel:
                 outcome=classified[0].invocation_state,
                 code=classified[0].provider_error_reason,
             )
+        if native is not None:
+            self._pending_context = (context.invocation_id, native, context_journal)
         return classified
+
+    def record_context_use(self, context):
+        pending, self._pending_context = self._pending_context, None
+        if pending is None:
+            return
+        invocation_id, native, journal = pending
+        if invocation_id != context.invocation_id:
+            raise SequentialMoveOutcomeUnknown("context_model_identity_changed")
+        from branespace.kernel.domain.models.model_invocations import (
+            MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+            MODEL_INVOCATION_FAILED_EVENT_TYPE,
+            MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+        )
+
+        with self._storage.read_snapshot():
+            terminal = self._storage.events.list_events_by_type(
+                event_types=(
+                    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+                    MODEL_INVOCATION_FAILED_EVENT_TYPE,
+                    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+                ),
+                invocation_id=invocation_id,
+            )
+        if len(terminal) != 1:
+            raise SequentialMoveOutcomeUnknown("context_model_terminal_unknown")
+        try:
+            journal.record_model_use(native, terminal[0])
+        except Exception:
+            raise SequentialMoveOutcomeUnknown("context_model_lineage_unknown") from None
 
 
 def _classify_model_response(raw, *, response_type=ModelInferenceToolsResponse):

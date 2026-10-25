@@ -121,6 +121,7 @@ class SequentialComputerDeferredResult:
         "_persistence",
         "_response",
         "_used",
+        "_delivery_observer",
     )
 
     def __init__(
@@ -148,6 +149,12 @@ class SequentialComputerDeferredResult:
         self._response = response
         self._owner_thread_id = get_ident()
         self._used = False
+        self._delivery_observer = None
+
+    def observe_delivery(self, observer):
+        if self._used or self._delivery_observer is not None or not callable(observer):
+            raise RuntimeError("Computer delivery observer is unavailable.")
+        self._delivery_observer = observer
 
     def materialize_for_callback_delivery(self) -> Mapping[str, Any]:
         """Strictly reread T2 facts and create the sole worker-visible copy."""
@@ -191,6 +198,9 @@ class SequentialComputerDeferredResult:
             SEQUENTIAL_COMPUTER_CALLBACK_RESULT_MAX_CANONICAL_BYTES
         ):
             raise RuntimeError("sequential computer callback result exceeds its limit.")
+        if self._delivery_observer is not None:
+            self._delivery_observer(value)
+            self._delivery_observer = None
         return value
 
     def __repr__(self) -> str:

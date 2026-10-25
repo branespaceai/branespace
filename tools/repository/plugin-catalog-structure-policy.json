@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "max_entries": 15,
+  "max_source_lines": 1000,
+  "source_suffixes": [
+    ".py",
+    ".pyi",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".c",
+    ".h",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".hpp",
+    ".cs",
+    ".java",
+    ".kt",
+    ".kts",
+    ".rs",
+    ".go",
+    ".swift",
+    ".m",
+    ".mm",
+    ".rb",
+    ".php",
+    ".sql",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".ps1",
+    ".lua",
+    ".vue",
+    ".svelte",
+    ".html",
+    ".css",
+    ".scss",
+    ".sass",
+    ".less",
+    ".r",
+    ".jl",
+    ".ex",
+    ".exs",
+    ".erl",
+    ".hrl",
+    ".scala",
+    ".clj",
+    ".cljs",
+    ".cljc",
+    ".fs",
+    ".fsx",
+    ".hs",
+    ".lhs",
+    ".ml",
+    ".mli",
+    ".pl",
+    ".pm",
+    ".groovy",
+    ".dart",
+    ".zig",
+    ".ino",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".xml",
+    ".tf",
+    ".tfvars",
+    ".cmake"
+  ],
+  "source_names": [
+    "Dockerfile",
+    "Makefile",
+    "CMakeLists.txt",
+    "Justfile",
+    "Rakefile",
+    "Gemfile"
+  ],
+  "ignored_names": [
+    {
+      "name": ".git",
+      "reason": "Version-control metadata, not project source"
+    },
+    {
+      "name": ".hg",
+      "reason": "Version-control metadata, not project source"
+    },
+    {
+      "name": ".svn",
+      "reason": "Version-control metadata, not project source"
+    },
+    {
+      "name": "__pycache__",
+      "reason": "Generated Python bytecode cache"
+    },
+    {
+      "name": ".DS_Store",
+      "reason": "Generated macOS directory metadata"
+    }
+  ],
+  "ignored_suffixes": [
+    ".pyc"
+  ],
+  "convention_files": [
+    {
+      "name": "__init__.py",
+      "reason": "Python package marker; exempt from mixed-content only, still counted and line-checked"
+    },
+    {
+      "name": "plugin.json",
+      "reason": "Required root manifest for inert plugin discovery; counted and line-checked."
+    },
+    {
+      "name": "README.md",
+      "reason": "Root plugin documentation alongside its implementation and tests; counted and line-checked."
+    }
+  ],
+  "excluded_paths": [],
+  "exceptions": [
+    {
+      "path": ".",
+      "rule": "max-entries",
+      "limit": 56,
+      "reason": "Independent branespace_plugins catalog: 55 existing entries plus context.compaction. This policy applies with that repository as --root; no other legacy violation is approved.",
+      "approved_by": "Ivan Sivak (explicit approval in compaction implementation conversation, 2026-10-25)",
+      "review_on": "2026-11-01"
+    }
+  ]
+}

@@ -92,6 +92,7 @@ class ProviderHandlerReference:
     capability_name: str
     handler: ProviderHandler
     accepts_context: bool = False
+    model_request_preparer: Callable[[Any, Any], Any] | None = field(default=None, repr=False)
     _runtime_artifact_snapshot: object | None = field(
         default=None,
         repr=False,
@@ -116,6 +117,11 @@ class ProviderHandlerReference:
         )
         if not callable(self.handler):
             raise TypeError("provider handler must be callable.")
+        if self.model_request_preparer is not None:
+            if self.capability_name != "model.infer":
+                raise TypeError("model request preparation requires model.infer")
+            validate_model_provider_options_resolver(self.model_request_preparer)
+
         object.__setattr__(
             self,
             "accepts_context",

@@ -1,0 +1,167 @@
+"""Compose exact consumer custody, compactor policy and independent summary effects."""
+
+from dataclasses import asdict, replace
+
+from branespace.app.services.governance.capabilities.invocations.handler_selection import (
+    selected_provider_handler,
+)
+from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+from .cache import reusable_context
+from .journal import ContextJournal
+from .measurement import ModelMeasurementSession
+from .preparation import NativeRequestBudget, prepare_context_request
+from .provider import BoundCompactionProvider
+from .summary import BoundSummaryModel, summary_request
+
+
+def prepare_conversation_request(
+    *,
+    layout,
+    home,
+    roots,
+    runtime,
+    request,
+    model_scope,
+    require_model_current,
+    activity_sink=None,
+    vault=None,
+    retain_sources=None,
+    usage_scope=None,
+):
+    owner = layout.owner
+    record = owner.require_current()
+    document = record.document
+    mode = getattr(document, "context_strategy", "compact")
+    if document.compaction_provider_id is None:
+        raise ContextBudgetError("select a context compaction provider in this Profile")
+    if request is None:
+        raise ContextBudgetError("model invocation authority unavailable")
+
+    def current():
+        owner.require_current()
+        reason = require_model_current()
+        if reason is not None:
+            raise ContextBudgetError("model authority changed")
+
+    compactor = BoundCompactionProvider(
+        home=home,
+        roots=roots,
+        runtime=runtime,
+        storage_provider=owner.storage_provider,
+        caller_plugin_id=request.caller_plugin_id,
+        provider_id=document.compaction_provider_id,
+        plugin_id=document.compaction_provider_plugin_id,
+        command_origin=request.command_origin,
+        require_current=current,
+        profile_record=record,
+        require_profile_current=owner.require_in_session,
+        vault=vault,
+    )
+    if retain_sources is not None:
+        # Retention is itself a separately granted effect. Model admission does
+        # not authorize it, and no source is saved before exact compactor admission.
+        retained = retain_sources(compactor.require_in_session)
+        compactor.require_current()
+        layout = replace(layout, units=(*layout.units, *retained))
+    activation = next(
+        (
+            item
+            for item in runtime.activated_manifest_digests
+            if item.plugin_id == request.selected_provider_plugin_id
+        ),
+        None,
+    )
+    if activation is None:
+        raise ContextBudgetError("model release unavailable")
+    measurement = ModelMeasurementSession(
+        home=home,
+        roots=roots,
+        storage_provider=owner.storage_provider,
+        handler=selected_provider_handler(runtime.provider_handlers, request_envelope=request),
+        envelope=request,
+        authority_scope=model_scope,
+        require_current=compactor.require_current,
+        release_revision=activation.runtime_artifact_revision,
+        vault=vault,
+        streaming=activity_sink is not None,
+    )
+    # Discover the exact model constraints with protected input first. Avoid
+    # disclosing the original full history merely to rediscover known limits.
+    model_budget = NativeRequestBudget(measurement, layout.render(()))
+    units, summary_sources = (
+        reusable_context(
+            owner,
+            layout.units,
+            target=model_budget.target,
+            compactor=compactor,
+            profile_revision=record.revision,
+        )
+        if mode == "compact"
+        else (layout.units, {})
+    )
+    journal = ContextJournal.begin(
+        storage_provider=owner.storage_provider,
+        principal=owner.principal,
+        conversation_id=owner.conversation_id,
+        actor_id=request.caller_plugin_id,
+        require_current=compactor.require_current,
+        model_target=model_budget.target,
+        compaction_provider_id=document.compaction_provider_id,
+        profile_revision=record.revision,
+        **owner.journal_parent,
+        process_generation=owner.generation_id,
+        compaction_revision=compactor.configuration_revision,
+    )
+
+    def summary_factory():
+        summary = BoundSummaryModel(
+            home=home,
+            roots=roots,
+            runtime=runtime,
+            storage_provider=owner.storage_provider,
+            compactor_plugin_id=document.compaction_provider_plugin_id,
+            model_provider_id=request.selected_provider_id,
+            model_plugin_id=request.selected_provider_plugin_id,
+            model_id=owner.model_id,
+            command_origin=request.command_origin,
+            require_current=compactor.require_current,
+            vault=vault,
+            usage_scope=usage_scope,
+        )
+        summary.journal = journal
+        return NativeRequestBudget(summary.measurement, summary.initial_payload), summary.invoke
+
+    def progress(value):
+        if owner.progress_sink is not None:
+            owner.progress_sink(
+                "context_compaction",
+                {key: item for key, item in asdict(value).items() if item is not None},
+            )
+
+    result = prepare_context_request(
+        units=units,
+        render=layout.render,
+        model_budget=model_budget,
+        summary_budget=None,
+        summary_factory=summary_factory if mode == "compact" else None,
+        summary_request=lambda units, instructions, output: summary_request(
+            owner.model_id,
+            units,
+            instructions,
+            output,
+        ),
+        invoke_summary=None,
+        invoke_compactor=compactor.invoke,
+        journal=journal,
+        plugin_settings=compactor.settings,
+        require_current=compactor.require_current,
+        validate_source=owner.validate_source,
+        require_authority=compactor.require_in_session,
+        mode=mode,
+        recent_token_limit=getattr(document, "recent_context_tokens", None),
+        progress_sink=progress,
+        summary_sources=summary_sources,
+        requested_output_tokens=request.payload.get("generation", {}).get("max_output_tokens"),
+    )
+    return result, journal, measurement.validate_connection

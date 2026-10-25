@@ -39,6 +39,10 @@ export function functionToolGrantReviewMatchesProfile(
   const expected = [
     { role: "model_tools", caller: profile.agentProviderPluginId, binding: null },
     { role: "conversation_context", caller: profile.agentProviderPluginId, binding: null },
+    ...(profile.compactionProviderId ? [
+      { role: "context_compaction", caller: profile.agentProviderPluginId, binding: null },
+      { role: "compaction_summary", caller: profile.compactionProviderPluginId, binding: null },
+    ] : []),
     ...profile.functionToolBindings.flatMap((tool) => [
       { role: "agent_use", caller: profile.agentProviderPluginId, binding: tool.bindingId },
       { role: "leaf_effect", caller: profile.agentProviderPluginId, binding: tool.bindingId },
@@ -55,6 +59,11 @@ export function functionToolGrantReviewMatchesProfile(
     ]),
   ];
   return (
+    (!profile.compactionProviderId || (
+      required[2]?.destination === profile.compactionProviderId &&
+      required[3]?.destination === required[0]?.destination &&
+      required[3]?.dataEgressClass === required[0]?.dataEgressClass
+    )) &&
     review.computerSelectionId === profile.computerSelectionId &&
     review.presetId === profile.presetId &&
     review.presetRevision === profile.revision &&

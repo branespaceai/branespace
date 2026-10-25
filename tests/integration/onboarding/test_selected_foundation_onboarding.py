@@ -80,7 +80,7 @@ class SelectedFoundationContract:
             )
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["state"], "configured")
-            self.assertFalse(response.json()["restart_required"])
+            self.assertFalse(response.json()["restart_required"], response.text)
             listing = list_sequential_agent_run_composition_presets(
                 home=self.home, storage_provider=self.provider
             )
@@ -93,6 +93,9 @@ class SelectedFoundationContract:
             self.assertEqual(preset.family, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5)
             self.assertEqual(preset.memory_mode, "bound")
             self.assertEqual(preset.model_id, fixture.MODEL_ID)
+            self.assertEqual(
+                preset.compaction_provider_id, "ai.branespace.context.compaction.default"
+            )
             self.assertEqual(preset.revision, listing.default.preset_revision)
             self.assertIsNotNone(preset.computer_selection_id)
             status = client.get("/api/v1/onboarding", headers=fixture.AUTHORIZATION)

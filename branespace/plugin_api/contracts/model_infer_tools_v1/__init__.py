@@ -1,7 +1,6 @@
 """Exact tool-aware inference packages; no tool, model, or result-release authority."""
 
 from branespace.kernel.domain.models.model_inference_tools import (
-    MAX_MODEL_INSTRUCTIONS_BYTES,
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
@@ -38,7 +37,6 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 )
 
 __all__ = (
-    "MAX_MODEL_INSTRUCTIONS_BYTES",
     "MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST",
     "MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID",
     "MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID",

@@ -8,10 +8,8 @@ from typing import Any
 
 from branespace.kernel.domain.agents.sessions.history_contracts import (
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
     CONVERSATION_HISTORY_DISCLOSURE_CLASS,
-    LEGACY_DISCLOSURE_CLASS,
-    LEGACY_SELECTION_SCHEMA_ID,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
     valid_history_disclosure,
 )
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
@@ -458,15 +456,10 @@ class FunctionToolContextEgressAuthorityScope:
         if version == 5:
             if classification != CONVERSATION_HISTORY_DISCLOSURE_CLASS or selection != {
                 "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-                "digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+                "digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
             }:
                 _invalid()
-        elif (
-            classification == LEGACY_DISCLOSURE_CLASS
-            and selection["schema_id"] == LEGACY_SELECTION_SCHEMA_ID
-        ):
-            require_digest(selection["digest"])
-        elif version != 4 or not valid_history_disclosure(classification, selection):
+        elif not valid_history_disclosure(classification, selection):
             _invalid()
         artifacts = _object(value["artifact_selection_contract"], {"schema_id", "digest"})
         if artifacts["schema_id"] != "conversation.turn.artifact_context_selection.v1":

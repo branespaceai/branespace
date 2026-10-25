@@ -91,6 +91,40 @@ def shell_web_required_source(sources: Mapping[str, str], relative_path: str) ->
         raise FileNotFoundError(SHELL_WEB_SRC_ROOT / relative_path) from None
 
 
+def source_without_managed_recipient_scope(relative_path: str, source: str) -> str:
+    """ADR-134/174 recipient disclosure is not a model-authority mutation surface."""
+    projections = {
+        "bridge/onboarding/managedQueueCodec.ts",
+        "contracts/onboarding/managedQueue.ts",
+        "host/workspace/managed/ManagedAttachmentComposer.tsx",
+        "host/workspace/managed/managedFixtures.tsx",
+    }
+    if relative_path not in projections:
+        return source
+
+    # Admit the exact closed recipient schema, field declarations and reads. Preserve
+    # transport strings, comments, template literals and similarly named symbols.
+    # In particular, a URL containing model_authority_scope is still a candidate.
+    pattern = re.compile(
+        r'(?P<schema>\brecord\(\s*value\s*,\s*\[\s*"conversation_id"\s*,'
+        r'\s*"preset_id"\s*,\s*"preset_revision"\s*,\s*"model_authority_scope"\s*,'
+        r'\s*"recipient_digest"\s*\]\s*\))'
+        r"""|(?P<literal>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"""
+        r"|//[^\n]*|/\*[\s\S]*?\*/)"
+        r"|(?P<field>(?<=\.)model_authority_scope(?![\w$]|\s*\()"
+        r"|(?<![\w$])model_authority_scope(?=\s*[?:]))"
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        if match.group("schema") and relative_path == "bridge/onboarding/managedQueueCodec.ts":
+            return match.group().replace('"model_authority_scope"', '"recipient_scope"')
+        if match.group("field"):
+            return "recipient_scope"
+        return match.group()
+
+    return pattern.sub(replace, source)
+
+
 def shell_web_package_json() -> Mapping[str, object]:
     return json.loads(SHELL_WEB_PACKAGE_JSON.read_text(encoding="utf-8"))
 

@@ -24,7 +24,7 @@
           {
             "steward_plugin_id": "ai.branespace.core.models",
             "contract_id": "model.infer.contextual.v1",
-            "contract_digest": "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397"
+            "contract_digest": "sha256:40b02e8518d103cf3fd3a879f8c52c6f96093ef61f065347c6bcd4f871df1147"
           }
         ]
       },

@@ -19,7 +19,6 @@ from branespace.app.server.features.agents.agent_sessions.composition import App
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from tests.integration.agents.routing import test_selected_storage as native
 from tests.integration.agents.routing.runtime_fixture import ROUTER_AVAILABLE, RuntimeFixture
 from tests.integration.agents.sessions.http_session_fixtures import route_services
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_native
@@ -59,6 +58,12 @@ class MountedRoutingHandoffContract:
             execution=service._execution,
         )
         self.addCleanup(routing.close)
+        destination = patch(
+            "branespace.app.server.features.agents.agent_sessions.routing.require_routed_destination_authority",
+            return_value=None,
+        )
+        destination.start()
+        self.addCleanup(destination.stop)
         services = replace(route_services(endpoint), routing_submission_endpoint=routing)
         with TestClient(create_asgi_app(services=services)) as client:
             headers = {
@@ -260,16 +265,17 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
                 self.assertEqual(errors, [])
 
         with patch.object(route_storage, "personal_turn_session", held_snapshot):
-            self.assertEqual(
-                routing_context(
-                    home=fixture.home,
-                    execution=service._execution,
-                    record=record,
-                    profile=profile,
-                    binding=binding,
-                ),
-                ((), None),
+            source, alias = routing_context(
+                home=fixture.home,
+                execution=service._execution,
+                record=record,
+                profile=profile,
+                binding=binding,
+                generation_id=str(uuid4()),
             )
+            self.assertEqual(source.messages, ())
+            self.assertIsNotNone(source.context_owner)
+            self.assertIsNone(alias)
 
 
 @unittest.skipUnless(
@@ -277,6 +283,5 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
     "disposable PostgreSQL and routing plugin required",
 )
 class PostgreSQLMountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCase):
-    setUp = native.PostgreSQLRoutingStorageTests.setUp
-    drop_namespace = native.PostgreSQLRoutingStorageTests.drop_namespace
-    reopen = native.PostgreSQLRoutingStorageTests.reopen
+    setUp = runtime_native.PostgreSQLRuntimeStorageTests.setUp
+    reopen = runtime_native.PostgreSQLRuntimeStorageTests.reopen

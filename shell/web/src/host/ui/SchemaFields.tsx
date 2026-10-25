@@ -1,5 +1,5 @@
 import { Button, Checkbox, Icon, NumberField, Select, TextField } from "@brane-uikit";
-import { For, Show, createSignal, onMount } from "solid-js";
+import { For, Index, Show, createSignal, onMount } from "solid-js";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { CapabilityModelSelector, modelSelectorCapability, type CapabilityModelOptionsOperations } from "./CapabilityModelSelector";
 import "./schema-fields.css";
@@ -47,6 +47,24 @@ export function schemaValuesIssue(
     if (required.includes(name) && (value === undefined || value === ""))
       return `${label} is required.`;
     if (value === undefined) continue;
+    if (field.type === "object") {
+      if (!jsonObject(value)) return `${label} has an invalid value.`;
+      const issue = schemaValuesIssue(field, value);
+      if (issue) return `${label}: ${issue}`;
+    }
+    if (field.type === "array") {
+      if (!Array.isArray(value)) return `${label} must be a list.`;
+      if ((typeof field.minItems === "number" && value.length < field.minItems) ||
+          (typeof field.maxItems === "number" && value.length > field.maxItems))
+        return `Check the number of entries in ${label.toLowerCase()}.`;
+      if (jsonObject(field.items) && field.items.type === "object") {
+        for (const [index, row] of value.entries()) {
+          if (!jsonObject(row)) return `${label}, entry ${index + 1} has an invalid value.`;
+          const issue = schemaValuesIssue(field.items, row);
+          if (issue) return `${label}, entry ${index + 1}: ${issue}`;
+        }
+      }
+    }
     if (
       typeof field.type === "string" &&
       ["string", "boolean", "number", "integer"].includes(field.type) &&
@@ -85,7 +103,8 @@ export function SchemaFields(props: {
   const supported = (field: Record<string, JsonValue>): boolean =>
     field["x-branespace-options"] !== undefined ? !!props.modelOptions && !!modelSelectorCapability(field) :
     ["string", "boolean", "number", "integer"].includes(String(field.type)) ||
-    (field.type === "object" && jsonObject(field.properties) && schemaFields(field).every(([, child]) => supported(child)));
+    (field.type === "object" && jsonObject(field.properties) && schemaFields(field).every(([, child]) => supported(child))) ||
+    (field.type === "array" && jsonObject(field.items) && field.items.type === "object" && supported(field.items));
   const simple = () => fields().every(([, field]) => supported(field));
   function change(name: string, value: JsonValue | undefined) {
     const next = { ...props.values };
@@ -113,6 +132,26 @@ export function SchemaFields(props: {
       const capability = modelSelectorCapability(field);
       if (capability && props.modelOptions) return <CapabilityModelSelector label={label} description={description()} capability={capability}
         required={required()} value={props.values[name]} operations={props.modelOptions} disabled={props.disabled} onChange={value => change(name, value)} />;
+      if (field.type === "array" && jsonObject(field.items)) {
+        const itemSchema = field.items;
+        const rows = () => Array.isArray(props.values[name]) ? props.values[name] as JsonValue[] : [];
+        return <fieldset class="schema-field-list" disabled={props.disabled}>
+          <legend class="br-label">{label}{required() ? " *" : ""}</legend>
+          <Show when={description()}>{text => <p class="schema-field__description">{text()}</p>}</Show>
+          <Index each={rows()}>{(row, index) => <fieldset class="schema-model-selector">
+            <legend class="br-label">Entry {index + 1}</legend>
+            <SchemaFields schema={itemSchema} values={jsonObject(row()) ? row() as Record<string, JsonValue> : {}}
+              modelOptions={props.modelOptions} disabled={props.disabled}
+              onChange={value => change(name, rows().map((item, position) => position === index ? value : item))} />
+            <Button variant="quiet" size="small" type="button" disabled={props.disabled || (typeof field.minItems === "number" && rows().length <= field.minItems)}
+              aria-label={`Remove ${label.toLowerCase()} entry ${index + 1}`}
+              onClick={() => change(name, rows().filter((_, position) => position !== index))}>Remove entry</Button>
+          </fieldset>}</Index>
+          <Button variant="secondary" size="small" type="button" disabled={props.disabled || (typeof field.maxItems === "number" && rows().length >= field.maxItems)}
+            aria-label={`Add ${label.toLowerCase()} entry`}
+            onClick={() => change(name, [...rows(), schemaDefaults(itemSchema)])}>Add entry</Button>
+        </fieldset>;
+      }
       if (field.type === "object") return <fieldset class="schema-model-selector" disabled={props.disabled}>
         <legend class="br-label">{label}{required() ? " *" : ""}</legend>
         <Show when={description()}>{text => <p class="schema-field__description">{text()}</p>}</Show>

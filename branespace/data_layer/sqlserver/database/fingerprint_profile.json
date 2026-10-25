@@ -1,8 +1,8 @@
 {
-  "catalog_digest": "ae207b873c50f1d0515ade609b1fd2a22a96b21008abc48c7d11dc4d4ab3bace",
-  "migration_digest": "ff330b54bde9e966e78f48ecc3f1b9dd50558d43b2732c33196254878e3a9012",
   "schema_version": 1,
   "sqlserver_major": 17,
+  "migration_digest": "3c228e621772d5c3f3f751477fb5db0ccdddd8f89cbdc390d6af04b095a0df5a",
+  "catalog_digest": "9bca88090a8a7215b46bfc4d2d2b91c77b55a0f0d0d658cd0438ead88f465489",
   "tables": [
     "agent_run_function_tool_preset_bindings",
     "agent_run_model_only_composition_preset_default",

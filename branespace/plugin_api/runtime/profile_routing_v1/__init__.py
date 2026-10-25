@@ -27,11 +27,13 @@ class ProfileRoutingContextV1(Protocol):
     def classifier_available(self) -> bool: ...
 
     def invoke_bound_classifier(
-        self, prompt: str, /, *, max_output_tokens: int | None = None
+        self, instructions: str, /, *, layout: tuple[str, str], max_output_tokens: int | None = None
     ) -> ProfileRoutingResponse:
         """Attempt the exact host-bound classifier once; return a validated decision.
 
-        Omit the limit (or pass None) to use the model provider's defaults.
+        Layout contains the issued history and current-task handles, once each
+        in that order. The host preserves protected data and measures the final
+        native request. Omit the limit to use the shared model budget policy.
         A custom limit must be a positive non-Boolean integer; it does not
         change the host's result schema, result-byte bound or one-attempt rule.
         """

@@ -48,7 +48,6 @@ from branespace.kernel.domain.tools.agent.execution.worker_values import (
     ValidatedToolProposal,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import (
-    bounded_json_value,
     tool_value_digest,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import (
@@ -666,7 +665,7 @@ class RunToolCustody:
         for seal in seals:
             seal.consume()
         self._disclosure_ordinal = model_call_ordinal
-        return tuple(bounded_json_value(list(self._transcript), maximum_bytes=262_144))
+        return tuple(self._transcript)
 
     def close(self) -> None:
         if threading.get_ident() != self._creator_thread:

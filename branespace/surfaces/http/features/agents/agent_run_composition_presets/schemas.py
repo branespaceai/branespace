@@ -25,6 +25,8 @@ class AgentRunCompositionPresetDocumentRequest(BaseModel):
     model_provider_id: str = Field(min_length=1, max_length=255)
     model_provider_plugin_id: str = Field(min_length=1, max_length=255)
     model_id: str = Field(min_length=1, max_length=255)
+    compaction_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
+    compaction_provider_plugin_id: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class AgentRunCompositionPresetReplaceRequest(AgentRunCompositionPresetDocumentRequest):
@@ -61,6 +63,8 @@ class AgentRunCompositionPresetResponse(BaseModel):
     model_provider_id: str
     model_provider_plugin_id: str
     model_id: str
+    compaction_provider_id: str | None
+    compaction_provider_plugin_id: str | None
     revision: str
     status: Literal["active", "deleted"]
     created_at: str
@@ -84,6 +88,8 @@ class AgentRunCompositionPresetResponse(BaseModel):
             model_provider_id=projection.model_provider_id,
             model_provider_plugin_id=projection.model_provider_plugin_id,
             model_id=projection.model_id,
+            compaction_provider_id=projection.compaction_provider_id,
+            compaction_provider_plugin_id=projection.compaction_provider_plugin_id,
             revision=projection.revision,
             status=projection.status,
             created_at=projection.created_at,

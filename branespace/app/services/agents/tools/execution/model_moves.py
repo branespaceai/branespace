@@ -66,6 +66,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
@@ -76,8 +77,10 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
 from branespace.kernel.domain.governance.agent_run_policy import AgentRunPolicySnapshot
+from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.models.model_inference_tools import ModelInferenceToolsResponse
 from branespace.kernel.domain.models.model_invocations import (
+    MODEL_CONTEXT_PREPARATION_FAILED_REASON,
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_FAILED_EVENT_TYPE,
     MODEL_INVOCATION_RECORD_FAILED_REASON,
@@ -323,6 +326,8 @@ class FunctionToolModelMoves:
                 )
             except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError:
                 raise
+            except ContextBudgetError:
+                reason = MODEL_CONTEXT_PREPARATION_FAILED_REASON
             except Exception:
                 # The effect membrane returns only known failure or explicitly
                 # unknown outcome. Failures outside it have dispatched no call.
@@ -330,6 +335,7 @@ class FunctionToolModelMoves:
             terminal = self._settle(
                 move, prefix, parents, context, started, intent, result, response, reason
             )
+            self._bound.record_context_use(context)
             self._prefix = prefix + (terminal,)
             if response is None:
                 raise SequentialAgentModelCallbackUnavailable(
@@ -525,7 +531,11 @@ class FunctionToolModelMoves:
                         terminal_metadata_from_result(result, terminal_reason=reason)
                         if result is not None
                         else ModelInvocationTerminalMetadata(
-                            "failed", MODEL_INVOCATION_RECORD_FAILED_REASON, None, None, None
+                            "failed",
+                            reason or MODEL_INVOCATION_RECORD_FAILED_REASON,
+                            None,
+                            None,
+                            None,
                         )
                     )
                     event = record_model_invocation_terminal_event_in_current_transaction(
@@ -538,12 +548,38 @@ class FunctionToolModelMoves:
                         response_error=metadata.response_error,
                     )
                     events = (event,)
-                if result is not None:
+                if result is not None or started is not None:
+                    # A known rejection before provider dispatch still closes
+                    # the admitted child with its exact trace identity. Do not
+                    # weaken inspection's terminal/trace pairing requirement.
+                    payload = (
+                        trace_payload_from_result(result)
+                        if result is not None
+                        else (
+                            capability_invocation_trace_payload(
+                                invocation_id=context.invocation_id,
+                                command_name=context.command_name,
+                                command_origin=context.command_origin,
+                                caller_plugin_id=context.caller_plugin_id,
+                                capability_name="model.infer",
+                                requested_provider_id=context.selected_provider_id,
+                                selected_provider_id=context.selected_provider_id,
+                                selected_provider_plugin_id=context.selected_provider_plugin_id,
+                                selected_capability_name="model.infer",
+                                selected_risk_class="high",
+                                invocation_state="unavailable",
+                                invocation_reason=reason or MODEL_INVOCATION_RECORD_FAILED_REASON,
+                                provider_error_type=None,
+                                provider_error_reason=None,
+                                response_error=None,
+                            )
+                        )
+                    )
                     trace = self._events.append(
                         event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                         actor_id=context.caller_plugin_id,
                         source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-                        payload=trace_payload_from_result(result),
+                        payload=payload,
                     )
                     events += (trace,)
                 if response is not None:

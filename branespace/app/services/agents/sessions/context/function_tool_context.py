@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import os
 import stat
+from dataclasses import replace
 
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
@@ -13,11 +14,15 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.transa
     runtime_currentness_transaction,
 )
 from branespace.app.services.agents.sessions.context.history import (
-    _materialize_bounded_conversation_history,
+    materialize_turn_history,
 )
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
     _regular_file_snapshot,
+)
+from branespace.app.services.agents.sessions.context.selection import (
+    read_context_selection,
+    record_context_selection,
 )
 from branespace.app.services.agents.sessions.context.turn_context import (
     conversation_context,
@@ -39,18 +44,15 @@ from branespace.app.services.agents.tools.preparation.storage import runtime_sto
 from branespace.kernel.domain.agents.sessions.context_selection import (
     context_selection_event_payload,
 )
-from branespace.kernel.domain.agents.sessions.history import ConversationHistoryTurnCandidate
 from branespace.kernel.domain.agents.sessions.history_contracts import (
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnState,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionOutcomeUnknownError,
@@ -278,7 +280,7 @@ def _prepare(
         "goal": [{"type": "text", "text": block} for block in blocks],
         "metadata": {
             "branespace.conversation_turn.v1": turn_binding(claimed),
-            "branespace.conversation_context.v1": conversation_context(source),
+            "branespace.conversation_context.v2": conversation_context(source),
             "branespace.operation_workspace.v1": operation_workspace(workspace),
         },
     }
@@ -312,7 +314,7 @@ def _prepare(
         if prepared.memory_owner is not None:
             prepared.memory_owner.revoke()
         raise
-    return prepared
+    return replace(prepared, conversation_source=source)
 
 
 def _select_personal_context(
@@ -359,9 +361,19 @@ def _select_personal_context(
             record=claimed,
         )
         source, pairs = _history(None, profile.home, claimed, storage=storage)
-        storage.events.append(
-            event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-            source=AGENT_SESSION_TURN_EVENT_SOURCE,
+        from branespace.app.services.models.context.sources import ConversationContextOwner
+
+        source = replace(
+            source,
+            context_owner=ConversationContextOwner(
+                provider,
+                require_personal_scope(storage),
+                claimed,
+                claimed.claimed_generation_id,
+            ),
+        )
+        record_context_selection(
+            storage.events,
             actor_id=actor,
             payload=_selection_payload(claimed, source, pairs),
         )
@@ -417,8 +429,7 @@ def require_function_tool_turn_context(connection, *, consent, rows, storage):
         event.source != AGENT_SESSION_TURN_EVENT_SOURCE
         or event.actor_id != consent.prepare_result.plan.payload["actor_id"]
         or event.event_type != AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
-        or context_selection_event_payload(to_json_compatible(event.payload))
-        != _selection_payload(turn, source, pairs)
+        or read_context_selection(storage.events, event) != _selection_payload(turn, source, pairs)
         or event.sequence <= rows.lifecycle[1].sequence
         or len(rows.lifecycle) > 2
         and event.sequence >= rows.lifecycle[2].sequence
@@ -453,7 +464,7 @@ def require_function_tool_turn_context(connection, *, consent, rows, storage):
     plan = consent.prepare_result.plan.payload
     if plan["computer_cwd"] != str(workspace.work) or plan["request"]["metadata"] != {
         "branespace.conversation_turn.v1": turn_binding(turn),
-        "branespace.conversation_context.v1": conversation_context(source),
+        "branespace.conversation_context.v2": conversation_context(source),
         "branespace.operation_workspace.v1": operation_workspace(workspace),
     }:
         raise ValueError
@@ -525,32 +536,8 @@ def _require_selection(connection, profile, binding, claimed, origin, presenter_
 
 
 def _history(connection, home, turn, *, storage):
-    records = storage.personal_turns.history_before(
-        conversation_id=turn.conversation_id,
-        before_sequence=turn.accepted_event_sequence,
-        limit=AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
-        principal_scope=require_personal_scope(storage),
-        allowed_profiles=(turn.execution_profile,),
-    )
-    candidates = tuple(
-        ConversationHistoryTurnCandidate(
-            turn_id=record.turn_id,
-            accepted_event_sequence=record.accepted_event_sequence,
-            submitted_message_id=record.submitted_message_id,
-            submitted_content_object_id=record.submitted_content_object_id,
-            output_message_id=record.output_message_id,
-            output_content_object_id=record.output_content_object_id,
-            state=record.state,
-        )
-        for record in records
-    )
-    branes, relations = storage.branes, storage.relations
-    return _materialize_bounded_conversation_history(
-        branes=branes,
-        relations=relations,
-        objects=storage.structured_content,
-        conversation_id=turn.conversation_id,
-        candidates=candidates,
+    return materialize_turn_history(
+        storage, turn, require_personal_scope(storage), defer_bodies=True
     )
 
 
@@ -563,7 +550,7 @@ def _selection_payload(turn, source, pairs):
             "agent_provider_id": turn.conversation_authority_agent_provider_id,
             "agent_provider_plugin_id": turn.conversation_authority_agent_provider_plugin_id,
             "candidate_watermark": turn.accepted_event_sequence,
-            "hard_limit_digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+            "selection_contract_digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
             "truncated": source.truncated,
             "selected_turns": pairs,
         }

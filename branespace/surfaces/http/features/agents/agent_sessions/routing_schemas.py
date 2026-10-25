@@ -15,7 +15,7 @@ from branespace.surfaces.http.features.agents.sequential_presets.function_tool_s
 )
 
 from .function_tool_schemas import FunctionToolTurnSubmitRequest
-from .schemas import AgentSessionTurnSubmissionResponse
+from .schemas import AgentSessionTurnSubmissionResponse, ContextCompactionResponse
 
 
 class RoutingTurnSubmitRequest(FunctionToolTurnSubmitRequest):
@@ -55,6 +55,7 @@ class RoutingSubmissionResponse(StrictSchema):
     selected_target: RoutingSelectedTarget | None
     router_invocation_id: CanonicalUuid | None
     classifier_invocation_id: CanonicalUuid | None
+    context_compaction: ContextCompactionResponse | None = None
     submission: AgentSessionTurnSubmissionResponse | None
 
     @model_validator(mode="after")

@@ -6,6 +6,9 @@ Date: 2026-07-01
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
+see the dated amendment below and coordinated ADR-071/095 ownership.
+
 Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
 presentation and correlation. Existing role ownership, approvals, grants, limits,
 byte custody and historical packages retain their meanings.
@@ -396,3 +399,35 @@ surface is intentionally text-only and non-streaming; multimodal blocks,
 streaming, tools, normalized usage, pricing, model catalogs, and provider
 defaults require later contract work; ADR-121's bounded provider-options facet
 is not such a persistent/global catalog.
+
+### Model-aware context admission (2026-10-25)
+
+The owner approved replacing fixed conversation windows with an explicitly bound
+compaction plugin, shared by Basic Inference and Agent model rounds. Providers
+report context/input/output constraints and the effective deployment allocation;
+unknown facts remain absent. Exact provider, logical connection, model/route,
+configuration and accounting revisions bind budget preparation to dispatch.
+Provider-native request measurement includes instructions, tool schemas/exchanges,
+structured output and media. A remote counter is content disclosure under model
+authority, never a metadata-catalog read. Measured, estimated and unsupported
+accounting remain distinct. Core owns generic validation, not model tables,
+tokenizers, provider wire formats or summarization policy.
+
+The selected compaction module supplies explicit fallback policy: a user-editable
+32,000-token initial default and exact provider/connection/model overrides. These
+are assumptions, not provider guarantees. Known effective constraints always win;
+settings fill missing capacity only. Output reservation and estimate headroom are
+explicit settings. A provider's separate input/output constraints must not be
+misinterpreted as one shared context window. All consumers use one resolved budget.
+An override without a connection applies to that exact provider/model pair;
+an explicit matching connection takes precedence. Neither may replace known limits.
+An opaque router is budgeted by its public accepted envelope or configured alias;
+a hidden destination cannot borrow another model's facts. Prepared route changes
+invalidate measurement. Summarizer/classifier calls use their own model budgets.
+
+This is an owner-approved pre-public cutover with no development-home compatibility
+requirement. Fixed semantic history/input-block/output-token ceilings are replaced
+by resolved model budgets. Physical acquisition, decoding and transport stay
+bounded through scoped references, paging and explicit resource policies; bounds
+must never silently omit conversation history. Existing effect authority, tool
+settlement and uncertain-outcome rules are not relaxed.

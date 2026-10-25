@@ -36,6 +36,11 @@ _SCALARS = (
     "router_manifest_digest",
     "router_runtime_artifact_revision",
     "router_settings_revision",
+    "compaction_provider_id",
+    "compaction_provider_plugin_id",
+    "context_strategy",
+    "recent_context_tokens",
+    "preparation_timeout_seconds",
     "source_event_id",
 )
 
@@ -212,16 +217,18 @@ class RoutingProfileFields:
                 "INSERT INTO routing_profiles("
                 + ",".join(_SCALARS)
                 + ") VALUES ("
-                + "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s"
+                + "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s"
                 + ")",
                 tuple(values[name] for name in _SCALARS),
             )
         else:
             models._execute(
                 "UPDATE routing_profiles SET "
-                + "revision=%s,status=%s,created_at=%s,updated_at=%s,deleted_at=%s,display_name=%s,"
-                "router_provider_id=%s,router_plugin_id=%s,router_manifest_digest=%s,"
-                "router_runtime_artifact_revision=%s,router_settings_revision=%s,source_event_id=%s"
+                + "revision=%s,status=%s,created_at=%s,updated_at=%s,deleted_at=%s,display_nam"
+                "e=%s,router_provider_id=%s,router_plugin_id=%s,router_manifest_digest=%s,ro"
+                "uter_runtime_artifact_revision=%s,router_settings_revision=%s,compaction_pr"
+                "ovider_id=%s,compaction_provider_plugin_id=%s,context_strategy=%s,recent_co"
+                "ntext_tokens=%s,preparation_timeout_seconds=%s,source_event_id=%s"
                 + " WHERE profile_id=%s",
                 tuple(values[name] for name in _SCALARS[1:]) + (record.profile_id,),
             )

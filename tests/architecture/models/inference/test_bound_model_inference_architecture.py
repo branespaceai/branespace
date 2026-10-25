@@ -287,7 +287,23 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
         self.assertEqual(len(sink_calls), 1)
         self.assertEqual(
             tuple(keyword.arg for keyword in sink_calls[0].keywords),
-            ("expected_command_origin", "expected_authority_scope"),
+            (
+                "expected_command_origin",
+                "expected_authority_scope",
+                "native_model_request",
+                "operation_authority_guard",
+                "connection_record_validator",
+            ),
+        )
+        # ADR-071/081 prepared requests retain the same typed dispatch, with
+        # exact native bytes and current operation/connection authority checks.
+        self.assertEqual(
+            {keyword.arg: ast.unparse(keyword.value) for keyword in sink_calls[0].keywords[2:]},
+            {
+                "native_model_request": "None if native is None else native.native_request",
+                "operation_authority_guard": "native_current if native is not None else None",
+                "connection_record_validator": "validate_connection",
+            },
         )
 
         query_tree = ast.parse(CAPABILITY_INVOCATIONS.read_text(encoding="utf-8"))
@@ -299,7 +315,14 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(argument.arg for argument in sink.args.kwonlyargs),
-            ("expected_command_origin", "expected_authority_scope", "before_provider_dispatch"),
+            (
+                "expected_command_origin",
+                "expected_authority_scope",
+                "before_provider_dispatch",
+                "native_model_request",
+                "operation_authority_guard",
+                "connection_record_validator",
+            ),
         )
         self.assertEqual(sink.args.kw_defaults[:2], [None, None])
         self.assertIsNone(ast.literal_eval(sink.args.kw_defaults[2]))

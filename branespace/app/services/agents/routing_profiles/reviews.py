@@ -10,7 +10,13 @@ from branespace.kernel.domain.governance.command_idempotency import (
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
-from .authority import routing_grant_states, routing_profile_grant_requests
+from .authority import (
+    canonical_grants,
+    compaction_grants,
+    compaction_record,
+    routing_grant_states,
+    routing_profile_grant_requests,
+)
 from .candidates import resolve_routing_candidates
 from .commands import RoutingCommand
 from .errors import RoutingProfileConflict, RoutingProfileOutcomeUnknown, RoutingProfileUnavailable
@@ -23,6 +29,8 @@ class RoutingReview:
     requests: tuple
     states: tuple
     destinations: tuple
+    configurations: tuple
+    request_profiles: tuple
     presenter: str
     deadline: float
 
@@ -38,20 +46,15 @@ class RoutingProfileReviews:
         if record.revision != expected_revision:
             raise RoutingProfileConflict("routing_profile_revision_changed")
         binding = self._profiles.binding(record.document.router_provider_id)
-        requests = routing_profile_grant_requests(record=record, binding=binding)
         binding.require_runtime_current(self._profiles.home, self._profiles.roots)
         with self._profiles.read() as session:
             if self._profiles.get(profile_id, session=session) != record:
                 raise RoutingProfileConflict("routing_profile_revision_changed")
             binding.require_session_current(session)
+            requests, configurations, destinations, request_profiles = _requirements(
+                record, binding, session
+            )
             states = routing_grant_states(session.scoped_permissions, requests)
-            destinations = []
-            for candidate in record.document.candidates:
-                try:
-                    (resolved,) = resolve_routing_candidates((candidate,), session=session)
-                except RoutingProfileConflict:
-                    resolved = None
-                destinations.append((candidate, resolved))
         self._presenter(mutation=False, **surface)
         with self._lock:
             self._expire()
@@ -63,6 +66,8 @@ class RoutingProfileReviews:
                 requests,
                 states,
                 tuple(destinations),
+                configurations,
+                request_profiles,
                 surface["presenter_session_id"],
                 self._clock() + 60,
             )
@@ -95,9 +100,6 @@ class RoutingProfileReviews:
             review = self._reviews.get(review_id)
             self._require_review(review, profile_id, expected_revision, surface)
         binding = self._profiles.binding(review.record.document.router_provider_id)
-        requests = routing_profile_grant_requests(record=review.record, binding=binding)
-        if requests != review.requests:
-            raise RoutingProfileConflict("routing_review_changed")
         duplicate = False
         with self._profiles.transaction() as (session, scope):
             reservation = command.reserve(session.idempotency)
@@ -110,6 +112,16 @@ class RoutingProfileReviews:
                 if self._profiles.get(profile_id, session=session) != review.record:
                     raise RoutingProfileConflict("routing_profile_revision_changed")
                 binding.require_current(session, scope=scope)
+                requests, configurations, destinations, request_profiles = _requirements(
+                    review.record, binding, session
+                )
+                if (requests, configurations, destinations, request_profiles) != (
+                    review.requests,
+                    review.configurations,
+                    review.destinations,
+                    review.request_profiles,
+                ):
+                    raise RoutingProfileConflict("routing_review_changed")
                 resolve_routing_candidates(review.record.document.candidates, session=session)
                 if routing_grant_states(session.scoped_permissions, requests) != review.states:
                     raise RoutingProfileConflict("routing_review_grants_changed")
@@ -119,10 +131,17 @@ class RoutingProfileReviews:
                     transactions=session.transactions,
                 ).grant_many_in_current_transaction(
                     scope=scope,
-                    requests=tuple(item[1] for item in requests),
+                    requests=canonical_grants(requests),
                     actor_id="local.node.operator",
                 )
                 binding.require_current(session, scope=scope)
+                if _requirements(review.record, binding, session) != (
+                    requests,
+                    configurations,
+                    destinations,
+                    request_profiles,
+                ):
+                    raise RoutingProfileConflict("routing_review_changed")
                 if any(
                     row is None or row.status.value != "active"
                     for row, _ in routing_grant_states(session.scoped_permissions, requests)
@@ -162,3 +181,31 @@ class RoutingProfileReviews:
         with self._lock:
             self._closed = True
             self._reviews.clear()
+
+
+def _requirements(record, binding, session):
+    requests = list(routing_profile_grant_requests(record=record, binding=binding))
+    configurations, destinations = [], []
+    profile = (record.profile_id, record.document.display_name)
+    request_profiles = [profile] * len(requests)
+    router_context = compaction_record(record, binding)
+    if router_context is not None:
+        grants, configuration = compaction_grants(router_context, binding.runtime, session)
+        requests.extend(grants)
+        request_profiles.extend([profile] * len(grants))
+        configurations.append((record.profile_id, configuration))
+    for candidate in record.document.candidates:
+        try:
+            (resolved,) = resolve_routing_candidates((candidate,), session=session)
+        except RoutingProfileConflict:
+            resolved = None
+        destinations.append((candidate, resolved))
+        if resolved is not None and resolved.record.document.compaction_provider_id is not None:
+            grants, configuration = compaction_grants(resolved.record, binding.runtime, session)
+            requests.extend(grants)
+            request_profiles.extend(
+                [(resolved.record.preset_id, resolved.record.document.display_name)] * len(grants)
+            )
+            configurations.append((resolved.record.preset_id, configuration))
+    canonical_grants(requests)
+    return tuple(requests), tuple(configurations), tuple(destinations), tuple(request_profiles)

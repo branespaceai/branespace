@@ -24,6 +24,7 @@ AGENT_ACTIVITY_KINDS = frozenset(
         "tool_progress",
         "tool_completed",
         "tool_failed",
+        "context_compaction",
     }
 )
 AGENT_ACTIVITY_SOURCE_CLASSES = frozenset({"core", "agent", "model", "tool"})
@@ -250,6 +251,14 @@ def _validated_activity(
 
 
 def _validate_kind_payload(*, kind: str, payload: dict[str, Any]) -> None:
+    if kind == "context_compaction":
+        from branespace.kernel.domain.model_context.compaction import CompactionProgress
+
+        try:
+            CompactionProgress(**payload)
+        except TypeError, ValueError:
+            raise AgentSessionActivityError("context compaction progress is invalid") from None
+        return
     if kind == "output_text_snapshot":
         blocks = payload.get("text_blocks")
         if (
@@ -292,7 +301,7 @@ def _require_exact_activity_strings(
 
 
 def _fixed_source_class_for_kind(kind: str) -> str | None:
-    if kind == "output_text_snapshot":
+    if kind in {"output_text_snapshot", "context_compaction"}:
         return "core"
     if kind == "output_text_delta":
         return "model"

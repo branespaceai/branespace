@@ -36,6 +36,31 @@ async function ready() { await vi.waitFor(() => expect(document.body.textContent
 const allow = "Allow model and conversation access";
 
 describe("Basic destination independent authority", () => {
+  test("reviews retention and summary calls and sends the exact reviewed compaction digest", async () => {
+    const selected = { ...profile, compactionProviderId: "fixture.compact.default", compactionProviderPluginId: "fixture.compact" };
+    const exact = { ...authority, requiredGrants: [...authority.requiredGrants,
+      { kind: "context_compaction" as const, state: "missing" as const, authorityScopeSchemaId: "context.compact.authority_scope.v1" as const, authorityScopeDigest: `sha256:${"c".repeat(64)}` },
+      { kind: "compaction_summary" as const, state: "missing" as const, authorityScopeSchemaId: "model.infer.authority_scope.v1" as const, authorityScopeDigest: `sha256:${"d".repeat(64)}` },
+    ] };
+    let granted = false;
+    const state = (): ModelOnlyRunAuthority => granted ? { ...exact, state: "active", conjunctionActive: true,
+      requiredGrants: exact.requiredGrants.map(item => ({ ...item, state: "active" })) } : exact;
+    const view = {
+      listModelOnlyCompositionPresets: vi.fn(async () => ({ defaultPresetId: null, presets: [selected] })),
+      inspectModelOnlyRunAuthority: vi.fn(async () => state()),
+      grantModelOnlyRunAuthority: vi.fn(async () => { granted = true; return { ...state(), operation: "grant" }; }),
+    };
+    const host = { bindAgenticView: () => view } as unknown as AgenticHostOperations;
+    mount(() => <BasicProfileAccess profile={selected} host={host} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Generate context summaries"));
+    expect(document.body.textContent).toContain("may incur usage charges");
+    button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed"));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({
+      presetId: profile.presetId, expectedPresetRevision: profile.revision,
+      expectedCompactionScopeDigest: exact.requiredGrants[2]!.authorityScopeDigest,
+    }) }));
+  });
   test.each(["replaced", "missing"])("a %s default does not block exact destination review through the real catalog adapter", async state => {
     const wire = compositionPresets();
     const destination = parseCompositionPresetCatalog(wire).presets[0]!;

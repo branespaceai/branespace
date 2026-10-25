@@ -22,6 +22,14 @@ export function RoutingProfileEditor(props: {
   const [provider, setProvider] = createSignal(props.profile?.routerProviderId ?? "");
   const [candidates, setCandidates] = createSignal<readonly RoutingCandidate[]>(props.profile?.candidates ?? []);
   const [fallback, setFallback] = createSignal(props.profile?.fallbackAlias ?? "");
+  const [compactionId, setCompactionId] = createSignal(props.profile?.compactionProviderId ?? "");
+  const [strategy, setStrategy] = createSignal<"compact" | "recent">(props.profile?.contextStrategy ?? "compact");
+  const [recentTokens, setRecentTokens] = createSignal(String(props.profile?.recentContextTokens ?? 20_000));
+  const [timeout, setTimeout] = createSignal(String(props.profile?.preparationTimeoutSeconds ?? 300));
+  const compactor = () => choices()?.compactionProviders?.find(item => item.providerId === compactionId());
+  const contextIssue = () => router()?.classifier && !compactor() ? "Choose a context compaction provider." :
+    !Number.isSafeInteger(Number(recentTokens())) || Number(recentTokens()) < 1 ? "Enter a positive recent-context token limit." :
+    !Number.isInteger(Number(timeout())) || Number(timeout()) < 1 || Number(timeout()) > 3600 ? "Enter a preparation time budget from 1 to 3600 seconds." : undefined;
   const [choices, setChoices] = createSignal<RoutingChoices>();
   const [step, setStep] = createSignal("basics");
   const [busy, setBusy] = createSignal(false);
@@ -49,7 +57,7 @@ export function RoutingProfileEditor(props: {
   const currentDestination = (candidate: RoutingCandidate) => choices()?.destinations.find(item => item.presetId === candidate.presetId && item.family === candidate.family);
   const nameIssue = () => !name().trim() ? "Name this profile." : !boundedText(name().trim(), 128) ? "The profile name must be valid text of at most 128 UTF-8 bytes." : undefined;
   const destinationIssue = () => !candidates().length ? "Choose at least one destination profile." : candidates().some(item => !destination(item)) ? "A saved destination changed or is unavailable. Review its current version below, or remove it." : candidates().some(item => !boundedText(item.description, 4096) || item.description !== item.description.trim()) ? "Each purpose description must be valid text of at most 4,096 UTF-8 bytes, without leading or trailing whitespace." : undefined;
-  const issue = () => nameIssue() ?? (!router() ? "Choose an available router." : destinationIssue());
+  const issue = () => nameIssue() ?? contextIssue() ?? (!router() ? "Choose an available router." : destinationIssue());
   function toggle(presetId: string, checked: boolean) {
     if (!checked) {
       const removed = candidates().find(item => item.presetId === presetId);
@@ -68,7 +76,7 @@ export function RoutingProfileEditor(props: {
     const request = active = new AbortController();
     setBusy(true); props.onBusyChange(true); setError(undefined);
     try {
-      const input = { displayName: name().trim(), routerProviderId: provider(), candidates: candidates(), fallbackAlias: fallback() || null, signal: request.signal };
+      const input = { displayName: name().trim(), routerProviderId: provider(), candidates: candidates(), fallbackAlias: fallback() || null, compactionProviderId: compactor()?.providerId ?? null, compactionProviderPluginId: compactor()?.providerPluginId ?? null, contextStrategy: strategy(), recentContextTokens: Number(recentTokens()), preparationTimeoutSeconds: Number(timeout()), signal: request.signal };
       const result = await withDeadline(props.profile ? props.operations.replaceProfile({ ...input, profileId: props.profile.profileId, expectedRevision: props.profile.revision }) : props.operations.createProfile(input), 60_000, "Save routing profile");
       if (!disposed && !request.signal.aborted) props.onSaved(result.profile);
     } catch (cause) {
@@ -79,12 +87,19 @@ export function RoutingProfileEditor(props: {
     } finally { if (!disposed) { setBusy(false); props.onBusyChange(false); } }
   }
   return <ProfileWizard step={step()} onStep={setStep} editing={!!props.profile} busy={busy()} canFinish={!issue() && !unknown()} finishIssue={issue()}
-    onFinish={() => void save()} onCancel={props.onCancel} saveNotice="Saving captures these exact choices. It does not authorize routing or destination execution."
-    steps={[{ id: "basics", title: "Name and router", description: "Choose a plugin to select from your saved profiles.", issue: nameIssue() ?? (!router() ? "Choose a router." : undefined) }, { id: "destinations", title: "Destination profiles", description: "Describe when each saved profile should be used.", issue: destinationIssue() }, { id: "review", title: "Review profile", description: "Routing uses only these exact saved revisions.", issue: issue() }]}
+    onFinish={() => void save()} onCancel={props.onCancel} finishLabel="Save and review access" saveNotice="Save these exact choices, then review routing and destination compaction permissions together. Saving alone grants no access. If authorization is interrupted, reopen the saved profile to resume its review."
+    steps={[{ id: "basics", title: "Name and router", description: "Choose a plugin to select from your saved profiles.", issue: nameIssue() ?? contextIssue() ?? (!router() ? "Choose a router." : undefined) }, { id: "destinations", title: "Destination profiles", description: "Describe when each saved profile should be used.", issue: destinationIssue() }, { id: "review", title: "Review profile", description: "Routing uses only these exact saved revisions.", issue: issue() }]}
     notices={<><Show when={error()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show><Show when={unknown()}><Button variant="secondary" onClick={props.onInspectSaved}>Inspect saved profiles</Button></Show></>}>
     <Show when={step() === "basics"}>
       <ProfileBasicsFields name={name()} onName={setName} family="routing" disabled={busy()} onFamily={props.onSelectFamily ? family => props.onSelectFamily?.(family, name()) : undefined} />
       <ProfileSelect label="Router" value={provider()} required disabled={busy()} options={routerOptions()} onChange={setProvider} />
+      <Show when={router()?.classifier}>
+        <ProfileSelect label="Context compaction" value={compactionId()} required disabled={busy()} options={(choices()?.compactionProviders ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))} onChange={setCompactionId} />
+        <ProfileSelect label="Routing context strategy" value={strategy()} disabled={busy()} options={[{ value: "compact", label: "Compact when needed" }, { value: "recent", label: "Recent context only (faster)" }]} onChange={value => setStrategy(value as "compact" | "recent")} />
+        <Show when={strategy() === "recent"}><ProfileTextField label="Recent context tokens" value={recentTokens()} disabled={busy()} onChange={setRecentTokens} /></Show>
+        <ProfileTextField label="Preparation time budget (seconds)" value={timeout()} disabled={busy()} onChange={setTimeout} />
+        <p class="profile-wizard__hint">Compaction keeps history through summaries only when the model needs space. Recent context keeps the latest history within your token limit and skips older content without summarizing. Current instructions, message and destination definitions are always preserved.</p>
+      </Show>
       <Show when={!choices() || !router()}><Button variant="quiet" onClick={() => void load()}>Refresh router choices</Button></Show>
       <Show when={choices() && !router() && props.profile && provider() === props.profile.routerProviderId}>
         <UiAlert severity="warning">The saved router is unavailable. Check its module settings and required configuration, then refresh router choices.</UiAlert>
@@ -120,7 +135,7 @@ export function RoutingProfileEditor(props: {
       <ProfileSelect label="If the router is unsure" value={fallback()} disabled={busy()} options={[{ value: "", label: "Leave unresolved for me to choose" }, ...candidates().map(item => ({ value: item.alias, label: currentDestination(item)?.displayName ?? item.alias }))]} onChange={setFallback} />
       <p class="profile-wizard__hint">The fallback applies only to a valid uncertain decision. Failures and denied access do not select another destination.</p>
     </Show>
-    <Show when={step() === "review"}><ProfileReview items={[{ label: "Name", value: name() }, { label: "Type", value: "Router" }, { label: "Router", value: router()?.displayName ?? "" }, ...candidates().map(item => ({ label: destination(item)?.displayName ?? item.alias, value: item.description || "No purpose description" })), { label: "Uncertain decision", value: fallback() ? destination(candidates().find(item => item.alias === fallback())!)?.displayName ?? fallback() : "Ask me to choose" }]} /></Show>
+    <Show when={step() === "review"}><ProfileReview items={[{ label: "Name", value: name() }, { label: "Type", value: "Router" }, { label: "Context strategy", value: strategy() === "compact" ? "Compact when needed" : `Recent ${recentTokens()} tokens` }, { label: "Preparation budget", value: `${timeout()} seconds` }, { label: "Router", value: router()?.displayName ?? "" }, ...candidates().map(item => ({ label: destination(item)?.displayName ?? item.alias, value: item.description || "No purpose description" })), { label: "Uncertain decision", value: fallback() ? destination(candidates().find(item => item.alias === fallback())!)?.displayName ?? fallback() : "Ask me to choose" }]} /></Show>
   </ProfileWizard>;
 }
 

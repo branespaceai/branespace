@@ -1,6 +1,14 @@
 version = 1
 
 [[exceptions]]
+rule = "directory_entries"
+path = "branespace/kernel/domain"
+ceiling = 16
+owner = "Ivan Sivak (explicit approval, 2026-10-25)"
+reason = "Wire the bounded compaction exception already recorded in structure-policy.json into the Git-owned directory guard: the approved 18 physical entries correspond to 16 owned entries. This permits the existing model_context addition only; unrelated paths and further growth remain forbidden."
+review_by = 2026-11-01
+
+[[exceptions]]
 rule = "source_file_lines"
 path = "tests/fixtures/plugin_catalog/provider.ollama/ollama_provider.py"
 ceiling = 1224

@@ -5,6 +5,8 @@ Date: 2026-09-06
 ## Status
 Accepted
 
+Amended in place, owner-approved 2026-10-25: Profile-bound shared compaction under ADR-095/071 changes settled result retention below. The pre-public cutover replaces current model-package and context-selection identities and their fresh-binding vectors. Existing facts and grants are never rewritten or transferred; testing starts with fresh instances. Earlier frozen-package statements do not freeze these new selections to the old context policy.
+
 Amended with ADR-134 on 2026-10-04 for host-owned operator updates at model boundaries. Pending inputs retain canonical lineage and never become Engine instructions or tool results.
 
 Current amendment metadata (owner-approved unless identified as a clarification):
@@ -41,16 +43,12 @@ ADR-160's further 2026-09-11 catalog terminal-rejection amendment releases ordin
 Builds on ADR-023, ADR-097, ADR-121, ADR-122, ADR-137, ADR-139, ADR-162, and ADR-164.
 
 Accepted jointly with ADR-160 on the owner's reviewed instruction; release qualification is separate.
-Clarified 2026-09-09: initial consent retains Memory/native roles and closes finite typed-read delegation.
 Amended in place on 2026-09-20 on the owner's instruction: saved response-operator selection is also available to ADR-147 ordinary conversations through their distinct reviewed host operation. Function-tool support is not an operator requirement; existing construction identities, consent and packages remain exact.
 Amended on the owner's instruction: explicit MCP consent may persist for a conversation or selected Profile (2026-09-09); SDK execution-context typed tools may remember consent for the exact conversation and Profile (2026-09-28), preserving MCP identities and scopes.
-Amended 2026-09-11 on the owner's instruction: one user-facing Agent profile supports optional tools and a shared Agent default; explicit editing may upgrade an existing current workspace preset in place.
 Amended with ADR-170 on 2026-09-30 with owner approval: catalog freshness admits a new Run; its immutable selected definitions then use the original approved Run lifetime. No existing operation or Run is extended. This replaces the 2026-09-13 per-Run catalog-expiry rule, not its saved-lineage, mismatch, preflight or stable-context grant rules.
-The 2026-09-21 amendment replaces the former 2026-09-13 System Modules request-template/compiled-manager rule; historical accepted values remain immutable.
 Amended 2026-09-14 on the owner's instruction: original undelegated, unconstructed accepted Shell turns use ADR-147's no-additional-effect initiation; direct initial endpoints and independent effect consent remain unchanged.
 Amended 2026-09-15 on the owner's instruction: immutable prepared configuration is invalidated by committed selected-dependency changes. Edits outside the plugin lifecycle leave the loaded release in use; explicit replacement publishes a new generation. Fresh operational authority and per-Run custody remain separate.
 Further clarified 2026-09-15 with ADR-137's owner-approved complete provisional-answer snapshot: only an unconstructed conversation may show its confirmed successful Agent response before mandatory Memory follow-up; selected construction, including an empty stack, withholds this preview. Final publication and command-result ordering are unchanged.
-Amended 2026-09-16 on the owner's instruction: an optional plugin-selected model-input composition callback preserves exact ordered source handles while materializing one text block. The flat callback, published packages and effect authority remain unchanged.
 
 Amended 2026-09-16 on the owner's explicit instruction: attachments are optional in the additive contextual-tools v2 Profile; old contracts and exact grant authority remain unchanged.
 
@@ -323,13 +321,10 @@ live turn; intermediate candidates remain transient. Only the gated output and c
 durable. Failure withholds output, preserves Run truth, and grants no replay or fallback. Old contracts,
 scopes, and ABI remain byte-exact, with no inference fallback.
 
-The 2026-09-16 ordered-text composition amendment follows ADR-165's optional SDK
-precedent for the original two function-tool profiles. Plugins select composition;
-Core materializes exact original handle order, completed Recall and artifacts in
-selection v2. Flat callbacks/v1 remain unchanged; nothing is dropped, re-sealed,
-widened or replayed. One composed text avoids fragmentation without larger packages,
-new text/token bounds or universal provider-byte equivalence; segmentation may change.
-The existing companion fixes this alternative to ADR-123's flat mapping.
+The 2026-09-16 optional ordered-text SDK follows ADR-165: plugins choose composition;
+Core preserves original handle order, completed Recall and artifacts in selection v2.
+The companion fixes this alternative to ADR-123's unchanged flat callback: no dropping,
+re-sealing, widening, replay or new bounds. Segmentation may change; provider-byte equivalence is not promised.
 
 ### Authority and informed approval
 
@@ -407,12 +402,17 @@ later independently authorized refresh/invocation without settlement or rewritin
 Job/Run/Move facts. Active callbacks remain fenced; historical recovery requires actual owner
 quiescence/exclusion, never a deadline, restart or new generation.
 
-Raw results and the ordered transcript stay in private Run-scoped custody. The Engine receives safe
-observations and opaque handles. Each later model call consumes a fresh result-release seal; Core reconstructs
-the exact exchange using dedicated untrusted frames. Known failures disclose metadata only. Terminalization,
-cancellation, worker loss, and exhausted budget erase private material. Metadata-only receipts replay from
-events. The orthogonal `completed_with_tool_limitations` presentation creates no new lifecycle state. Existing
-transient activity remains content-free.
+Raw results remain in private Run custody; the Engine receives safe observations and opaque handles.
+Each model call requires a fresh result-release seal and correlated untrusted framing. Known failures disclose
+metadata only. The 2026-10-25 compaction amendment permits an explicitly reviewed ADR-095 role to retain
+complete host-validated settled exchanges as private source branes in the selected database. Pending or
+uncertain fragments, credentials, provider reasoning and raw diagnostics remain excluded. Context and its
+summaries never prove success, grant approval or authorize replay. Conversation ownership, exact source
+revisions and transactional deletion govern retained sources, summaries and lineage. Other private material
+is erased on terminalization, cancellation, worker loss or exhausted budget. Restart allows authorized
+inspection and reuse of committed context, never effect resumption or restoration of worker custody.
+Metadata-only receipts replay from events; `completed_with_tool_limitations` adds no lifecycle state.
+Transient activity stays content-free. The existing companion fixes the mechanical retention boundary.
 
 The 2026-09-16 correction renders bounded MCP finite decimals losslessly as untrusted JSON text,
 preserving lexemes without binary rounding; canonical-compatible representations stay exact.

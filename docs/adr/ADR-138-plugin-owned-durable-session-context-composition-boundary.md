@@ -6,6 +6,9 @@ Date: 2026-08-24
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
+see the dated amendment below and coordinated ADR-071/095 ownership.
+
 Accepted on 2026-08-24 after the owner required ordinary durable Agentic sessions to include earlier successful turns as model context by default while preserving exact plugin ownership, bounded model egress, durable lineage, and fail-closed recovery.
 
 Amends: ADR-040, ADR-079, ADR-116, ADR-134, ADR-136
@@ -302,3 +305,20 @@ with enforced egress and durable lineage independent of browser presence.
 The cost is explicit profiles, a restricted source, an exact context grant,
 selection evidence and fail-closed recovery. Summarization, ambient attachments,
 failed output, partial activity and cross-session context remain unadmitted.
+
+### Pre-public model-aware replacement (2026-10-25)
+
+The owner approved fresh environments with no backward compatibility for this
+cutover. ADR-095's shared compaction amendment replaces this document's fixed
+candidate/turn/character selection and prohibition of derived context. ADR-071
+owns effective model-budget facts and configured fallback precedence. New live
+selection uses bounded incremental coverage and source-linked summaries rather
+than the old fixed window. Submitted failed/cancelled intent, exact disclosure
+and source authority, and uncertain-effect rules remain required. No old grant
+implicitly authorizes a new compaction provider or summarizer destination.
+
+The current selection identity is `conversation.turn.context_selection.v3`.
+Its complete ordered coverage is normalized into per-source events and a final
+count/digest commitment; storage page sizes are I/O batching, never history
+selection policy. The old bounded selection identities cannot authorize this
+disclosure after the pre-public cutover.

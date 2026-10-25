@@ -216,9 +216,9 @@ class MySQLNativeStatsRepository:
                 }
                 result[scopes[record["root_index"] - 1].invocation_id] = NativeStatsAggregate(
                     values,
-                    record["attempted_calls"],
-                    record["reported_calls"],
-                    record["incomplete_calls"],
+                    int(record["attempted_calls"]),
+                    int(record["reported_calls"]),
+                    int(record["incomplete_calls"]),
                 )
         return result
 

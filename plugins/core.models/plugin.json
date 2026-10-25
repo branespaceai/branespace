@@ -175,7 +175,7 @@
         "semantic_profile": {
           "profile_id": "model.infer.semantics.contextual.v1",
           "media_type": "text/markdown;charset=utf-8",
-          "document": "# model.infer.semantics.contextual.v1\n\n- Effect: one model-like inference transformation from bounded text plus one or more exact, host-materialized artifact versions to one accepted text response.\n- Artifact identity: each artifact input names one Core-validated artifact, version, immutable content object, media type, display name, and byte count.\n- Materialization: Core reads and validates bytes from local object storage immediately before invocation; providers receive base64 data only for the admitted operation.\n- Bounds: at most eight artifacts and at most 16 MiB of aggregate artifact bytes are accepted.\n- Egress: external or local transmission requires the exact selected model authority and an explicit per-turn attachment-egress confirmation.\n- Compatibility: providers must declare this contextual contract separately; the text-only model.infer.v1 contract is unchanged.\n- Validation: the host validates the closed request before provider execution and the model.infer.response.v1 response before accepting success.\n- Durability: durable facts retain artifact-version selectors and metadata, never inline artifact bytes or provider request bodies."
+          "document": "# model.infer.semantics.contextual.v1\n\n- Effect: one model-like inference transformation from bounded text plus one or more exact, host-materialized artifact versions to one accepted text response.\n- Artifact identity: each artifact input names one Core-validated artifact, version, immutable content object, media type, display name, and byte count.\n- Materialization: Core reads and validates bytes from local object storage immediately before invocation; providers receive base64 data only for the admitted operation.\n- Bounds: at most eight artifacts and at most 16 MiB of aggregate artifact bytes are accepted.\n- Egress: external or local transmission requires the exact selected model authority and an explicit per-turn attachment-egress confirmation.\n- Compatibility: providers must declare this contextual contract separately; the text-only model.infer.v1 contract is unchanged.\n- Validation: the host validates the closed request before provider execution and the model.infer.response.v1 response before accepting success.\n- Durability: durable facts retain artifact-version selectors and metadata, never inline artifact bytes or provider request bodies.\n- Context admission: input blocks, instructions, total settled exchange history and requested output use the resolved exact-model budget, including explicit configured fallback for missing provider facts. There is no fixed semantic history, input-block, instruction-byte or output-token ceiling. Per-artifact and per-effect resource bounds remain independent.\n"
         },
         "request_schema": {
           "schema_id": "model.infer.request.contextual.v1",
@@ -253,8 +253,7 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 2,
-                "maxItems": 40
+                "minItems": 2
               },
               "generation": {
                 "type": "object",
@@ -904,7 +903,7 @@
         "semantic_profile": {
           "profile_id": "model.infer.semantics.tools.v1",
           "media_type": "text/markdown;charset=utf-8",
-          "document": "# model.infer.semantics.tools.v1\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: text only; artifact blocks are ineligible.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+          "document": "# model.infer.semantics.tools.v1\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: text only; artifact blocks are ineligible.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged.\n- Context admission: input blocks, instructions, total settled exchange history and requested output use the resolved exact-model budget, including explicit configured fallback for missing provider facts. There is no fixed semantic history, input-block, instruction-byte or output-token ceiling. Per-artifact and per-effect resource bounds remain independent.\n"
         },
         "request_schema": {
           "schema_id": "model.infer.request.tools.v1",
@@ -936,16 +935,14 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 1,
-                "maxItems": 16
+                "minItems": 1
               },
               "generation": {
                 "type": "object",
                 "properties": {
                   "max_output_tokens": {
                     "type": "integer",
-                    "minimum": 1,
-                    "maximum": 262144
+                    "minimum": 1
                   }
                 },
                 "required": [],
@@ -1152,8 +1149,7 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 0,
-                "maxItems": 64
+                "minItems": 0
               }
             },
             "required": [
@@ -1241,7 +1237,7 @@
         "semantic_profile": {
           "profile_id": "model.infer.semantics.contextual_tools.v1",
           "media_type": "text/markdown;charset=utf-8",
-          "document": "# model.infer.semantics.contextual_tools.v1\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: exact accepted artifact blocks and text under existing contextual custody limits.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+          "document": "# model.infer.semantics.contextual_tools.v1\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: exact accepted artifact blocks and text under existing contextual custody limits.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged.\n- Context admission: input blocks, instructions, total settled exchange history and requested output use the resolved exact-model budget, including explicit configured fallback for missing provider facts. There is no fixed semantic history, input-block, instruction-byte or output-token ceiling. Per-artifact and per-effect resource bounds remain independent.\n"
         },
         "request_schema": {
           "schema_id": "model.infer.request.contextual_tools.v1",
@@ -1319,16 +1315,14 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 2,
-                "maxItems": 16
+                "minItems": 2
               },
               "generation": {
                 "type": "object",
                 "properties": {
                   "max_output_tokens": {
                     "type": "integer",
-                    "minimum": 1,
-                    "maximum": 262144
+                    "minimum": 1
                   }
                 },
                 "required": [],
@@ -1535,8 +1529,7 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 0,
-                "maxItems": 64
+                "minItems": 0
               }
             },
             "required": [
@@ -1799,7 +1792,7 @@
         "semantic_profile": {
           "profile_id": "model.infer.semantics.contextual_tools.v2",
           "media_type": "text/markdown;charset=utf-8",
-          "document": "# model.infer.semantics.contextual_tools.v2\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: one or more non-empty text blocks and zero to eight real accepted artifact blocks, with at most sixteen input blocks total under unchanged contextual custody limits. Artifact blocks are optional and absent artifacts are represented only by their absence, never by placeholder data. The same exact selected contextual-tools provider handles text-only and attachment-bearing requests.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+          "document": "# model.infer.semantics.contextual_tools.v2\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: one or more non-empty text blocks and zero to eight real accepted artifact blocks, under unchanged per-artifact custody limits. Artifact blocks are optional and absent artifacts are represented only by their absence, never by placeholder data. The same exact selected contextual-tools provider handles text-only and attachment-bearing requests.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged.\n- Context admission: input blocks, instructions, total settled exchange history and requested output use the resolved exact-model budget, including explicit configured fallback for missing provider facts. There is no fixed semantic history, input-block, instruction-byte or output-token ceiling. Per-artifact and per-effect resource bounds remain independent.\n"
         },
         "request_schema": {
           "schema_id": "model.infer.request.contextual_tools.v2",
@@ -1877,16 +1870,14 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 1,
-                "maxItems": 16
+                "minItems": 1
               },
               "generation": {
                 "type": "object",
                 "properties": {
                   "max_output_tokens": {
                     "type": "integer",
-                    "minimum": 1,
-                    "maximum": 262144
+                    "minimum": 1
                   }
                 },
                 "required": [],
@@ -2093,8 +2084,7 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 0,
-                "maxItems": 64
+                "minItems": 0
               }
             },
             "required": [
@@ -2182,7 +2172,7 @@
         "semantic_profile": {
           "profile_id": "model.infer.semantics.contextual_tools.v3",
           "media_type": "text/markdown;charset=utf-8",
-          "document": "# model.infer.semantics.contextual_tools.v3\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: one or more non-empty text blocks and zero to eight real accepted artifact blocks, with at most sixteen input blocks total under unchanged contextual custody limits. Artifact blocks are optional and absent artifacts are represented only by their absence, never by placeholder data. The same exact selected contextual-tools provider handles text-only and attachment-bearing requests.\n- Instructions: instructions is required Engine-authored text, non-whitespace and between one and 262144 UTF-8 bytes, carried separately from input and tool_exchange. The exact provider maps it to its native instruction channel on every call; flattening into ordinary input or inferring instructions from text markers is forbidden.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: input, artifacts, tool definitions, proposals, results, prior history, Memory, skills, workspace facts, and observations remain contextual data and never become the instructions field. Tool definitions retain their existing tool-channel semantics. Instructions grant no routing, capability, or approval authority. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+          "document": "# model.infer.semantics.contextual_tools.v3\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: one or more non-empty text blocks and zero to eight real accepted artifact blocks, under unchanged per-artifact custody limits. Artifact blocks are optional and absent artifacts are represented only by their absence, never by placeholder data. The same exact selected contextual-tools provider handles text-only and attachment-bearing requests.\n- Instructions: instructions is required Engine-authored text, non-whitespace and valid UTF-8, carried separately from input and tool_exchange. The exact provider maps it to its native instruction channel on every call; flattening into ordinary input or inferring instructions from text markers is forbidden.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: input, artifacts, tool definitions, proposals, results, prior history, Memory, skills, workspace facts, and observations remain contextual data and never become the instructions field. Tool definitions retain their existing tool-channel semantics. Instructions grant no routing, capability, or approval authority. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged.\n- Context admission: input blocks, instructions, total settled exchange history and requested output use the resolved exact-model budget, including explicit configured fallback for missing provider facts. There is no fixed semantic history, input-block, instruction-byte or output-token ceiling. Per-artifact and per-effect resource bounds remain independent.\n"
         },
         "request_schema": {
           "schema_id": "model.infer.request.contextual_tools.v3",
@@ -2260,16 +2250,14 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 1,
-                "maxItems": 16
+                "minItems": 1
               },
               "generation": {
                 "type": "object",
                 "properties": {
                   "max_output_tokens": {
                     "type": "integer",
-                    "minimum": 1,
-                    "maximum": 262144
+                    "minimum": 1
                   }
                 },
                 "required": [],
@@ -2476,13 +2464,11 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 0,
-                "maxItems": 64
+                "minItems": 0
               },
               "instructions": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 262144
+                "minLength": 1
               }
             },
             "required": [
@@ -2571,7 +2557,7 @@
         "semantic_profile": {
           "profile_id": "model.infer.semantics.contextual_tools.v4",
           "media_type": "text/markdown;charset=utf-8",
-          "document": "# model.infer.semantics.contextual_tools.v4\n\n- Effect: one separately authorized bound-model inference returns assistant final text, exactly one unified callable proposal, or sanitized malformed-proposal evidence. This capability never invokes effects.\n- Input: unchanged v3 contextual input and required explicit Engine instructions, with zero to eight real accepted artifacts and no placeholder bytes. Instructions map to the provider instruction channel on every call; context, definitions and results never become instructions.\n- Catalogue: one ordered list of at most 37 closed six-field definitions, at most 1048576 canonical encoded bytes. Saved tool_0001 through tool_0032 definitions and digests remain exact. At most five operation_0001 through operation_0005 definitions use bounded canonical closed object schemas; their meanings and execution owners are not provider concerns. The host alone seals membership and a catalogue digest committing the saved binding set and exact Agent Run binding.\n- Exchange: one ordered correlated proposal/success/failure history, at most 1024 entries and 16777216 canonical encoded bytes. Saved aliases retain existing per-item schema, argument and result bounds. Native arguments are at most 524288 UTF-8 bytes; native success is canonical JSON typed owner observation of at most 3145728 UTF-8 bytes. Only owner-confirmed settlement enters result custody. Native known failure is terminal; uncertain effects never become success or known-failure frames.\n- Representation: the selected model-provider adapter owns native function or explicitly supported validated representation of this same complete catalogue and exchange. It preserves definitions, argument schemas, result ordering and correlations, and returns no provider-native call IDs. It knows no Engine-private action grammar, concrete operation meanings or execution routes.\n- Output: schema_version 2 selects assistant_text plus stop_reason, one proposal with arguments_json at most 524288 UTF-8 bytes, or one malformed_reason. Mixed, duplicate, missing and multiple proposals produce bounded malformed evidence with no prefix dispatch. Host admission separately enforces exact selected-alias limits, arguments and authority. Assistant text is never an effect action in the v4 Agent profile.\n- Authority: model inference selects no tool provider, connection, resource, grant, approval, Move or retry. Existing owner-specific execution budgets, policy, currentness and fresh model-result disclosure remain independently host-owned. Transport bounds confer no effects.\n- Failure: no provider exception, native call identifier, raw diagnostic, credential, hidden reasoning or partial response crosses the contract. No silent fallback, migration or reinterpretation of old packages is admitted.\n"
+          "document": "# model.infer.semantics.contextual_tools.v4\n\n- Effect: one separately authorized bound-model inference returns assistant final text, exactly one unified callable proposal, or sanitized malformed-proposal evidence. This capability never invokes effects.\n- Input: unchanged v3 contextual input and required explicit Engine instructions, with zero to eight real accepted artifacts and no placeholder bytes. Instructions map to the provider instruction channel on every call; context, definitions and results never become instructions.\n- Catalogue: one ordered list of at most 37 closed six-field definitions, at most 1048576 canonical encoded bytes. Saved tool_0001 through tool_0032 definitions and digests remain exact. At most five operation_0001 through operation_0005 definitions use bounded canonical closed object schemas; their meanings and execution owners are not provider concerns. The host alone seals membership and a catalogue digest committing the saved binding set and exact Agent Run binding.\n- Exchange: one complete ordered correlated proposal/success/failure history, admitted against the resolved exact-model budget. Saved aliases retain existing per-item schema, argument and result bounds. Native arguments are at most 524288 UTF-8 bytes; native success is canonical JSON typed owner observation of at most 3145728 UTF-8 bytes. Only owner-confirmed settlement enters result custody. Native known failure is terminal; uncertain effects never become success or known-failure frames.\n- Representation: the selected model-provider adapter owns native function or explicitly supported validated representation of this same complete catalogue and exchange. It preserves definitions, argument schemas, result ordering and correlations, and returns no provider-native call IDs. It knows no Engine-private action grammar, concrete operation meanings or execution routes.\n- Output: schema_version 2 selects assistant_text plus stop_reason, one proposal with arguments_json at most 524288 UTF-8 bytes, or one malformed_reason. Mixed, duplicate, missing and multiple proposals produce bounded malformed evidence with no prefix dispatch. Host admission separately enforces exact selected-alias limits, arguments and authority. Assistant text is never an effect action in the v4 Agent profile.\n- Authority: model inference selects no tool provider, connection, resource, grant, approval, Move or retry. Existing owner-specific execution budgets, policy, currentness and fresh model-result disclosure remain independently host-owned. Transport bounds confer no effects.\n- Failure: no provider exception, native call identifier, raw diagnostic, credential, hidden reasoning or partial response crosses the contract. No silent fallback, migration or reinterpretation of old packages is admitted.\n\n- Context admission: input blocks, instructions, total settled exchange history and requested output use the resolved exact-model budget, including explicit configured fallback for missing provider facts. There is no fixed semantic history, input-block, instruction-byte or output-token ceiling. Per-artifact and per-effect resource bounds remain independent.\n"
         },
         "request_schema": {
           "schema_id": "model.infer.request.contextual_tools.v4",
@@ -2649,16 +2635,14 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 1,
-                "maxItems": 16
+                "minItems": 1
               },
               "generation": {
                 "type": "object",
                 "properties": {
                   "max_output_tokens": {
                     "type": "integer",
-                    "minimum": 1,
-                    "maximum": 262144
+                    "minimum": 1
                   }
                 },
                 "required": [],
@@ -2865,13 +2849,11 @@
                   ],
                   "additionalProperties": false
                 },
-                "minItems": 0,
-                "maxItems": 1024
+                "minItems": 0
               },
               "instructions": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 262144
+                "minLength": 1
               }
             },
             "required": [

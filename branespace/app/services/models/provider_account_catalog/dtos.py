@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.kernel.domain.model_context.budgets import ModelContextFacts
+
 MODEL_PROVIDER_ACCOUNT_CATALOG_QUERY_SCHEMA_ID = "model.provider_account_catalog.query.v1"
 MODEL_PROVIDER_ACCOUNT_CATALOG_SCHEMA_ID = "model.provider_account_catalog.v1"
 MODEL_PROVIDER_ACCOUNT_CATALOG_READY = "ready"
@@ -38,6 +40,7 @@ class ProviderAccountModel:
     classification: str
     owned_by: str | None
     created_at: int | None
+    context_facts: ModelContextFacts | None = None
 
 
 @dataclass(frozen=True, repr=False, slots=True)

@@ -271,6 +271,7 @@ class RuntimeRegistrationContext(
         capability_name: str,
         risk_class: RiskClass | str,
         handler: ProviderHandler | None = None,
+        model_request_preparer: Callable[[Any, Any], Any] | None = None,
     ) -> None:
         descriptor = ActiveCapabilityProviderDescriptor(
             provider_id=provider_id,
@@ -287,6 +288,8 @@ class RuntimeRegistrationContext(
                 "domain.records.plugin_local_authority requires its deferred specialized "
                 "runtime registration context."
             )
+        if model_request_preparer is not None and handler is None:
+            raise CapabilityRegistrationError("model preparation requires an inference handler")
         handler_ref = None
         if handler is not None:
             if descriptor.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME:
@@ -299,6 +302,7 @@ class RuntimeRegistrationContext(
                 provider_plugin_id=descriptor.provider_plugin_id,
                 capability_name=descriptor.capability_name,
                 handler=handler,
+                model_request_preparer=model_request_preparer,
             )
         self._provider_descriptors.append(descriptor)
         if handler_ref is not None:

@@ -173,8 +173,9 @@ class PostgreSQLNativeStatsRepository:
                        = (i.payload_json::jsonb ->> 'model_provider_id') COLLATE "C"
                  AND (started.payload_json::jsonb ->> 'selected_provider_plugin_id') COLLATE "C"
                        = (i.payload_json::jsonb ->> 'model_provider_plugin_id') COLLATE "C"
-                WHERE i.event_type = 'kernel.agent.move.model_inference.intent_recorded'
-                  AND i.source = 'kernel.agent.runtime'
+                WHERE ((i.event_type = 'kernel.agent.move.model_inference.intent_recorded'
+                        AND i.source = 'kernel.agent.runtime')
+                    OR (i.event_type = 'kernel.context.summary.requested' AND i.source = 'kernel.context'))
                   AND (i.payload_json::jsonb ->> 'run_id') COLLATE "C" = r.run_id
                   AND coalesce(i.payload_json::jsonb ->> 'agent_run_invocation_id',
                                i.payload_json::jsonb ->> 'invocation_id') COLLATE "C" = r.root_id

@@ -311,6 +311,8 @@ const PRESET_KEYS = [
   "model_provider_id",
   "model_provider_plugin_id",
   "model_id",
+  "compaction_provider_id",
+  "compaction_provider_plugin_id",
   "memory_mode",
   "memory_plugin_id",
   "memory_recall_provider_id",
@@ -345,6 +347,8 @@ export function parseFunctionToolProfile(value: unknown): FunctionToolProfile {
     modelProviderId: functionToolString(record.model_provider_id),
     modelProviderPluginId: functionToolString(record.model_provider_plugin_id),
     modelId: functionToolString(record.model_id),
+    compactionProviderId: nullable(record.compaction_provider_id, functionToolString),
+    compactionProviderPluginId: nullable(record.compaction_provider_plugin_id, functionToolString),
     memoryMode: functionToolOneOf(record.memory_mode, ["disabled", "bound"]),
     memoryPluginId: nullable(record.memory_plugin_id, functionToolString),
     memoryRecallProviderId: nullable(

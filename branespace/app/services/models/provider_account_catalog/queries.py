@@ -31,6 +31,7 @@ from branespace.app.services.models.provider_options.queries import (
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.model_context.metadata import parse_model_context_facts
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.ports.substrate.secrets import SecretVault
@@ -342,7 +343,7 @@ def _validated_catalog_models(
         if (
             type(raw_model) is not dict
             or any(type(key) is not str for key in raw_model)
-            or set(raw_model) != _CATALOG_MODEL_FIELDS
+            or set(raw_model) - {"context_facts"} != _CATALOG_MODEL_FIELDS
         ):
             raise ModelProviderAccountCatalogError(
                 MODEL_PROVIDER_ACCOUNT_CATALOG_UNAVAILABLE_REASON
@@ -368,12 +369,19 @@ def _validated_catalog_models(
             raise ModelProviderAccountCatalogError(
                 MODEL_PROVIDER_ACCOUNT_CATALOG_UNAVAILABLE_REASON
             )
+        try:
+            context_facts = parse_model_context_facts(raw_model.get("context_facts"))
+        except ValueError:
+            raise ModelProviderAccountCatalogError(
+                MODEL_PROVIDER_ACCOUNT_CATALOG_UNAVAILABLE_REASON
+            ) from None
         models.append(
             ProviderAccountModel(
                 model_id=model_id,
                 classification=classification,
                 owned_by=owned_by,
                 created_at=created_at,
+                context_facts=context_facts,
             )
         )
     return tuple(

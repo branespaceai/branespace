@@ -26,7 +26,6 @@ from branespace.plugin_api.contracts.agent_tools_v1 import (
     tool_definition_set_digest,
 )
 from branespace.plugin_api.contracts.model_infer_tools_v1 import (
-    MAX_MODEL_INSTRUCTIONS_BYTES,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
@@ -217,6 +216,21 @@ class ToolAwareModelContractTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             parsed.payload["tool_definitions"][0]["tool_alias"] = "other"
 
+    def test_large_complete_history_reaches_model_budget_admission(self):
+        # Former block, output and aggregate-transcript ceilings are not model limits.
+        exchange = []
+        for index in range(600):
+            call = f"00000000-0000-4000-8000-{index:012d}"
+            exchange.extend([proposal(call), success(call) | {"text_content": "é" * 300}])
+        payload = request(exchange) | {
+            "input": [{"type": "text", "text": "context"}] * 48,
+            "generation": {"max_output_tokens": 300_000},
+        }
+        parsed = ModelInferenceToolsRequest(payload)
+        self.assertEqual(len(parsed.payload["tool_exchange"]), 1200)
+        self.assertEqual(len(parsed.payload["input"]), 48)
+        self.assertEqual(parsed.payload["generation"]["max_output_tokens"], 300_000)
+
     def test_tools_request_rejects_missing_fields_extra_metadata_and_bad_limits(self):
         cases = []
         for field in ("tool_definitions", "tool_definition_set_digest", "tool_exchange"):
@@ -228,8 +242,6 @@ class ToolAwareModelContractTests(unittest.TestCase):
                 request() | {"tools": []},
                 request() | {"schema_version": True},
                 request() | {"generation": {"max_output_tokens": True}},
-                request() | {"generation": {"max_output_tokens": 262145}},
-                request() | {"input": [{"type": "text", "text": "x"}] * 17},
                 request() | {"metadata": {"registry": "hidden"}},
                 request() | {"tool_definition_set_digest": "not-a-digest"},
             ]
@@ -317,12 +329,10 @@ class OptionalContextToolContractTests(unittest.TestCase):
             valid | {"input": [self.artifact()]},
             valid | {"input": [{"type": "text", "text": ""}]},
             valid | {"input": [{"type": "text", "text": "\ud800"}]},
-            valid | {"input": [{"type": "text", "text": "x"}] * 17},
             valid | {"input": valid["input"] + [self.artifact()] * 9},
             valid | {"metadata": {"private": "not allowed"}},
             valid | {"generation": {"temperature": 1}},
             valid | {"generation": {"max_output_tokens": True}},
-            valid | {"generation": {"max_output_tokens": 262145}},
             valid | {"model": {"requested_model_id": "x" * 256}},
             valid | {"tools": []},
             valid | {"tool_exchange": [proposal()]},
@@ -378,12 +388,12 @@ class OptionalContextToolContractTests(unittest.TestCase):
         }
         expected_old = {
             "model.infer.v1": "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
-            "model.infer.contextual.v1": "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+            "model.infer.contextual.v1": "sha256:40b02e8518d103cf3fd3a879f8c52c6f96093ef61f065347c6bcd4f871df1147",
             "model.embed.v1": "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfccf9ec02b948c89a9776a1cc33",
             "model.embed.multimodal.v1": "sha256:0d0e524be9811adab9319ec9f0f7623afc15563aca24199e486edfb12aabe0cb",
-            "model.infer.tools.v1": "sha256:cf4eb3448dec1a4c23c96311733add8a2a9dc3a6394f871d246eb3f6e7c52556",
+            "model.infer.tools.v1": "sha256:51f863ff7ef23c0546abf6cd3f93819a2f17127be81246a84ad484fe7f1ddda9",
             "model.infer.contextual_tools.v1": (
-                "sha256:9c55a29be9de091c987d096ae9e27c4912dfbe85f786b15ba4bb1e25131f7abd"
+                "sha256:8499261f12bc32761f27a67db60dc0542bc8bc7c5c2065eb37e10c69016ed6af"
             ),
             "model.infer.structured.v1": "sha256:2c5d1b99ef9d226fbaeb719efacbc54fdc8b8e38b7f28b095417c531cd8b854d",
         }
@@ -458,7 +468,7 @@ class InstructionContextToolContractTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 parsed.payload["instructions"] = "changed"
 
-    def test_instructions_are_required_non_whitespace_scalar_text_with_utf8_bound(self):
+    def test_instructions_are_required_non_whitespace_scalar_text_without_fixed_ceiling(self):
         valid = self.request()
         invalid = (
             None,
@@ -469,8 +479,6 @@ class InstructionContextToolContractTests(unittest.TestCase):
             "",
             " \n\t\u2003",
             "left\ud800right",
-            "x" * (MAX_MODEL_INSTRUCTIONS_BYTES + 1),
-            "é" * (MAX_MODEL_INSTRUCTIONS_BYTES // 2 + 1),
         )
         for index, instructions in enumerate(invalid):
             with self.subTest(index=index), self.assertRaises(AgentToolContractValidationError):
@@ -479,7 +487,7 @@ class InstructionContextToolContractTests(unittest.TestCase):
             ContextualModelInferenceToolsRequestV3(
                 {key: value for key, value in valid.items() if key != "instructions"}
             )
-        for instructions in ("x", "  x\n", "é" * (MAX_MODEL_INSTRUCTIONS_BYTES // 2)):
+        for instructions in ("x", "  x\n", "é" * 150_000):
             self.assertEqual(
                 ContextualModelInferenceToolsRequestV3(
                     valid | {"instructions": instructions}
@@ -536,7 +544,7 @@ class InstructionContextToolContractTests(unittest.TestCase):
         validate_capability_contract_instance(
             package.request_schema, self.request(), budget=GENEROUS_VALIDATION_BUDGET
         )
-        for value in (None, False, 1, {}, [], "", "x" * (MAX_MODEL_INSTRUCTIONS_BYTES + 1)):
+        for value in (None, False, 1, {}, [], ""):
             with (
                 self.subTest(value_type=type(value)),
                 self.assertRaises(CapabilityContractInstanceValidationError),

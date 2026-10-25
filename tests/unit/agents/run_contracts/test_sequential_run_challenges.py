@@ -95,19 +95,10 @@ def _conversation_metadata() -> dict[str, object]:
             "accepted_event_id": _id(13),
             "claimed_generation_id": _id(14),
         },
-        "branespace.conversation_context.v1": {
-            "schema_version": 1,
-            "truncated": False,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": "Earlier request"}],
-                },
-                {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "Earlier response"}],
-                },
-            ],
+        "branespace.conversation_context.v2": {
+            "schema_version": 2,
+            "message_count": 2,
+            "coverage_digest": "sha256:" + ("3" * 64),
         },
         "branespace.operation_workspace.v1": {
             "schema_version": 1,
@@ -320,13 +311,13 @@ class SequentialRunChallengeTests(unittest.TestCase):
             AgentRunRequest.from_payload(prepared.payload["request"])
         with self.assertRaises(TypeError):
             prepared.payload["request"]["metadata"][  # type: ignore[index]
-                "branespace.conversation_context.v1"
-            ]["truncated"] = True  # type: ignore[index]
-        self.assertIsInstance(
+                "branespace.conversation_context.v2"
+            ]["message_count"] = 3  # type: ignore[index]
+        self.assertEqual(
             prepared.payload["request"]["metadata"][  # type: ignore[index]
-                "branespace.conversation_context.v1"
-            ]["messages"],
-            FrozenJsonArray,
+                "branespace.conversation_context.v2"
+            ]["message_count"],
+            2,
         )
         self.assertIsInstance(
             prepared.payload["request"]["metadata"][  # type: ignore[index]

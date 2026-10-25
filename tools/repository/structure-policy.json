@@ -112,5 +112,14 @@
     }
   ],
   "excluded_paths": [],
-  "exceptions": []
+  "exceptions": [
+    {
+      "path": "branespace/kernel/domain",
+      "rule": "max-entries",
+      "limit": 18,
+      "reason": "Owner-approved bounded compaction addition: 17 existing entries plus model_context; no unrelated reorganization or other exception.",
+      "approved_by": "Ivan Sivak (explicit approval in compaction implementation conversation, 2026-10-25)",
+      "review_on": "2026-11-01"
+    }
+  ]
 }

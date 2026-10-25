@@ -9,6 +9,7 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { OnboardingOperations } from "../../../contracts/onboarding/onboarding";
 import {
   COMPUTER_SELECTION_ID,
+  COMPACTION_SELECTION,
   SEQUENTIAL_AGENT_PROVIDER_ID,
   buttonByLabel,
   clickButton,
@@ -101,11 +102,12 @@ describe("SystemSurface Core projection boundary", () => {
     expect(refreshAlerts[0]?.closest('[role="dialog"]')).toBeNull();
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(createCompositionPreset).toHaveBeenCalledWith({
+      ...COMPACTION_SELECTION,
       displayName: "Research preset",
       agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
       agentProviderPluginId: "ai.branespace.core.agentic_engine",
-      modelProviderId: "ai.branespace.provider.openai.default",
-      modelProviderPluginId: "ai.branespace.provider.openai",
+      modelProviderId: "ai.example.provider.model.default",
+      modelProviderPluginId: "ai.example.provider.model",
       modelId: "gpt-5.5",
       signal: expect.any(AbortSignal),
     });
@@ -403,6 +405,7 @@ describe("SystemSurface Core projection boundary", () => {
 
     await waitFor(() => replaceCompositionPreset.mock.calls.length === 1);
     expect(replaceCompositionPreset).toHaveBeenCalledWith({
+      ...COMPACTION_SELECTION,
       presetId: original.presetId,
       expectedRevision: original.revision,
       displayName: "Primary research",
@@ -437,7 +440,7 @@ describe("SystemSurface Core projection boundary", () => {
         agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
         modelOptions: [
           {
-            modelProviderId: "ai.branespace.provider.openai.default",
+            modelProviderId: "ai.example.provider.model.default",
             modelId: "gpt-5.6",
             modelProviderClass: "remote_service",
             modelDataEgressClass: "external",
@@ -533,11 +536,12 @@ describe("SystemSurface Core projection boundary", () => {
       ),
     ).toBeNull();
     expect(createSequentialCompositionPreset).toHaveBeenCalledWith({
+      ...COMPACTION_SELECTION,
       displayName: "Research workstation",
       agentProviderId: SEQUENTIAL_AGENT_PROVIDER_ID,
       agentProviderPluginId: "ai.branespace.core.agentic_engine",
-      modelProviderId: "ai.branespace.provider.openai.default",
-      modelProviderPluginId: "ai.branespace.provider.openai",
+      modelProviderId: "ai.example.provider.model.default",
+      modelProviderPluginId: "ai.example.provider.model",
       modelId: "gpt-5.6",
       memoryMode: "disabled",
       memoryPluginId: null,

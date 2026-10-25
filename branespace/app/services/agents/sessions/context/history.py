@@ -1,4 +1,4 @@
-"""Bounded whole-turn history materialization over caller-owned read stores.
+"""Complete eligible history materialization over caller-owned read stores.
 
 The caller owns current authority, candidate acquisition, and the surrounding
 transaction. This module validates graph and object evidence without recording
@@ -8,6 +8,7 @@ selection events or changing turn state.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from hashlib import sha256
 from typing import Any
 
 from branespace.app.services.agents.conversations.contracts.identities import (
@@ -28,13 +29,10 @@ from branespace.app.services.agents.sessions.contracts.errors import (
 from branespace.kernel.domain.agents.sessions.history import (
     ConversationHistoryTurnCandidate,
 )
+from branespace.kernel.domain.agents.sessions.history_contracts import (
+    CONVERSATION_HISTORY_PAGE_SIZE,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
-    AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
-    AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT,
-    AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT,
-    AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
-    AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
     CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_BRANE_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
@@ -58,6 +56,25 @@ from branespace.kernel.ports.substrate.relations import RelationStore
 __all__: tuple[str, ...] = ()
 
 
+def iter_history_before(read_page, *, conversation_id, before_sequence, **scope):
+    """Read every eligible earlier turn in bounded, strictly advancing pages."""
+    cursor = before_sequence
+    while True:
+        page = read_page(
+            conversation_id=conversation_id,
+            before_sequence=cursor,
+            limit=CONVERSATION_HISTORY_PAGE_SIZE,
+            **scope,
+        )
+        if not page:
+            return
+        for record in page:
+            if cursor is not None and record.accepted_event_sequence >= cursor:
+                raise AgentSessionUnavailable("conversation history cursor did not advance.")
+            cursor = record.accepted_event_sequence
+            yield record
+
+
 def _materialize_bounded_conversation_history(
     *,
     branes: BraneStore,
@@ -65,28 +82,18 @@ def _materialize_bounded_conversation_history(
     objects: StructuredContentStore,
     conversation_id: str,
     candidates: Sequence[ConversationHistoryTurnCandidate],
+    defer_bodies: bool = False,
 ) -> tuple[AgentRunConversationHistorySource, list[Mapping[str, Any]]]:
-    if len(candidates) > AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT:
-        raise AgentSessionUnavailable("conversation history candidate selection is invalid.")
-
-    bounded_candidates = tuple(candidates[:AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT])
-    truncated = len(candidates) > AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT
     selected: list[
         tuple[
             ConversationHistoryTurnCandidate,
-            tuple[str, ...],
-            tuple[str, ...],
+            tuple[AgentRunConversationHistorySourceMessage, ...],
             int,
             int,
         ]
     ] = []
-    aggregate_object_bytes = 0
-    aggregate_text_characters = 0
 
-    for candidate in bounded_candidates:
-        if len(selected) >= AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT:
-            truncated = True
-            break
+    for candidate in candidates:
         _require_history_candidate_graph(
             branes=branes,
             relations=relations,
@@ -109,35 +116,35 @@ def _materialize_bounded_conversation_history(
             raise AgentSessionUnavailable(
                 "a selected conversation history object is unavailable."
             ) from exc
-        if any(
-            item.size_bytes > AGENT_SESSION_HISTORY_CONTENT_OBJECT_BYTE_LIMIT for item in metadata
-        ):
-            raise AgentSessionUnavailable(
-                "a selected conversation history object exceeds its hard limit."
-            )
         turn_object_bytes = sum(item.size_bytes for item in metadata)
-        if (
-            aggregate_object_bytes + turn_object_bytes
-            > AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT
-        ):
-            if not selected:
-                raise AgentSessionUnavailable(
-                    "the newest conversation history turn exceeds the aggregate object-byte hard limit."
-                )
-            truncated = True
-            break
         try:
-            messages = []
-            for reader, object_id, item in zip(readers, selected_objects, metadata, strict=True):
+            messages, turn_text_characters = [], 0
+            for index, (reader, object_id, item) in enumerate(
+                zip(readers, selected_objects, metadata, strict=True)
+            ):
                 content = reader.get_bounded(object_id, max_bytes=item.size_bytes)
-                if content is None:
+                if content is None or len(content) != item.size_bytes:
                     raise AgentSessionUnavailable(
                         "a selected conversation history object changed during materialization."
                     )
                 payload = message_content_payload_from_bytes(content)
-                messages.append(tuple(block["text"] for block in payload["blocks"]))
-            submitted_blocks = messages[0]
-            output_blocks = messages[1] if len(messages) == 2 else ()
+                blocks = tuple(block["text"] for block in payload["blocks"])
+                text = "\n\n".join(blocks)
+                encoded = text.encode("utf-8")
+                turn_text_characters += sum(map(len, blocks))
+                messages.append(
+                    AgentRunConversationHistorySourceMessage(
+                        message_id=message_ids[index],
+                        role="user" if index == 0 else "assistant",
+                        text_blocks=() if defer_bodies else blocks,
+                        content_object_id=str(object_id),
+                        text_metadata=(len(text), len(encoded), sha256(encoded).hexdigest())
+                        if defer_bodies
+                        else None,
+                    )
+                )
+                # The next source may be large; do not retain its predecessor.
+                del content, payload, blocks, text, encoded
         except AgentSessionError:
             raise
         except (
@@ -149,57 +156,24 @@ def _materialize_bounded_conversation_history(
             raise AgentSessionUnavailable(
                 "a selected conversation history message is malformed."
             ) from exc
-        turn_text_characters = sum(map(len, submitted_blocks + output_blocks))
-        if (
-            aggregate_text_characters + turn_text_characters
-            > AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT
-        ):
-            if not selected:
-                raise AgentSessionUnavailable(
-                    "the newest conversation history turn exceeds the decoded-text hard limit."
-                )
-            truncated = True
-            break
         selected.append(
             (
                 candidate,
-                submitted_blocks,
-                output_blocks,
+                tuple(messages),
                 turn_object_bytes,
                 turn_text_characters,
             )
         )
-        aggregate_object_bytes += turn_object_bytes
-        aggregate_text_characters += turn_text_characters
-
-    if len(selected) < len(bounded_candidates):
-        truncated = True
-
     ordered = tuple(reversed(selected))
     source_messages: list[AgentRunConversationHistorySourceMessage] = []
     selected_turns: list[Mapping[str, Any]] = []
     for position, (
         candidate,
-        submitted_blocks,
-        output_blocks,
+        messages,
         turn_object_bytes,
         turn_text_characters,
     ) in enumerate(ordered, start=1):
-        source_messages.append(
-            AgentRunConversationHistorySourceMessage(
-                message_id=candidate.submitted_message_id,
-                role="user",
-                text_blocks=submitted_blocks,
-            )
-        )
-        if candidate.output_message_id is not None:
-            source_messages.append(
-                AgentRunConversationHistorySourceMessage(
-                    message_id=candidate.output_message_id,
-                    role="assistant",
-                    text_blocks=output_blocks,
-                )
-            )
+        source_messages.extend(messages)
         selected_turns.append(
             {
                 "position": position,
@@ -217,7 +191,7 @@ def _materialize_bounded_conversation_history(
     return (
         AgentRunConversationHistorySource(
             messages=tuple(source_messages),
-            truncated=truncated,
+            truncated=False,
         ),
         selected_turns,
     )
@@ -372,3 +346,34 @@ def _require_single_history_relation_for_targets(
         )
         if len(matching) != 1:
             raise AgentSessionUnavailable("a conversation history graph has competing relations.")
+
+
+def materialize_turn_history(storage, turn, principal, *, defer_bodies=False):
+    records = iter_history_before(
+        storage.personal_turns.history_before,
+        conversation_id=turn.conversation_id,
+        before_sequence=turn.accepted_event_sequence,
+        principal_scope=principal,
+        allowed_profiles=(turn.execution_profile,),
+    )
+    candidates = tuple(
+        ConversationHistoryTurnCandidate(
+            turn_id=record.turn_id,
+            accepted_event_sequence=record.accepted_event_sequence,
+            submitted_message_id=record.submitted_message_id,
+            submitted_content_object_id=record.submitted_content_object_id,
+            output_message_id=record.output_message_id,
+            output_content_object_id=record.output_content_object_id,
+            state=record.state,
+        )
+        for record in records
+    )
+    branes, relations = storage.branes, storage.relations
+    return _materialize_bounded_conversation_history(
+        branes=branes,
+        relations=relations,
+        objects=storage.structured_content,
+        conversation_id=turn.conversation_id,
+        candidates=candidates,
+        defer_bodies=defer_bodies,
+    )

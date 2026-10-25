@@ -197,7 +197,7 @@ class SequentialAgentModelLayoutReference:
     handle_ordinal: int
 
     def __post_init__(self) -> None:
-        if self.kind not in {"base", "memory", "transient"}:
+        if self.kind not in {"base", "memory", "transient", "history"}:
             raise ValueError("model layout kind is invalid.")
         if (
             type(self.handle_ordinal) is not int
@@ -217,6 +217,7 @@ class SequentialAgentResolvedModelLayout:
     text_composition: str | None = None
     instruction_references: tuple[SequentialAgentModelLayoutReference, ...] = ()
     instruction_texts: tuple[str, ...] = field(default=(), repr=False)
+    settled_results: tuple[tuple[int, str], ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         if self.text_composition is not None and (
@@ -270,6 +271,7 @@ class SequentialBoundModelEffectCustody:
     child: _PresealedModelInferenceChild = field(repr=False)
     artifact_inputs: tuple[Mapping[str, Any], ...] = field(default=(), repr=False)
     vault: SecretVault | None = field(default=None, repr=False, compare=False)
+    conversation_source: object | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.app_home, Path):

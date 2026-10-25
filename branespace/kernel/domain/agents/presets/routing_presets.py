@@ -76,9 +76,28 @@ class RoutingProfileDocument:
     router_settings_revision: str | None
     candidates: tuple[RoutingProfileCandidate, ...]
     fallback_alias: str | None
+    compaction_provider_id: str | None = None
+    compaction_provider_plugin_id: str | None = None
+    context_strategy: str = "compact"
+    recent_context_tokens: int = 20_000
+    preparation_timeout_seconds: int = 300
 
     def __post_init__(self):
         _text(self.display_name, 128)
+        from branespace.kernel.domain.model_context.compaction import validate_compaction_selection
+
+        validate_compaction_selection(
+            self.compaction_provider_id, self.compaction_provider_plugin_id
+        )
+        if self.context_strategy not in {"compact", "recent"}:
+            raise ValueError("Invalid router context strategy.")
+        if type(self.recent_context_tokens) is not int or self.recent_context_tokens < 1:
+            raise ValueError("Invalid recent context token budget.")
+        if (
+            type(self.preparation_timeout_seconds) is not int
+            or not 1 <= self.preparation_timeout_seconds <= 3600
+        ):
+            raise ValueError("Invalid routing preparation timeout.")
         _text(self.router_provider_id, 255)
         _text(self.router_plugin_id, 255)
         _digest(self.router_manifest_digest)

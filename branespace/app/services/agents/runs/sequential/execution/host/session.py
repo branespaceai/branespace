@@ -53,11 +53,9 @@ from branespace.app.services.agents.runs.sequential.execution.host.session_value
     _MemoryCallback,
     _ModelCallback,
     _MoveLifecycleOwner,
-    _require_handle_ordinals,
     _require_host_collaborators,
     _resolved_model_layout,
     _terminal_move_matches,
-    _text_blocks,
     _web_search_request,
     _web_search_result,
 )
@@ -83,6 +81,7 @@ from .callback_protocol import (
     _SequentialHostCallbackProtocol,
     _unavailable,
 )
+from .settled_context import SettledContextHandles, seal_blocks
 
 
 @final
@@ -115,6 +114,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         "_run",
         "_session_id",
         "_transient_text",
+        "_settled_context",
         "_skill_resources",
         "_web_search_callback",
         "_worker_generation_id",
@@ -194,6 +194,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._base_text: tuple[str, ...] | None = None
         self._memory_text: tuple[str, ...] = ()
         self._transient_text: list[str] = []
+        self._settled_context = SettledContextHandles()
         self._memory_move: Move | None = None
         self._memory_recalled = False
         self._callback_protocol = _SequentialHostCallbackProtocol(
@@ -233,69 +234,17 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         return self._callback_protocol.last_fatal_failure_code
 
     def seal_base_blocks(
-        self,
-        *,
-        operation_ordinal: int,
-        payload: Mapping[str, Any],
+        self, *, operation_ordinal: int, payload: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        self._callback_protocol.begin_operation("seal_base", operation_ordinal)
-        try:
-            value = _json_object(payload)
-            if set(value) != {"blocks", "handle_ordinals"}:
-                raise ValueError
-            texts = _text_blocks(value["blocks"])
-            _require_handle_ordinals(value["handle_ordinals"], count=len(texts), start=0)
-            with self._lock:
-                if self._base_text is not None or texts != self._original_input:
-                    raise ValueError
-                self._base_text = texts
-            return self._callback_protocol.finish_success(
-                operation="seal_base",
-                semantic_ordinal=operation_ordinal,
-                role=None,
-                durable_ordinal=None,
-                requires_durable_currentness=False,
-                result={},
-            )
-        except Exception:
-            self._callback_protocol.finish_raised_protocol_failure(
-                operation="seal_base",
-                semantic_ordinal=operation_ordinal,
-            )
+        return self._seal_blocks("seal_base", operation_ordinal, payload)
 
     def seal_transient_blocks(
-        self,
-        *,
-        operation_ordinal: int,
-        payload: Mapping[str, Any],
+        self, *, operation_ordinal: int, payload: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        self._callback_protocol.begin_operation("seal_transient", operation_ordinal)
-        try:
-            value = _json_object(payload)
-            if set(value) != {"blocks", "handle_ordinals"}:
-                raise ValueError
-            texts = _text_blocks(value["blocks"])
-            with self._lock:
-                start = len(self._transient_text)
-                _require_handle_ordinals(
-                    value["handle_ordinals"],
-                    count=len(texts),
-                    start=start,
-                )
-                self._transient_text.extend(texts)
-            return self._callback_protocol.finish_success(
-                operation="seal_transient",
-                semantic_ordinal=operation_ordinal,
-                role=None,
-                durable_ordinal=None,
-                requires_durable_currentness=False,
-                result={},
-            )
-        except Exception:
-            self._callback_protocol.finish_raised_protocol_failure(
-                operation="seal_transient",
-                semantic_ordinal=operation_ordinal,
-            )
+        return self._seal_blocks("seal_transient", operation_ordinal, payload)
+
+    def _seal_blocks(self, operation, ordinal, payload):
+        return seal_blocks(self, operation, ordinal, payload)
 
     def skill_catalog(self, *, operation_ordinal, payload):
         return self._read_skill("skill_catalog", operation_ordinal, payload)
@@ -475,7 +424,9 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                     memory_text=self._memory_text,
                     transient_text=tuple(self._transient_text),
                     memory_move=self._memory_move,
+                    history_text=getattr(self._model_callback, "history_text", ()),
                 )
+            layout = self._settled_context.layout(layout)
             generation = _generation(value["generation"])
         except Exception:
             return self._callback_protocol.finish_failure(
@@ -638,6 +589,11 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                 durable_ordinal=durable_ordinal,
                 terminal_move=terminal_move,
             )
+        result.observe_delivery(
+            lambda delivered: self._settled_context.record(
+                "computer_execution", operation_ordinal, terminal_move, value["request"], delivered
+            )
+        )
         return self._callback_protocol.finish_computer_success(
             semantic_ordinal=operation_ordinal,
             durable_ordinal=durable_ordinal,
@@ -666,6 +622,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         return self._invoke_native_tool_callback(
             operation_ordinal=operation_ordinal,
             role=SequentialMoveRole.IMAGE_GENERATION,
+            request=payload,
             callback=callback,
             invoke=(
                 None
@@ -700,6 +657,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         return self._invoke_native_tool_callback(
             operation_ordinal=operation_ordinal,
             role=SequentialMoveRole.WEB_SEARCH,
+            request=payload,
             callback=callback,
             invoke=None if callback is None else lambda: callback.invoke(query=query),
             validate=_web_search_result,
@@ -710,6 +668,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         *,
         operation_ordinal: int,
         role: SequentialMoveRole,
+        request: Mapping[str, Any],
         callback: SequentialImageGenerationCallback | SequentialWebSearchCallback | None,
         invoke: Callable[[], Mapping[str, Any]] | None,
         validate: Callable[[Mapping[str, Any]], dict[str, Any]],
@@ -802,6 +761,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                 durable_ordinal=durable_ordinal,
                 terminal_move=terminal_move,
             )
+        self._settled_context.record(operation, operation_ordinal, terminal_move, request, result)
         return self._callback_protocol.finish_success(
             operation=operation,
             semantic_ordinal=operation_ordinal,
@@ -990,6 +950,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._base_text = None
         self._memory_text = ()
         self._transient_text.clear()
+        self._settled_context.clear()
         self._skill_resources = None
         self._memory_move = None
 

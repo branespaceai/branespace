@@ -66,6 +66,8 @@ export interface CompositionPreset {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly compactionProviderId?: string | null;
+  readonly compactionProviderPluginId?: string | null;
   readonly revision: string;
   readonly availability: "available" | "unavailable" | "indeterminate";
   readonly availabilityReason: string | null;
@@ -86,6 +88,8 @@ interface SequentialCompositionPresetBase {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly compactionProviderId?: string | null;
+  readonly compactionProviderPluginId?: string | null;
   readonly memoryMode: SequentialCompositionMemoryMode;
   readonly memoryPluginId: string | null;
   readonly memoryRecallProviderId: string | null;
@@ -237,6 +241,8 @@ export interface PresetCreateInput {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly compactionProviderId?: string | null;
+  readonly compactionProviderPluginId?: string | null;
   readonly signal?: AbortSignal;
 }
 
@@ -255,6 +261,8 @@ export interface SequentialCompositionPresetCreateInput {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly compactionProviderId?: string | null;
+  readonly compactionProviderPluginId?: string | null;
   readonly memoryMode: SequentialCompositionMemoryMode;
   readonly memoryPluginId: string | null;
   readonly memoryRecallProviderId: string | null;

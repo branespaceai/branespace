@@ -13,8 +13,6 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
     parse_bounded_json,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import (
-    MAX_EXCHANGE_BYTES,
-    MAX_EXCHANGE_ENTRIES,
     MAX_RESULT_BYTES,
     AgentToolContractValidationError,
     require_correlation_id,
@@ -81,9 +79,9 @@ def validate_tool_exchange(value: Any, definitions: Any) -> Any:
     tools = {entry["tool_alias"]: entry for entry in validate_tool_definitions(definitions)}
     if not isinstance(value, Sequence) or isinstance(value, str | bytes):
         raise AgentToolContractValidationError("invalid_tool_exchange")
-    if len(value) > MAX_EXCHANGE_ENTRIES:
-        raise AgentToolContractValidationError("tool_exchange_limit_exceeded")
-    transcript = bounded_json_value(value, maximum_bytes=MAX_EXCHANGE_BYTES)
+    transcript = [
+        bounded_json_value(entry, maximum_bytes=6 * MAX_RESULT_BYTES + 4096) for entry in value
+    ]
     pending: tuple[str, str] | None = None
     seen = set()
     stopped = False

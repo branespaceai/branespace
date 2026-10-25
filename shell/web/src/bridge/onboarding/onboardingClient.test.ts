@@ -748,6 +748,8 @@ function sequentialPreset() {
     model_provider_id: "ai.branespace.provider.openai.default",
     model_provider_plugin_id: "ai.branespace.provider.openai",
     model_id: "gpt-5.6",
+    compaction_provider_id: null,
+    compaction_provider_plugin_id: null,
     memory_mode: "bound",
     memory_plugin_id: "ai.branespace.memory.default",
     memory_recall_provider_id: "ai.branespace.memory.default.recall",

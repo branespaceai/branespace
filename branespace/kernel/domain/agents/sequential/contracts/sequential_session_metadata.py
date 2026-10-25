@@ -44,7 +44,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+    CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
@@ -634,10 +634,12 @@ def sequential_function_tool_context_egress_scope(
             },
             "agent_run_binding_v2_digest": binding.digest,
             "saved_profile_tool_binding_set_digest": value["function_tool_binding_set_digest"],
-            "history_disclosure": {"class": "completed_conversation_text_and_selected_artifacts"},
+            "history_disclosure": {
+                "class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS
+            },
             "selection_contract": {
                 "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-                "digest": AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+                "digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
             },
             "artifact_selection_contract": {
                 "schema_id": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
@@ -662,7 +664,7 @@ def sequential_function_tool_context_egress_scope_v4(
     scope["history_disclosure"] = {"class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS}
     scope["selection_contract"] = {
         "schema_id": history_contracts.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-        "digest": history_contracts.AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
+        "digest": history_contracts.CONVERSATION_HISTORY_SELECTION_DIGEST,
     }
     scope["agent_run_disclosure_binding_v1_digest"] = _domain_separated_digest(
         protocol="agent.run.function_tool_disclosure_binding.v1",
@@ -968,20 +970,15 @@ def _require_hmac_sha256(field_name: str, value: Any) -> str:
 
 
 def _require_uuid(field_name: str, value: Any) -> str:
+    message = f"{field_name} must be a canonical RFC 4122 UUID."
     if type(value) is not str:
-        raise SequentialAgentSessionMetadataValidationError(
-            f"{field_name} must be a canonical RFC 4122 UUID."
-        )
+        raise SequentialAgentSessionMetadataValidationError(message)
     try:
         parsed = UUID(value)
     except (AttributeError, ValueError) as exc:
-        raise SequentialAgentSessionMetadataValidationError(
-            f"{field_name} must be a canonical RFC 4122 UUID."
-        ) from exc
+        raise SequentialAgentSessionMetadataValidationError(message) from exc
     if str(parsed) != value or parsed.variant != RFC_4122:
-        raise SequentialAgentSessionMetadataValidationError(
-            f"{field_name} must be a canonical RFC 4122 UUID."
-        )
+        raise SequentialAgentSessionMetadataValidationError(message)
     return value
 
 

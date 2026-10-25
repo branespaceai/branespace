@@ -126,7 +126,15 @@ class PostgreSQLNativeStatisticsTests(unittest.TestCase):
         )
         return event_id
 
-    def call(self, *, metrics=None, scope=None, started=True, source="kernel.agent.runtime"):
+    def call(
+        self,
+        *,
+        metrics=None,
+        scope=None,
+        started=True,
+        source="kernel.agent.runtime",
+        kind="kernel.agent.move.model_inference.intent_recorded",
+    ):
         scope = scope or self.scope
         child = str(uuid4())
         intent = {
@@ -137,7 +145,7 @@ class PostgreSQLNativeStatisticsTests(unittest.TestCase):
             "model_provider_id": "provider.model",
             "model_provider_plugin_id": "plugin.model",
         }
-        self.event("kernel.agent.move.model_inference.intent_recorded", source, intent)
+        self.event(kind, source, intent)
         if started:
             self.event(
                 "kernel.model.invocation.started",
@@ -151,6 +159,23 @@ class PostgreSQLNativeStatisticsTests(unittest.TestCase):
         if metrics is not None:
             self.repo.record(self.observation(child, metrics=metrics))
         return child, intent
+
+    def test_summary_usage_counts_child_calls_once(self):
+        self.call(metrics={INPUT_TOKENS: 100, OUTPUT_TOKENS: 25})
+        _, intent = self.call(
+            metrics={INPUT_TOKENS: 200, OUTPUT_TOKENS: 50},
+            source="kernel.context",
+            kind="kernel.context.summary.requested",
+        )
+        self.event("kernel.context.summary.requested", "kernel.context", intent)
+        self.call(source="kernel.context", kind="kernel.context.summary.requested")
+        usage = agent_run_token_usage(self.repo, (self.scope,))[self.scope.invocation_id]
+        self.assertEqual(
+            (usage.input_tokens, usage.output_tokens, usage.total_tokens), (300, 75, 375)
+        )
+        self.assertEqual(
+            (usage.model_calls, usage.reported_calls, usage.unreported_calls), (3, 2, 1)
+        )
 
     def summary(self, repo=None):
         return token_usage_summary(repo or self.repo, days=30, today=self.today)

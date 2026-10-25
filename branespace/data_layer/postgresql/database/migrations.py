@@ -114,7 +114,7 @@ def _require_plain_forward_script(source: str) -> None:
             raise ConversationStorageError("PostgreSQL migrations cannot control transactions.")
 
 
-_MIGRATION_GROUPS = ("baseline",)
+_MIGRATION_GROUPS = ("baseline", "context")
 
 
 def _migration_resources(directory):

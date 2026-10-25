@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -414,7 +415,7 @@ def _invoke_prepared_agent_run(
             storage_provider=storage_provider,
         )
 
-    def host_attempt(payload: Any) -> AgentRunBoundModelAttemptResult:
+    def host_attempt(payload: Any, *, context_layout=None) -> AgentRunBoundModelAttemptResult:
         return invoke_bound_model_for_agent(
             app_home=app_home,
             source_roots=source_roots,
@@ -426,6 +427,7 @@ def _invoke_prepared_agent_run(
             payload=payload,
             activity_sink=activity_sink,
             storage_provider=storage_provider,
+            context_layout=context_layout,
         )
 
     history_materialization_authority_revalidator: (
@@ -708,6 +710,7 @@ def invoke_bound_model_for_agent(
     payload: Any,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     storage_provider=None,
+    context_layout=None,
 ) -> AgentRunBoundModelAttemptResult:
     try:
         request = (
@@ -799,13 +802,72 @@ def invoke_bound_model_for_agent(
                 return "unavailable"
         return None
 
-    return execute_strict_model_child(
+    native, journal, validate_connection = None, None, None
+    if context_layout is not None:
+        from branespace.app.services.models.context.composition import prepare_conversation_request
+        from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+        from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope
+
+        try:
+            native, journal, validate_connection = prepare_conversation_request(
+                layout=replace(context_layout, payload=request.payload),
+                home=app_home,
+                roots=source_roots,
+                runtime=runtime_loading_result,
+                request=child.request_envelope,
+                model_scope=current.model_authority_scope,
+                require_model_current=revalidate_before_provider,
+                activity_sink=activity_sink,
+                usage_scope=AgentRunStatsScope(
+                    agent_run_invocation_id, lifecycle.job_id, lifecycle.run_id
+                ),
+                vault=vault,
+            )
+            child = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=current.agent_provider_plugin_id,
+                command_origin=current.initiator.command_origin,
+                payload=native.payload,
+                provider_id=current.model_provider_id,
+                plugin_source_roots=source_roots,
+                vault=vault,
+                runtime_loading_result=runtime_loading_result,
+                storage_provider=storage_provider,
+            )
+            native.require_dispatch()
+        except CompactionOutcomeUnknown:
+            return incomplete_attempt("outcome_unknown")
+        except Exception:
+            return incomplete_attempt("unavailable")
+
+    def native_guard():
+        native.require_dispatch()
+        if revalidate_before_provider() is not None:
+            raise ValueError("model authority changed")
+        return True
+
+    attempt = execute_strict_model_child(
         prepared=child,
         intent_actor_id=current.agent_provider_plugin_id,
         intent_payload_factory=intent_payload,
         pre_provider_revalidation=revalidate_before_provider,
         activity_sink=activity_sink,
+        native_model_request=None if native is None else native.native_request,
+        native_authority_guard=None if native is None else native_guard,
+        connection_record_validator=validate_connection,
     )
+    if journal is not None and attempt.terminal_event is not None:
+        try:
+            journal.record_model_use(native, attempt.terminal_event)
+        except Exception:
+            return incomplete_attempt(
+                "outcome_unknown",
+                child_model_invocation_id=attempt.child_model_invocation_id,
+                intent_event=attempt.intent_event,
+                started_event=attempt.started_event,
+                terminal_event=attempt.terminal_event,
+            )
+    return attempt
 
 
 def close_failed_agent_run(

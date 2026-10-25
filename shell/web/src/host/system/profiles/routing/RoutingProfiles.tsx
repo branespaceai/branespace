@@ -83,10 +83,8 @@ export function createRoutingProfiles(props: {
     else closeDetails();
   }
   function savedEditor(profile: RoutingProfile) {
-    const returnToReview = editor()?.returnToReview;
     controller.saved(profile);
-    if (returnToReview) { setEditor(undefined); setDetails(profile); }
-    else closeDetails();
+    setEditor(undefined); setDetails(profile);
   }
   function openDestination(candidate: RoutingCandidate) {
     const profile = details();

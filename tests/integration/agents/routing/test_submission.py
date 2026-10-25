@@ -73,6 +73,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             status="active",
             document=SimpleNamespace(
                 router_provider_id="ai.example.router.default",
+                preparation_timeout_seconds=300,
                 candidates=(self.candidate,),
                 fallback_alias=None,
             ),

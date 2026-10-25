@@ -34,7 +34,10 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     current_runtime_loading_result,
 )
-from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
+from branespace.app.services.governance.permissions.storage import (
+    runtime_authority_snapshot,
+    runtime_authority_transaction,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
@@ -89,10 +92,16 @@ from branespace.kernel.services.permissions.scoped_grants import (
 )
 
 from .authority_commands import (
+    derived_from_prepared as _derived_from_prepared,
+)
+from .authority_commands import (
     read_required_from_store as _read_required_from_store,
 )
 from .authority_commands import (
     read_required_snapshot as _read_required_snapshot,
+)
+from .authority_commands import (
+    with_compaction_authority,
 )
 from .bindings import (
     AgentRunBindingError,
@@ -188,6 +197,9 @@ def inspect_agent_run_model_authority(
     web_search_provider_plugin_id: str | None = None,
     web_search_model_id: str | None = None,
     storage_provider: ConversationStorageProvider,
+    preset_id: str | None = None,
+    expected_preset_revision: str | None = None,
+    expected_compaction_scope_digest: str | None = None,
 ) -> AgentRunModelAuthorityResult:
     authority_runtime = current_runtime_loading_result(runtime_snapshot)
     derived = _derive_authority(
@@ -226,11 +238,20 @@ def inspect_agent_run_model_authority(
     if current_runtime_loading_result(runtime_snapshot) is not authority_runtime:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON)
     try:
-        records = _read_required_snapshot(
-            derived,
-            runtime_snapshot=authority_runtime,
+        with runtime_authority_snapshot(
+            home=derived.app_home,
+            runtime_loading_result=authority_runtime,
             storage_provider=storage_provider,
-        )
+        ) as session:
+            derived = with_compaction_authority(
+                derived,
+                session=session,
+                runtime=authority_runtime,
+                preset_id=preset_id,
+                expected_revision=expected_preset_revision,
+                expected_digest=expected_compaction_scope_digest,
+            )
+            records = _read_required_from_store(session.scoped_permissions, derived)
     except AgentRunModelAuthorityError:
         raise
     except (
@@ -277,6 +298,9 @@ def grant_agent_run_model_authority(
     web_search_provider_plugin_id: str | None = None,
     web_search_model_id: str | None = None,
     storage_provider: ConversationStorageProvider,
+    preset_id: str | None = None,
+    expected_preset_revision: str | None = None,
+    expected_compaction_scope_digest: str | None = None,
 ) -> AgentRunModelAuthorityResult:
     _require_command_allowed(
         AGENT_RUN_MODEL_AUTHORITY_GRANT_COMMAND,
@@ -325,6 +349,15 @@ def grant_agent_run_model_authority(
             runtime_loading_result=authority_runtime,
             storage_provider=storage_provider,
         ) as (session, scope):
+            derived = with_compaction_authority(
+                derived,
+                session=session,
+                runtime=authority_runtime,
+                preset_id=preset_id,
+                expected_revision=expected_preset_revision,
+                expected_digest=expected_compaction_scope_digest,
+                require_review=True,
+            )
             grant_store = session.scoped_permissions
             existing = _read_required_from_store(grant_store, derived)
             already_granted = _all_active(existing)
@@ -402,6 +435,9 @@ def revoke_agent_run_model_authority(
     web_search_model_id: str | None = None,
     grant_kind: str | None = None,
     storage_provider: ConversationStorageProvider,
+    preset_id: str | None = None,
+    expected_preset_revision: str | None = None,
+    expected_compaction_scope_digest: str | None = None,
 ) -> AgentRunModelAuthorityResult:
     _require_command_allowed(
         AGENT_RUN_MODEL_AUTHORITY_REVOKE_COMMAND,
@@ -444,25 +480,37 @@ def revoke_agent_run_model_authority(
     )
     if current_runtime_loading_result(runtime_snapshot) is not authority_runtime:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON)
-    # A history-profile revoke intentionally targets only its added history grant.
-    # The legacy operation still targets its sole leaf-model grant.
-    if derived.selection.execution_profile in _NATIVE_TOOL_PROFILES:
-        targets = tuple(
-            requirement for requirement in derived.requirements if requirement.kind == grant_kind
-        )
-        if len(targets) != 1:
-            raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON)
-        target = targets[0]
-    else:
-        if grant_kind is not None:
-            raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON)
-        target = derived.requirements[-1]
     try:
         with runtime_authority_transaction(
             home=derived.app_home,
             runtime_loading_result=authority_runtime,
             storage_provider=storage_provider,
         ) as (session, scope):
+            derived = with_compaction_authority(
+                derived,
+                session=session,
+                runtime=authority_runtime,
+                preset_id=preset_id,
+                expected_revision=expected_preset_revision,
+                expected_digest=expected_compaction_scope_digest,
+                require_review=True,
+            )
+            if (
+                derived.selection.execution_profile in _NATIVE_TOOL_PROFILES
+                or preset_id is not None
+            ):
+                targets = tuple(
+                    requirement
+                    for requirement in derived.requirements
+                    if requirement.kind == grant_kind
+                )
+                if len(targets) != 1:
+                    raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON)
+                target = targets[0]
+            else:
+                if grant_kind is not None:
+                    raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON)
+                target = derived.requirements[-1]
             grant_store = session.scoped_permissions
             _read_required_from_store(grant_store, derived)
             result = ScopedPermissionGrantService(
@@ -903,76 +951,6 @@ def _native_tool_requirement(
         provider_class=binding["provider_class"],
         data_egress_class=binding["data_egress_class"],
         connection_type_id=binding["connection_type_id"],
-    )
-
-
-def _derived_from_prepared(
-    *,
-    app_home: Path,
-    prepared: PreparedAgentRunBinding,
-) -> _DerivedAgentRunModelAuthority:
-    selection = _AuthoritySelection(
-        agent_provider_id=prepared.agent_provider_id,
-        agent_provider_plugin_id=prepared.agent_provider_plugin_id,
-        model_provider_id=prepared.model_provider_id,
-        model_provider_plugin_id=prepared.model_provider_plugin_id,
-        selected_model_id=prepared.selected_model_id,
-        model_provider_risk_class=prepared.model_provider.risk_class,
-        model_provider_class=prepared.model_authority.provider_class,
-        model_data_egress_class=prepared.model_authority.data_egress_class,
-        model_connection_type_id=prepared.model_authority.connection_type_id,
-        execution_profile=prepared.execution_profile,
-        binding_digest=prepared.binding.digest,
-    )
-    requirements = [
-        _AuthorityRequirement(
-            kind=LEAF_MODEL_GRANT_KIND,
-            caller_plugin_id=prepared.agent_provider_plugin_id,
-            scope_schema_id=prepared.model_authority_scope.schema_id,
-            scope=prepared.model_authority_scope.payload,
-            scope_digest=prepared.model_authority_scope.digest,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            risk_class=prepared.model_provider.risk_class,
-            provider_id=prepared.model_provider_id,
-            provider_plugin_id=prepared.model_provider_plugin_id,
-            model_id=prepared.selected_model_id,
-            provider_class=prepared.model_authority.provider_class,
-            data_egress_class=prepared.model_authority.data_egress_class,
-            connection_type_id=prepared.model_authority.connection_type_id,
-        )
-    ]
-    if agent_run_execution_profile_uses_conversation_history(prepared.execution_profile):
-        try:
-            history_scope = ConversationHistoryEgressAuthorityScope.from_parts(
-                execution_profile=prepared.execution_profile,
-                agent_provider_id=prepared.agent_provider_id,
-                agent_provider_plugin_id=prepared.agent_provider_plugin_id,
-                model_authority_scope=prepared.model_authority_scope,
-                agent_run_binding=prepared.binding,
-            )
-        except ConversationHistoryEgressAuthorityValidationError as exc:
-            raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
-        requirements.append(
-            _AuthorityRequirement(
-                kind=CONVERSATION_HISTORY_GRANT_KIND,
-                caller_plugin_id=prepared.agent_provider_plugin_id,
-                scope_schema_id=history_scope.schema_id,
-                scope=history_scope.payload,
-                scope_digest=history_scope.digest,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class=prepared.model_provider.risk_class,
-                provider_id=prepared.model_provider_id,
-                provider_plugin_id=prepared.model_provider_plugin_id,
-                model_id=prepared.selected_model_id,
-                provider_class=prepared.model_authority.provider_class,
-                data_egress_class=prepared.model_authority.data_egress_class,
-                connection_type_id=prepared.model_authority.connection_type_id,
-            )
-        )
-    return _DerivedAgentRunModelAuthority(
-        app_home=app_home,
-        selection=selection,
-        requirements=tuple(requirements),
     )
 
 

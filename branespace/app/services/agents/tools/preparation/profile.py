@@ -597,6 +597,10 @@ def _configuration_dependencies(
     }
     if document.memory_plugin_id is not None:
         plugin_ids.add(document.memory_plugin_id)
+    if document.compaction_provider_plugin_id is not None:
+        plugin_ids.update(
+            (document.compaction_provider_plugin_id, "ai.branespace.core.context_assembly")
+        )
     plugin_ids.update(item.provider_plugin_id for item in model.binding_context.bindings)
     connection_types = set()
     model_type = model.authority_scope.payload["connection"]["connection_type_id"]

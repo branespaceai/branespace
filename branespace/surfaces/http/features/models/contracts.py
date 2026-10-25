@@ -4,6 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from branespace.kernel.domain.model_context.budgets import ModelContextFacts
+
 
 @dataclass(frozen=True)
 class DailyTokenUsageProjection:
@@ -39,6 +41,7 @@ class ModelProviderOptionProjection:
     availability: str
     vector_space_digest: str | None
     vector_space_payload: Mapping[str, Any] | None
+    context_facts: ModelContextFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +75,7 @@ class ProviderAccountModelProjection:
     classification: str
     owned_by: str | None
     created_at: int | None
+    context_facts: ModelContextFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -91,6 +91,9 @@ def execute_strict_model_child(
     intent_payload_factory: Callable[[str], Mapping[str, Any]],
     pre_provider_revalidation: Callable[[], str | None] | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
+    native_model_request=None,
+    native_authority_guard=None,
+    connection_record_validator=None,
 ) -> AgentRunBoundModelAttemptResult:
     request = prepared.request_envelope
     child_invocation_id = getattr(request, "invocation_id", None)
@@ -161,6 +164,9 @@ def execute_strict_model_child(
             revalidate=False,
             pre_handler_check=pre_provider_revalidation,
             activity_sink=model_activity_sink,
+            native_model_request=native_model_request,
+            operation_authority_guard=native_authority_guard,
+            connection_record_validator=connection_record_validator,
         )
     except Exception:
         return incomplete_attempt(

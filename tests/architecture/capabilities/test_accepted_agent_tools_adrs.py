@@ -910,7 +910,10 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             for field, count in zip(("tool_definitions", "tool_exchange"), limits, strict=True):
                 self.assertIn(field, schema["required"])
                 array = schema["properties"][field]
-                self.assertEqual(array["maxItems"], count)
+                if field == "tool_exchange":
+                    self.assertNotIn("maxItems", array)
+                else:
+                    self.assertEqual(array["maxItems"], count)
                 self.assertFalse(array["items"]["additionalProperties"])
                 for leaf in array["items"]["properties"].values():
                     self.assertIn(leaf["type"], ("string", "integer"))
