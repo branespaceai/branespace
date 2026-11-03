@@ -756,3 +756,34 @@ def _inspect_profile_lane_authority(self, *, custody, ordinal, storage_session=N
 
 
 __all__: tuple[str, ...] = ()
+
+
+def _profile_embedding_inputs(lane, identity, *, outer_in_session):
+    """Capture inert inputs; the child claim owns all live authority reads."""
+    from branespace.app.services.models.embedding.bound_operation import _EmbeddingOperationInputs
+
+    from .admission import _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD
+
+    capsule, owner, seal, ordinal = identity
+    custody = capsule._profile_lane_admission_custody(
+        prepared_owner=owner, lane_custody=lane, participant_seal=seal, ordinal=ordinal,
+    )
+    seals = custody.admission.embedding_currentness
+    if len(seals) != 1 or not callable(outer_in_session):
+        raise _pin_unavailable()
+    home = capsule._VolatileMemoryProfilePlanCoordinationCapsule__app_home
+    roots = capsule._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots
+    mounted = capsule._VolatileMemoryProfilePlanCoordinationCapsule__mounted_runtime
+    runtime = capsule._VolatileMemoryProfilePlanCoordinationCapsule__runtime
+
+    def inspect(session, scope):
+        state = outer_in_session(storage_session=session, transaction_scope=scope)
+        if state is not None:
+            return state
+        return lane._revalidate_claimed_semantic_currentness(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=owner, app_home=home, plugin_source_roots=roots,
+            mounted_runtime=mounted, storage_session=session, transaction_scope=scope,
+        )
+
+    return _EmbeddingOperationInputs(home, roots, runtime, seals[0], inspect)

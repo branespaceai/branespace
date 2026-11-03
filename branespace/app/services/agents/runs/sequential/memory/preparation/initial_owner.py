@@ -336,8 +336,9 @@ class SequentialBoundMemoryRunCustody:
                 host_generation_id=self._binding.payload["host_generation_id"],
             )
 
-            def revalidate_memory() -> str | None:
+            def revalidate_memory(*, storage_session=None, transaction_scope=None) -> str | None:
                 result = currentness.inspect_bound_memory_pair_currentness(
+                    storage_session=storage_session, transaction_scope=transaction_scope,
                     binding=self._binding,
                     authority_scope=self._authority_scope,
                     run_id=session.run.id,
@@ -359,6 +360,7 @@ class SequentialBoundMemoryRunCustody:
                 event_reader=event_reader,
                 storage=storage,
                 revalidate=revalidate_memory,
+                revalidate_in_session=revalidate_memory,
                 pair_currentness=currentness,
             )
             observe_participant = self._observe_plan.participants[0]

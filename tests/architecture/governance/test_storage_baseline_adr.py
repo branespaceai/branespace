@@ -6,6 +6,14 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_embedding_claim_and_settlement_keep_provider_and_authority_boundaries(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Sealed metadata is never a retained permission verdict", records["121"])
+        self.assertIn("no provider call spans either transaction", records["175"])
+        self.assertIn("Subsequent credential/effect callbacks still acquire their own current authority",
+                      records["175"])
+        self.assertIn("Unknown commit or cleanup never grants dispatch, release or replay", records["175"])
+
     def test_aggregate_terminal_writer_owns_cancellation_revision_and_receipt(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 

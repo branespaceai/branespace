@@ -65,6 +65,7 @@ class SequentialADR121MemoryRecallOwner:
         "_plugin_source_roots",
         "_prepared_owner",
         "_revalidate",
+        "_revalidate_in_session",
         "_state",
         "_storage",
         "_vault",
@@ -83,6 +84,7 @@ class SequentialADR121MemoryRecallOwner:
         storage: RunStorage | None = None,
         revalidate: Callable[[], str | None],
         pair_currentness: SequentialADR121MemoryPairCurrentness | None = None,
+        revalidate_in_session=None,
     ) -> None:
         if (
             not isinstance(app_home, Path)
@@ -110,6 +112,7 @@ class SequentialADR121MemoryRecallOwner:
         self._event_reader = event_reader
         self._storage = storage
         self._revalidate = revalidate
+        self._revalidate_in_session = revalidate_in_session
         self._pair_currentness = pair_currentness
         self._owner_thread_id = get_ident()
         self._lock = RLock()
@@ -268,6 +271,7 @@ class SequentialADR121MemoryRecallOwner:
             vault=self._vault,
             revalidate_outer_flow=self._revalidate,
             proven_intent=proven_intent,
+            revalidate_outer_in_session=self._revalidate_in_session,
         )
         outcome_payload = _take_memory_operation_outcome_draft(proven_intent)
         invocation_state, text_items = _validated_recall_invocation_result(invocation)

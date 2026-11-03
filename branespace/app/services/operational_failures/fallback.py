@@ -103,6 +103,7 @@ def capture_model_invocation(
     *,
     operation_scope_digest: str | None = None,
     resolvable_diagnostics: frozenset[str] = frozenset(),
+    storage_session=None,
 ) -> Callable[[str, str | None], None]:
     """Capture a revision before execution; only the typed owner reports its result."""
     home = None
@@ -115,6 +116,7 @@ def capture_model_invocation(
             runtime=prepared.runtime_loading_result,
             operation_scope_digest=operation_scope_digest,
             resolvable_diagnostics=resolvable_diagnostics,
+            storage_session=storage_session,
         )
     except Exception:
         if home is not None:
@@ -137,6 +139,7 @@ def _capture_invocation(
     invalid_response_is_unknown: bool = False,
     operation_scope_digest: str | None = None,
     resolvable_diagnostics: frozenset[str] = frozenset(),
+    storage_session=None,
 ) -> Callable[[str, str | None], None]:
     if home is None or request.command_origin == (
         INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN
@@ -156,6 +159,8 @@ def _capture_invocation(
             ))
             and (connection_type_id is None or type(connection_type_id) is str)
         )
+        if storage_session is not None and not fixed:
+            raise ValueError("Owned failure capture requires an exact invocation.")
         if not fixed:
             with storage_provider.session(readonly=True) as session, session.read_snapshot():
                 history = session.history.require_current(
@@ -184,7 +189,18 @@ def _capture_invocation(
             operation_scope_digest or request.invocation_id,
         )
         problem_key = _key("capability-v2", scope)
-        if fixed:
+        if storage_session is not None:
+            history = storage_session.require_observed_history(expected_history)
+            prior = None
+            if operation_scope_digest is not None:
+                try:
+                    storage_session.operational_failures.require_ready()
+                    prior = storage_session.operational_failures.get_active(problem_key)
+                except Exception:
+                    # Optional recovery evidence may be absent. Preserve the
+                    # reporter for any new failure from the ensuing invocation.
+                    pass
+        elif fixed:
             history, prior = _capture_prior_in_history(
                 storage_provider, expected_history,
                 problem_key if operation_scope_digest is not None else None,

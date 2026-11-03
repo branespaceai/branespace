@@ -752,6 +752,7 @@ class _MemoryProfileBindingMixin:
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         inspect_authority: bool = False,
+        storage_session=None, transaction_scope=None,
     ) -> str | None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
@@ -808,7 +809,10 @@ class _MemoryProfileBindingMixin:
         if inspect_authority:
             from .profile_participant_admission import _inspect_profile_lane_authority
 
-            authority_state = _inspect_profile_lane_authority(self, custody=custody, ordinal=ordinal)
+            authority_state = _inspect_profile_lane_authority(
+                self, custody=custody, ordinal=ordinal,
+                storage_session=storage_session, transaction_scope=transaction_scope,
+            )
         else:
             self._validate_profile_lane_runtime_currentness(custody=custody, ordinal=ordinal)
         self._validate_finalized_profile_caller(

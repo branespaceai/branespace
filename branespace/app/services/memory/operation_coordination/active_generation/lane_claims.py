@@ -457,6 +457,16 @@ class _MemoryProfileLaneClaimsMixin:
             self._revoke()
             raise
 
+    def _embedding_operation_inputs(self, *, _guard, prepared_owner, outer_in_session):
+        from .profile_participant_admission import _profile_embedding_inputs
+
+        identity = self._local_claimed_effect_identity(
+            _guard=_guard, prepared_owner=prepared_owner,
+        )
+        return _profile_embedding_inputs(
+            self, identity, outer_in_session=outer_in_session,
+        )
+
     def _revalidate_claimed_semantic_currentness(
         self,
         *,
@@ -465,6 +475,7 @@ class _MemoryProfileLaneClaimsMixin:
         app_home: Path,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
+        storage_session=None, transaction_scope=None,
     ) -> str | None:
         """Inspect one lane's runtime and authority at the same owned read point."""
 
@@ -492,6 +503,7 @@ class _MemoryProfileLaneClaimsMixin:
                 plugin_source_roots=plugin_source_roots,
                 mounted_runtime=mounted_runtime,
                 inspect_authority=True,
+                storage_session=storage_session, transaction_scope=transaction_scope,
             )
             bound_owner._revalidate_profile_lane_execution_owner(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,

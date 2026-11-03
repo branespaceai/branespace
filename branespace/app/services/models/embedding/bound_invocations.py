@@ -32,11 +32,6 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
     _invoke_typed_model_embedding_provider,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
-    CAPABILITY_INVOCATION_SUCCEEDED_REASON,
-)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -56,10 +51,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 )
 from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_AUTHORITY_DENIED_REASON,
-    MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
     MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-    MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
-    MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
     MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
@@ -81,6 +73,7 @@ from .invocation_events import ModelEmbeddingInvocationEventContext
 
 __all__: tuple[str, ...] = ()
 
+from .bound_operation import _EmbeddingOperationInputs
 from .bound_storage import (
     _EmbeddingParentRead,
     _exact_grant_state,
@@ -112,6 +105,7 @@ from .bound_types import (
     _BoundModelEmbeddingInvocationResult,
     _CurrentEmbeddingChild,
     _CurrentEmbeddingChildState,
+    _generic_trace_metadata,
     _PresealedModelEmbeddingChild,
     _scope_from_binding,
     _terminal_metadata,
@@ -138,6 +132,7 @@ def _invoke_presealed_model_embedding(
     pre_provider_revalidation: Callable[[], str | None],
     before_provider_dispatch: Callable[[], str | None] | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
+    _operation_inputs: _EmbeddingOperationInputs | None = None,
 ) -> _BoundModelEmbeddingInvocationResult:
     result = None
     with ExitStack() as owners:
@@ -163,6 +158,7 @@ def _invoke_presealed_model_embedding(
             before_provider_dispatch=before_provider_dispatch,
             _mounted_runtime=_mounted_runtime,
             _own_runtime=own,
+            _operation_inputs=_operation_inputs,
         )
         return result
 
@@ -179,6 +175,7 @@ def _invoke_current_model_embedding(
     pre_provider_revalidation: Callable[[], str | None],
     before_provider_dispatch: Callable[[], str | None] | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
+    _operation_inputs: _EmbeddingOperationInputs | None = None,
     _own_runtime,
 ) -> _BoundModelEmbeddingInvocationResult:
     """Invoke one exact child without accepting route, model, or purpose overrides.
@@ -208,6 +205,16 @@ def _invoke_current_model_embedding(
     except Exception:
         _report_preflight_failure("invocation_validation")
         return _bound_result("unavailable")
+
+    if _operation_inputs is not None:
+        from .bound_operation import invoke_owned_embedding
+
+        return invoke_owned_embedding(
+            inputs=_operation_inputs, home=resolved_home, roots=source_roots,
+            child=child, text_inputs=text_inputs, material_inputs=material_inputs,
+            command_origin=command_origin, vault=vault,
+            before_provider_dispatch=before_provider_dispatch, mounted_runtime=_mounted_runtime,
+        )
 
     current = _inspect_current_embedding_child(
         app_home=resolved_home,
@@ -893,6 +900,7 @@ def _attempt_generic_trace(
     prepared: PreparedCapabilityProviderInvocation,
     state: str,
     provider_failure_code: str | None = None,
+    storage_session=None, transaction_scope=None,
 ) -> None:
     try:
         trace_state, trace_reason, provider_error_type, provider_error_reason, response_error = (
@@ -923,55 +931,14 @@ def _attempt_generic_trace(
         # Started/terminal embedding facts already own child custody. This
         # optional generic trace must not consume the parent's deadline waiting
         # for persistence after the child has completed.
-        record_bound_embedding_trace(prepared, result)
+        record_bound_embedding_trace(
+            prepared, result, storage_session=storage_session, transaction_scope=transaction_scope
+        )
     except Exception:
+        if storage_session is not None:
+            raise
         return
 
-
-def _generic_trace_metadata(
-    state: str,
-    *,
-    provider_failure_code: str | None,
-) -> tuple[str, str, str | None, str | None, str | None]:
-    if state == "succeeded":
-        return "succeeded", CAPABILITY_INVOCATION_SUCCEEDED_REASON, None, None, None
-    if state == "authority_denied":
-        return "admission_denied", MODEL_EMBEDDING_AUTHORITY_DENIED_REASON, None, None, None
-    if state == "unavailable":
-        return "unavailable", MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON, None, None, None
-    if state == "provider_failed":
-        return (
-            "provider_failed",
-            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
-            CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
-            provider_failure_code_or_default(provider_failure_code),
-            None,
-        )
-    if state == "response_invalid":
-        return (
-            "response_invalid",
-            MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
-            None,
-            None,
-            MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
-        )
-    if state == "outcome_unknown":
-        return (
-            "outcome_unknown",
-            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-            MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-            CapabilityProviderFailureCode.PROVIDER_FAILED.value,
-            None,
-        )
-    if state == "provider_outcome_unknown":
-        return (
-            "provider_failed",
-            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-            MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-            provider_failure_code_or_default(provider_failure_code),
-            None,
-        )
-    raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
 
 
 def _bound_result(

@@ -613,6 +613,7 @@ def _invoke_typed_model_embedding_provider(
     expected_command_origin: str,
     operation_authority_guard: Callable[[], bool] | None = None,
     before_provider_dispatch: Callable[[], str | None] | None = None,
+    claim_dispatch: Callable[[], str | None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     """Invoke one fully bound embedding provider through the shared membrane.
 
@@ -686,6 +687,9 @@ def _invoke_typed_model_embedding_provider(
         return _typed_model_embedding_denied_result(prepared)
 
     def prepare_dispatch() -> str | None:
+        if claim_dispatch is not None:
+            state = None if before_provider_dispatch is None else before_provider_dispatch()
+            return state if state is not None else claim_dispatch()
         if operation_authority_guard is not None and not operation_authority_guard():
             return "authority_denied"
         return None if before_provider_dispatch is None else before_provider_dispatch()
@@ -703,7 +707,8 @@ def _invoke_typed_model_embedding_provider(
         bound_connection_type_id=binding.connection_type_id,
         provider_exception_is_outcome_unknown=True,
         operation_authority_guard=operation_authority_guard,
-        pre_handler_check=prepare_dispatch if before_provider_dispatch is not None else None,
+        pre_handler_check=prepare_dispatch
+        if before_provider_dispatch is not None or claim_dispatch is not None else None,
     )
 
 

@@ -177,7 +177,7 @@ class OperationalFallbackTests(unittest.TestCase):
 
     def model_report(
         self, *, schema="model.infer.request.v1", runtime_revision="a", binding_revision="c",
-        published_history=False,
+        published_history=False, owned_capture=False,
     ):
         from branespace.app.services.models.inference.invocation_events import (
             ModelInvocationEventContext,
@@ -236,7 +236,40 @@ class OperationalFallbackTests(unittest.TestCase):
             with self.provider.session(readonly=True) as session, session.read_snapshot():
                 history = session.history.require_current(session.admitted_history)
             prepared.runtime_loading_result._publication_metadata = SimpleNamespace(history=history)
+        if owned_capture:
+            from branespace.app.services.operational_failures.fallback import (
+                capture_model_invocation,
+            )
+
+            with (self.provider.phase_session(expected_history=history) as owner,
+                  owner.admitted_transaction() as (session, _, _),
+                  patch.object(type(self.provider), "phase_session", side_effect=AssertionError),
+                  patch.object(type(self.provider), "session", side_effect=AssertionError)):
+                report = capture_model_invocation(
+                    prepared, storage_session=session,
+                    operation_scope_digest="sha256:" + binding_revision * 64,
+                    resolvable_diagnostics=frozenset({"response_invalid", "timeout"}),
+                )
+            return report
         return capture_operational_failure(prepared, context)
+
+    def test_owned_model_capture_keeps_exact_prior_revision_without_another_session(self):
+        self.model_report(published_history=True, owned_capture=True)("response_invalid")
+        late = self.model_report(published_history=True, owned_capture=True)
+        self.model_report(published_history=True, owned_capture=True)("response_invalid")
+        late("succeeded")
+        self.assertEqual(self.active()[0].revision, 2)
+        self.model_report(published_history=True, owned_capture=True)("succeeded")
+        self.assertEqual(self.active(), ())
+
+    def test_owned_model_prior_read_failure_still_reports_new_failures(self):
+        self.model_report(published_history=True, owned_capture=True)("response_invalid")
+        with patch.object(SQLiteOperationalFailureStore, "get_active", side_effect=RuntimeError):
+            report = self.model_report(published_history=True, owned_capture=True)
+        report("succeeded")
+        self.assertEqual(self.active()[0].revision, 1)
+        report("provider_failed", "timeout")
+        self.assertEqual(self.active()[0].revision, 2)
 
     def test_published_model_capture_preserves_exact_scope_and_prior_revision(self):
         self.model_report(published_history=True)("response_invalid")

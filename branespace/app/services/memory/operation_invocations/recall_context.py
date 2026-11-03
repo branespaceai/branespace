@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import (
     dataclass,
     field,
+    replace,
 )
 from enum import StrEnum
 from pathlib import Path
@@ -288,6 +289,7 @@ class _MemoryRecallContextController:
         "_outer_revalidation",
         "_owner_thread_id",
         "_input_owner",
+        "_embedding_inputs",
         "_participant",
         "_plugin_source_roots",
         "_profile_revalidation",
@@ -314,6 +316,7 @@ class _MemoryRecallContextController:
         outer_revalidation: Callable[[], str | None],
         profile_revalidation: Callable[[], str | None] | None = None,
         input_owner=None,
+        embedding_inputs=None,
     ) -> None:
         if profile_revalidation is not None and not callable(profile_revalidation):
             raise ValueError(_RECALL_CONTEXT_UNAVAILABLE_REASON)
@@ -336,6 +339,7 @@ class _MemoryRecallContextController:
         self._owner_thread_id = get_ident()
         self._participant = participant
         self._input_owner = input_owner
+        self._embedding_inputs = embedding_inputs
         self._plugin_source_roots = plugin_source_roots
         self._profile_revalidation = profile_revalidation
         self._provider_database = provider_database
@@ -616,6 +620,8 @@ class _MemoryRecallContextController:
                     else self._revalidate_before_embedding_provider
                 ),
                 _mounted_runtime=self._mounted_runtime,
+                _operation_inputs=(None if self._embedding_inputs is None else
+                    replace(self._embedding_inputs, inspect_local=self._embedding_local_state)),
             )
         except BaseException as exc:
             with self._lock:
@@ -639,6 +645,20 @@ class _MemoryRecallContextController:
                 self._mark_failure_locked("unavailable")
             raise _context_unavailable() from None
         return result.response
+
+    def _embedding_local_state(self):
+        try:
+            self._runtime_scope.ensure_active()
+            with self._lock:
+                if (self._active and get_ident() == self._owner_thread_id
+                        and self._failure_state is None and not self._database_in_flight
+                        and self._embedding_in_flight and (self._active_generation_pin is None
+                        or self._active_generation_confirmation_bound_to_embedding)):
+                    return None
+                self._mark_failure_locked("unavailable")
+        except Exception:
+            pass
+        return "unavailable"
 
     @contextmanager
     def _acquire_embedding_inputs(self):

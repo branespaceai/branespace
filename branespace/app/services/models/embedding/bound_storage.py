@@ -201,7 +201,7 @@ class _EmbeddingParentRead:
             return _CurrentEmbeddingChildState.UNAVAILABLE
 
 
-def record_bound_embedding_trace(prepared, result):
+def record_bound_embedding_trace(prepared, result, *, storage_session=None, transaction_scope=None):
     """Optional trace metadata uses the same custody as the mandatory child facts."""
     from branespace.app.services.governance.capabilities.invocation_traces.commands import (
         trace_payload_from_result,
@@ -215,10 +215,13 @@ def record_bound_embedding_trace(prepared, result):
         raise ValueError("Bound embedding trace authority is unavailable.")
     provider, history = embedding_storage_binding(result.app_home, prepared.runtime_loading_result)
     with (
-        provider.phase_session(wait_for_locks=False, expected_history=history) as owner,
-        owner.admitted_transaction() as (session, scope, _),
+        provider.phase_session(wait_for_locks=False, expected_history=history)
+        if storage_session is None else nullcontext() as owner,
+        owner.admitted_transaction() if storage_session is None else
+        nullcontext((storage_session, transaction_scope, history)) as (session, scope, _),
     ):
         session.require_participants(scope)
+        session.require_observed_history(history)
         session.events.append_in_current_transaction(
             scope=scope,
             event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,

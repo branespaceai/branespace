@@ -19,6 +19,7 @@ Clarified 2026-11-03 with ADR-123: exact callback-delivery facts share the selec
 Amended 2026-11-03 with ADR-123: aggregate terminal writers own cancellation/delegation/prefix observations and receipt validation before commit; local acknowledgement freeze and normal post-commit release open no separate snapshots.
 Owner-approved 2026-11-03 with ADR-123: closed canonical-event and model-start commands return exact acknowledged-commit results without routine independent readback; commit and cleanup outcomes remain distinct.
 Clarified 2026-11-03 with ADR-123/121 under the approved operation-owned storage plan: Observe claim/terminal writers own their Memory intent/outcome and exact receipt validation, with Memory fact validation in the terminal writer and no independent normal receipt acquisition.
+Clarified 2026-11-04 with ADR-121: bound embedding owns its claim and settlement, joins parent/child facts within each operation, and reuses inert parent-sealed metadata without retaining authority across provider execution.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-160, ADR-161, ADR-162, ADR-164, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
 
@@ -199,6 +200,7 @@ Lost commit acknowledgement remains unknown; known commit with unconfirmed clean
 withholds continuation and retires the transport. Neither permits replay. Independent observation is reserved
 for required uncertainty classification. This replaces routine event/start, owned Move and aggregate Run receipt reads; ADR-123 retains exact aggregate receipt validation and current effect/delivery authority.
 Inert operation owners and plugin database handles use captured metadata and local custody; creating or checking a handle grants no data access and opens no storage. Fresh database authority belongs to actual use, after any wait.
+Bound embedding claims join parent/child authority, metadata currentness, optional prior failure facts and the started event in one writer. Settlement joins the outcome and invocation trace with current release authority; no provider call spans either transaction. Metadata already sealed by the parent is reused without another provider-options callback. Subsequent credential/effect callbacks still acquire their own current authority. Unknown commit or cleanup never grants dispatch, release or replay.
 Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. An admitted serialized writer validates storage admission within its own transaction, without a second transport observing the pre-commit state. Independently confirmed read phases retain their own visibility rules. Observations grant no later effect after reentry, waiting or expiry.
 An independent exact committed receipt may share acquisition with current authority. A proven commit
 followed by denial remains committed; withhold the next effect/release, never relabel abort or retry.

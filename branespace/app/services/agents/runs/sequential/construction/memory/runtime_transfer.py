@@ -648,8 +648,9 @@ def _build_sequential_response_construction_memory_runtime_owners(
         host_generation_id=binding.payload["host_generation_id"],
     )
 
-    def revalidate_memory() -> str | None:
+    def revalidate_memory(*, storage_session=None, transaction_scope=None) -> str | None:
         result = currentness.inspect_bound_memory_pair_currentness(
+            storage_session=storage_session, transaction_scope=transaction_scope,
             binding=binding,
             authority_scope=authority_scope,
             run_id=session.run.id,
@@ -673,6 +674,7 @@ def _build_sequential_response_construction_memory_runtime_owners(
             vault=vault,
             event_reader=event_reader,
             revalidate=revalidate_memory,
+            revalidate_in_session=revalidate_memory,
             pair_currentness=currentness,
         )
         observe_participant = observe_plan.participants[0]

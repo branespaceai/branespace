@@ -18,6 +18,11 @@ Clarified with ADR-123/175 on 2026-11-03: a sequential Observe caller owns Memor
 intent/outcome persistence inside its observation claim/settlement transactions.
 Standalone callers retain their own writers. Content-free fact meaning, current
 effect/corpus authority, plugin behavior and no-replay semantics are unchanged.
+Clarified with ADR-175 on 2026-11-04: a bound embedding child may consume its
+parent's sealed metadata. Its claim owns fresh parent/child authority and the
+started fact; settlement owns outcome, trace and release validation. Neither
+transaction spans provider execution, and later credential callbacks retain
+fresh authority. Sealed metadata is never a retained permission verdict.
 
 Accepted on 2026-07-17.
 

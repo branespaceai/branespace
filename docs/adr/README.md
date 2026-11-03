@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-121/175's 2026-11-04 bound-embedding clarification joins current parent/child
+authority and the started fact in the claim, then outcome/trace and release
+validation in settlement. Parent-sealed metadata grants no permission. Provider
+execution remains outside storage; subsequent credential callbacks retain fresh
+authority and uncertain commits permit neither release nor replay.
+
 ADR-123/175's 2026-11-03 aggregate-terminal amendment puts private-turn cancellation,
 delegation selection, exact acknowledged-prefix validation, terminal writes and
 receipt validation in one writer. Freezing an acknowledged local prefix performs

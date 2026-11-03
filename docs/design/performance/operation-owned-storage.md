@@ -1376,3 +1376,103 @@ the frozen-cancellation transition, late cancellation handoff, and standalone
 artifact-poll consumer before this checkpoint. Remaining Memory, permission,
 Profile, runtime and turn-publication ownership work remains outside this row;
 this checkpoint does not establish whole-turn closure.
+
+
+## Bound query-embedding ownership checkpoint — 2026-11-04
+
+R&D continuation from `f8bc333f0`. The complete Memory fixture's single query
+embedding previously acquired storage 24 times. It repeated provider-options
+resolution, child grants, parent pair/participant authority and metadata reads,
+then independently wrote its start, terminal outcome and generic trace.
+
+The parent now supplies its already sealed metadata and explicit in-session
+authority validator. One embedding claim obtains current parent/child facts,
+captures optional prior operational-failure evidence and appends the started
+event. One settlement checks release authority and appends the actual outcome
+and invocation trace. Both use the selected provider's existing interfaces; no
+SQL, database dependency or storage handle was added to a plugin contract.
+Provider execution occurs after acknowledged claim commit and cleanup. Any
+later credential callback retains a separate current-authority observation.
+
+The writer validates metadata without advancing a provisional frontier. Native
+mutation guards cover its pure validation interval. A revocation or unavailable
+parent at settlement withholds vectors while preserving the actual provider
+outcome. Lost acknowledgement or cleanup cannot release a response or replay
+the effect. Optional prior-failure lookup failure loses recovery proof only; it
+must preserve the reporter for new failures. ADR-121/175 and the register record
+this bounded clarification.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Database boundaries | 124 | 102 |
+| Acquisitions | 113 | 91 |
+| Read/transaction starts | 124 | 102 |
+| Unbudgeted acquisitions | 77 | 53 |
+| Python `execute()` | 1,066 | 1,005 |
+| Python `executemany()` | 22 | 22 |
+
+The complete unchanged scenario passes with zero unattributed acquisitions and
+zero observer errors. `embedding.claim` and `embedding.settle` each own exactly
+one acquisition and transaction; both rows are required by the ratchet. The
+original acceptance target remains red (`102 > 19`). Error/recovery operations
+are not hidden inside the successful-turn budget. Non-sequential standalone
+callers still use their existing callback-bearing path; that conversion and the
+remaining full-turn owners are unfinished. The largest remaining owner is Run
+currentness facts (15 acquisitions), followed by participant facts (11), pair
+checks (8) and Run reads (8).
+
+Evidence and the exact unchanged source archive are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-embedding-owner-s30476u8/`. `final-census.json`, `comparison.json`,
+`target-acceptance.log`, focused logs and the native launchers preserve the
+measurements. This is focused R&D evidence, not release qualification.
+
+Six portable embedding contracts passed on SQLite, PostgreSQL, MySQL, Oracle and
+SQL Server: one acquisition for each writer with no legacy metadata read; real
+child-grant revocation before claim; real revocation after provider return; lost
+claim acknowledgement; lost settlement acknowledgement; and validator mutation
+rollback. The four native groups ran six tests each in 73.449, 183.417, 222.523
+and 205.231 seconds. All disposable containers were removed. No timeout was
+changed. Native coverage establishes those operation contracts; the full-turn
+1,005-execute measurement above is SQLite, not a claimed native statement count.
+
+Additional SQLite checks prove settlement still records the actual outcome when
+parent validation becomes unavailable, and optional prior-failure reads preserve
+revision-specific recovery and new-failure reporting without helper sessions.
+Both acknowledgement checks also assert the enclosing turn remains
+`outcome_unknown`. The final four-test review group passes. Sixty focused Memory,
+package-boundary and storage-ADR checks passed; the amended 13-test storage-ADR
+module and five embedding architecture checks also pass. Ruff and scoped
+structure checks pass for 20 changed Python files and 13 parent directories.
+
+The 61-test bound-embedding/dispatch/architecture group initially had two
+structural-contract failures for the newly explicit private inputs; both were
+corrected and their five-test module passes. Its remaining model-space-drift
+behavioral failure reproduces on the exact unchanged baseline:
+`MountedEmbeddingDispatchTests.test_mounted_child_rechecks_model_space_after_outer_revalidation`
+returns `succeeded` rather than `unavailable` after the fixture mutates its
+provider's model-revision file. This is a real unresolved verification gap, not
+a pass or an expected-failure exemption. Existing unclosed SQLite warnings also
+remain. Exhaustive suites and release qualification were not run.
+
+Repeat commands for the exact scenario and focused owners:
+
+```text
+.venv/bin/python /private/tmp/brane-claim-owner-s14p8adr/capture.py /Users/ivansivak/dev/projects/branespace OUTPUT.json
+.venv/bin/python -m unittest tests.integration.extensions.authorization.costs.test_memory_budget.MemoryOperationBudgetTests.test_memory_turn_does_not_regress
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_owns_claim_and_settlement_without_helper_acquisitions tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_revoked_before_claim_never_dispatches tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_revoked_during_provider_call_preserves_outcome_and_withholds_vectors tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_claim_ack_loss_never_dispatches tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_settlement_ack_loss_never_replays tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_claim_validator_mutation_rolls_back
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_settlement_authority_error_preserves_outcome tests.integration.substrate.status.test_operational_fallback.OperationalFallbackTests.test_owned_model_capture_keeps_exact_prior_revision_without_another_session tests.integration.substrate.status.test_operational_fallback.OperationalFallbackTests.test_owned_model_prior_read_failure_still_reports_new_failures
+.venv/bin/python -m unittest tests.architecture.memory.test_memory_runtime_boundaries tests.architecture.repository.test_import_and_core_boundaries tests.architecture.governance.test_storage_baseline_adr tests.architecture.models.embedding.test_bound_model_embedding_architecture
+```
+
+With all native test containers stopped, three alternating uninstrumented
+baseline/current pairs measured Recall medians of 0.241 → 0.213 s and full-turn
+medians of 1.500 → 1.518 s. This small local sample shows no overall latency
+improvement; reduced query-embedding work is not yet a faster complete turn.
+Fixture setup and assertions are excluded. The samples and exact commands are
+in `latency-medians.json`, `latency-*.json`, `latency.py` and `latency_pairs.py`.
+
+A further SQLite callback check admits the child, commits a real exact grant
+revocation, and proves the subsequent authority callback refuses access. The
+claim supplies no reusable credential/effect permission. Final recapture after
+review still reports 102 boundaries, 91 acquisitions and 1,005 executes; the
+ratchet passes and the original target assertion fails.

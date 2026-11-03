@@ -7,6 +7,15 @@ from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResul
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _PublishedRuntimeParticipant,
 )
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
+    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+    CAPABILITY_INVOCATION_SUCCEEDED_REASON,
+)
+from branespace.kernel.domain.capabilities.provider_failures import (
+    CapabilityProviderFailureCode,
+    provider_failure_code_or_default,
+)
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_DOCUMENT_PURPOSE,
@@ -19,6 +28,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelMultimodalProjectionAuthorityScope,
 )
 from branespace.kernel.domain.models.model_embedding_invocations import (
+    MODEL_EMBEDDING_AUTHORITY_DENIED_REASON,
     MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
     MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
     MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
@@ -198,3 +208,49 @@ def _validate_child(child: _PresealedModelEmbeddingChild) -> None:
     if type(child) is not _PresealedModelEmbeddingChild:
         raise ValueError
     child.__post_init__()
+
+
+def _generic_trace_metadata(
+    state: str,
+    *,
+    provider_failure_code: str | None,
+) -> tuple[str, str, str | None, str | None, str | None]:
+    if state == "succeeded":
+        return "succeeded", CAPABILITY_INVOCATION_SUCCEEDED_REASON, None, None, None
+    if state == "authority_denied":
+        return "admission_denied", MODEL_EMBEDDING_AUTHORITY_DENIED_REASON, None, None, None
+    if state == "unavailable":
+        return "unavailable", MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON, None, None, None
+    if state == "provider_failed":
+        return (
+            "provider_failed",
+            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+            CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
+            provider_failure_code_or_default(provider_failure_code),
+            None,
+        )
+    if state == "response_invalid":
+        return (
+            "response_invalid",
+            MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
+            None,
+            None,
+            MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
+        )
+    if state == "outcome_unknown":
+        return (
+            "outcome_unknown",
+            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+            CapabilityProviderFailureCode.PROVIDER_FAILED.value,
+            None,
+        )
+    if state == "provider_outcome_unknown":
+        return (
+            "provider_failed",
+            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+            provider_failure_code_or_default(provider_failure_code),
+            None,
+        )
+    raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
