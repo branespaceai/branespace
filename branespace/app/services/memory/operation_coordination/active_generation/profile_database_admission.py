@@ -8,10 +8,6 @@ from typing import Any
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
 )
-from branespace.app.services.memory.operation_authority.authority_checks import (
-    _require_current_memory_observe_authority,
-    _require_current_memory_recall_authority,
-)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveParticipantCallerSeal,
     _MemoryRecallParticipantCallerSeal,
@@ -855,31 +851,9 @@ class _MemoryProfileDatabaseAdmissionMixin:
             participant_seal=participant_seal,
             ordinal=ordinal,
         )
-        plan_snapshot = self._profile_plan_metadata_snapshot()
-        participant = _require_memory_profile_lane_admission_custody_current(
-            admission=custody.admission,
-            custody=custody,
-            plan_snapshot=plan_snapshot,
-        )
-        if plan_snapshot is not None:
-            participant = plan_snapshot._participant(participant)._materialize()
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
-        if type(participant) is PreparedMemoryRecallParticipant:
-            _require_current_memory_recall_authority(
-                app_home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
-                participant=participant,
-                runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
-            )
-        elif type(participant) is PreparedMemoryObserveParticipant:
-            _require_current_memory_observe_authority(
-                app_home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
-                participant=participant,
-                runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
-            )
-        else:
+        from .profile_participant_admission import _inspect_profile_lane_authority
+
+        if _inspect_profile_lane_authority(self, custody=custody, ordinal=ordinal) is not None:
             raise _pin_unavailable()
         current_custody = self._profile_lane_admission_custody(
             prepared_owner=prepared_owner,
@@ -889,10 +863,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
         )
         if current_custody is not custody:
             raise _pin_unavailable()
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
 
 
 __all__: tuple[str, ...] = ()

@@ -389,6 +389,113 @@ does not prove the resolver is outside every native lease. That ownership defect
 and the 404-to-19 operation conversion remain open. No native-engine run or
 performance reduction is claimed for this test-only follow-up.
 
+## Joint Memory authority and retained embedding checkpoint — 2026-11-03
+
+R&D continuation from `2b5aeb7aa`. The same complete Memory turn, corpus callback
+sequence and fixture exclusions remain in force. This checkpoint removes
+independent grant acquisitions from the claimed Memory lanes; it does not finish
+the 19-operation conversion.
+
+The lane's existing runtime, dependency, settings and exact-grant selectors now
+feed one `memory_participant_facts` acquisition. The already-admitted lane validates
+its own identity seals against those facts, rather than reconstructing a prepared
+plan with different identity tokens. The outer flow callback completes before
+this observation. No permission result survives that callback. Changed or absent
+retained frontiers still use the full selected read and the same lane validator.
+
+Embedding execution now retains the definition resolved earlier in that same
+invocation for profile callers as well as joined-parent callers. Each subsequent
+check reads current route, metadata-dependency and exact-grant evidence together.
+Provider callbacks remain outside those reads. Historical compatible vector-space
+bindings retain their matching currentness seal, so reuse does not reject a
+previously valid compatible binding. Request construction moved unchanged into
+the existing embedding contract dispatcher to keep the executor within the
+source-size limit.
+
+Both changes use existing engine-independent application and storage contracts.
+There is no new kernel abstraction, plugin privilege, SQL interface, authority
+cache or engine-specific business rule.
+
+Two final-shape census captures agreed:
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Logical operation requests | 404 | 316 |
+| Acquisitions | 384 | 296 |
+| Independent read/transaction starts | 404 | 316 |
+| Unbudgeted acquisitions | 308 | 220 |
+| Python `execute()` | 1,810 | 1,593 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The intermediate joint-Memory change measured 334 operations, 314 acquisitions
+and 1,636 executes. Retaining the embedding definition removed another 18
+acquisitions and 43 executes. The permission-reader owner fell from 76 to eight
+acquisitions: all 52 separate Memory grant acquisitions disappeared, and two
+repeated embedding preparations no longer perform another 16. The initial
+embedding preparation still owns eight acquisitions and needs consolidation.
+The four direct coordination-file connections, their eight operations and 44
+executes remain counted. No timing limit or fixture was relaxed.
+
+The fixed ratchet is lowered to 316/296/316/1,593/22. It passes. The ordinary
+19-operation acceptance assertion **fails with `316 > 19`**; it is still neither
+skipped nor an expected failure. There remain 216 unbudgeted managed acquisitions,
+four unmanaged acquisitions, 40 extra acquisitions inside an operation instance,
+21 repeated budget rows and 20 extra snapshots. These categories overlap.
+
+Three alternating, unprofiled runs of the checkpoint and current source measured
+only `execute_function_tool_cli_turn` entry through return. Every original
+fixture passed. Before: 2.024, 2.125, 2.008 seconds; after: 1.928, 1.854, 1.875
+seconds. Median: 2.024 → 1.875 seconds, about 7.4% lower. This is a small local
+sample of this turn, not a Web Shell or native-engine latency claim; phase latency
+remains to be measured as whole budget rows are converted.
+
+Focused verification used these exact test targets:
+
+```text
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_profile_lane_authority_shares_facts_without_repreparing_the_lane tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_profile_lane_authority_full_read_preserves_admitted_identity_seals tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_definition_is_resolved_once_during_the_turn tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_embedding_dependency_settings_change_during_outer_callback_blocks_dispatch tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_real_recall_revocation_during_resolver_blocks_following_effect tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_profile_observation_ends_before_computer_resource_resolver
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/Users/ivansivak/dev/projects/branespace_plugins/memory .venv/bin/python -m unittest tests.integration.memory.profile_coordination.test_closed_participant_read
+.venv/bin/python -m unittest tests.integration.memory.profile_data.operation_facets.test_memory_profile_operation_database_facets.MemoryProfileOperationDatabaseFacetTests.test_observe_grant_revocation_blocks_next_transaction_before_callback tests.integration.memory.profile_data.operation_facets.test_memory_profile_operation_database_facets.MemoryProfileOperationDatabaseFacetTests.test_cross_lane_substitution_is_rejected_before_database_open
+.venv/bin/python -m unittest tests.integration.models.embedding.test_bound_model_embedding_invocations tests.integration.models.embedding.test_model_embedding_provider_artifact_compatibility.ModelEmbeddingProviderArtifactCompatibilityTests.test_bound_child_inspection_accepts_fresh_legacy_compatible_binding
+```
+
+These groups passed six, 16, two and 25 tests respectively. The first regression
+triples the pure lane validator and asserts exactly one native read owner and one
+fact acquisition, with independent sessions and runtime reads forbidden. A
+forced full-read case validates both Recall and Observe identity seals. Normal
+owner grant revocation and settings publication prevent the following effect.
+The complete budget class ran through `unittest.TextTestRunner` with its census
+saved to `final-census.json`; the ratchet passed and acceptance failed as above.
+
+```text
+.venv/bin/python -m unittest tests.architecture.models.embedding.test_bound_model_embedding_architecture tests.architecture.memory.test_memory_runtime_boundaries tests.architecture.repository.test_import_and_core_boundaries
+.venv/bin/python -m unittest tests.architecture.memory.test_memory_runtime_boundaries.ArchitectureBoundaryTests.test_memory_provider_database_composition_is_confined_to_exact_memory_bridges
+```
+
+The architecture group passed 52 of 53 checks initially. The one failure was
+reproduced on the unchanged checkpoint: the exact-path bridge allowlist omitted
+the existing `plans/participant_facts.py` database-facet consumer. That Memory-only
+host owner is now listed explicitly; the failed check passed when rerun. No
+cross-plugin, concrete-adapter or public-facet exception was added. Ruff and
+scoped structure checks passed for the changed source/test directories.
+
+The broader `test_model_embedding_published_route` module passed nine of 12
+tests. Three tests still access the removed private
+`SQLiteProfilePreparationChangeReader._connection` attribute. All three failures
+were reproduced unchanged against the checkpoint archive. They were not weakened
+or counted as passes. The baseline unclosed SQLite `ResourceWarning` also remains
+unresolved. Native engines and release qualification were not run: this removes
+helper-owned reads but does not yet convert a complete budget row.
+
+Evidence, exact logs, census and alternating latency results are under
+`/private/tmp/brane-acquisition-fence-novq0q4p/`. The next ownership targets are the
+remaining mounted-currentness consumer (61 acquisitions), runtime observations
+(34), Memory pair currentness (32) and Profile preparation (23). Four corpus
+callbacks still each take five acquisitions and six cuts; their generic callback
+guards and surrounding lane checks must move into the declared operation owner.
+The bound callback witnesses and authority rules in ADR-175 still apply; simply
+removing those checks is not an operation conversion.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

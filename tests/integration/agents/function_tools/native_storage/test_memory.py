@@ -415,6 +415,132 @@ class SelectedMemoryContract(SelectedWorkerFixture):
         self.assertFalse(active)
         self.assertTrue(all(value._closed for value in observations))
 
+    def test_profile_lane_authority_shares_facts_without_repreparing_the_lane(self):
+        from branespace.app.services.memory.operation_coordination.active_generation import (
+            profile_participant_admission,
+        )
+        from branespace.app.services.memory.operation_coordination.plans import participant_read
+
+        custody = self.consume()
+        inspect_lane = profile_participant_admission._inspect_profile_lane_authority
+        validate_lane = (
+            profile_validation._MemoryProfileValidationMixin._validate_profile_lane_runtime_currentness_after_static
+        )
+        provider = type(self.provider)
+        acquire = provider.memory_participant_facts
+        phase_name = "_resource_read_phase" if hasattr(provider, "_resource_read_phase") else "phase_session"
+        phase = getattr(provider, phase_name)
+        reader_type = type(self.mounted._published_currentness.reader)
+        calls = []
+
+        def repeat_validation(owner, **kwargs):
+            # Adding pure validators must not add another acquisition.
+            for _ in range(3):
+                validate_lane(owner, **kwargs)
+
+        def inspect_once(owner, **kwargs):
+            requests = []
+
+            def read(selected, request):
+                requests.append(request)
+                return acquire(selected, request)
+
+            with (
+                patch.object(provider, "memory_participant_facts", read),
+                patch.object(provider, phase_name, autospec=True, side_effect=phase) as acquisitions,
+                patch.object(provider, "session", side_effect=AssertionError("Independent session")),
+                patch.object(reader_type, "read", side_effect=AssertionError("Independent runtime read")),
+                patch.object(participant_read, "permission_read_session",
+                             side_effect=AssertionError("Separate grant acquisition")),
+                patch.object(participant_read._MemoryParticipantRead, "_require_participant",
+                             side_effect=AssertionError("Admitted lane was prepared again")),
+                patch.object(profile_validation._MemoryProfileValidationMixin,
+                             "_validate_profile_lane_runtime_currentness_after_static",
+                             repeat_validation),
+            ):
+                result = inspect_lane(owner, **kwargs)
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(acquisitions.call_count, 1)
+            calls.append(requests[0].authority.scoped_grants[0].capability_name)
+            return result
+
+        with patch.object(profile_participant_admission, "_inspect_profile_lane_authority", inspect_once):
+            self.assert_published(self.execute(custody))
+        self.assertEqual(set(calls), {"memory.recall", "memory.observe"})
+
+    def test_profile_lane_authority_full_read_preserves_admitted_identity_seals(self):
+        from branespace.app.services.memory.operation_coordination.active_generation import (
+            profile_participant_admission,
+        )
+        from branespace.app.services.memory.operation_coordination.plans import participant_facts
+
+        custody = self.consume()
+        inspect_lane = profile_participant_admission._inspect_profile_lane_authority
+        calls = []
+
+        def inspect_full(owner, **kwargs):
+            # An unavailable retained frontier requires the full selected read;
+            # it must validate the existing lane, including Observe's retention seal.
+            with patch.object(participant_facts, "_participant_request", return_value=None):
+                result = inspect_lane(owner, **kwargs)
+            calls.append(result)
+            return result
+
+        with patch.object(profile_participant_admission, "_inspect_profile_lane_authority", inspect_full):
+            self.assert_published(self.execute(custody))
+        self.assertTrue(calls)
+        self.assertTrue(all(state is None for state in calls))
+
+    def test_embedding_definition_is_resolved_once_during_the_turn(self):
+        from branespace.app.services.models.embedding import bound_invocations
+
+        custody = self.consume()
+        resolve = bound_invocations._resolve_profile_scoped_model_embedding_operation_binding
+        with patch.object(bound_invocations, "_resolve_profile_scoped_model_embedding_operation_binding",
+                          wraps=resolve) as resolved:
+            self.assert_published(self.execute(custody))
+        self.assertEqual(resolved.call_count, 1)
+
+    def test_embedding_dependency_settings_change_during_outer_callback_blocks_dispatch(self):
+        from branespace.app.services.models.embedding import bound_invocations
+
+        custody = self.consume()
+        invoke = bound_invocations._invoke_current_model_embedding
+        plugin_id = memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID
+        changes = []
+
+        def invoke_with_change(**values):
+            callback = values["pre_provider_revalidation"]
+
+            def change_after_callback():
+                result = callback()
+                if result is None and not changes:
+                    with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+                        settings = reader.settings.get(plugin_id=plugin_id)
+                    self.assertIsNotNone(settings)
+                    replace_plugin_settings(
+                        home=self.home, plugin_source_roots=(self.root,), plugin_id=plugin_id,
+                        expected_revision=settings.revision,
+                        command_origin="local.cli", runtime_snapshot=self.generation,
+                        storage_provider=self.provider, settings=settings.settings,
+                    )
+                    changes.append(plugin_id)
+                return result
+
+            values["pre_provider_revalidation"] = change_after_callback
+            return invoke(**values)
+
+        with (
+            patch.object(bound_invocations, "_invoke_current_model_embedding", invoke_with_change),
+            patch.object(bound_invocations, "_invoke_typed_model_embedding_provider",
+                         wraps=bound_invocations._invoke_typed_model_embedding_provider) as dispatch,
+        ):
+            turn = self.execute(custody)
+        self.assertEqual(changes, [plugin_id])
+        dispatch.assert_not_called()
+        self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertFalse(self.source.requests())
+
     def test_terminal_readback_keeps_independent_readers_live_with_a_waiting_writer(self):
         started, admitted = Event(), Event()
         futures = []

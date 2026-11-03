@@ -15,6 +15,26 @@ from .binding_evidence import ModelEmbeddingOperationBindingContext
 from .multimodal_binding import MultimodalEmbeddingTargetBinding
 
 
+def request_for_child(*, child, text_inputs, material_inputs=None):
+    if type(text_inputs) is not tuple or (material_inputs is not None and text_inputs):
+        raise ValueError
+    inputs = (
+        [{"type": "text", "text": text} for text in text_inputs]
+        if material_inputs is None
+        else list(material_inputs)
+    )
+    return request_for_binding(
+        child.binding,
+        {
+            "schema_version": 1,
+            "input": inputs,
+            "purpose": child.purpose,
+            "model": {"requested_model_id": child.binding.model_id},
+            "metadata": {},
+        },
+    )
+
+
 def request_for_binding(binding, payload):
     if payload.get("model", {}).get("requested_model_id") != binding.model_id:
         raise ValueError("embedding model does not match its exact binding")

@@ -465,8 +465,8 @@ class _MemoryProfileLaneClaimsMixin:
         app_home: Path,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
-    ) -> None:
-        """Recheck one claimed semantic lane without sweeping its siblings."""
+    ) -> str | None:
+        """Inspect one lane's runtime and authority at the same owned read point."""
 
         try:
             (
@@ -482,7 +482,7 @@ class _MemoryProfileLaneClaimsMixin:
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 lane_custody=self,
             )
-            capsule._revalidate_profile_lane_execution_host(
+            state = capsule._revalidate_profile_lane_execution_host(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 prepared_owner=bound_owner,
                 lane_custody=self,
@@ -491,6 +491,7 @@ class _MemoryProfileLaneClaimsMixin:
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 mounted_runtime=mounted_runtime,
+                inspect_authority=True,
             )
             bound_owner._revalidate_profile_lane_execution_owner(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
@@ -507,6 +508,7 @@ class _MemoryProfileLaneClaimsMixin:
                 or current_identity[3] != ordinal
             ):
                 raise _pin_unavailable()
+            return state
         except _MemoryActiveGenerationPinUnavailable:
             raise
         except Exception:

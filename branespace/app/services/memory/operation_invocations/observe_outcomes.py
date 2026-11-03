@@ -130,30 +130,13 @@ def _revalidate_memory_observe_profile_lane(
     participant: PreparedMemoryObserveParticipant,
     revalidate_outer_flow: Callable[[], str | None],
 ) -> str | None:
-    """Recheck one exact profile lane, its grant, and the owning agent flow."""
+    """Run the outer callback, then validate the lane from one fresh fact set."""
 
-    try:
-        if type(prepared_owner) is not _PreparedMemoryObserveProfileCoordination:
-            return "unavailable"
-        snapshot = prepared_owner._participant_snapshot(participant)
-        metadata = participant if snapshot is None else snapshot._materialize()
-        lane_custody._revalidate_claimed_semantic_currentness(
-            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-            prepared_owner=prepared_owner,
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            mounted_runtime=mounted_runtime,
-        )
-    except Exception:
+    if type(prepared_owner) is not _PreparedMemoryObserveProfileCoordination:
         return "unavailable"
-    grant_state = _inspect_current_memory_observe_authority(
-        app_home=app_home,
-        participant=metadata,
-        runtime_snapshot=mounted_runtime.loading_result,
-    )
-    if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
-        return _OUTER_AUTHORITY_DENIED
-    if grant_state is not _MemoryOperationAuthorityInspectionState.READY:
+    try:
+        prepared_owner._participant_snapshot(participant)
+    except Exception:
         return "unavailable"
     outer_state = _inspect_outer_revalidation(revalidate_outer_flow)
     if outer_state is _CurrentMemoryObserveState.DENIED:
@@ -161,7 +144,7 @@ def _revalidate_memory_observe_profile_lane(
     if outer_state is not _CurrentMemoryObserveState.READY:
         return "unavailable"
     try:
-        lane_custody._revalidate_claimed_semantic_currentness(
+        state = lane_custody._revalidate_claimed_semantic_currentness(
             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
             prepared_owner=prepared_owner,
             app_home=app_home,
@@ -170,16 +153,7 @@ def _revalidate_memory_observe_profile_lane(
         )
     except Exception:
         return "unavailable"
-    final_grant = _inspect_current_memory_observe_authority(
-        app_home=app_home,
-        participant=metadata,
-        runtime_snapshot=mounted_runtime.loading_result,
-    )
-    if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
-        return _OUTER_AUTHORITY_DENIED
-    if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
-        return "unavailable"
-    return None
+    return _OUTER_AUTHORITY_DENIED if state == "authority_denied" else state
 
 
 def _profile_revalidation_result_state(

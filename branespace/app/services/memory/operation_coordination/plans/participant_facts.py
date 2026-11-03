@@ -171,6 +171,8 @@ def participant_settings_discovery(owner):
 
 
 def _participant_request(owner, publications):
+    if not publications or any(value is None for value in publications):
+        return None
     metadata = None
     if owner.embedding is not None:
         metadata = owner.embedding._route._metadata_observation.cursor
@@ -204,7 +206,7 @@ def _participant_request(owner, publications):
     ), authority
 
 
-def _inspect_facts(owner, request, authority, facts, publications, discovery):
+def _inspect_facts(owner, request, authority, facts, publications, discovery, *, validate=None):
     if type(facts) is not MemoryParticipantFacts or facts.request != request:
         raise _plan_unavailable()
     facts.__post_init__()
@@ -212,7 +214,7 @@ def _inspect_facts(owner, request, authority, facts, publications, discovery):
         return FULL_READ_REQUIRED
     observation = _MemoryParticipantObservation(owner, request, facts, publications, discovery)
     try:
-        result = _consume_participant(owner, authority, facts, observation)
+        result = _consume_participant(owner, authority, facts, observation, validate=validate)
         observation.finish()
         return (
             None
@@ -225,7 +227,7 @@ def _inspect_facts(owner, request, authority, facts, publications, discovery):
         observation.close()
 
 
-def inspect_session_participant_facts(owner, session, publications, discovery):
+def inspect_session_participant_facts(owner, session, publications, discovery, *, validate=None):
     """Consume fixed raw inputs inside the existing guarded callback read.
 
     The caller owns the original publication locks and admitted read lease. No
@@ -236,10 +238,10 @@ def inspect_session_participant_facts(owner, session, publications, discovery):
         return FULL_READ_REQUIRED
     request, authority = selected
     facts = session.memory_participant_facts(request)
-    return _inspect_facts(owner, request, authority, facts, publications, discovery)
+    return _inspect_facts(owner, request, authority, facts, publications, discovery, validate=validate)
 
 
-def inspect_participant_facts(owner):
+def inspect_participant_facts(owner, *, validate=None):
     """Return a state or a miss; never lend the closed read to a callback."""
     if owner._active or get_ident() != owner._thread:
         raise _plan_unavailable()
@@ -250,6 +252,8 @@ def inspect_participant_facts(owner):
             publications = (owner.publication,)
             if owner.embedding is not None:
                 publications += (owner.embedding._route._publication,)
+            if any(value is None for value in publications):
+                return FULL_READ_REQUIRED
             for publication in publications:
                 stack.enter_context(publication._currentness_read_scope())
             selected = _participant_request(owner, publications)
@@ -257,13 +261,16 @@ def inspect_participant_facts(owner):
                 return FULL_READ_REQUIRED
             request, authority = selected
             facts = owner._storage.storage_provider.memory_participant_facts(request)
-            return _inspect_facts(owner, request, authority, facts, publications, discovery)
+            return _inspect_facts(owner, request, authority, facts, publications, discovery,
+                                  validate=validate)
     finally:
         owner._active = False
 
 
-def _consume_participant(owner, authority, facts, observation):
-    owner._require_participant(
+def _consume_participant(owner, authority, facts, observation, *, validate=None):
+    # Prepared plans and admitted profile lanes own different identity seals.
+    # Their pure validators consume the same facts without preparing a new plan.
+    (owner._require_participant if validate is None else validate)(
         runtime_observation=observation.runtime,
         settings_observation=observation,
     )

@@ -751,7 +751,8 @@ class _MemoryProfileBindingMixin:
         app_home: Path,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
-    ) -> None:
+        inspect_authority: bool = False,
+    ) -> str | None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
         execution_identity, caller_seal, participant_seals = self._profile_lane_outer_evidence(
@@ -803,10 +804,13 @@ class _MemoryProfileBindingMixin:
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
+        authority_state = None
+        if inspect_authority:
+            from .profile_participant_admission import _inspect_profile_lane_authority
+
+            authority_state = _inspect_profile_lane_authority(self, custody=custody, ordinal=ordinal)
+        else:
+            self._validate_profile_lane_runtime_currentness(custody=custody, ordinal=ordinal)
         self._validate_finalized_profile_caller(
             final_plan=final_plan,
             execution_identity=execution_identity,
@@ -832,6 +836,7 @@ class _MemoryProfileBindingMixin:
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan
             ):
                 raise _pin_unavailable()
+        return authority_state
 
     def _profile_lane_fanout_identity(
         self,

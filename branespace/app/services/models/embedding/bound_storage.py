@@ -1,7 +1,7 @@
 """Persistence captured by the published runtime for one bound embedding child."""
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,7 +25,7 @@ from .bound_types import (
 
 
 def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, mounted):
-    """One parent-owned observation supplies route, Job and exact child authority.
+    """One owned observation supplies route, metadata and exact child authority.
 
     Model metadata was resolved and sealed by this invocation before its started
     fact. Retain that definition, as other scoped embedding owners already do;
@@ -43,7 +43,7 @@ def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, m
             type(seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
             or previous._child is not child
             or seal.binding != child.binding
-            or type(parent) is not _EmbeddingParentRead
+            or parent is not None and type(parent) is not _EmbeddingParentRead
             or seal._route._publication is None
             or seal._route._metadata_observation.cursor is None
             or (
@@ -53,7 +53,7 @@ def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, m
             )
         ):
             raise ValueError("Embedding input owner changed.")
-        preparation = parent.prepare()
+        preparation = None if parent is None else parent.prepare()
         if preparation is not None:
             return _CurrentEmbeddingChild(
                 _CurrentEmbeddingChildState.DENIED
@@ -62,8 +62,19 @@ def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, m
             )
         with (
             seal._route._publication._currentness_read_scope(),
-            parent.acquire() as (session, state),
+            ExitStack() as read,
         ):
+            if parent is None:
+                provider, history = embedding_storage_binding(home, runtime)
+                owner = read.enter_context(provider.phase_session(
+                    readonly=True, expected_history=history,
+                ))
+                session, observed = read.enter_context(owner.admitted_read())
+                if observed != history:
+                    raise ValueError("Embedding history changed.")
+                state = None
+            else:
+                session, state = read.enter_context(parent.acquire())
             _revalidate_profile_scoped_model_embedding_operation_binding(
                 plugin_source_roots=roots,
                 runtime_snapshot=runtime,
@@ -80,6 +91,9 @@ def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, m
                 if state == "authority_denied"
                 else _CurrentEmbeddingChildState.UNAVAILABLE
             )
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise ValueError("Embedding authority read cleanup is unconfirmed.")
         return (
             previous
             if result is _CurrentEmbeddingChildState.READY

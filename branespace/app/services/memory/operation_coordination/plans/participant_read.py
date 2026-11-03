@@ -103,7 +103,7 @@ class _MemoryParticipantRead:
         )
 
     @contextmanager
-    def acquire(self):
+    def acquire(self, *, validate=None):
         from .participant_facts import (
             FULL_READ_REQUIRED,
             inspect_session_participant_facts,
@@ -121,7 +121,8 @@ class _MemoryParticipantRead:
                     publications.append(self.embedding._route._publication)
                 # A frontier must be locked before opening the SQL snapshot.
                 for publication in publications:
-                    stack.enter_context(publication._currentness_read_scope())
+                    if publication is not None:
+                        stack.enter_context(publication._currentness_read_scope())
                 session = stack.enter_context(
                     permission_read_session(
                         self.home,
@@ -130,10 +131,10 @@ class _MemoryParticipantRead:
                     )
                 )
                 state = inspect_session_participant_facts(
-                    self, session, tuple(publications), discovery
+                    self, session, tuple(publications), discovery, validate=validate
                 )
                 if state is FULL_READ_REQUIRED:
-                    self._require_participant(session)
+                    (self._require_participant if validate is None else validate)(session)
                     authority = _MemoryAuthorityRead(
                         app_home=self.home,
                         runtime_snapshot=self.runtime,
@@ -167,13 +168,13 @@ class _MemoryParticipantRead:
         ):
             raise _plan_unavailable()
 
-    def inspect(self, participant, *, home, roots, runtime):
+    def inspect(self, participant, *, home, roots, runtime, validate=None):
         from .participant_facts import FULL_READ_REQUIRED, inspect_participant_facts
 
         self.require_match(participant, home=home, roots=roots, runtime=runtime)
-        result = inspect_participant_facts(self)
+        result = inspect_participant_facts(self, validate=validate)
         if result is FULL_READ_REQUIRED:
-            with self.acquire() as (_, result):
+            with self.acquire(validate=validate) as (_, result):
                 pass
         return result
 

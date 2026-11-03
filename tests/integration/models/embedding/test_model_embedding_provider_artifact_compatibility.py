@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
@@ -82,8 +83,11 @@ class _ReplacedProviderFixture:
 
 class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
     def test_bound_child_inspection_accepts_fresh_legacy_compatible_binding(self) -> None:
+        from branespace.app.services.extensions.runtime import mount_plugin_runtime
+        from tests.support.models.embedding_routes import _build_profile_embedding_fixture
+
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+            fixture = _build_profile_embedding_fixture(Path(tmpdir))
             grant_embedding_authority(fixture)
             historical_binding = _resolve_binding(fixture, _load_runtime(fixture))
             stale_child = bound_invocations._PresealedModelEmbeddingChild(
@@ -105,11 +109,17 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 authority_scope=bound_invocations._scope_from_binding(compatible_binding),
                 purpose=MODEL_EMBED_QUERY_PURPOSE,
             )
+            mounted = mount_plugin_runtime(
+                home=fixture.app_home, loading_result=current_runtime,
+                source_roots=(fixture.plugin_source_root,),
+            )
+            self.addCleanup(lambda: asyncio.run(mounted.stop()))
 
             current = bound_invocations._inspect_current_embedding_child(
                 app_home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
                 child=fresh_child,
+                _mounted_runtime=mounted,
                 _own_runtime=self.enterContext,
             )
             stale = bound_invocations._inspect_current_embedding_child(
@@ -124,6 +134,17 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 bound_invocations._CurrentEmbeddingChildState.READY,
             )
             self.assertIsNotNone(current.runtime)
+            self.assertEqual(current._binding_seal.binding, fresh_child.binding)
+            for _ in range(2):
+                current = bound_invocations._inspect_current_embedding_child(
+                    app_home=fixture.app_home,
+                    plugin_source_roots=(fixture.plugin_source_root,),
+                    child=fresh_child,
+                    _previous=current,
+                    _mounted_runtime=mounted,
+                    _own_runtime=self.enterContext,
+                )
+                self.assertIs(current.state, bound_invocations._CurrentEmbeddingChildState.READY)
             self.assertIs(
                 stale.state,
                 bound_invocations._CurrentEmbeddingChildState.DENIED,

@@ -704,4 +704,50 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
         fence.revalidate()
 
 
+def _inspect_profile_lane_authority(self, *, custody, ordinal):
+    """One closed acquisition owns this lane's runtime and exact grant facts."""
+    from branespace.app.services.memory.operation_coordination.plans.participant_read import (
+        _MemoryParticipantRead,
+    )
+
+    from .admission import _require_memory_profile_lane_admission_custody_current
+
+    self._validate_static_custody()
+    owned = self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
+    if type(ordinal) is not int or not 0 <= ordinal < len(owned) or owned[ordinal] is not custody:
+        raise _pin_unavailable()
+    plan = self._profile_plan_metadata_snapshot()
+    participant = _require_memory_profile_lane_admission_custody_current(
+        admission=custody.admission, custody=custody, plan_snapshot=plan,
+    )
+    metadata = participant if plan is None else plan._participant(participant)._materialize()
+    caller = self._VolatileMemoryProfilePlanCoordinationCapsule__caller_activation
+    if metadata.caller_activation != caller:
+        raise _pin_unavailable()
+    admission = custody.admission
+    if len(admission.embedding_currentness) > 1:
+        raise _pin_unavailable()
+    published = admission.provider_currentness._published
+    reader = _MemoryParticipantRead(
+        home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
+        roots=self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots,
+        runtime=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
+        original=metadata, participant=metadata, provider=admission.provider_currentness,
+        retention=admission.retention_currentness, publication=None if published is None else published[0],
+    )
+    reader.embedding = admission.embedding_currentness[0] if admission.embedding_currentness else None
+
+    def validate(session=None, *, runtime_observation=None, settings_observation=None):
+        self._validate_profile_lane_runtime_currentness_after_static(
+            custody=custody, ordinal=ordinal, runtime_observation=runtime_observation,
+            storage_session=session, settings_observation=settings_observation,
+        )
+
+    result = reader.inspect(
+        metadata, home=reader.home, roots=reader.roots, runtime=reader.runtime, validate=validate,
+    )
+    self._validate_static_custody()
+    return result
+
+
 __all__: tuple[str, ...] = ()

@@ -62,6 +62,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_paths = {
             Path("app/services/memory/operation_databases/database_facets.py"),
             Path("app/services/memory/operation_databases/profile_database_facets.py"),
+            # This existing Memory owner validates the selected database facet
+            # from its exact participant facts; the facet stays host-private.
+            Path("app/services/memory/operation_coordination/plans/participant_facts.py"),
             Path("app/services/memory/operation_coordination/active_generation/admission.py"),
             Path(
                 "app/services/memory/operation_coordination/active_generation/binding_resolution.py"

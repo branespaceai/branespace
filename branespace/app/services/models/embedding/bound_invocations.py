@@ -73,6 +73,7 @@ from .bindings import (
     ModelEmbeddingBindingError,
     ModelEmbeddingOperationBindingContext,
     _resolve_compatible_model_embedding_operation_binding,
+    _resolve_compatible_profile_scoped_model_embedding_operation_binding,
     _resolve_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
@@ -116,7 +117,8 @@ from .bound_types import (
     _terminal_metadata,
     _validate_child,
 )
-from .contract_dispatch import request_for_binding, response_for_binding
+from .contract_dispatch import request_for_child as _host_authored_request
+from .contract_dispatch import response_for_binding
 from .multimodal_binding import (
     MultimodalEmbeddingTargetBinding,
     _resolve_compatible_projection_embedding_binding,
@@ -453,7 +455,6 @@ def _inspect_current_embedding_child(
             raise ValueError
         if (
             _previous is not None
-            and _parent_read is not None
             and _previous._binding_seal is not None
         ):
             return revalidate_owned_embedding_inputs(
@@ -556,13 +557,18 @@ def _inspect_current_embedding_child(
             type(child.binding) is ModelEmbeddingOperationBindingContext
             and current_binding.vector_space_digest != child.binding.vector_space_digest
         ):
-            current_binding = _resolve_compatible_model_embedding_operation_binding(
-                home=app_home,
-                runtime_snapshot=runtime,
-                binding=current_binding,
-                expected_vector_space_digest=child.binding.vector_space_digest,
-                _history_reader=history_reader,
-            )
+            if binding_seal is None:
+                current_binding = _resolve_compatible_model_embedding_operation_binding(
+                    home=app_home, runtime_snapshot=runtime, binding=current_binding,
+                    expected_vector_space_digest=child.binding.vector_space_digest,
+                    _history_reader=history_reader,
+                )
+            else:
+                current_binding, binding_seal = _resolve_compatible_profile_scoped_model_embedding_operation_binding(
+                    plugin_source_roots=plugin_source_roots, runtime_snapshot=runtime,
+                    binding=current_binding, seal=binding_seal,
+                    expected_vector_space_digest=child.binding.vector_space_digest,
+                )
         current_scope = _scope_from_binding(current_binding)
         stage = "handler_admission"
         ready_registry = handler_ready_active_capabilities(
@@ -676,26 +682,6 @@ def _report_preflight_failure(stage: str, *, error: Exception | None = None) -> 
             stage,
             ",".join(sites[-16:]) or "unavailable",
         )
-
-
-def _host_authored_request(*, child, text_inputs, material_inputs=None):
-    if type(text_inputs) is not tuple or (material_inputs is not None and text_inputs):
-        raise ValueError
-    inputs = (
-        [{"type": "text", "text": text} for text in text_inputs]
-        if material_inputs is None
-        else list(material_inputs)
-    )
-    return request_for_binding(
-        child.binding,
-        {
-            "schema_version": 1,
-            "input": inputs,
-            "purpose": child.purpose,
-            "model": {"requested_model_id": child.binding.model_id},
-            "metadata": {},
-        },
-    )
 
 
 def _prepared_child_invocation(

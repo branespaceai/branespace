@@ -731,6 +731,8 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         custody: _MemoryProfileLaneAdmissionCustody,
         ordinal: int,
         runtime_observation,
+        storage_session=None,
+        settings_observation=None,
     ) -> None:
         if (
             type(custody) is not _MemoryProfileLaneAdmissionCustody
@@ -766,6 +768,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             provider_currentness=admission.provider_currentness,
             _source_discovery=discovery,
             runtime_observation=runtime_observation,
+            storage_session=storage_session,
         )
         # Published metadata is separate from custody tokens. Dependency and
         # handler currentness still belong to this live operation boundary.
@@ -783,6 +786,8 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             sealed_embedding_binding=None if embedding_seal is None else embedding_seal.binding,
             _source_discovery=discovery,
             runtime_observation=runtime_observation,
+            storage_session=storage_session,
+            settings_observation=settings_observation,
         )
         if (
             (
@@ -816,6 +821,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                 runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
                 seal=embedding_seal,
                 runtime_observation=runtime_observation,
+                storage_session=storage_session,
             )
         _require_memory_profile_resolver_current(
             runtime=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
