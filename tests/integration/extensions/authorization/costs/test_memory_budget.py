@@ -1,0 +1,32 @@
+"""The ratchet passes; the 19-operation acceptance gate stays red until achieved.
+
+Run the named ratchet test during R&D. Run this module to see both the fixed
+regression ceiling and the outstanding acceptance failure. Neither is skipped,
+xfail-marked, automatically rebased, or made green by narrowing the fixture.
+"""
+
+import unittest
+
+from .memory_operations import (
+    TARGET_OPERATIONS,
+    assert_complete_census,
+    assert_ratchet,
+    capture_memory_turn,
+)
+
+
+class MemoryOperationBudgetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report, cls.diagnostics = capture_memory_turn()
+
+    def test_memory_turn_does_not_regress(self):
+        assert_ratchet(self, self.report)
+
+    def test_memory_turn_reaches_19_operations(self):
+        assert_complete_census(self, self.report)
+        self.assertLessEqual(
+            self.report["counts"]["logical_operations"], TARGET_OPERATIONS,
+            f"Outstanding operation-ownership defects: {self.report['counts']}",
+        )
+        self.assertEqual(self.report["violations"], [], "Every acquisition needs its real operation owner")

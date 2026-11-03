@@ -1,0 +1,191 @@
+"""Names and fixed budgets for the unchanged selected Memory-turn fixture.
+
+This module instruments existing owners. It does not join sessions, feed facts,
+change callbacks, or allow a helper to acquire merely because it has a row name.
+Unconverted owners remain attributed violations in the whole-turn census.
+"""
+
+import functools
+import io
+import unittest
+from contextlib import ExitStack, contextmanager
+from unittest.mock import patch
+
+from .acquisition_fence import AcquisitionFence
+
+TARGET_OPERATIONS = 19
+BUDGET_ROWS = (
+    "worker.admission", "recall.claim", "recall.generation", "embedding.claim",
+    "embedding.settle", "recall.page", "recall.settle", "model.context.inputs",
+    "context.begin", "context.progress", "context.publish", "model.claim", "model.settle",
+    "worker.terminal", "observe.claim", "observe.generation", "observe.reserve_decline",
+    "observe.settle", "turn.publish",
+)
+# Exact known owners only. Extra currentness, delivery and receipt acquisitions
+# remain explicit violations until their complete operation is converted.
+_RUN_ROWS = {
+    "run.initialize": "worker.admission",
+    "move.intent": "recall.claim",
+    "model_move_start_command": "model.claim",
+    "model_move_settle": "model.settle",
+    "run_terminal_commit": "worker.terminal",
+    "memory_observation_claim": "observe.claim",
+    "memory_observation_terminal": "observe.settle",
+}
+# Updated only from a verified complete capture of this exact scenario.
+BEST_OPERATIONS = 404
+BEST_ACQUISITIONS = 384
+BEST_CUTS = 404
+BEST_EXECUTES = 1810
+BEST_BATCHES = 22
+_CORPUS_ACTIONS = (
+    ("recall.generation", ["snapshot"]),
+    ("recall.page", ["snapshot", "read_page"]),
+    ("observe.generation", ["snapshot"]),
+    ("observe.reserve_decline", ["snapshot", "reserve", "decline"]),
+)
+
+
+@contextmanager
+def name_operations(meter):
+    from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+    from branespace.app.services.memory.provider_databases.corpus_controller import (
+        SelectedMemoryCorpusController,
+    )
+    from branespace.app.services.models.context import journal
+    from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
+        SQLiteConversationStorageProvider,
+    )
+
+    with ExitStack() as patches:
+        def phase_wrapper(original):
+            @contextmanager
+            @functools.wraps(original)
+            def phase(owner, operation):
+                with meter.operation(operation, owner=owner, provider=owner.provider,
+                                     budget_row=_RUN_ROWS.get(operation)), original(owner, operation) as value:
+                    yield value
+            return phase
+
+        for name in ("read", "write", "_admitted_writer"):
+            patches.enter_context(patch.object(RunStorage, name, phase_wrapper(getattr(RunStorage, name))))
+
+        def facts_wrapper(original, name, row):
+            @functools.wraps(original)
+            def read(owner, *args, **kwargs):
+                with meter.operation(name, owner=owner, provider=owner.provider, budget_row=row):
+                    return original(owner, *args, **kwargs)
+            return read
+
+        for name, row in (("currentness_facts", "model.context.inputs"), ("model_move_receipt", None)):
+            patches.enter_context(patch.object(RunStorage, name, facts_wrapper(getattr(RunStorage, name), name, row)))
+
+        transaction = SelectedMemoryCorpusController.with_transaction
+
+        @functools.wraps(transaction)
+        def corpus(owner, work):
+            purpose = owner.purpose
+            rows = {"recall": ("recall.generation", "recall.page"),
+                    "observe": ("observe.generation", "observe.reserve_decline")}.get(purpose, ())
+            prior = sum(r["name"] == "corpus." + purpose for r in meter.operations)
+            row = rows[prior] if prior < len(rows) else None
+            with meter.operation("corpus." + purpose, owner=owner, provider=owner._provider,
+                                 budget_row=row):
+                return transaction(owner, work)
+
+        patches.enter_context(patch.object(SelectedMemoryCorpusController, "with_transaction", corpus))
+        dispatch = SelectedMemoryCorpusController._dispatch
+
+        @functools.wraps(dispatch)
+        def corpus_action(owner, session, scope, action, **kwargs):
+            operation = meter._operation.get()
+            if operation is not None:
+                operation.setdefault("corpus_actions", []).append(action)
+            return dispatch(owner, session, scope, action, **kwargs)
+
+        patches.enter_context(patch.object(SelectedMemoryCorpusController, "_dispatch", corpus_action))
+
+        def command_wrapper(original, row):
+            @functools.wraps(original)
+            def command(provider, *args, **kwargs):
+                with meter.operation(row, owner=provider, provider=provider, budget_row=row):
+                    return original(provider, *args, **kwargs)
+            return command
+
+        for name, row in (("begin_context_operation", "context.begin"),
+                          ("record_context_progress", "context.progress")):
+            patches.enter_context(patch.object(SQLiteConversationStorageProvider, name,
+                command_wrapper(getattr(SQLiteConversationStorageProvider, name), row)))
+
+        publish = journal.ContextJournal.publish
+
+        @functools.wraps(publish)
+        def context_publication(owner, *args, **kwargs):
+            with meter.operation("context.publish", owner=owner, provider=owner.provider,
+                                 budget_row="context.publish"):
+                return publish(owner, *args, **kwargs)
+
+        patches.enter_context(patch.object(journal.ContextJournal, "publish", context_publication))
+        yield
+
+
+def capture_memory_turn(*, strict=False):
+    from tests.integration.agents.function_tools.native_storage import test_memory
+
+    meter = AcquisitionFence(strict=strict, budget_rows=BUDGET_ROWS)
+    original = test_memory.execute_function_tool_cli_turn
+    case = test_memory.SQLiteMemoryTests(
+        "test_memory_corpus_and_conversation_use_the_same_selected_database"
+    )
+    state = None
+
+    @functools.wraps(original)
+    def measured(*args, **kwargs):
+        nonlocal state
+        with meter.turn(case.provider):
+            result = original(*args, **kwargs)
+            state = result.state.value
+            return result
+
+    # Keep failure diagnostics separate from SQL evidence; the fixture uses
+    # synthetic inputs only. Its own assertion verifies real publication.
+    output = io.StringIO()
+    instrumentation_failure = None
+    result = unittest.TestResult()
+    try:
+        with meter.enabled(), name_operations(meter), patch.object(
+            test_memory, "execute_function_tool_cli_turn", measured
+        ):
+            result = unittest.TextTestRunner(stream=output, verbosity=1).run(case)
+    except Exception as error:
+        # Preserve incomplete diagnostics; assertions below forbid treating
+        # observer failure or a swallowed fence rejection as successful evidence.
+        instrumentation_failure = type(error).__name__
+    report = meter.acquisition_report()
+    report.update(complete=result.wasSuccessful() and instrumentation_failure is None,
+                  instrumentation_failure=instrumentation_failure, state=state, target=TARGET_OPERATIONS,
+                  budget_rows=BUDGET_ROWS, case=case.id())
+    return report, output.getvalue()
+
+
+def assert_complete_census(case, report):
+    case.assertTrue(report["complete"], "The unchanged Memory fixture must succeed in census mode")
+    case.assertEqual(report["state"], "completed")
+    case.assertEqual(report["observer_errors"], {})
+    case.assertEqual(report["counts"]["unattributed"], 0)
+    coverage = {"missing_provider_hook", "unobserved_borrow", "native_without_acquisition",
+                "unclassified_native_call", "acquisition_profile_changed", "unbounded_script",
+                "acquisition_actor_changed", "autocommit_batch"}
+    case.assertFalse([r for r in report["violations"] if r["code"] in coverage],
+                     "Incomplete acquisition coverage cannot establish the ratchet")
+    case.assertEqual(tuple((r["budget_row"], r.get("corpus_actions")) for r in report["operations"]
+                           if r["name"].startswith("corpus.")), _CORPUS_ACTIONS,
+                     "Budget labels must match the fixture's unchanged real provider callbacks")
+
+
+def assert_ratchet(case, report):
+    assert_complete_census(case, report)
+    for counter, maximum in (("logical_operations", BEST_OPERATIONS),
+                             ("acquisitions", BEST_ACQUISITIONS), ("cuts", BEST_CUTS),
+                             ("executes", BEST_EXECUTES), ("batches", BEST_BATCHES)):
+        case.assertLessEqual(report["counts"][counter], maximum, counter + " regressed")

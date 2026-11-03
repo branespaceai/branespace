@@ -281,6 +281,99 @@ Do not close this plan on the current reduction. The final gates remain the
 complete operation map, small justified per-engine execute counts, meaningful
 authority/failure tests, and uninstrumented consumer latency.
 
+## Acquisition fence checkpoint — 2026-11-03
+
+R&D only. The whole prior working tree was preserved in local WIP commit
+`dd129000a` before installing this observer. The new product code is limited to
+the default-off `BRANESPACE_RND_SQLITE_ACQUISITIONS=1` audit hook at SQLite's
+managed and standalone acquisition entries. The listener, policy, phase naming,
+native-call backstop and diagnostics live entirely in test support. The flag
+alone emits audit events; enforcement requires the test listener. No production
+storage contract, authority rule, plugin interface or transaction was changed.
+
+The unchanged Memory fixture was measured from `execute_function_tool_cli_turn`
+entry through return, including work before and between RunStorage phases.
+Fixture setup, consent consumption and post-turn inspection are outside this
+window. Two complete captures agreed:
+
+| Counter | Verified ceiling |
+| --- | ---: |
+| Operation requests | 404 |
+| Acquisitions: managed borrows plus direct native opens | 384 |
+| Independent read/transaction starts | 404 |
+| Acquisitions without diagnostic owner attribution | 0 |
+| Acquisitions outside a named budget row | 308 |
+| Python `execute()` | 1,810 |
+| Python `executemany()` | 22 |
+
+An operation request counts at least once per acquisition, plus every additional
+explicit transaction start or autocommit SELECT/mutation submission on that
+acquisition. Nested savepoints do not add a transaction; a top-level savepoint
+does. Autocommit submissions are requests, not claims about SQLite's internal
+cursor/snapshot lifetime. Protocol statements remain in the execute count.
+Scripts and autocommit batches cannot establish a valid census. Independent
+mutation actors have explicit attribution and are reported separately from Run
+work; this baseline contains no such actor.
+
+This is an accounting correction, not a product performance reduction. Four
+direct SQLite coordination-file connections contribute eight operation requests
+and 44 executes. They remain in both totals and are fence violations. Filtering
+to the selected Core database would incorrectly report only 1,766 executes.
+
+The largest actual consumer owners are:
+
+| Acquisition consumer | Acquisitions |
+| --- | ---: |
+| `permission_read_session` | 76 |
+| `observe_runtime_publications` | 70 |
+| Mounted `require_current` | 63 |
+| Memory `__observe_pair` | 32 |
+| Profile `changes_since` | 23 |
+
+The complete census has 304 unbudgeted managed acquisitions, four unmanaged
+acquisitions, 40 additional acquisitions inside already-used operation instances,
+21 repeated budget-row occurrences and 20 additional snapshots. These categories
+overlap; adding them is not an operation count. Named phases do not grant an
+unlimited acquisition allowance or hide helper-owned reads.
+
+The committed ratchet asserts operation requests, acquisitions, read/transaction
+starts, executes and batches against the ceilings above. Lower the constants in
+`memory_operations.py` at every verified improvement checkpoint. It also asserts
+successful completion of the original fixture, zero observer errors, zero missing
+coverage, zero unattributed acquisitions, and the unchanged real corpus callback
+sequence. The separate 19-operation test is an ordinary failing assertion: it is
+neither skipped nor marked as an expected failure. Notification semantics remain
+unresolved as described above; the target cannot be met by excluding that work.
+
+Strict execution rejects the first acquisition, Profile `changes_since`, before
+any turn SQL runs. Application error handling attempts two more acquisitions;
+those are also rejected, and the latched violation fails the outer turn. Its
+three attempted acquisitions and zero executes are incomplete failure evidence,
+not a new performance baseline. Diagnostic stacks survive swallowed exceptions.
+
+Focused checks:
+
+```text
+.venv/bin/python -m unittest tests.integration.extensions.authorization.costs.test_acquisition_fence tests.integration.extensions.authorization.costs.test_sqlite_operations
+.venv/bin/python -m unittest tests.integration.extensions.authorization.costs.test_memory_budget
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_memory_corpus_and_conversation_use_the_same_selected_database
+```
+
+The first command passed 21 tests. The budget module's ratchet passed; its
+acceptance test failed with `404 > 19`, as required until the structural work is
+complete. The original fixture also passes with the R&D flag off. Strict-mode
+and census diagnostics are preserved under
+`/private/tmp/brane-acquisition-fence-novq0q4p/`. Ruff passed for the five changed
+Python files. Native engines and exhaustive suites were not run: no whole
+operation has been converted in this instrumentation checkpoint.
+The flag-off fixture emitted an unclosed-SQLite-connection `ResourceWarning`;
+its passing assertion is not a connection-cleanup qualification.
+
+The behavioral resolver mutation test remains outstanding. Its replacement must
+commit a real owner-mediated revocation or permitted dependency change, verify
+that durable change, then assert the next effect is denied. A structural callback
+test or a failed mutation attempt does not satisfy it.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

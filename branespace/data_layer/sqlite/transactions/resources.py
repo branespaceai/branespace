@@ -6,7 +6,9 @@ Ordinary code cannot introduce attached databases, temporary schema or mutable
 connection pragmas. Operator/schema maintenance remains outside this owner.
 """
 
+import os
 import sqlite3
+import sys
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -170,6 +172,8 @@ class SQLiteConnectionOwner:
         closed_write=False,
         cleanup_receipt=None,
     ):
+        if os.environ.get("BRANESPACE_RND_SQLITE_ACQUISITIONS") == "1":
+            sys.audit("branespace.sqlite.acquire", self._path, readonly, confirmation)
         timeout = (
             (DATABASE_BUSY_TIMEOUT_MS if wait_for_locks else 0)
             if busy_timeout_ms is None
@@ -354,6 +358,8 @@ def ordinary_connection(
         ) as connection:
             yield connection
         return
+    if os.environ.get("BRANESPACE_RND_SQLITE_ACQUISITIONS") == "1":
+        sys.audit("branespace.sqlite.acquire", path, readonly, confirmation)
     if busy_timeout_ms is not None:
         opener = connect_readonly_database if readonly else connect_existing_database
         opener = closing(opener(path, busy_timeout_ms=busy_timeout_ms))
