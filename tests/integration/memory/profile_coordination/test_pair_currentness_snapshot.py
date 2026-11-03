@@ -148,6 +148,54 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                             ), SEQUENTIAL_EXECUTION_CURRENT)
                         self.assertEqual(observed, [True])
 
+    def test_pair_consumes_composed_facts_without_acquiring_and_rejects_missing_grants(self):
+        with self.arranged() as proof:
+            provider = proof._mounted_runtime.loading_result._publication_metadata.storage_provider
+            request = proof._capture_pair_authority_request()
+            facts = provider.memory_pair_authority_facts(request)
+            with (
+                patch.object(type(provider), "phase_session", side_effect=AssertionError("nested session")),
+                patch.object(type(provider), "session", side_effect=AssertionError("nested session")),
+                patch.object(type(provider), "memory_pair_authority_facts",
+                             side_effect=AssertionError("independent read")),
+            ):
+                for _ in range(3):
+                    self.assertIs(self.inspect_bound(proof, authority_facts=facts), SEQUENTIAL_EXECUTION_CURRENT)
+                cursor = facts.cursor
+                invalid = (
+                    replace(facts, scoped_grants=facts.scoped_grants[:-1]),
+                    replace(facts, request=replace(request, runtime_cursors=(replace(
+                        cursor, sequence=cursor.sequence + 1,
+                    ),))),
+                    replace(facts, request=replace(request, runtime_cursors=(replace(
+                        cursor, event_id="different-event",
+                    ),))),
+                )
+                for candidate in invalid:
+                    with self.subTest(facts=candidate), self.assertLogs(
+                        profile_pair_currentness.logger, level="ERROR",
+                    ):
+                        self.assertIs(self.inspect_bound(proof, authority_facts=candidate),
+                                      SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
+                    self.assertIs(self.inspect_bound(proof, authority_facts=facts),
+                                  SEQUENTIAL_EXECUTION_CURRENT)
+
+    def test_pair_composed_facts_observe_normal_grant_revocation(self):
+        with self.arranged() as proof:
+            provider = proof._mounted_runtime.loading_result._publication_metadata.storage_provider
+            request = proof._capture_pair_authority_request()
+            grant = request.scoped_grants[0]
+            with provider.session() as session:
+                result = ScopedPermissionGrantService(
+                    grants=session.scoped_permissions, events=session.events, transactions=session,
+                ).revoke(**asdict(grant), actor_id="fixture.operator")
+            self.assertTrue(result.grant_found)
+            facts = provider.memory_pair_authority_facts(request)
+            with patch.object(type(provider), "memory_pair_authority_facts",
+                              side_effect=AssertionError("independent read")):
+                self.assertIs(self.inspect_bound(proof, authority_facts=facts),
+                              SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+
     def test_pair_observes_uncommitted_revocation_without_poisoning_after_rollback(self):
         with self.arranged() as proof:
             publication = proof._mounted_runtime.loading_result._publication_metadata

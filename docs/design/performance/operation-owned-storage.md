@@ -583,6 +583,63 @@ currentness (25), Profile change readers (23), and Run currentness facts (22).
 The next work must compose their pure checks inside the actual operation and
 keep real provider callbacks outside its storage lifetime.
 
+## Memory facts join Run currentness — 2026-11-03
+
+R&D continuation from `14c9ae446`. Recall and Observe now contribute their exact
+grant selectors and runtime cursor to the existing Run currentness acquisition.
+The Memory owner applies its existing policy to those detached raw facts without
+opening another session. An earlier shared cursor must cover the complete Memory
+dependency suffix; later or contradictory cursors and missing grants fail closed.
+The same validation still serves standalone Memory callers.
+
+Both fresh Run observations surrounding a real participant callback include the
+Memory facts. A normal grant revocation committed during that callback blocks
+the following model effect. The Memory-bound path also uses the existing shared
+Run parent facts and mounted-runtime observation; merely attaching Memory no
+longer forces those owners back to separate reads. No provider callback receives
+a database session or a retained authorization verdict.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database units | 242 | 209 |
+| Acquisitions | 228 | 195 |
+| Read/transaction starts | 242 | 209 |
+| Unbudgeted acquisitions | 164 | 134 |
+| Python `execute()` | 1,496 | 1,269 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The census field `logical_operations` counts implemented database units: each
+acquisition counts at least once, with additional snapshots/transactions counted
+separately. It does **not** mean 209 distinct business operations. The semantic
+target remains the same 19 named budget rows, and acceptance remains red. The
+unchanged full fixture and corpus actions passed; the fixed ratchet was lowered
+from this verified capture. The four direct coordination-file connections remain
+included. These are partial owner-composition changes, not an acceptable final
+budget or a latency improvement claim.
+
+Focused checks passed:
+
+```text
+.venv/bin/python -m unittest tests.integration.memory.profile_coordination.test_pair_currentness_snapshot
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_memory_corpus_and_conversation_use_the_same_selected_database tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_profile_observation_ends_before_computer_resource_resolver tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_real_recall_revocation_during_resolver_blocks_following_effect tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_run_facts_recheck_memory_grants_after_real_participant_callbacks
+.venv/bin/python -m unittest tests.integration.agents.function_tools.storage.test_launch.SQLiteLaunchTests.test_public_launch_uses_closed_model_observations tests.integration.agents.function_tools.storage.test_launch.SQLiteLaunchTests.test_public_launch_denies_grant_revoked_between_model_observations tests.integration.agents.function_tools.storage.test_launch.SQLiteLaunchTests.test_public_launch_denies_compaction_revoked_between_context_observations tests.architecture.memory.test_memory_runtime_boundaries
+```
+
+The groups passed 22, four and seven tests respectively. Malformed composed-fact
+coverage was then expanded and rerun separately. Native engines were not rerun
+for this partial conversion; all changed composition uses the existing shared
+typed fact contracts. Existing fixture failures recorded above remain open.
+Evidence is in `/private/tmp/brane-memory-callback-iaemvj19/`, including
+`shared-run-census.json` and the `pair-*` / `shared-run-*` test logs.
+
+The remaining 22 combined Run fact acquisitions expose another structural
+multiplier: native prompt measurement, Context preparation/journaling and model
+dispatch repeatedly invoke the complete Run currentness callback. That callback
+acquires facts twice around participant callbacks. Removing independent child
+reads alone cannot resolve this: actual effect/commit owners must take custody
+of their checks, and pure preparation must consume the operation's facts.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

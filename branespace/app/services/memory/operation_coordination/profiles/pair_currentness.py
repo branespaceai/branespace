@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
@@ -149,6 +150,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         observe_phase: _MemoryProfileCoordinationCurrentnessPhase,
         storage_session=None,
         transaction_scope=None,
+        authority_facts=None,
     ) -> _MemoryOperationAuthorityInspectionState:
         """Inspect current runtime evidence and both exact grant sets."""
 
@@ -170,6 +172,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
             )
             with self.__observe_pair(
                 capsules, storage_session=storage_session, transaction_scope=transaction_scope,
+                authority_facts=authority_facts,
             ) as (observed, authority_states):
                 self.__execution_identity._revalidate_pair(
                     recall_plan=self.__recall_plan, observe_plan=self.__observe_plan,
@@ -248,13 +251,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         ):
             raise _unavailable()
 
-    @contextmanager
-    def __observe_pair(self, capsules, *, storage_session, transaction_scope):
-        """One coherent read for the entire published pair, then pure validation.
-
-        The exact owners contribute their dependencies; no plugin handler or
-        external callback runs here and no authority outlives this inspection.
-        """
+    def __pair_inputs(self, capsules):
         runtime = self.__mounted_runtime.loading_result
         publication = runtime._publication_metadata
         if publication is None or publication.history is None or publication.home != self.__app_home:
@@ -269,6 +266,24 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         )))
         if not publications or any(value is None for value in publications):
             raise _unavailable()
+        return runtime, publication, expectations, grants, publications
+
+    def _capture_agent_execution_authority_request(self, *, recall_phase, observe_phase):
+        """Contribute raw selectors to the caller's operation; acquire nothing."""
+        self.__require_host_structure()
+        capsules = self.__phase_custodies(recall_phase=recall_phase, observe_phase=observe_phase)
+        _, publication, _, grants, publications = self.__pair_inputs(capsules)
+        oldest = min((value._state.cursor for value in publications), key=lambda value: value.sequence)
+        return RuntimeAuthorityRequest(publication.history, (oldest,), (), grants)
+
+    @contextmanager
+    def __observe_pair(self, capsules, *, storage_session, transaction_scope, authority_facts=None):
+        """Validate the pair in its caller's coherent operation when supplied.
+
+        Standalone consumers acquire the same raw facts here. No plugin handler
+        runs in this inspection and no authority survives it.
+        """
+        runtime, publication, expectations, grants, publications = self.__pair_inputs(capsules)
         with ExitStack() as locks:
             for state in sorted({value._state for value in publications}, key=id):
                 locks.enter_context(state.lock)
@@ -280,7 +295,23 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
             cursors = tuple(value._state.cursor for value in publications)
             oldest = min(cursors, key=lambda cursor: cursor.sequence)
             request = RuntimeAuthorityRequest(publication.history, (oldest,), (), grants)
-            if storage_session is None:
+            if authority_facts is not None:
+                if (storage_session is not None or transaction_scope is not None
+                        or type(authority_facts) is not RuntimeAuthorityFacts
+                        or type(authority_facts.request) is not RuntimeAuthorityRequest):
+                    raise _unavailable()
+                supplied = authority_facts.request
+                supplied.__post_init__()
+                # An earlier shared cursor covers every pair dependency. A
+                # later cursor would omit changes and is never accepted.
+                if (len(supplied.runtime_cursors) != 1
+                        or supplied.runtime_cursors[0].sequence > oldest.sequence
+                        or supplied.runtime_cursors[0].sequence == oldest.sequence
+                        and supplied.runtime_cursors[0] != oldest):
+                    raise _unavailable()
+                request = replace(request, runtime_cursors=supplied.runtime_cursors)
+                facts = authority_facts
+            elif storage_session is None:
                 if transaction_scope is not None:
                     raise _unavailable()
                 facts = publication.storage_provider.memory_pair_authority_facts(request)

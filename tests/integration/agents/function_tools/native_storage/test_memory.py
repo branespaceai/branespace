@@ -318,6 +318,42 @@ class SelectedMemoryContract(SelectedWorkerFixture):
         self.assertFalse(self.memory_log.exists())
         self.assertEqual(self.source.requests(), [])
 
+    def test_run_facts_recheck_memory_grants_after_real_participant_callbacks(self):
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            SelectedFunctionToolCurrentness,
+        )
+
+        custody = self.consume()
+        callback = SelectedFunctionToolCurrentness._require_participant_callbacks
+        revoked = []
+
+        def revoke(owner, live, *args, **kwargs):
+            result = callback(owner, live, *args, **kwargs)
+            self.assertIsNone(owner.storage._phase)
+            self.assertFalse(owner.storage._observing)
+            if not revoked:
+                binding = live._binding.payload
+                with self.provider.session() as writer:
+                    changed = ScopedPermissionGrantService(
+                        grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                    ).revoke(
+                        caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.recall",
+                        risk_class=RiskClass.HIGH, authority_scope_schema_id="memory.recall.authority_scope.v1",
+                        authority_scope_digest=binding["memory_recall_authority_scope_digest"],
+                        actor_id="fixture.operator",
+                    )
+                self.assertTrue(changed.grant_found)
+                self.assertFalse(changed.already_revoked)
+                revoked.append(True)
+            return result
+
+        with patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks", revoke):
+            turn = self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        self.assertEqual(self.source.requests(), [])
+
     def test_recall_owns_revision_phase_and_retires_it_before_provider(self):
         revision = FunctionToolRunCurrentness.require_callback_delegation_revision
         invoke = SequentialADR121MemoryRecallOwner.invoke_once

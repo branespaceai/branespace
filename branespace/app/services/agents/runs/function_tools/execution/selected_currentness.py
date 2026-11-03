@@ -49,6 +49,10 @@ from branespace.kernel.domain.governance.scoped_permissions import ScopedPermiss
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.governance.authority_storage import (
+    RuntimeAuthorityFacts,
+    RuntimeScopedGrantFacts,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolAttachmentFacts,
@@ -307,6 +311,7 @@ class SelectedFunctionToolCurrentness:
             for boundary in range(2):
                 runtime.require_current()
                 live._require_live_worker(allow_ready=False)
+                memory_request = self._memory_request(live)
                 observation = profile._capture_configuration_observation()
                 try:
                     request = FunctionToolCurrentnessRequest(
@@ -316,9 +321,11 @@ class SelectedFunctionToolCurrentness:
                         expected_profile=profile.record, expected_turn=live._turn,
                         expected_principal=live._principal, expected_moves=moves,
                         model_policy=model_policy, model_round_ordinal=model_round_ordinal,
-                        grants=selectors, profile_cursor=observation.cursor,
+                        grants=tuple(dict.fromkeys((*selectors, *(
+                            () if memory_request is None else memory_request.scoped_grants
+                        )))), profile_cursor=observation.cursor,
                         profile_dependencies=observation.dependency_keys,
-                        runtime_cursor=runtime.cursor,
+                        runtime_cursor=self._runtime_cursor(runtime, memory_request),
                         read_steering_inputs=read_steering_inputs and boundary == 1,
                         context=context_request if boundary == 1 else None,
                     )
@@ -327,6 +334,7 @@ class SelectedFunctionToolCurrentness:
                     raise
                 facts = self._acquire_configuration_facts(profile, runtime, observation, request)
                 rows = self.require_closed_facts(facts, request=request)
+                self._require_memory_facts(live, memory_request, facts)
                 live._require_parent_facts(facts.job, facts.run, facts.delegation)
                 if (facts.job, facts.run) != parents or live._require_turn_claim_rows(rows) != live._turn:
                     raise ValueError("function_tool_session_lineage_changed")
@@ -405,6 +413,7 @@ class SelectedFunctionToolCurrentness:
             for boundary in range(2):
                 runtime.require_current()
                 live._require_live_worker(allow_ready=False)
+                memory_request = self._memory_request(live)
                 observation = profile._capture_configuration_observation()
                 try:
                     request = FunctionToolNativeCurrentnessRequest(
@@ -412,10 +421,13 @@ class SelectedFunctionToolCurrentness:
                         job_id=live._job.id, run_id=live._run.id,
                         delegation_id=live._delegation.delegation_id,
                         expected_profile=profile.record, expected_turn=live._turn,
-                        expected_principal=live._principal, grants=selectors,
+                        expected_principal=live._principal,
+                        grants=tuple(dict.fromkeys((*selectors, *(
+                            () if memory_request is None else memory_request.scoped_grants
+                        )))),
                         profile_cursor=observation.cursor,
                         profile_dependencies=observation.dependency_keys,
-                        runtime_cursor=runtime.cursor, move_id=move_id,
+                        runtime_cursor=self._runtime_cursor(runtime, memory_request), move_id=move_id,
                         callback_ordinal=callback_ordinal, move_type=role.move_type,
                         move_state=MoveState.RUNNING,
                     )
@@ -425,6 +437,7 @@ class SelectedFunctionToolCurrentness:
                 facts = self._acquire_configuration_facts(profile, runtime, observation, request)
                 try:
                     rows = self.require_closed_facts(facts, request=request)
+                    self._require_memory_facts(live, memory_request, facts)
                     live._require_parent_facts(facts.job, facts.run, facts.delegation)
                     if live._require_turn_claim_rows(rows) != live._turn:
                         raise ValueError("function_tool_session_turn_changed")
@@ -443,10 +456,50 @@ class SelectedFunctionToolCurrentness:
                     self._require_callbacks_with_runtime(live, facts, (), runtime=runtime)
             return facts
 
+    def _memory_request(self, live):
+        if live._memory is None:
+            return None
+        request = live._memory.currentness._capture_pair_authority_request()
+        if request.history != self.history:
+            raise ValueError("function_tool_memory_history_changed")
+        return request
+
+    @staticmethod
+    def _runtime_cursor(runtime, memory_request):
+        return min((runtime.cursor, *(
+            () if memory_request is None else memory_request.runtime_cursors
+        )), key=lambda cursor: cursor.sequence)
+
+    def _require_memory_facts(self, live, request, facts):
+        """Memory policy consumes the Run's fresh grant and runtime rows."""
+        from .currentness import (
+            FunctionToolSessionUnavailable,
+            _FunctionToolCurrentnessReadUnavailable,
+        )
+
+        if request is None:
+            return
+        grants = {item.selector: item for item in facts.grants}
+        authority = RuntimeAuthorityFacts(
+            replace(request, runtime_cursors=(facts.request.runtime_cursor,)),
+            (facts.runtime_changes,), (), tuple(
+                RuntimeScopedGrantFacts(selector, grants[selector].record, grants[selector].event_revision)
+                for selector in request.scoped_grants
+            ), None, None,
+        )
+        state = live._memory.currentness.inspect_bound_memory_pair_currentness(
+            binding=live._binding, authority_scope=live._authority, run_id=live._run.id,
+            host_generation_id=live._binding.payload["host_generation_id"], authority_facts=authority,
+        )
+        if state is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
+            raise FunctionToolSessionUnavailable("function_tool_memory_changed")
+        if state is not SEQUENTIAL_EXECUTION_CURRENT:
+            raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
+
     def _require_callbacks_with_runtime(self, live, facts, sources, *, runtime):
         callback = self._require_participant_callbacks
-        # A preceding Memory/remote callback would end the observation's useful
-        # lifetime. Customized readers retain their original fresh dispatch.
+        # Memory already consumed this operation's facts without a callback.
+        # Remote and customized readers retain their original fresh dispatch.
         if (self._remote_context is None and uses_original_invocation_currentness(live)
                 and getattr(callback, "__func__", None) is _ORIGINAL_PARTICIPANT_CALLBACKS):
             with runtime.namespace_observation(facts.runtime_changes) as observed:
@@ -470,15 +523,6 @@ class SelectedFunctionToolCurrentness:
         if remote is not None:
             with self.storage.read("model_remote_authority_before") as phase:
                 remote.require_in_session(phase.session)
-        if live._memory is not None:
-            memory = live._memory.currentness.inspect_bound_memory_pair_currentness(
-                binding=live._binding, authority_scope=live._authority, run_id=live._run.id,
-                host_generation_id=live._binding.payload["host_generation_id"],
-            )
-            if memory is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
-                raise FunctionToolSessionUnavailable("function_tool_memory_changed")
-            if memory is not SEQUENTIAL_EXECUTION_CURRENT:
-                raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
         computer = live._computer.inspect_fixture_computer_currentness(
             binding=live._binding, authority_scope=live._authority, delegation=delegation,
             run_id=live._run.id, host_generation_id=live._binding.payload["host_generation_id"],
@@ -571,7 +615,7 @@ def uses_original_invocation_currentness(live):
         FunctionToolRunCurrentness,
     )
 
-    if type(live) is not FunctionToolRunCurrentness or live._memory is not None:
+    if type(live) is not FunctionToolRunCurrentness:
         return False
     computer, selected = live._computer, live._selected
     methods = (*_REVALIDATION_IMPLEMENTATIONS, *_INVOCATION_IMPLEMENTATIONS)

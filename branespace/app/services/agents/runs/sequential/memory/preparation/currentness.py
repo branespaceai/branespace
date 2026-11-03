@@ -167,6 +167,7 @@ class SequentialADR121MemoryPairCurrentness:
         host_generation_id: str,
         storage_session=None,
         transaction_scope=None,
+        authority_facts=None,
     ) -> SequentialExecutionCurrentnessResult:
         if (
             binding is not self._sequential_binding
@@ -218,6 +219,7 @@ class SequentialADR121MemoryPairCurrentness:
                     observe_phase=observe_phase,
                     storage_session=storage_session,
                     transaction_scope=transaction_scope,
+                    authority_facts=authority_facts,
                 )
             except Exception:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -226,6 +228,14 @@ class SequentialADR121MemoryPairCurrentness:
         if state is _MemoryOperationAuthorityInspectionState.DENIED:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+
+    def _capture_pair_authority_request(self):
+        """Raw selectors for a Run-owned observation, never a permission result."""
+        with self._lock:
+            return self._pair_seal._capture_agent_execution_authority_request(
+                recall_phase=_phase_for_state(self._recall_state),
+                observe_phase=_phase_for_state(self._observe_state),
+            )
 
     def _bind_recall_owner(
         self,
