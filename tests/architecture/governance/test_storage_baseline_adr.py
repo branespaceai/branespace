@@ -6,6 +6,45 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_owned_metadata_observations_preserve_transaction_and_plugin_boundaries(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        for clause in (
+            "Host metadata validation inside an existing owned transaction",
+            "cannot advance retained publication frontiers before successful owner settlement",
+            "plugin callbacks do not inherit this access",
+        ):
+            self.assertIn(clause, records["175"])
+
+    def test_content_sealing_has_no_database_authority_boundary(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("no storage acquisition or grant of effect authority", records["123"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("excluded from Section 9's durable role-callback checks", companion)
+
+    def test_canonical_event_command_acknowledgement_is_distinct_from_cleanup(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        for clause in (
+            "without a second snapshot to reread it",
+            "Lost commit acknowledgement remains unknown",
+            "known commit with unconfirmed cleanup remains committed",
+            "ADR-123 retains terminal Move/Run receipts",
+        ):
+            self.assertIn(clause, records["175"])
+
+    def test_atomic_model_start_requires_acknowledged_commit_and_cleanup(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("unknown commit or failed cleanup forbids dispatch and retry", records["123"])
+        self.assertIn("closed canonical-event and model-start commands", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("Terminal provenance and its receipt remain later operations", companion)
+        self.assertIn("2026-11-03 model-start amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_baseline_cutover_is_bounded_by_the_accepted_storage_decisions(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         for number, clauses in {

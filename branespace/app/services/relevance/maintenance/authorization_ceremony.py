@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from branespace.app.services.extensions.management.lifecycle.queries import (
+    configuration_facts_for_session,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
@@ -42,6 +46,7 @@ from ..query.authorization import (
     RelevanceAuthorizationCeremonyNotFound,
     RelevanceAuthorizationCeremonyRejected,
     RelevanceAuthorizationCeremonyUnavailable,
+    RelevanceGrantState,
 )
 from .authorization import (
     active_relevance_host_projection_maintenance_grant,
@@ -193,6 +198,21 @@ class RelevanceMaintenanceAuthorizationCeremony:
         self._planner = planner
         self._storage = planner._storage
 
+    def read_grant_state(self, grant: ScopedPermissionGrant) -> RelevanceGrantState:
+        """Read the exact canonical occurrence without granting or indexing content."""
+        if type(grant) is not ScopedPermissionGrant:
+            raise RelevanceAuthorizationCeremonyRejected("Grant review identity is invalid.")
+        try:
+            with self._storage.read() as storage:
+                return storage.grants.get_current_with_event_revision(**asdict(grant))
+        except Exception as exc:
+            raise RelevanceAuthorizationCeremonyUnavailable("Grant review is unavailable.") from exc
+
+    def configuration_state(self, route: RelevanceMaintenanceAuthorizationRouteInspection):
+        """Detach the selected source/provider configuration for an exact review."""
+        plugin_ids = _configuration_plugin_ids(route)
+        return self._capture_configuration(plugin_ids)
+
     def inspect(
         self, *, source_plugin_ids: frozenset[str] | None = None
     ) -> RelevanceMaintenanceAuthorizationInspection:
@@ -217,7 +237,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
                     records=records_by_plugin.get(source.source_plugin_id, ()),
                     generation=None,
                 )
-                with self._storage.open(readonly=True) as storage, storage.snapshot():
+                with self._storage.read() as storage:
                     grant = active_relevance_host_projection_maintenance_grant(
                         authority_scope=prepared.maintenance_authority_scope,
                         storage=storage,
@@ -277,13 +297,20 @@ class RelevanceMaintenanceAuthorizationCeremony:
         authority_scope_digest: str,
         embedding_binding_digest: str,
         authorize_exact_scope: bool,
-    ) -> RelevanceMaintenanceAuthorizationInspection:
+        expected_grant_state: RelevanceGrantState | None = None,
+        expected_configuration_state=None,
+        return_grant_state: bool = False,
+        require_review_current: Callable[[], None] | None = None,
+    ) -> (
+        RelevanceMaintenanceAuthorizationInspection
+        | tuple[RelevanceMaintenanceAuthorizationInspection, RelevanceGrantState]
+    ):
         if authorize_exact_scope is not True:
             raise RelevanceAuthorizationCeremonyRejected("Exact model access was not authorized.")
         route = next(
             (
                 route
-                for route in self.inspect().routes
+                for route in self.inspect(source_plugin_ids=frozenset({source_plugin_id})).routes
                 if route.source_plugin_id == source_plugin_id
             ),
             None,
@@ -298,7 +325,22 @@ class RelevanceMaintenanceAuthorizationCeremony:
         ):
             raise RelevanceAuthorizationCeremonyConflict("Selected embedding permission changed.")
         scope = permission.authority_scope
-        self._mutate(
+        configuration = None
+        if expected_grant_state is not None or expected_configuration_state is not None:
+            configuration = self._review_configuration(route, expected_configuration_state)
+            current = next(
+                (
+                    r
+                    for r in self.inspect(source_plugin_ids=frozenset({source_plugin_id})).routes
+                    if r.source_plugin_id == source_plugin_id
+                ),
+                None,
+            )
+            if current is None or current.embedding_permission != permission:
+                raise RelevanceAuthorizationCeremonyConflict(
+                    "Selected embedding permission changed."
+                )
+        applied_state = self._mutate(
             lambda service, transaction: service.grant_in_current_transaction(
                 scope=transaction,
                 caller_plugin_id=permission.caller_plugin_id,
@@ -310,6 +352,16 @@ class RelevanceMaintenanceAuthorizationCeremony:
                 actor_id=RELEVANCE_AUTHORIZATION_ACTOR_ID,
             ),
             failure="Embedding model permission could not be granted.",
+            expected_grant=ScopedPermissionGrant(
+                caller_plugin_id=permission.caller_plugin_id,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+                authority_scope_schema_id=scope.schema_id,
+                authority_scope_digest=scope.digest,
+            ),
+            expected_grant_state=expected_grant_state,
+            expected_configuration=configuration,
+            require_review_current=require_review_current,
         )
         after = self.inspect()
         current = next((r for r in after.routes if r.source_plugin_id == source_plugin_id), None)
@@ -317,7 +369,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
             raise RelevanceAuthorizationCeremonyUnavailable(
                 "Embedding authorization could not be verified; refresh permissions."
             )
-        return after
+        return (after, applied_state) if return_grant_state else after
 
     def grant(
         self,
@@ -325,12 +377,19 @@ class RelevanceMaintenanceAuthorizationCeremony:
         source_plugin_id: str,
         authority_scope_digest: str,
         authorize_exact_scope: bool,
-    ) -> RelevanceMaintenanceAuthorizationInspection:
+        expected_grant_state: RelevanceGrantState | None = None,
+        expected_configuration_state=None,
+        return_grant_state: bool = False,
+        require_review_current: Callable[[], None] | None = None,
+    ) -> (
+        RelevanceMaintenanceAuthorizationInspection
+        | tuple[RelevanceMaintenanceAuthorizationInspection, RelevanceGrantState]
+    ):
         if authorize_exact_scope is not True:
             raise RelevanceAuthorizationCeremonyRejected(
                 "Exact relevance maintenance authority was not authorized."
             )
-        before = self.inspect()
+        before = self.inspect(source_plugin_ids=frozenset({source_plugin_id}))
         route = _require_route(
             before,
             source_plugin_id=source_plugin_id,
@@ -345,13 +404,34 @@ class RelevanceMaintenanceAuthorizationCeremony:
             raise RelevanceAuthorizationCeremonyConflict(
                 "The selected maintenance authority scope is no longer current."
             )
-        if route.state is RelevanceMaintenanceAuthorizationState.PERMISSION_NEEDED:
-            self._grant(scope)
-        return self._require_postcondition(
+        configuration = None
+        if expected_grant_state is not None or expected_configuration_state is not None:
+            configuration = self._review_configuration(route, expected_configuration_state)
+            _require_route(
+                self.inspect(source_plugin_ids=frozenset({source_plugin_id})),
+                source_plugin_id=source_plugin_id,
+                authority_scope_digest=authority_scope_digest,
+            )
+        applied_state = None
+        if (
+            route.state is RelevanceMaintenanceAuthorizationState.PERMISSION_NEEDED
+            or expected_grant_state is not None
+            or expected_configuration_state is not None
+            or return_grant_state
+            or require_review_current is not None
+        ):
+            applied_state = self._grant(
+                scope,
+                expected_grant_state=expected_grant_state,
+                expected_configuration=configuration,
+                require_review_current=require_review_current,
+            )
+        after = self._require_postcondition(
             source_plugin_id=source_plugin_id,
             authority_scope_digest=authority_scope_digest,
             expected_state=RelevanceMaintenanceAuthorizationState.AUTHORIZED,
         )
+        return (after, applied_state) if return_grant_state else after
 
     def revoke(
         self,
@@ -364,7 +444,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
             raise RelevanceAuthorizationCeremonyRejected(
                 "Exact relevance maintenance revocation was not confirmed."
             )
-        before = self.inspect()
+        before = self.inspect(source_plugin_ids=frozenset({source_plugin_id}))
         route = _require_route(
             before,
             source_plugin_id=source_plugin_id,
@@ -385,8 +465,12 @@ class RelevanceMaintenanceAuthorizationCeremony:
     def _grant(
         self,
         scope: RelevanceHostProjectionMaintenanceAuthorityScope,
-    ) -> None:
-        self._mutate(
+        *,
+        expected_grant_state: RelevanceGrantState | None = None,
+        expected_configuration=None,
+        require_review_current: Callable[[], None] | None = None,
+    ) -> RelevanceGrantState:
+        return self._mutate(
             lambda service, transaction: service.grant_in_current_transaction(
                 scope=transaction,
                 caller_plugin_id=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_CALLER_PLUGIN_ID),
@@ -398,6 +482,10 @@ class RelevanceMaintenanceAuthorizationCeremony:
                 actor_id=RELEVANCE_AUTHORIZATION_ACTOR_ID,
             ),
             failure="Relevance maintenance authority could not be granted.",
+            expected_grant=scope.grant,
+            expected_grant_state=expected_grant_state,
+            expected_configuration=expected_configuration,
+            require_review_current=require_review_current,
         )
 
     def _revoke(self, scope_digest: str) -> None:
@@ -416,9 +504,51 @@ class RelevanceMaintenanceAuthorizationCeremony:
             failure="Relevance maintenance authority could not be revoked.",
         )
 
-    def _mutate(self, operation, *, failure: str) -> None:
+    def _capture_configuration(self, plugin_ids):
+        # Derive the exact scope again after this read. The writer checks the same
+        # source/provider settings and activation occurrences before applying it.
+        with self._storage.read() as storage:
+            return plugin_ids, _configuration_state(storage, plugin_ids)
+
+    def _review_configuration(self, route, expected):
+        if expected is None:
+            return self.configuration_state(route)
+        if (
+            type(expected) is not tuple
+            or len(expected) != 2
+            or expected[0] != _configuration_plugin_ids(route)
+        ):
+            raise RelevanceAuthorizationCeremonyConflict("Reviewed configuration scope changed.")
+        return expected
+
+    def _mutate(
+        self,
+        operation,
+        *,
+        failure: str,
+        expected_grant: ScopedPermissionGrant | None = None,
+        expected_grant_state: RelevanceGrantState | None = None,
+        expected_configuration=None,
+        require_review_current: Callable[[], None] | None = None,
+    ) -> RelevanceGrantState:
         try:
             with self._storage.open() as storage, storage.transaction() as transaction:
+                if require_review_current is not None:
+                    require_review_current()
+                if expected_configuration is not None:
+                    plugin_ids, configuration = expected_configuration
+                    if _configuration_state(storage, plugin_ids) != configuration:
+                        raise RelevanceAuthorizationCeremonyConflict(
+                            "Reviewed relevance settings or activation changed."
+                        )
+                if expected_grant_state is not None and (
+                    expected_grant is None
+                    or storage.grants.get_current_with_event_revision(**asdict(expected_grant))
+                    != expected_grant_state
+                ):
+                    raise RelevanceAuthorizationCeremonyConflict(
+                        "Reviewed relevance permission changed."
+                    )
                 result = operation(
                     ScopedPermissionGrantService(
                         grants=storage.grants,
@@ -428,16 +558,22 @@ class RelevanceMaintenanceAuthorizationCeremony:
                     transaction,
                 )
                 record = result.record if type(result) is ScopedPermissionRevokeResult else result
+                applied_state = (None, None)
                 if record is not None:
-                    current = storage.permission_record(
+                    applied_state = storage.grants.get_current_with_event_revision(
                         caller_plugin_id=record.caller_plugin_id,
                         capability_name=record.capability_name,
                         risk_class=record.risk_class,
                         authority_scope_schema_id=record.authority_scope_schema_id,
                         authority_scope_digest=record.authority_scope_digest,
                     )
-                    if current != record:
+                    if applied_state[0] != record or type(applied_state[1]) is not int:
                         raise ScopedPermissionValidationError("Permission readback changed.")
+                if require_review_current is not None:
+                    require_review_current()
+                # Return this writer's occurrence after commit, never a later read
+                # that could adopt a concurrent revoke/regrant as this command's work.
+                return applied_state
         except (
             EventValidationError,
             ValueError,
@@ -468,6 +604,36 @@ class RelevanceMaintenanceAuthorizationCeremony:
                 "The maintenance route changed while the command was applied."
             )
         return after
+
+
+def _configuration_plugin_ids(route):
+    if type(route) is not RelevanceMaintenanceAuthorizationRouteInspection:
+        raise RelevanceAuthorizationCeremonyRejected("Configuration review route is invalid.")
+    scope = route.authority_scope
+    if scope is not None:
+        return frozenset(
+            (scope.source_plugin_id, scope.provider_plugin_id, scope.embedding_provider_plugin_id)
+        )
+    permission = route.embedding_permission
+    if permission is not None:
+        return frozenset(
+            (
+                route.source_plugin_id,
+                permission.caller_plugin_id,
+                permission.authority_scope.payload["provider"]["provider_plugin_id"],
+            )
+        )
+    raise RelevanceAuthorizationCeremonyRejected("Configuration review route is unavailable.")
+
+
+def _configuration_state(storage, plugin_ids):
+    session = storage.source.session
+    records, statuses = configuration_facts_for_session(session)
+    return (
+        tuple(record for record in records if record.plugin_id in plugin_ids),
+        tuple((key, statuses.get(key)) for key in sorted(plugin_ids)),
+        tuple((key, session.settings.get(plugin_id=key)) for key in sorted(plugin_ids)),
+    )
 
 
 def _require_route(

@@ -6,7 +6,7 @@ lives here. Each mutation belongs to one short selected-database transaction.
 
 from uuid import UUID
 
-from branespace.data_layer.relevance_vectors.records import require_vector_bytes, space_from_row
+from branespace.data_layer.relevance.vectors.records import require_vector_bytes, space_from_row
 from branespace.kernel.ports.memory.corpus import (
     MemoryCorpusGeneration,
     MemoryCorpusStorageError,
@@ -133,15 +133,28 @@ class MemoryCorpusRebuild:
                     require_vector_bytes(raw, expected.target.vector_space)
                 except ValueError, TypeError:
                     raise MemoryCorpusStorageError("Memory rebuild vector is invalid.") from None
-                row = self._rebuild_item(key, candidate.memory_id)
+            current = {
+                row["memory_id"]: row
+                for row in self._rebuild_items(
+                    key,
+                    expected.target.generation_pin,
+                    tuple(sorted({candidate.memory_id for candidate in page})),
+                )
+            }
+            publications = []
+            for candidate, raw in zip(page, vectors, strict=True):
+                row = current.get(candidate.memory_id)
                 if row is None or self._candidate(row) != candidate:
                     # A newer immutable revision is picked up on a later page.
                     continue
-                prior = self._rebuild_vector(key, expected.target.generation_pin, candidate)
-                if prior is None:
-                    self._insert_rebuild_vector(key, expected.target.generation_pin, candidate, raw)
-                elif self._decode(prior["vector_data"]) != raw:
+                if row["vector_data"] is None:
+                    publications.append((candidate, raw))
+                elif self._decode(row["vector_data"]) != raw:
                     raise MemoryCorpusStorageError("Memory rebuild vector receipt conflicts.")
+            if publications:
+                self._insert_rebuild_vectors(
+                    key, expected.target.generation_pin, tuple(publications)
+                )
             last = page[-1]
             self._update_rebuild_checkpoint(
                 expected.job_id, "building", last.mutation_sequence, last.memory_id

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import report_storage_cleanup_failure
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
@@ -24,7 +25,7 @@ from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDeni
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 from .dtos import PermissionGrantCommandResult, PermissionRevokeCommandResult
-from .storage import select_permission_storage
+from .storage import permission_storage_scope
 
 
 class PermissionGrantCommandError(RuntimeError):
@@ -113,38 +114,47 @@ def _grant_permission_through_lifecycle(
     actor_id: str | None = None,
     storage_provider=None,
 ) -> PermissionGrantCommandResult:
+    acknowledged = False
     try:
         normalized_risk_class = validate_risk_class(risk_class)
-        provider = select_permission_storage(home, storage_provider)
-        with provider.session() as session, session.transaction() as scope:
-            existing = session.permissions.get(
-                caller_plugin_id=caller_plugin_id,
-                capability_name=capability_name,
-                risk_class=normalized_risk_class,
-            )
-            already_granted = (
-                existing is not None and existing.status is PermissionGrantStatus.ACTIVE
-            )
-            reactivated = existing is not None and existing.status is PermissionGrantStatus.REVOKED
-            record = PermissionGrantService(
-                grants=session.permissions,
-                events=session.events,
-                transactions=session,
-            ).grant_in_current_transaction(
-                scope=scope,
-                caller_plugin_id=caller_plugin_id,
-                capability_name=capability_name,
-                risk_class=normalized_risk_class,
-                actor_id=actor_id,
-            )
-    except TransactionOutcomeUnknownError:
-        raise PermissionGrantCommandOutcomeUnknown(
-            "Permission grant outcome is unconfirmed; inspect before retrying."
-        ) from None
-    except PermissionValidationError as exc:
-        raise PermissionGrantCommandError(str(exc)) from None
-    except _PERMISSION_STORAGE_ERRORS:
-        raise PermissionGrantCommandError("Permission persistence is unavailable.") from None
+        with permission_storage_scope(home, storage_provider) as provider:
+            with provider.session() as session, session.transaction() as scope:
+                existing = session.permissions.get(
+                    caller_plugin_id=caller_plugin_id,
+                    capability_name=capability_name,
+                    risk_class=normalized_risk_class,
+                )
+                already_granted = (
+                    existing is not None and existing.status is PermissionGrantStatus.ACTIVE
+                )
+                reactivated = (
+                    existing is not None and existing.status is PermissionGrantStatus.REVOKED
+                )
+                record = PermissionGrantService(
+                    grants=session.permissions,
+                    events=session.events,
+                    transactions=session,
+                ).grant_in_current_transaction(
+                    scope=scope,
+                    caller_plugin_id=caller_plugin_id,
+                    capability_name=capability_name,
+                    risk_class=normalized_risk_class,
+                    actor_id=actor_id,
+                )
+            acknowledged = True
+    except Exception as error:
+        if acknowledged:
+            report_storage_cleanup_failure()
+        elif isinstance(error, TransactionOutcomeUnknownError):
+            raise PermissionGrantCommandOutcomeUnknown(
+                "Permission grant outcome is unconfirmed; inspect before retrying."
+            ) from None
+        elif isinstance(error, PermissionValidationError):
+            raise PermissionGrantCommandError(str(error)) from None
+        elif isinstance(error, _PERMISSION_STORAGE_ERRORS):
+            raise PermissionGrantCommandError("Permission persistence is unavailable.") from None
+        else:
+            raise
 
     return PermissionGrantCommandResult(
         caller_plugin_id=record.caller_plugin_id,
@@ -176,29 +186,36 @@ def revoke_permission(
         actor_id,
         PermissionGrantCommandError,
     )
+    acknowledged = False
     try:
         normalized_risk_class = validate_risk_class(risk_class)
-        provider = select_permission_storage(home, storage_provider)
-        with provider.session() as session, session.transaction() as scope:
-            result = PermissionGrantService(
-                grants=session.permissions,
-                events=session.events,
-                transactions=session,
-            ).revoke_in_current_transaction(
-                scope=scope,
-                caller_plugin_id=caller_plugin_id,
-                capability_name=capability_name,
-                risk_class=normalized_risk_class,
-                actor_id=actor_id,
-            )
-    except TransactionOutcomeUnknownError:
-        raise PermissionGrantCommandOutcomeUnknown(
-            "Permission revoke outcome is unconfirmed; inspect before retrying."
-        ) from None
-    except PermissionValidationError as exc:
-        raise PermissionGrantCommandError(str(exc)) from None
-    except _PERMISSION_STORAGE_ERRORS:
-        raise PermissionGrantCommandError("Permission persistence is unavailable.") from None
+        with permission_storage_scope(home, storage_provider) as provider:
+            with provider.session() as session, session.transaction() as scope:
+                result = PermissionGrantService(
+                    grants=session.permissions,
+                    events=session.events,
+                    transactions=session,
+                ).revoke_in_current_transaction(
+                    scope=scope,
+                    caller_plugin_id=caller_plugin_id,
+                    capability_name=capability_name,
+                    risk_class=normalized_risk_class,
+                    actor_id=actor_id,
+                )
+            acknowledged = True
+    except Exception as error:
+        if acknowledged:
+            report_storage_cleanup_failure()
+        elif isinstance(error, TransactionOutcomeUnknownError):
+            raise PermissionGrantCommandOutcomeUnknown(
+                "Permission revoke outcome is unconfirmed; inspect before retrying."
+            ) from None
+        elif isinstance(error, PermissionValidationError):
+            raise PermissionGrantCommandError(str(error)) from None
+        elif isinstance(error, _PERMISSION_STORAGE_ERRORS):
+            raise PermissionGrantCommandError("Permission persistence is unavailable.") from None
+        else:
+            raise
 
     record = result.record
     return PermissionRevokeCommandResult(

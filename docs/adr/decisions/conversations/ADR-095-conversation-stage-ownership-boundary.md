@@ -12,6 +12,14 @@ see the dated amendment below and coordinated ADR-071/095 ownership.
 Amended by ADR-171 on 2026-10-25 for independently authorized router context,
 explicit recent-token omission and separately journaled summary children.
 
+Clarified 2026-11-02: bounded metadata supplied at admitted compaction dispatch
+is value data; its reuse grants no later source, model or publication authority.
+With ADR-071, native measurement owns its disclosure and result checks; compaction
+does not repeat those checks around the same host measurement callback.
+Clarified 2026-11-03: Context admission owns one coherent Profile/compactor
+selection; later read policy consumes explicit detached facts, not a private
+implementation fingerprint. Empty host tool exchange data performs no retention.
+
 ## Context
 
 ADR-088 provides durable conversation, message, content, bounded-window, and
@@ -208,6 +216,36 @@ window omission. Failed/cancelled turns retain submitted intent. Unfinished outp
 unresolved effects and pending tool-call identity cannot become fabricated history
 or approval evidence. Complete settled tool exchanges may be represented by labelled
 summaries; originals require explicit retention before recoverability is claimed.
+
+The admitted compaction invocation may supply an immutable, content-free metadata
+snapshot for its original bounded handles: source byte counts and reduction flags.
+Metadata callbacks validate operation lifetime, thread, reentry and handles locally;
+reading already supplied values needs no further database authorization. No source
+text, source identity or permission verdict is included. New handles, customized
+callbacks, source loading, model disclosure and durable publication retain their
+own authority boundaries. Revocation cannot recall previously supplied metadata
+and never permits a subsequent effect. Plugin strategy and canonical sources
+retain their existing owners; no additional capability or contract identity arises.
+
+Host measurement callbacks own native disclosure and result authority under
+ADR-071. Compaction validates operation lifetime, handles and measurement shape
+locally; it does not wrap those callbacks in another model-authority acquisition.
+Reusing an exact prepared measurement discloses nothing new and grants no dispatch.
+Source readers retain current private-source custody, publication retains its
+independent authority, and actual model dispatch rechecks the prepared request.
+Returning an internal prepared request performs identity/budget validation, not a
+premature dispatch check. This assigns each check to its actual effect owner;
+plugin entry/return, summary effects, cancellation and uncertainty remain guarded.
+
+Initial Context admission selects the current Profile, compactor configuration
+and exact grant in one coherent owner phase. Subsequent read boundaries consume
+the same detached fact contract for conversation and routing owners; the model
+owner may supply those facts in its own final acquisition. Context policy still
+runs after that callback, without selecting a second implementation by inspecting
+private methods. Writer-bound source retention and publication keep their own
+in-session authority. An empty host-validated tool exchange has no retention
+effect or callback to authorize; custom iterables are outside that value contract.
+This does not authorize subsequent source access or model disclosure.
 
 Summary generations are derived content with exact ordered source references and
 coverage watermarks. The invocation records the summary actually disclosed, with

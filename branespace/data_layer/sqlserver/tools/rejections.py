@@ -189,7 +189,7 @@ class SQLServerToolProposalRejectionStore:
         rows = native_rows(
             self._connection,
             (
-                "SELECT TOP (2) DISTINCT (CASE WHEN (LEN((([__core__].core_json_scalar(payload_"
+                "SELECT DISTINCT TOP (2) (CASE WHEN (LEN((([__core__].core_json_scalar(payload_"
                 "json,N'$',N'approval_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)"
                 "<=4000 THEN ([__core__].core_json_scalar(payload_json,N'$',N'approval_id',N'1'"
                 ") COLLATE Latin1_General_100_BIN2_UTF8) END) AS approval_id FROM events WHERE "

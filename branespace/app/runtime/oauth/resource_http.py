@@ -48,6 +48,8 @@ def prepare_oauth_resource_address(
     consume_address,
     read_access_token,
     receive_response,
+    require_preparation_current=None,
+    require_local=None,
 ):
     """Host-only preparation after capability admission, before the final marker CAS."""
     address = None
@@ -55,13 +57,20 @@ def prepare_oauth_resource_address(
         identity(operation_id)
         digest(request_digest)
         parsed = require_protected_resource_target(target, endpoint=endpoint)
-        if type(resolver) is not OAuthPublicDnsResolver or not all(
-            callable(f)
-            for f in (
-                require_current,
-                consume_address,
-                read_access_token,
-                receive_response,
+        if (
+            type(resolver) is not OAuthPublicDnsResolver
+            or not all(
+                callable(f)
+                for f in (
+                    require_current,
+                    consume_address,
+                    read_access_token,
+                    receive_response,
+                )
+            )
+            or any(
+                callback is not None and not callable(callback)
+                for callback in (require_preparation_current, require_local)
             )
         ):
             raise ValueError
@@ -74,8 +83,12 @@ def prepare_oauth_resource_address(
             consume_address,
             read_access_token,
             receive_response,
+            require_local,
         )
-        address._current()
+        preparation_current = (
+            require_current if require_preparation_current is None else require_preparation_current
+        )
+        address._check(preparation_current)
         pin = OAuthMetadataEndpointPin(
             target,
             parsed.hostname,
@@ -98,7 +111,7 @@ def prepare_oauth_resource_address(
                 "network_policy_digest": OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY_DIGEST,
             },
         )
-        address._current()
+        address._check(preparation_current)
         return address
     except Exception:
         if address is not None:
@@ -107,7 +120,9 @@ def prepare_oauth_resource_address(
 
 
 class _ApprovedResourceAddress:
-    def __init__(self, target, commitment, deadline, resolver, current, consume, read, receive):
+    def __init__(
+        self, target, commitment, deadline, resolver, current, consume, read, receive, local
+    ):
         if type(deadline) is not int or not 0 < deadline - time.time_ns() // 1_000_000 <= 60_000:
             raise OAuthResourceTransportUnavailable
         self._deadline = deadline
@@ -121,10 +136,20 @@ class _ApprovedResourceAddress:
         )
         self._thread, self._open, self._attempted = current_thread(), True, False
         self._pin = self._binding_digest = None
+        self._require_local = current if local is None else local
 
     @property
     def binding_digest(self):
         self._current()
+        return self._prepared_binding_digest()
+
+    def _prepared_binding_digest(self):
+        """Host dispatch composition immediately after preparation's admission.
+
+        This private accessor grants no effect. Public property use and each
+        transport boundary retain their independent currentness callbacks.
+        """
+        self._remaining()
         digest(self._binding_digest)
         return self._binding_digest
 
@@ -138,13 +163,16 @@ class _ApprovedResourceAddress:
         return value
 
     def _current(self):
+        self._check(self._require_current)
+
+    def _check(self, callback):
         self._remaining()
-        if self._require_current() is not None:
+        if callback() is not None:
             raise OAuthResourceTransportUnavailable
         self._remaining()
 
-    def _recheck_pin(self):
-        self._current()
+    def _recheck_pin(self, *, admitted_entry=False):
+        self._check(self._require_local if admitted_entry else self._require_current)
         if (
             self._resolver.resolve(self._pin.host, self._pin.port, remaining=self._remaining)
             != self._pin.addresses
@@ -171,7 +199,8 @@ class _ApprovedResourceAddress:
                 != self._commitment
             ):
                 raise OAuthResourceTransportUnavailable
-            self._recheck_pin()
+            # No provider callback or effect intervenes after entry admission.
+            self._recheck_pin(admitted_entry=True)
             # The owner rechecks the exact acknowledged marker before consumption.
             if self._consume(self, self._binding_digest) is not None:
                 raise OAuthResourceTransportUnavailable
@@ -222,6 +251,7 @@ class _ApprovedResourceAddress:
     def close(self):
         self._open = False
         self._require_current = self._consume = self._read = self._receive = None
+        self._require_local = None
         self._target = self._resolver = self._pin = None
 
     def __repr__(self):

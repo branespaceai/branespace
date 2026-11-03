@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
+from branespace.data_layer.transactions.phase import require_read_observation
 from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
     to_json_compatible,
@@ -30,6 +31,9 @@ def decode(value):
 @contextmanager
 def authority_snapshot(connection, transactions):
     """Own one snapshot, or prove a caller's serialized write/read snapshot."""
+    if require_read_observation(transactions, connection):
+        yield
+        return
     if connection.info.transaction_status == TransactionStatus.IDLE:
         with postgresql_read_snapshot(connection):
             yield

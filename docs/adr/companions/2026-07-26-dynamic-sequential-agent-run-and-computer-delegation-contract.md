@@ -2190,7 +2190,12 @@ ordered blocks value-equal to `request["goal"]`.
 `{"type": "text", "text": <bounded non-empty string>}` blocks. Each call
 returns one tuple of fresh worker-local opaque handles with exactly the same
 length and order as its input; input position `i` maps only to output handle
-`i`. Neither method performs a provider effect or creates a Move.
+`i`. Neither method performs a provider effect or creates a Move. The host
+checks worker/session affinity, operation order, bounded values, live scope and
+local cancellation under the enqueue lock. Sealing and its empty acknowledgement
+perform no storage acquisition: they return no new private data and grant no
+effect or subsequent result-release authority. These local protocol operations
+are excluded from Section 9's durable role-callback checks.
 
 A handle is an identity-only, nonserializable, noncopyable bootstrap token
 with fixed redacted representation and no public fields or methods. Base,
@@ -2385,7 +2390,7 @@ start idempotency in progress, and launches no worker. Only the exact readback
 winner may launch, handshake, then send the request, settings, and computer
 plan.
 
-Before every callback, the host proves:
+Before every role callback, the host proves:
 
 ```text
 same exact worker, Run, profile, and binding
@@ -2527,8 +2532,20 @@ guessed relation or terminal Move and forbids continuation.
 
 One transaction creates/starts the next `agent.run.model_inference.v1` Move,
 records one profile-specific content-free selection event, and records the
-profile-specific model intent. Strict readback precedes the ordinary exact
-bound-model path.
+profile-specific model intent. Confirmed start evidence precedes the ordinary
+exact bound-model path.
+
+The 2026-11-02 atomic-start clarification permits the same transaction to append
+the exact `kernel.model.invocation.started` child after selection and intent.
+Its invocation, provider/model, request/response schema and authority scope must
+match the intent. The owner-approved 2026-11-03 amendment places current authority,
+parents, delegation revision, complete prefix and policy checks in that serialized
+writer. A closed command's exact result proves the ordered start after acknowledged
+commit and confirmed cleanup, without a separate preflight or normal receipt read.
+Other owners retain independent readback until converted. A known precommit failure
+rolls back all start records; unknown commit, invalid result or failed cleanup permits
+neither provider dispatch nor automatic retry. Known commit remains committed despite
+cleanup failure. Terminal provenance and its receipt remain later operations.
 
 `agent.run.sequential.model_input_selection.v1` contains exactly:
 

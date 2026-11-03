@@ -6,7 +6,7 @@ import platform
 import shlex
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
 from branespace import __version__
@@ -21,12 +21,12 @@ from branespace.app.runtime.inspection.status import local_kernel_status
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.runtime.storage_setup.admission import is_storage_setup_launch
 from branespace.app.runtime.web_shell.processes import WebShellLaunchError
+from branespace.app.server.application.local_transport import ServerDependencyError
 from branespace.app.server.application.main import (
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,
     SHELL_AUTHORITY_HANDOFF_CODE_ERROR,
     SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR,
-    ServerDependencyError,
     ShellAuthorityHandoffCodeError,
     ShellAuthorityHandoffLaunchUrlError,
 )
@@ -303,22 +303,23 @@ def run_doctor(
     else:
         print("Status: initialized.")
 
-    selected = None
-    try:
-        selected = select_core_storage(app_home)
-        print(f"Core storage: {selected.engine} (ready)")
-    except CoreStorageUnavailable:
-        print("Core storage: unavailable (initialization or recovery required)")
-    status = local_kernel_status(
-        app_home,
-        plugin_source_roots=plugin_source_roots_from_args(args),
-        storage_provider=None if selected is None else selected.conversation_storage(),
-    )
-    status_label = "healthy" if status.healthy else "unhealthy"
-    print(f"Kernel status: {status_label}")
-    for check in status.checks:
-        print(f"  - {check.name}: {check.state.value} ({check.detail})")
-    return 0
+    with ExitStack() as resources:
+        selected = None
+        try:
+            selected = resources.enter_context(select_core_storage(app_home))
+            print(f"Core storage: {selected.engine} (ready)")
+        except CoreStorageUnavailable:
+            print("Core storage: unavailable (initialization or recovery required)")
+        status = local_kernel_status(
+            app_home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            storage_provider=None if selected is None else selected.conversation_storage(),
+        )
+        status_label = "healthy" if status.healthy else "unhealthy"
+        print(f"Kernel status: {status_label}")
+        for check in status.checks:
+            print(f"  - {check.name}: {check.state.value} ({check.detail})")
+        return 0
 
 
 def run_serve(args: argparse.Namespace, *, server_runner: ServerRunner) -> int:
@@ -395,7 +396,7 @@ def owns_native_runtime_admission(args: argparse.Namespace) -> bool:
 def validate_existing_database_before_serve(app_home: Path) -> None:
     """Refuse stale or unrecognized homes without mutating them from `serve`."""
 
-    select_core_storage(app_home)
+    select_core_storage(app_home).close()
 
 
 def warn_pending_plugin_release_replacements(

@@ -12,8 +12,6 @@ from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
 from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleValidationError,
 )
 from branespace.kernel.domain.substrate.connections import (
@@ -172,13 +170,11 @@ def resolve_activated_connection_type_in_session(
             )
         activation_candidates = _activation_candidates
     try:
-        event_types = (
-            PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-            PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+        facts = storage_session.lifecycle.current_activation_facts()
+        lifecycle_records = tuple(item.lifecycle for item in facts)
+        activation_statuses = activation_statuses_from_events(
+            item.activation_event for item in facts if item.activation_event is not None
         )
-        lifecycle_records = storage_session.lifecycle.list_records()
-        activation_events = storage_session.events.list_events_by_type(event_types=event_types)
-        activation_statuses = activation_statuses_from_events(activation_events)
     except (
         EventValidationError,
         PluginLifecycleValidationError,

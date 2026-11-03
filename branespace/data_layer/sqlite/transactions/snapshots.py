@@ -4,47 +4,62 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
     TransactionError,
     TransactionRollbackOutcomeUnknownError,
 )
 
+from .admission import SQLiteWriteAdmissionBusy, defer_unstarted_write
 from .unit_of_work import rollback_active_transaction
 
 
 @contextmanager
-def sqlite_read_snapshot(connection: sqlite3.Connection) -> Iterator[None]:
+def sqlite_read_snapshot(connection: sqlite3.Connection, *, transactions=None) -> Iterator[None]:
     """Hold one coherent read snapshot and confirm its final rollback."""
 
-    begin_sqlite_read_snapshot(connection)
+    begin_sqlite_read_snapshot(connection, transactions=transactions)
     try:
         yield
     except BaseException:
         try:
-            rollback_sqlite_read_snapshot(connection)
+            rollback_sqlite_read_snapshot(connection, transactions=transactions)
         except BaseException as rollback_error:
+            if transactions is not None:
+                transactions.mark_rollback_uncertain(connection)
             raise TransactionRollbackOutcomeUnknownError(
                 "SQLite read snapshot rollback could not be confirmed."
             ) from rollback_error
         raise
     else:
-        rollback_sqlite_read_snapshot(connection)
+        try:
+            rollback_sqlite_read_snapshot(connection, transactions=transactions)
+        except BaseException:
+            if transactions is not None:
+                transactions.mark_rollback_uncertain(connection)
+            raise
 
 
-def begin_sqlite_read_snapshot(connection: sqlite3.Connection) -> None:
+def begin_sqlite_read_snapshot(connection: sqlite3.Connection, *, transactions=None) -> None:
     """Begin one explicit deferred read transaction."""
 
     if connection.in_transaction:
         raise TransactionError("Cannot start a nested SQLite read snapshot.")
-    connection.execute("BEGIN")
+    if transactions is None:
+        connection.execute("BEGIN")
+    else:
+        if transactions._connection is not connection:
+            raise TransactionError("Snapshot belongs to another storage participant.")
+        transactions._execute_owned_transaction("BEGIN")
 
 
-def rollback_sqlite_read_snapshot(connection: sqlite3.Connection) -> None:
+def rollback_sqlite_read_snapshot(connection: sqlite3.Connection, *, transactions=None) -> None:
     """End one explicit read snapshot with a confirmed rollback."""
 
-    rollback_active_transaction(connection)
+    rollback_active_transaction(connection, transactions=transactions)
 
 
 def sqlite_transaction_utc_timestamp(connection: sqlite3.Connection) -> str:
@@ -59,6 +74,124 @@ def sqlite_transaction_utc_timestamp(connection: sqlite3.Connection) -> str:
     if type(value) is not str:
         raise TransactionError("SQLite transaction clock is unavailable.")
     return value
+
+
+@contextmanager
+def _admitted_writer(transactions):
+    """Defer only contention proven to have occurred before writer admission."""
+    with ExitStack() as lifetime:
+        try:
+            with defer_unstarted_write(transactions._connection):
+                scope = lifetime.enter_context(transactions.transaction())
+        except SQLiteWriteAdmissionBusy as error:
+            raise TransactionAdmissionBusy("Core write admission is busy.") from error
+        try:
+            yield scope
+        except TransactionAdmissionBusy as error:
+            raise TransactionError("Transaction body failed after admission.") from error
+
+
+@contextmanager
+def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
+    """Acquire once in a fresh owned phase and confirm on independent transport.
+
+    Acquisition is a trusted adapter participant returning (admission, facts).
+    The independent committed confirmer must return its validated observation.
+    Neither callback may be supplied by a feature plugin or public request.
+    """
+    from branespace.data_layer.transactions.phase import (
+        StorageObservationPhase,
+        require_observation,
+    )
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    connection, transactions = session._connection, session.transactions
+    if (
+        type(native_sqlite_connection(connection)) is not sqlite3.Connection
+        or transactions._connection is not connection
+        or transactions._phase_guard is None
+        or not transactions._phase_guard_active
+        or transactions._storage_phase is not None
+        or connection.in_transaction
+        or type(writer) is not bool
+        or not callable(acquire)
+        or not callable(confirm)
+    ):
+        raise TransactionScopeError("Storage observation requires a fresh owned phase.")
+    session._require_read_participants()
+    expected = dict(
+        identity=session._expected_identity,
+        revision=session._expected_revision,
+        history=session._expected_history,
+    )
+
+    def witness():
+        if (
+            session.transactions is not transactions
+            or session._connection is not connection
+            or transactions._connection is not connection
+            or transactions._scope is not scope
+            or not connection.in_transaction
+        ):
+            raise TransactionScopeError("Storage observation lost its SQLite owner.")
+        return transactions.mutation_witness()
+
+    def confirmed(observation):
+        result = confirm(observation.cursor)
+        require_observation(result, **expected)
+        if result.cursor.sequence < observation.cursor.sequence:
+            raise TransactionScopeError("Committed storage observation moved backwards.")
+
+    phase = None
+    if not writer and session._idle_proof is not None:
+        session._idle_proof.begin_snapshot()
+    try:
+        boundary = (
+            _admitted_writer(transactions)
+            if writer
+            else sqlite_read_snapshot(connection, transactions=transactions)
+        )
+        with boundary as scope:
+            initial = witness()
+            observation, facts = acquire(scope)
+            require_observation(observation, **expected)
+            if witness() != initial:
+                raise TransactionScopeError("Storage acquisition changed its own observation.")
+            phase = StorageObservationPhase(
+                session=session,
+                scope=scope,
+                observation=observation,
+                observe=witness,
+                active=lambda: connection.in_transaction,
+            )
+            transactions._storage_phase = phase
+            session._preparation_snapshot_active = not writer
+            try:
+                yield scope, facts
+                session._require_read_participants()
+                phase.finish()
+                if writer:
+                    # This transport is independent of the writer's snapshot.
+                    # Rejection still aborts its unpublished local changes.
+                    confirmed(observation)
+                    # Confirmation is read-only with respect to this writer,
+                    # including writes rolled back to a callback savepoint.
+                    session._require_read_participants()
+                    phase.finish()
+            finally:
+                session._preparation_snapshot_active = False
+                transactions._storage_phase = None
+                phase.close()
+        if not writer:
+            # The owned snapshot has ended before fresh committed confirmation.
+            confirmed(observation)
+    except BaseException:
+        if session._idle_proof is not None:
+            session._idle_proof.fail()
+        raise
+    else:
+        if not writer and session._idle_proof is not None:
+            session._idle_proof.settle_snapshot()
 
 
 __all__: tuple[str, ...] = ()

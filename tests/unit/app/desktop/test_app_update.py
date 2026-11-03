@@ -254,7 +254,7 @@ class DesktopAppUpdateTests(unittest.TestCase):
         state = paths.state.read_bytes()
         with (
             patch.object(personal_backup, "paths_for", return_value=paths),
-            patch.object(personal_backup, "select_core_storage") as storage,
+            patch.object(personal_backup, "selected_core_binding") as storage,
             patch.object(
                 personal_backup.personal, "create_personal_backup_under_maintenance"
             ) as capture,
@@ -750,3 +750,70 @@ class WindowsPackagePreflightTests(unittest.TestCase):
         self.snapshot.require_current.side_effect = DesktopServiceError("registration_changed")
         with self.assertRaisesRegex(DesktopServiceError, "registration_changed"), self.inspect():
             self.fail("Changed inventory yielded preparation plans")
+
+
+class RecordActivationStorageLifetimeTests(unittest.TestCase):
+    def test_acknowledged_activation_survives_close_failure_and_primary_failure_survives_too(self):
+        from branespace.app.runtime.custody import record_activation
+
+        home, roots, request, binding, custody = object(), (), Mock(), object(), object()
+        selected = Mock()
+        selected.close.side_effect = RuntimeError("private native cleanup detail")
+        outcome = Mock(activated=True)
+        with (
+            patch.object(record_activation, "selected_core_binding", return_value=binding),
+            patch.object(record_activation, "prepare_record_schema_under_maintenance"),
+            patch.object(record_activation, "select_core_storage", return_value=selected),
+            patch.object(record_activation, "activate_plugin", return_value=outcome) as activate,
+            patch.object(record_activation, "report_storage_cleanup_failure") as report,
+        ):
+            self.assertEqual(
+                record_activation._complete(home, roots, request, binding, custody, None),
+                (outcome, False),
+            )
+            self.assertIs(
+                activate.call_args.kwargs["storage_provider"],
+                selected.conversation_storage.return_value,
+            )
+            selected.close.assert_called_once()
+            report.assert_called_once_with()
+            error = ValueError("primary activation failure")
+            activate.side_effect = error
+            with self.assertRaises(ValueError) as caught:
+                record_activation._complete(home, roots, request, binding, custody, None)
+            self.assertIs(caught.exception, error)
+            self.assertEqual(error.__notes__, ["Selected storage cleanup could not be confirmed."])
+
+    def test_registered_activation_with_unconfirmed_close_keeps_attention_without_restart(self):
+        from branespace.app.runtime.custody import record_activation
+
+        paths, selected = prepared(self)
+        roots = tuple(root.resolve(strict=True) for root in selected.spec.plugin_source_roots)
+        outcome = Mock(activated=True)
+        with (
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(record_activation.management, "manager", return_value=Mock()),
+            patch.object(record_activation.management, "_runner_active", return_value=True),
+            patch.object(record_activation.management, "_origin", return_value="http://local"),
+            patch.object(record_activation, "_prepare_running"),
+            patch.object(record_activation.management, "_stop") as stop,
+            patch.object(record_activation.management, "_start") as start,
+            patch.object(
+                record_activation,
+                "personal_storage_maintenance",
+                return_value=contextlib.nullcontext(),
+            ),
+            patch.object(record_activation, "_complete", return_value=(outcome, False)),
+        ):
+            self.assertIs(
+                record_activation._complete_registered(
+                    paths.home, roots, object(), object(), None, paths, selected
+                ),
+                outcome,
+            )
+            stop.assert_called_once_with(paths)
+            start.assert_not_called()
+        state = runner.read_state(paths)
+        self.assertEqual(
+            (state["state"], state["reason"]), ("needs_attention", "plugin_preparation_failed")
+        )

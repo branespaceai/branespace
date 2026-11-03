@@ -1,5 +1,7 @@
 """Native saved Profile projections in the caller's serialized session."""
 
+from branespace.data_layer.agent_custody.routing_profiles.access import RoutingAccess
+from branespace.data_layer.agent_custody.routing_profiles.current import RoutingCurrentProjection
 from branespace.data_layer.postgresql.agents.profiles.routing_fields import RoutingProfileFields
 from branespace.data_layer.postgresql.governance.composition.reads import (
     authority_snapshot,
@@ -271,13 +273,23 @@ class PostgreSQLRoutingProfileStore:
         self._connection = connection
         self._fields = RoutingProfileFields(connection, transactions)
         self._transactions = transactions
+        access = RoutingAccess(connection, "postgresql")
+        self._current = RoutingCurrentProjection(
+            connection, self._fields, dialect="postgresql",
+            read=access.read, execute=access.write, event=access.event,
+        )
 
     def get(self, profile_id):
+        with authority_snapshot(self._connection, self._transactions):
+            return self._current.get(profile_id)
+
+    def audit(self, profile_id):
+        """Explicitly validate all superseded revisions and current projection."""
         validate_preset_id(profile_id)
         with authority_snapshot(self._connection, self._transactions):
             projected = self._fields.read(profile_id)
             canonical = self._canonical(profile_id)
-            if projected != canonical:
+            if projected != canonical or self._current.get(profile_id) != canonical:
                 raise ValueError("Routing Profile canonical projection disagrees.")
             return canonical
 
@@ -306,39 +318,13 @@ class PostgreSQLRoutingProfileStore:
         self._transactions.require_writable(self._connection)
         if type(record) is not RoutingProfileRecord:
             raise ValueError("Invalid routing Profile record.")
-        if self._canonical(record.profile_id) != record:
-            raise ValueError("Routing Profile projection requires its exact canonical event.")
-        event_id, _ = self.event_for_revision(record.profile_id, record.revision)
-        self._fields.save(record, event_id)
+        self._current.save(record)
 
     def list_records(self, *, limit, after_profile_id=None, include_deleted=False):
-        if type(limit) is not int or not 1 <= limit <= 101 or type(include_deleted) is not bool:
-            raise ValueError("Invalid routing Profile page size.")
-        if after_profile_id is not None:
-            validate_preset_id(after_profile_id)
-        result, after = [], after_profile_id or ""
         with authority_snapshot(self._connection, self._transactions):
-            while len(result) < limit:
-                rows = self._connection.execute(
-                    "SELECT profile_id FROM (SELECT profile_id FROM routing_profiles UNION "
-                    "SELECT (payload_json::jsonb->>'profile_id') COLLATE \"C\" AS profile_id "
-                    "FROM events WHERE source=%s) AS ids "
-                    'WHERE profile_id IS NULL OR profile_id>%s COLLATE "C" '
-                    'ORDER BY profile_id COLLATE "C" NULLS FIRST LIMIT 101',
-                    (ROUTING_PROFILE_EVENT_SOURCE, after),
-                ).fetchall()
-                if not rows:
-                    break
-                for row in rows:
-                    after = validate_preset_id(row["profile_id"])
-                    record = self.get(after)
-                    if record is None:
-                        raise ValueError("Routing Profile canonical inventory is invalid.")
-                    if include_deleted or record.status.value == "active":
-                        result.append(record)
-                        if len(result) == limit:
-                            break
-            return tuple(result)
+            return self._current.list_records(
+                limit=limit, after_profile_id=after_profile_id, include_deleted=include_deleted
+            )
 
     def record_at_event(self, event_id):
         with authority_snapshot(self._connection, self._transactions):

@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
+from types import FunctionType as _FunctionType
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agents.tools.preparation.tools import (
@@ -477,6 +478,13 @@ class RemoteToolClientOptionsCatalog:
             connection_id=selected.connection_id,
             _storage_session=_storage_session,
         )
+        return self._require_selection_record(selected, record)
+
+    @staticmethod
+    def _require_selection_record(selected, record):
+        """Validate exact intent already read by the caller's observation."""
+        if type(selected) is not RemoteToolClientSelection:
+            raise RemoteToolClientOptionsConflict("remote_client_selection_conflict")
         expected = {
             "source_binding": selected.source_binding.payload,
             "client_binding": selected.client_binding.payload,
@@ -528,6 +536,7 @@ class RemoteToolClientOptionsCatalog:
         *,
         _runtime_observation=None,
         _storage_session=None,
+        _source_inputs=None,
     ):
         try:
             validate_connection_id(connection_id)
@@ -536,21 +545,23 @@ class RemoteToolClientOptionsCatalog:
             with self._mounted.open_operation_scope() as scope:
                 return scope._run_while_active(
                     lambda: self._capture_active(
-                        identity, source_id, connection_id, _runtime_observation, _storage_session
+                        identity, source_id, connection_id, _runtime_observation, _storage_session,
+                        _source_inputs,
                     )
                 )
         except Exception:
             raise RemoteToolClientOptionsUnavailable("remote_client_options_unavailable") from None
 
     def _capture_active(
-        self, identity, source_id, connection_id, runtime_observation=None, storage_session=None
+        self, identity, source_id, connection_id, runtime_observation=None, storage_session=None,
+        source_inputs=None,
     ):
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
         if generation is None:
             raise ValueError
-        sources = (
+        sources = nullcontext(source_inputs) if source_inputs is not None else (
             _borrow_published_runtime_sources(
                 home=self._home,
                 plugin_source_roots=self._roots,
@@ -635,7 +646,7 @@ class RemoteToolClientOptionsCatalog:
             declaration=declaration,
             custom_source=custom_source,
         )
-        if runtime_observation is None:
+        if runtime_observation is None and published_inputs is None:
             fresh = self._independent_runtime_if_needed(
                 generation, mounted_source, connection.connection_type_id, discovery
             )
@@ -888,3 +899,7 @@ def _selection_writer(provider):
                 "remote_client_selection_outcome_unknown"
             ) from None
         raise
+
+
+_TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in RemoteToolClientOptionsCatalog.__dict__.items()
+    if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))

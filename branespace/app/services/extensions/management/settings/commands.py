@@ -68,6 +68,7 @@ from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsRevisionConflictError as KernelPluginSettingsRevisionConflictError,
 )
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
 from branespace.kernel.services.extensions.plugins.activation import (
@@ -198,33 +199,24 @@ def _resolve_activated_plugin_settings_schema_from_facts(
     plugin_id: str,
     lifecycle_records: tuple[PluginLifecycleRecord, ...],
     activation_events: tuple[Event, ...],
+    _source_discovery=None,
 ) -> PluginSettingsSchemaArtifact | None:
     """Resolve source schema identity against one coherent durable snapshot."""
 
     try:
         normalized_plugin_id = validate_plugin_settings_plugin_id(plugin_id)
-        discovery = discover_source_plugins(plugin_source_roots)
+        discovery = (
+            discover_source_plugins(plugin_source_roots)
+            if _source_discovery is None else _source_discovery
+        )
         activation_candidates = discover_activation_manifest_candidates(discovery)
         activation_statuses = activation_statuses_from_events(activation_events)
-        matches = tuple(
-            activated
-            for activated in currently_activated_plugin_manifests(
-                lifecycle_records=lifecycle_records,
-                activation_candidates=activation_candidates,
-                activation_statuses=activation_statuses,
-            )
-            if activated.plugin_id == normalized_plugin_id
-            and bool(activated.manifest.settings_schema)
+        activated = currently_activated_plugin_manifests(
+            lifecycle_records=lifecycle_records,
+            activation_candidates=activation_candidates,
+            activation_statuses=activation_statuses,
         )
-        if len(matches) != 1:
-            return None
-        match = matches[0]
-        return PluginSettingsSchemaArtifact(
-            plugin_id=match.plugin_id,
-            plugin_version=match.version,
-            manifest_digest=match.manifest_digest,
-            schema=match.manifest.settings_schema,
-        )
+        return project_plugin_settings_schema(activated, normalized_plugin_id)
     except (
         EventValidationError,
         PluginSettingsValidationError,
@@ -234,6 +226,27 @@ def _resolve_activated_plugin_settings_schema_from_facts(
         ValueError,
     ):
         return None
+
+
+def project_plugin_settings_schema(
+    activated: Iterable[ActivatedPluginManifest],
+    plugin_id: str,
+) -> PluginSettingsSchemaArtifact | None:
+    """Project the exact schema from supplied activated manifests; no storage or discovery."""
+    matches = tuple(
+        item
+        for item in activated
+        if item.plugin_id == plugin_id and bool(item.manifest.settings_schema)
+    )
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    return PluginSettingsSchemaArtifact(
+        plugin_id=match.plugin_id,
+        plugin_version=match.version,
+        manifest_digest=match.manifest_digest,
+        schema=match.manifest.settings_schema,
+    )
 
 
 def replace_plugin_settings(

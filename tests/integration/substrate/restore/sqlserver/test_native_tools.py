@@ -121,6 +121,86 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
         provision_recovery_workspace(self, self.native)
         disposable_profile(self)
 
+    def test_message_cardinality_and_triggers_survive_native_replacement(self):
+        self._replace_counter_archive()
+
+    def _replace_counter_archive(self, *, before_restore=None):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import execute, row
+        from tests.integration.relevance.performance.message_cardinality import (
+            verify_native_projection,
+        )
+
+        verify_native_projection(
+            self,
+            dialect="sqlserver",
+            runtime=lambda: open_connection(self.runtime),
+            operator=lambda: open_connection(self.operator),
+        )
+        statement = "SELECT eligible_count,projection_revision FROM conversation_relevance_state"
+        with open_connection(self.operator) as connection:
+            before = row(connection, statement)
+        history, namespace, departed = self.prepare()
+        from tests.support.substrate.sqlserver import private_archive_directory
+
+        path = private_archive_directory(self) / "counter.archive"
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            backup = archive.export_core(snapshot, path)
+        with open_connection(self.operator) as connection:
+            execute(connection, "UPDATE conversation_relevance_messages SET eligible=0")
+            self.assertEqual(row(connection, statement)["eligible_count"], 0)
+        if before_restore is not None:
+            before_restore()
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=backup.archive_digest,
+            fingerprint_digest=backup.fingerprint.digest,
+            backup_event_id=backup.fingerprint.event_id,
+            backup_event_sequence=backup.fingerprint.event_sequence,
+        )
+        # Maintenance retires ordinary owners before replacing the whole
+        # database; even an idle runtime handle prevents exclusive RESTORE.
+        self.native.connections.close()
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with archive.prepare_replacement(
+                lease,
+                archive_path=path,
+                expected_archive_digest=backup.archive_digest,
+                expected_fingerprint=backup.fingerprint,
+            ) as prepared:
+                self.assertEqual(prepared.replace(), backup.fingerprint)
+            with lease.transaction() as (_session, scope):
+                current = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, current)
+        with open_connection(self.runtime) as connection:
+            self.assertEqual(row(connection, statement), before)
+            execute(connection, "BEGIN TRANSACTION")
+            execute(connection, "UPDATE conversation_relevance_messages SET eligible=0")
+            changed = row(connection, statement)
+            self.assertEqual(changed["eligible_count"], 0)
+            self.assertEqual(changed["projection_revision"], before["projection_revision"] + 1)
+            execute(connection, "ROLLBACK TRANSACTION")
+            self.assertEqual(row(connection, statement), before)
+
+    def test_fact_heads_and_future_triggers_survive_native_replacement(self):
+        from tests.integration.relevance.performance.test_sqlserver_fact_revisions import (
+            verify_archived_fact_heads,
+        )
+
+        verify_archived_fact_heads(self, restore=self._replace_counter_archive)
+
+    def test_intake_and_notifications_survive_native_replacement(self):
+        from tests.integration.substrate.restore.sqlserver.test_json_keys import (
+            verify_archived_intake_and_notifications,
+        )
+
+        verify_archived_intake_and_notifications(self, restore=self._replace_counter_archive)
+
     def test_native_rows_preserve_computed_values_unicode_nulls_and_large_binary(self):
         from decimal import Decimal
 
@@ -296,9 +376,13 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
         from branespace.data_layer.sqlserver.substrate.content import (
             SQLServerStructuredContentStore,
         )
+        from branespace.data_layer.sqlserver.transactions.ownership import (
+            SQLServerRuntimeConnections,
+        )
         from branespace.kernel.domain.domain_records.storage import (
             RecordSchemaRequest,
         )
+        from tests.support.substrate.sqlserver import private_archive_directory
         from tests.unit.extensions.test_native_record_fields import (
             PLUGIN,
             record_declaration,
@@ -316,7 +400,7 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
         principal, key = publish_native_record(provider, request, declaration, document)
         namespace = self.bound_namespace(history)
         departed = namespace.drain()
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "records.zip"
+        path = private_archive_directory(self) / "records.zip"
         with (
             namespace.capture(expected_history=history, departed=departed) as capture,
             capture.snapshot() as snapshot,
@@ -335,6 +419,7 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
             backup_event_id=artifact.fingerprint.event_id,
             backup_event_sequence=artifact.fingerprint.event_sequence,
         )
+        self.native.connections.close()
         with namespace.restoration(expected_history=history, departed=departed) as lease:
             with archive.prepare_replacement(
                 lease,
@@ -346,8 +431,13 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
             with lease.transaction() as (_session, scope):
                 current = lease.publish_history(transition, scope=scope)
         namespace.finish_restoration(transition, current)
+        resources = SQLServerRuntimeConnections(
+            self.runtime, expected_revision=self.revision, expected_history=current
+        )
+        self.addCleanup(resources.close)
+        restored_provider = replace(self.provider(current), connections=resources)
         with (
-            self.provider(current).session(readonly=True) as session,
+            restored_provider.session(readonly=True) as session,
             session.read_snapshot(),
             patch.object(
                 SQLServerStructuredContentStore,

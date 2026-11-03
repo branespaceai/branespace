@@ -12,6 +12,14 @@ class DirectOAuthAdmission(_PrivateValue):
 
     def consume(self, request, runtime):
         with self._lock:
-            if self._consumed or request is not self._request or runtime is not self._runtime:
-                raise ValueError("oauth_direct_admission_unavailable")
+            self._require_available(request, runtime)
             self._consumed = True
+
+    def require_available(self, request, runtime):
+        """Pure pre-entry inspection; only consume permits maintenance or writes."""
+        with self._lock:
+            self._require_available(request, runtime)
+
+    def _require_available(self, request, runtime):
+        if self._consumed or request is not self._request or runtime is not self._runtime:
+            raise ValueError("oauth_direct_admission_unavailable")

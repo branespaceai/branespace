@@ -4,21 +4,32 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
+from branespace.app.services.governance.capabilities.admissions.observations import (
+    PermissionAdmissionObservation,
+)
+from branespace.app.services.governance.capabilities.invocations.queries import (
+    revalidate_prepared_invocation,
+)
 from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
+from branespace.kernel.domain.capabilities.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+)
 from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from tests.support.capabilities.admission import (
     BROKEN_RUNTIME_PLUGIN_ID,
     BROWSER_CAPABILITY_NAME,
@@ -61,6 +72,59 @@ from tests.support.substrate.home import initialized_home
 
 
 class CapabilityAdmissionInspectionTests(unittest.TestCase):
+    def test_unissued_supplied_facts_cannot_trigger_fallback_reads_or_runtime_loading(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / "not-created"
+            request = CapabilityInvocationRequestEnvelope(
+                invocation_id="invocation-1",
+                command_name="kernel.capability_invocations.invoke",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                requested_provider_id=PROVIDER_ID,
+                selected_provider_id=PROVIDER_ID,
+                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                selected_capability_name=CAPABILITY_NAME,
+                selected_risk_class="low",
+                payload={},
+            )
+            prepared = SimpleNamespace(
+                preparation=SimpleNamespace(app_home=home),
+                plugin_source_roots=(),
+                runtime_loading_result=None,
+                _storage_provider=None,
+            )
+            with (
+                patch(
+                    "branespace.app.services.governance.capabilities.admissions.queries."
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("Invalid supplied facts loaded a runtime"),
+                ),
+                patch(
+                    "branespace.app.services.governance.permissions.storage.read_permission_grants",
+                    side_effect=AssertionError("Invalid supplied facts opened storage"),
+                ),
+            ):
+                result = revalidate_prepared_invocation(
+                    prepared=prepared, request_envelope=request, _permission_observation=object()
+                )
+            self.assertEqual(result.preparation_state, "unavailable")
+            self.assertEqual(result.preflight.admission_state, "unavailable")
+            self.assertIsNone(result.request_envelope)
+            self.assertFalse(home.exists())
+
+    def test_permission_observation_requires_reader_issued_facts_and_actual_phase(self):
+        with self.assertRaisesRegex(PermissionGrantReadError, "Current permission facts"):
+            PermissionAdmissionObservation.from_current_facts(
+                facts=SimpleNamespace(permissions=()),
+                phase=object(),
+                home=Path("/unused"),
+                provider=object(),
+                runtime=object(),
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+            )
+
     def test_invalid_caller_id_rejects_before_home_creation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

@@ -145,6 +145,48 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+The owner-requested 2026-10-26 ADR-081/133/146 amendment admits the exact vLLM
+plugin to first-run onboarding. Its local identity connects only to a validated
+loopback server; optional credentials use existing scoped connection custody.
+ADR-131 catalog discovery also applies to authenticated local providers. Model
+capacity, measurement and embedding identity remain provider-owned evidence;
+OpenAI-compatible syntax grants neither tool compatibility nor remote egress.
+Server installation and vLLM-Omni image generation are separate capabilities.
+
+The owner-requested 2026-10-26 ADR-133/146 amendment includes the first-party
+context compaction runtime in the closed onboarding set alongside the Agentic
+Engine. Fresh instances install both; managed Basic Inference and Agent
+Profiles bind the exact compaction provider. ADR-095/097/138 retain summary
+custody, Profile consent and model egress, with the selected instance database
+under ADR-175. Starter inclusion grants no effect authority or new consent flow.
+
+The owner-approved 2026-10-26 ADR-162 Homebrew amendment admits a bounded native
+handoff across released stock removal/install phases. Settled service removal
+may precede full candidate inspection; authenticated execution, exact storage
+admission and prior-running restart retain their gates. Temporary files alone
+grant no authority, rollback hooks cannot undo database progress, and unrelated
+reinstallation cannot revive an old handoff. Known-safe restoration requires
+proof; uncertainty retains a hold and guided native repair. This is an in-place
+ordering/lifecycle amendment: ADR-162 already owns package replacement and
+registrations, ADR-164 settlement and ADR-175 storage authority are unchanged.
+No new number, retired identity, companion or LEGACY-MAP change is needed.
+
+The owner-requested 2026-10-25 image parity clarification coordinates
+ADR-081/131/148: the admitted cloud providers reuse ADR-136 contextual image
+input and the independent image-generation v2 contract. Provider-native formats,
+bounded conversion and explicit estimates stay plugin-local. Configured exact
+deployment targets are adapter-supported candidates, not account or image
+compatibility proof; the existing exact synthetic check and Profile grants apply.
+
+The owner-approved 2026-10-25 provider onboarding amendment coordinates
+ADR-081/133/146: Bedrock, Azure, Vertex and Cloudflare join the closed
+registration-only provider set. Connection presentation consumes plugin
+declarations. A separate Ollama setup capability may manage the Core host's
+runtime and selected models only after an explicit, bounded setup review.
+Inference, discovery, activation and runtime expansion remain effect-free with
+respect to installation. Setup progress and recovery do not confer inference
+authority. This is architecture approval, not release qualification.
+
 The owner-approved 2026-10-25 ADR-153 v5 workspace amendment admits trusted
 human-directed browser file presentation, declared dedicated-worker computation
 and exact packaged resource reads, coordinated with ADR-118 custody. Files may
@@ -167,6 +209,19 @@ is requested. ADR-175 still owns the single selected database; ADR-097 owns exac
 Profile binding, ADR-115 retains its narrow composite operation, and ADR-167 owns
 operational failures rather than ordinary progress. This approval is architecture
 authority, not evidence that implementation or release qualification has passed.
+
+ADR-095's 2026-11-02 clarification permits bounded content-free metadata supplied
+at admitted compaction dispatch to be read locally. Source loading, new handles,
+model effects and publication retain authority; no permission verdict is cached.
+The coordinated ADR-071/095 measurement-ownership clarification assigns fresh
+disclosure/result checks to the native measurement owner. Compaction does not
+repeat model admission around that protected host callback. Internal prepared
+requests undergo identity/payload/budget validation; actual dispatch, source
+access and publication retain their independent checks.
+ADR-095's 2026-11-03 clarification assigns initial Profile/compactor selection to
+one coherent Context phase and uses one explicit detached-fact read contract.
+Empty host tool exchange data has no retention effect; nonempty retention and
+later disclosure retain their separate authority.
 
 [ADR-176](decisions/extensions/ADR-176-authenticated-registry-publication-and-local-package-acquisition.md)
 admits TUF-authenticated publication and explicit local package acquisition into
@@ -232,6 +287,65 @@ profile has distinct temporary authority and recoverable owned OS-vault credenti
 custody; it neither depends on database-backed browser bindings nor becomes
 ordinary Core authority. Managed maintenance retains ADR-174's exact independent
 operator and drain boundaries.
+Its owner-approved 2026-10-30 lifecycle amendment retains one selected services
+instance with bounded reusable transports below ordinary facets and mandatory
+host-owned closure. Consumers settle before storage closes and process maintenance
+exclusion ends; active or failed cleanup is not settlement. Existing exact API
+digest admission rejects stale packages before import. Immutable contract/binding
+identity and feature-plugin APIs remain unchanged; no no-op lifecycle fallback,
+new decision identity or normative companion is introduced.
+ADR-175 remains within the bounded architecture-review length. Pool budgets, tests
+and algorithms remain in non-authoritative implementation evidence.
+ADR-123's 2026-11-03 content-sealing clarification requires zero storage acquisitions
+for sealing worker-supplied text and acknowledging it. Worker/session custody,
+ordering, lifetime and local cancellation exclusion remain; no effect or later
+result-release authority follows. Its existing exact companion records the boundary.
+This clarifies existing local protocol semantics without a new decision or identity.
+ADR-175/123's owner-approved 2026-11-03 model-start amendment puts authority checks,
+selection, intent and the exact child started fact in one serialized writer. Closed
+commands return exact facts after acknowledged commit and confirmed cleanup without
+a separate preflight or routine start reread. Known abort rolls back the whole start;
+unknown commit or failed cleanup grants no dispatch or retry. ADR-123's existing exact
+companion records the order; terminal commits and receipts remain separate.
+Its owner-approved 2026-10-31 vector-reuse amendment, coordinated with ADR-161,
+shares immutable projection artifacts and exact logical base membership while
+bounding each serving scope to two owned slots. Query custody spans the complete
+callback and native cleanup; reuse cannot evade readers or uncertain outcomes.
+The unreleased v1 inheritance contract is corrected in place without legacy
+compatibility. Operator DDL and per-engine recipe/resource admission remain separate.
+Its owner-approved 2026-10-31 operation-custody amendment, coordinated with ADR-160,
+retains detached typed facts under fresh complete dependency evidence and retains
+structural admission only under protected generation/maintenance custody. Committed
+cross-process change evidence remains separate from rollback-sensitive native
+witnesses. Closed acquisitions use the actual fresh visibility cut; generic and
+admitted plugin database callbacks keep their guards. Fixed commands preserve
+canonical order, CAS and recovery commits; exact committed receipts remain distinct
+from current authority. The existing ADR-160 companion fixes direct OAuth boundaries,
+conditional refresh confirmation substitution and pure scan/durable settlement
+separation. Plugin ownership, scoped online vector availability, external authority
+and unknown outcomes remain unchanged. These are bounded amendments to existing
+owners; SQL budgets and migration inventories are non-authoritative evidence.
+Its 2026-11-02 clarification permits composing existing bounded typed fact sets under
+the same selected history and private scope. Consumers validate raw facts after
+native cleanup; actual callback and effect boundaries retain their freshness checks.
+Its owner-approved 2026-11-03 command-result amendment replaces routine independent
+canonical-event and model-start receipt reads with exact results after acknowledged commit and confirmed
+scope cleanup. Known commit and cleanup failure remain separate; unknown acknowledgement
+permits no replay. ADR-123's terminal Move/Run receipts and current effect authority remain.
+The coordinated observation clarification makes one coherent read's observation point
+explicit for pure validators after cleanup. A subsequent mutation is observed at the
+next operation; facts never carry authority across an actual callback or effect boundary.
+The 2026-11-03 clarification also permits host metadata validators to use their caller's
+owned transaction and exact history, without independent read sessions or publication
+of provisional frontiers. Plugin database callbacks retain their separate custody.
+The owner-approved 2026-10-31 maintenance-input clarification permits only a typed
+record-preparation snapshot under full canonical operator admission when ordinary
+readiness is blocked. It binds the selected revision/history and one plugin's
+lifecycle/activity; it grants no DDL authority, ordinary fallback or generic callback.
+Preparation still rechecks under maintenance custody.
+ADR-175's duplicated Status chronology is consolidated into current amendment
+metadata without changing its operative setup/recovery/lifecycle rules; it remains
+within 400 lines. No decision identity, normative companion or legacy-map change follows.
 Its 2026-10-12 inspection clarification permits an explicit selected-adapter
 connection probe with transient credentials, without vault or database writes;
 passing the probe grants no initialization authority.
@@ -299,6 +413,21 @@ consequences. Offline-only provisioning and runtime DDL are the alternatives.
 This is an engine-independent amendment owned by ADR-175/161, not a new decision
 identity or normative companion. Implementation and engine qualification remain
 separate from this approval.
+
+The 2026-10-31 admission review found concrete message and record projection
+consumers repeatedly copying completed bases and constructing native indexes.
+Logical generation ownership, shared artifact retention, query custody and the
+public storage operation are durable choices. Per-generation copies, bounded
+serving reuse and deferral are materially different alternatives; the owner chose
+bounded reuse and direct correction of unreleased v1, not a compatibility layer.
+ADR-161 owns projection semantics and ADR-175 physical persistence, so bounded
+reciprocal amendments suffice: no new ADR number, retired identity or normative
+companion is needed. Their additional text records these enduring boundaries;
+algorithm recipes, cost thresholds and experiments remain non-authoritative.
+The decision does not infer an Oracle limitation from unavailable diagnostics:
+native VECTOR/ANN internals are trusted, optional counters are not admission
+prerequisites, and native result correctness remains required. Resource work
+targets Branespace's redundant SQL, connections, copying and explicit rebuilds.
 
 The owner-approved 2026-10-17 record-storage amendment to ADR-175/150, coordinated
 with ADR-013, admits adapter-owned native field/child tables and foreign keys from
@@ -1865,6 +1994,11 @@ specific model-selection, ANN, settings-policy, or ranking rules. Its owner-appr
 2026-09-23 amendment admits target-fenced operator reindex requests using those
 same Jobs and provider facets; saved target changes require explicit rebuild
 confirmation, while read-only progress and deferred attention are projections.
+Its owner-approved 2026-10-31 amendment with ADR-175 permits immutable logical base
+inheritance and at most two serving slots under exact generation/revision custody.
+The existing unreleased v1 API changes directly; source CRUD, current-only query
+authority, provider ranking, separate DDL authority and uncertain effects retain
+their boundaries. Native feasibility and production conformance remain required.
 
 ADR-143 adds one explicitly confirmed permanent deletion for an exact archived
 conversation. Core removes that session's active graph projection and retries

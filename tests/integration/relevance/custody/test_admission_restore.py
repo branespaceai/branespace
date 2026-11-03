@@ -136,3 +136,10 @@ class NativeAdmissionRestoreTests(PostgreSQLRestoreFixture):
             with self.storage.session(readonly=True) as session, session.read_snapshot():
                 failures = session.operational_failures.list_active()
             self.assertTrue(any(record.outcome == "outcome_unknown" for record in failures))
+            from tests.integration.relevance.commands.query_contract import (
+                assert_fixed_query_commands,
+            )
+
+            # The fixed writer must retain the original restored-history
+            # exclusion validator, including an empty exclusion inventory.
+            assert_fixed_query_commands(self)

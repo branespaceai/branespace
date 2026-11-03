@@ -1,10 +1,10 @@
 """Oracle committed-prefix observations for runtime publication/preparation."""
 
 import json
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from threading import RLock
 
-from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.connection import OracleCleanupReceipt, open_connection
 from branespace.data_layer.oracle.database.statements import (
     numbered_bindings as native_bindings,
 )
@@ -14,9 +14,12 @@ from branespace.data_layer.oracle.database.statements import (
 from branespace.data_layer.oracle.database.statements import (
     rows as native_rows,
 )
-from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
-from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
+from branespace.data_layer.oracle.runtime.history import read_current_admission
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.phase import (
+    observed_preparation_cursor,
+    read_observed_record,
+)
 from branespace.kernel.domain.extensions.preparation_changes import (
     MAX_PREPARATION_PAYLOAD_BYTES,
     ProfilePreparationChangeCursor,
@@ -96,6 +99,11 @@ class OracleProfilePreparationSessionReader:
                 runtime_only,
                 self._expected_history,
                 expected_revision=self._expected_revision,
+                observation=observed_preparation_cursor(self),
+                cursor_head=lambda sequence: read_observed_record(
+                    self, participant="preparation_changes", key=("cursor_head", sequence),
+                    read=lambda: _cursor_head(self._connection, sequence),
+                ),
                 transactions=self._transactions,
             )
         except Exception:
@@ -105,33 +113,87 @@ class OracleProfilePreparationSessionReader:
 
 
 class OracleProfilePreparationChangeReader:
-    """One serialized read-only transport; each observation owns a fresh snapshot.
-
-    No observed history, cursor or authorization result is retained. A failed observation
-    discards the connection; only a later explicit call may open another one.
-    """
+    """Logical serialized reader; every call borrows and releases a selected transport."""
 
     def __init__(
-        self, destination, expected_store_id, *, expected_revision=None, expected_history=None
+        self,
+        destination,
+        expected_store_id,
+        *,
+        expected_revision=None,
+        expected_history=None,
+        connection_owner=None,
     ):
         self._destination = destination
+        self._connection_owner = connection_owner
         self._expected_revision = expected_revision
         self._expected_history = expected_history
         self._expected_store_id = expected_store_id
         self._lock = RLock()
         self._connection = None
-        self._custody = None
         self._closed = False
+        self._oauth_confirmation_only = self._current_admission_only = self._used = False
+
+    def restrict_to_oauth_confirmation(self):
+        with self._lock:
+            if (
+                self._closed
+                or self._used
+                or self._connection is not None
+                or self._current_admission_only
+            ):
+                raise ValueError
+            self._oauth_confirmation_only = True
+
+    def restrict_to_current_admission(self):
+        """Withhold callbacks before this transport is opened or exposed."""
+        with self._lock:
+            if (
+                self._closed
+                or self._used
+                or self._connection is not None
+                or self._oauth_confirmation_only
+            ):
+                raise ValueError
+            self._current_admission_only = True
+
+    def observe_oauth_confirmation(self, request, *, cursor=None):
+        from branespace.data_layer.oracle.transactions.refresh_reads import confirm_current
+
+        return confirm_current(self, request, cursor=cursor)
 
     @contextmanager
-    def _snapshot(self):
-        if self._closed:
+    def _borrow(self, *, confirmation=True, require_cleanup=False):
+        if self._closed or self._connection is not None:
             raise ValueError
-        if self._connection is None:
-            self._custody = ExitStack()
-            self._connection = self._custody.enter_context(open_connection(self._destination))
-        transactions = OracleUnitOfWork(self._connection, readonly=True)
-        with transactions.read_snapshot():
+        cleanup = OracleCleanupReceipt()
+        with open_connection(
+            self._destination,
+            connection_owner=self._connection_owner,
+            expected_revision=self._expected_revision,
+            expected_history=self._expected_history,
+            cleanup_receipt=cleanup,
+            readonly=True,
+            confirmation=confirmation,
+        ) as connection:
+            self._connection = connection
+            transactions = OracleUnitOfWork(connection, readonly=True)
+            cleanup.transactions = transactions
+            try:
+                yield transactions
+            finally:
+                self._connection = None
+        if require_cleanup and not cleanup.confirmed:
+            raise ProfilePreparationChangesUnavailable("profile_preparation_changes_unavailable")
+
+    @contextmanager
+    def _snapshot(self, *, confirmation=True):
+        # Configuration-frontier proofs use independent reserved capacity even
+        # when a caller already owns a writer and its nested metadata read.
+        if self._oauth_confirmation_only or self._current_admission_only:
+            raise ValueError
+        self._used = True
+        with self._borrow(confirmation=confirmation) as transactions, transactions.read_snapshot():
             yield OracleProfilePreparationSessionReader(
                 self._connection,
                 self._expected_store_id,
@@ -142,12 +204,126 @@ class OracleProfilePreparationChangeReader:
             )
 
     def _discard(self):
-        custody = self._custody
-        self._connection = self._custody = None
-        if custody is not None:
-            custody.close()
+        # Borrow contexts discard on error before this logical reader handles it.
+        if self._connection is not None:
+            raise ValueError("Oracle reader still owns an active observation.")
+
+    def observe_current(self, *, cursor=None):
+        """Acquire a fresh committed current-admission fence; retain no facts."""
+        from branespace.data_layer.oracle.transactions.fixed_reads import confirm_admission
+
+        return confirm_admission(self, cursor=cursor)
+
+    def observe_phase(self, acquire, *, cursor=None):
+        """Release a supplied frontier only after independent committed admission."""
+        return self._observe_phase(
+            lambda reader, identity: acquire(
+                self._connection,
+                dialect="oracle",
+                expected_identity=identity,
+                expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+                cursor=cursor,
+            ),
+            cursor=cursor,
+            require_pins=True,
+        )
+
+    def _observe_phase(self, acquire, *, cursor, require_pins):
+        from branespace.data_layer.transactions.admission import CurrentStorageObservation
+        from branespace.data_layer.transactions.phase import require_observation
+        from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
+
+        with self._lock:
+            try:
+                revision, history = self._expected_revision, self._expected_history
+                identity = (
+                    revision.identity
+                    if revision is not None
+                    else (history.identity if history is not None else None)
+                )
+                if (
+                    cursor is not None
+                    and type(cursor) is not ProfilePreparationChangeCursor
+                    or require_pins
+                    and type(identity) is not CoreStoreIdentity
+                    or identity is not None
+                    and identity.store_id != self._expected_store_id
+                    or history is not None
+                    and history.identity != identity
+                ):
+                    raise ValueError
+                with self._snapshot(confirmation=True) as reader:
+                    observation, frontier = acquire(reader, identity)
+                    if type(observation) is not CurrentStorageObservation:
+                        raise ValueError
+                    if identity is not None:
+                        require_observation(
+                            observation, identity=identity, revision=revision, history=history
+                        )
+                    if (
+                        observation.history.identity.store_id != self._expected_store_id
+                        or cursor is not None
+                        and (
+                            observation.cursor.sequence < cursor.sequence
+                            or (observation.cursor.store_id, observation.cursor.history_id)
+                            != (cursor.store_id, cursor.history_id)
+                        )
+                    ):
+                        raise ValueError
+                return frontier
+            except BaseException as error:
+                with suppress(BaseException):
+                    self._discard()
+                if not isinstance(error, Exception):
+                    raise
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_changes_unavailable"
+                ) from None
 
     def read(self, *, cursor=None, max_events=512, runtime_only=False):
+        return self._read_with_current_head(cursor=cursor, max_events=max_events, runtime_only=runtime_only)
+
+    def _read_with_current_head(self, *, cursor=None, max_events=512, runtime_only=False):
+        """Observe admission and relevant changes together before reusing metadata."""
+        with self._lock:
+            try:
+                if self._closed or self._oauth_confirmation_only or self._current_admission_only:
+                    raise ValueError
+                if (
+                    type(max_events) is not int
+                    or not 1 <= max_events <= 4096
+                    or type(runtime_only) is not bool
+                    or cursor is not None and type(cursor) is not ProfilePreparationChangeCursor
+                ):
+                    raise ValueError
+                if cursor is not None:
+                    if (type(self) is OracleProfilePreparationChangeReader
+                            and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT
+                            and type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63):
+                        from branespace.data_layer.oracle.transactions.fixed_reads import (
+                            confirm_admission,
+                        )
+
+                        changes = confirm_admission(self, cursor=cursor, frontier_runtime_only=runtime_only)
+                        if changes is not None:
+                            return changes
+                    else:
+                        observation = self.observe_current()
+                        if (type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63
+                                and observation.cursor == cursor):
+                            return ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+                return self._read_changes(
+                    cursor=cursor, max_events=max_events, runtime_only=runtime_only
+                )
+            except BaseException as error:
+                if not isinstance(error, Exception):
+                    raise
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_changes_unavailable"
+                ) from None
+
+    def _read_changes(self, *, cursor=None, max_events=512, runtime_only=False):
         with self._lock:
             try:
                 with self._snapshot() as reader:
@@ -213,28 +389,21 @@ def _read(
     *,
     expected_revision=None,
     transactions,
+    observation=None,
+    cursor_head=None,
 ):
     transactions.require_readable(connection)
-    if expected_revision is None:
-        history = OracleHistoryReader(
-            connection, transactions, expected_store_id=expected_store_id
-        ).require_current(expected_history)
-    else:
-        history = require_session_admission(
+    if observation is None:
+        observation = read_current_admission(
             connection,
+            transactions,
             expected_store_id=expected_store_id,
             expected_revision=expected_revision,
             expected_history=expected_history,
-            transactions=transactions,
         )
+    history, current = observation.history, observation.cursor
     identity = history.identity
-    head = _head(
-        native_row(
-            connection,
-            f"SELECT {_HEAD_COLUMNS} FROM events ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY",
-        )
-    )
-    current = ProfilePreparationChangeCursor(identity.store_id, history.history_id, *head)
+    head = (current.sequence, current.event_id, current.event_type, current.event_source)
 
     def reset(reason):
         return ProfilePreparationChanges(current, frozenset(), True, reason)
@@ -253,33 +422,29 @@ def _read(
     if cursor.sequence == 0:
         if previous != (0, None, None, None):
             raise ValueError
-    elif (
-        _head(
-            native_row(
-                connection,
-                f"SELECT {_HEAD_COLUMNS} FROM events WHERE sequence = :1",
-                native_bindings((cursor.sequence,)),
-            )
-        )
-        != previous
-    ):
+    elif (cursor_head or (lambda sequence: _cursor_head(connection, sequence)))(
+        cursor.sequence
+    ) != previous:
         return reset("history_changed")
     event_types, sources = preparation_event_filter(runtime_only)
-    rows = native_rows(
-        connection,
-        f"SELECT {_HEAD_COLUMNS}, DBMS_LOB.GETLENGTH(payload_json) AS payload_characters "
+    suffix = (
         "FROM events WHERE sequence > :start_sequence AND sequence <= :end_sequence "
         "AND (event_type IN (SELECT value FROM JSON_TABLE(:event_types, '$[*]' "
         "COLUMNS(value VARCHAR2(512 CHAR) PATH '$'))) OR source IN (SELECT value "
         "FROM JSON_TABLE(:sources, '$[*]' COLUMNS(value VARCHAR2(512 CHAR) PATH '$')))) "
-        "ORDER BY sequence FETCH FIRST :maximum ROWS ONLY",
-        {
-            "start_sequence": cursor.sequence,
-            "end_sequence": head[0],
-            "event_types": json.dumps(event_types),
-            "sources": json.dumps(sources),
-            "maximum": max_events + 1,
-        },
+        "ORDER BY sequence FETCH FIRST :maximum ROWS ONLY"
+    )
+    parameters = {
+        "start_sequence": cursor.sequence,
+        "end_sequence": head[0],
+        "event_types": json.dumps(event_types),
+        "sources": json.dumps(sources),
+        "maximum": max_events + 1,
+    }
+    rows = native_rows(
+        connection,
+        f"SELECT {_HEAD_COLUMNS}, DBMS_LOB.GETLENGTH(payload_json) AS payload_characters " + suffix,
+        parameters,
         clob_parameters=("event_types", "sources"),
     )
     if len(rows) > max_events:
@@ -290,15 +455,25 @@ def _read(
         return reset("configuration_invalid")
     if sum(row["payload_characters"] for row in rows) > MAX_PREPARATION_PAYLOAD_BYTES:
         return reset("configuration_batch_overflow")
+    if not rows:
+        return ProfilePreparationChanges(current, frozenset(), False, None)
+    # Repeat the bounded suffix in the same snapshot, avoiding one payload
+    # round trip per event and a variable-size list of sequence parameters.
+    payload_rows = native_rows(
+        connection,
+        "SELECT sequence, payload_json " + suffix,
+        parameters,
+        clob_parameters=("event_types", "sources"),
+    )
+    if len(payload_rows) != len(rows) or any(
+        type(payload_row["sequence"]) is not int or payload_row["sequence"] != row["sequence"]
+        for row, payload_row in zip(rows, payload_rows, strict=True)
+    ):
+        return reset("configuration_invalid")
     changed = set()
     payload_bytes = 0
-    for row in rows:
+    for row, payload_row in zip(rows, payload_rows, strict=True):
         _head(row)
-        payload_row = native_row(
-            connection,
-            "SELECT payload_json FROM events WHERE sequence = :1",
-            native_bindings((row["sequence"],)),
-        )
         try:
             if payload_row is None or type(payload_row["payload_json"]) is not str:
                 raise ValueError
@@ -315,3 +490,16 @@ def _read(
         except ValueError, TypeError, KeyError:
             return reset("configuration_invalid")
     return ProfilePreparationChanges(current, frozenset(changed), False, None)
+
+
+def _cursor_head(connection, sequence):
+    return _head(
+        native_row(
+            connection,
+            f"SELECT {_HEAD_COLUMNS} FROM events WHERE sequence = :1",
+            native_bindings((sequence,)),
+        )
+    )
+
+
+_ORIGINAL_OBSERVE_CURRENT = OracleProfilePreparationChangeReader.observe_current

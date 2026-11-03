@@ -127,7 +127,9 @@ class DesktopApplicationTests(unittest.TestCase):
                 patch.object(application, "stop_foreground") as stop,
                 patch.object(application.management, "install") as install,
             ):
-                storage.return_value.browser_binding_storage.return_value = store
+                storage.return_value.__enter__.return_value.browser_binding_storage.return_value = (
+                    store
+                )
                 with self.assertRaisesRegex(DesktopServiceError, "browser_pairing_required"):
                     application.enable_background(paths, selected.spec)
                 stop.assert_not_called()
@@ -148,11 +150,13 @@ class DesktopApplicationTests(unittest.TestCase):
                 application.management, "install", side_effect=lambda p, s: phases.append((p, s))
             ),
         ):
-            storage.return_value.browser_binding_storage.return_value.list_for_installation.return_value = (
+            owner = storage.return_value.__enter__.return_value
+            owner.browser_binding_storage.return_value.list_for_installation.return_value = (
                 self.binding(paths, selected),
             )
             application.enable_background(paths, selected.spec)
         self.assertEqual(phases, ["verify", "settle", (paths, selected.spec)])
+        storage.return_value.__exit__.assert_called_once_with(None, None, None)
 
     def test_unavailable_selected_database_never_stops_or_falls_back(self):
         paths, selected = self.unregistered()
@@ -203,7 +207,8 @@ class DesktopApplicationTests(unittest.TestCase):
             ) as stop,
             patch.object(application.management, "install") as install,
         ):
-            storage.return_value.browser_binding_storage.return_value.list_for_installation.return_value = (
+            owner = storage.return_value.__enter__.return_value
+            owner.browser_binding_storage.return_value.list_for_installation.return_value = (
                 self.binding(paths, selected),
             )
             with self.assertRaisesRegex(DesktopServiceError, "service_stop_unverified"):

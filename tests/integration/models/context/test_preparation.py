@@ -3,6 +3,7 @@
 import unittest
 from dataclasses import replace
 from hashlib import sha256
+from unittest.mock import patch
 
 from branespace.app.services.models.context.preparation import (
     NativeRequestBudget,
@@ -24,6 +25,8 @@ class MeasurementFixture:
         self.active = True
 
     def prepare(self, payload, *, requested_context_tokens=None):
+        if not self.active:
+            raise ContextBudgetError("authority changed")
         facts = self.facts
         if facts.requires_runtime_allocation and requested_context_tokens is not None:
             facts = replace(facts, runtime_context_tokens=requested_context_tokens, revision="pin")
@@ -37,15 +40,41 @@ class MeasurementFixture:
             kind="measured",
             method="fixture-native-count",
         )
+        if not self.active:
+            raise ContextBudgetError("authority changed")
         self.plans.append(value)
         return value
 
     def require_dispatch(self, value):
-        if not self.active or not any(value is item for item in self.plans):
+        if not self.active:
             raise ContextBudgetError("authority changed")
+        self.require_prepared_identity(value)
+
+    def require_prepared_identity(self, value):
+        if not self.plans or value is not self.plans[-1]:
+            raise ContextBudgetError("prepared request identity changed")
 
 
 class ContextPreparationTests(unittest.TestCase):
+    def test_returned_preparation_is_data_and_dispatch_rechecks_authority(self):
+        arguments, journal, measurement, _, _ = self.pipeline()
+        publish, published_plan_counts = journal.publish, []
+
+        def revoke_after_publication(*args, **kwargs):
+            result = publish(*args, **kwargs)
+            published_plan_counts.append(len(measurement.plans))
+            measurement.active = False
+            return result
+
+        with patch.object(journal, "publish", revoke_after_publication):
+            result = prepare_context_request(**arguments)
+        self.assertEqual(published_plan_counts, [len(measurement.plans)])
+        self.assertTrue(result.require_identity())
+        with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
+            result.require_dispatch()
+        with self.assertRaises(ContextBudgetError):
+            replace(result, payload={"input": "substituted"}).require_identity()
+
     def setUp(self):
         self.fixture = journal_fixture.ContextJournalTests()
         self.fixture.setUp()
@@ -123,7 +152,7 @@ class ContextPreparationTests(unittest.TestCase):
             invoke_compactor=invoke_compactor,
             journal=journal,
             plugin_settings={},
-            require_current=lambda: None,
+            require_current=lambda: True,
             validate_source=fixture.validate,
             require_authority=lambda session, **_: session.require_coherent_read(),
             progress_sink=observe,
@@ -145,6 +174,10 @@ class ContextPreparationTests(unittest.TestCase):
         )
         result.require_dispatch()
         model.active = False
+        prepared_count = len(model.plans)
+        _, cached, _ = arguments["model_budget"].prepare(result.payload)
+        self.assertIs(cached, result.native_request)
+        self.assertEqual(len(model.plans), prepared_count)
         with self.assertRaises(ContextBudgetError):
             result.require_dispatch()
 

@@ -95,15 +95,31 @@ def list_sessions(
     from branespace.app.services.agents.sessions.lifecycle.storage import local_conversation_storage
 
     try:
-        provider = (
-            local_conversation_storage(app_home) if storage_provider is None else storage_provider
-        )
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            local_conversation_storage(app_home, storage_provider) as provider,
+            provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
             principal_scope = require_personal_scope(session)
             records = session.conversations.list_private_sessions(
                 principal_scope, limit=normalized_limit, include_archived=include_archived
             )
-            return tuple(_summary(session, record) for record in records)
+            requested = tuple(
+                record.conversation_id
+                for record in records
+                if record.title_override is None
+                and record.first_submitted_content_object_id is not None
+            )
+            bodies = session.conversations.read_first_submission_content(
+                principal_scope,
+                conversation_ids=requested,
+                max_bytes=SESSION_CONTENT_MAX_BYTES,
+            )
+            content = dict(zip(requested, bodies, strict=True))
+            return tuple(
+                _summary(session, record, first_content=content.get(record.conversation_id))
+                for record in records
+            )
     except (
         ConversationStorageError,
         ResourceAuthorityError,
@@ -113,10 +129,27 @@ def list_sessions(
         raise AgentSessionUnavailable("durable sessions could not be read.") from exc
 
 
-def _summary(session, record: AgentSessionRecord) -> AgentSessionSummary:
+_UNREAD_CONTENT = object()
+
+
+def _summary(
+    session, record: AgentSessionRecord, *, first_content=_UNREAD_CONTENT
+) -> AgentSessionSummary:
+    if first_content is _UNREAD_CONTENT:
+        first_content = None
+        if record.title_override is None and record.first_submitted_content_object_id is not None:
+            from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+                require_personal_scope,
+            )
+
+            first_content = session.conversations.read_first_submission_content(
+                require_personal_scope(session),
+                conversation_ids=(record.conversation_id,),
+                max_bytes=SESSION_CONTENT_MAX_BYTES,
+            )[0]
     return AgentSessionSummary(
         session_id=record.conversation_id,
-        title=_session_title(session, record),
+        title=_session_title(record, first_content),
         created_at=record.created_at,
         updated_at=record.updated_at,
         turn_count=record.turn_count,
@@ -133,19 +166,17 @@ def _summary(session, record: AgentSessionRecord) -> AgentSessionSummary:
     )
 
 
-def _session_title(session, record: AgentSessionRecord) -> str:
+def _session_title(record: AgentSessionRecord, content: bytes | None) -> str:
     if record.title_override is not None:
         return record.title_override
-    object_id = record.first_submitted_content_object_id
-    if object_id is None:
+    if record.first_submitted_content_object_id is None:
         return "New session"
-    first = session.turns.list_for_conversation(
-        conversation_id=record.conversation_id, limit=1, after_sequence=None
-    )
-    if len(first) != 1 or first[0].submitted_content_object_id != object_id:
+    if content is None:
         return "Agent session"
-    blocks, error = _read_text_blocks(session, first[0].submitted_message_id, object_id)
-    if error is not None or not blocks:
+    try:
+        payload = message_content_payload_from_bytes(content)
+        blocks = tuple(block["text"] for block in payload["blocks"])
+    except MessageContentValidationError:
         return "Agent session"
     compact = " ".join(" ".join(block.split()) for block in blocks).strip()
     if not compact:

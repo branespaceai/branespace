@@ -9,10 +9,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
+from tests.integration.substrate.restore.contracts.sessions import HistorySessionContract
 from tests.integration.substrate.restore.native import fixture
 
 
-class SQLiteStorageHistoryTests(fixture.HistorySessionContract, unittest.TestCase):
+class SQLiteStorageHistoryTests(HistorySessionContract, unittest.TestCase):
     def setUp(self):
         from branespace.data_layer.sqlite.database.manager import connect_existing_database
         from branespace.data_layer.sqlite.runtime.history import (
@@ -45,7 +46,7 @@ class SQLiteStorageHistoryTests(fixture.HistorySessionContract, unittest.TestCas
             return self.store.enroll_anchor(self.enrollment, scope=scope)
 
     def provider(self, history=None):
-        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+        from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
             SQLiteConversationStorageProvider,
         )
         from branespace.kernel.domain.substrate.storage import CoreStorageRevision
@@ -86,10 +87,21 @@ class SQLiteStorageHistoryTests(fixture.HistorySessionContract, unittest.TestCas
     def publish_next(self, history):
         return self.publish(self.transition(history))
 
+    def test_first_submission_title_uses_its_post_transition_history(self):
+        from branespace.kernel.domain.agents.sessions.deletion import permanent_exclusions_digest
+        from tests.support.agents.runs.session_service import verify_native_session_title_page
+
+        initial = self.enroll()
+        history = self.publish(
+            replace(self.transition(initial), exclusions_digest=permanent_exclusions_digest(()))
+        )
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        verify_native_session_title_page(self, self.provider(history), home)
+
     def test_native_providers_without_explicit_identity_capture_initial_history(self):
         from contextlib import ExitStack
 
-        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+        from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
             SQLiteConversationStorageProvider,
         )
         from branespace.data_layer.sqlite.extensions.configuration.composition import (
@@ -383,8 +395,16 @@ class SQLiteStorageHistoryTests(fixture.HistorySessionContract, unittest.TestCas
         from branespace.kernel.domain.substrate.storage import CORE_HISTORY_TRANSITION_EVENT
 
         self.publish(self.transition(self.enroll()))
+        self.store._events.append(
+            event_type="fixture.unrelated", source="fixture", actor_id=None, payload={}
+        )
         for statement, parameters in (
             ("DELETE FROM core_storage_history_receipts WHERE kind = 'history'", ()),
+            (
+                "INSERT INTO core_storage_history_receipts SELECT ?, 'history', id, ? "
+                "FROM events WHERE event_type != ? ORDER BY sequence DESC LIMIT 1",
+                (str(uuid4()), "f" * 64, CORE_HISTORY_TRANSITION_EVENT),
+            ),
             (
                 "UPDATE events SET payload_json = json_set(payload_json, '$.backup_event_id', ?) WHERE event_type = ?",
                 (str(uuid4()), CORE_HISTORY_TRANSITION_EVENT),
@@ -494,9 +514,27 @@ class SQLiteStorageHistoryTests(fixture.HistorySessionContract, unittest.TestCas
             self.fail("initial-only snapshot admitted operator-enrolled history")
 
 
-class PostgreSQLStorageHistoryTests(
-    fixture.HistorySessionContract, fixture.PostgreSQLRestoreFixture
-):
+class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRestoreFixture):
+    def test_first_submission_titles_remain_readable_after_history_transition(self):
+        from branespace.app.services.agents.sessions.projections.queries import list_sessions
+        from tests.support.agents.runs.session_service import verify_native_session_title_page
+
+        initial = self.enroll()
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        verify_native_session_title_page(self, self.provider(initial), home)
+        history = self.publish_next(initial)
+        page = list_sessions(
+            app_home=home,
+            include_archived=False,
+            normalized_limit=100,
+            storage_provider=self.provider(history),
+        )
+        self.assertEqual(len(page), 4)
+        self.assertEqual(
+            {row.title for row in page},
+            {"Agent session", *(f"Unicode Łódź 東京 {index}" for index in range(1, 4))},
+        )
+
     def configuration_provider(self, history=None):
         from branespace.data_layer.postgresql.extensions.composition import (
             PostgreSQLPluginConfigurationProofProvider,

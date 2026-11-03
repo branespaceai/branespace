@@ -36,6 +36,9 @@ AGENT_RUN_SEQUENTIAL_MOVE_METADATA_SCHEMA_ID = "agent.run.sequential.move_metada
 AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID = (
     "agent.run.sequential.model_input_selection.v1"
 )
+SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE = (
+    "kernel.agent.move.sequential_model_input_selection.recorded"
+)
 AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_INTENT_SCHEMA_ID = (
     "agent.run.sequential.model_inference_intent.v1"
 )

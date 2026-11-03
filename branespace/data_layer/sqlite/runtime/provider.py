@@ -3,7 +3,7 @@
 from functools import partial
 from pathlib import Path
 
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.extensions.configuration.composition import (
@@ -29,6 +29,7 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
     require_personal_maintenance_target,
 )
 from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
+from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.plugin_api.infrastructure.core_storage_v1 import (
     CoreStorageContext,
@@ -40,12 +41,18 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
     path, revision = context.destination, context.revision
     if not isinstance(path, Path) or not path.is_absolute():
         raise CoreStorageUnavailable("SQLite requires an explicit absolute database path.")
+    owner = SQLiteConnectionOwner(
+        path, expected_identity=revision.identity, expected_revision=revision,
+        expected_history=context.history,
+    )
     arguments = dict(
         expected_identity=revision.identity,
         expected_revision=revision,
         expected_history=context.history,
+        connection_owner=owner,
     )
     return CoreStorageServices(
+        close=owner.close,
         bootstrap=SQLiteCoreStorageBootstrap(path),
         conversations=SQLiteConversationStorageProvider(path, **arguments),
         configuration=SQLitePluginConfigurationProvider(path, **arguments),
@@ -53,7 +60,8 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         browser_bindings=SQLiteLocalShellBrowserBindingStore(path, **arguments),
         probe_initialization=lambda: None,
         require_revision=partial(
-            require_current_selection, path, revision, expected_history=context.history
+            require_current_selection, path, revision, expected_history=context.history,
+            connection_owner=owner,
         ),
         migration_digest=migration_manifest_digest,
         require_maintenance_target=partial(

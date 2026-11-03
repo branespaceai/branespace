@@ -121,6 +121,7 @@ export interface RelevanceAuthorizationOperations {
   }): Promise<RelevanceAuthorizationInspection>;
 
   inspectRelevanceMaintenanceAuthorizations(options?: {
+    readonly sourcePluginId?: string;
     readonly signal?: AbortSignal;
   }): Promise<RelevanceMaintenanceAuthorizationInspection>;
 

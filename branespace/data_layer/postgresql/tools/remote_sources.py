@@ -7,6 +7,11 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.authorization_journal.source.current import (
+    source_head,
+    source_projection,
+    validate_source_current,
+)
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.substrate.graph import (
@@ -17,7 +22,6 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
@@ -67,6 +71,46 @@ class PostgreSQLRemoteSourceStore:
     def get(self, source_brane_id: str) -> CustomRemoteSource | None:
         require_correlation_id(source_brane_id)
         with self._read_boundary():
+            row = self._connection.execute(
+                "SELECT * FROM agent_tool_remote_sources WHERE source_brane_id = %s",
+                (source_brane_id,),
+            ).fetchone()
+            heads = tuple(
+                _event(value)
+                for value in self._connection.execute(
+                    "SELECT * FROM events WHERE remote_source_id = %s ORDER BY sequence DESC LIMIT 4",
+                    (source_brane_id,),
+                ).fetchall()
+            )
+            current = source_head(heads)
+            if current is None:
+                if row is not None or self._branes.get_brane(source_brane_id) is not None:
+                    raise RemoteSourcePersistenceError("remote_source_lineage_missing")
+                return None
+            if row is None:
+                raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
+            first = _event(
+                self._connection.execute(
+                    "SELECT * FROM events WHERE remote_source_id = %s ORDER BY sequence LIMIT 1",
+                    (source_brane_id,),
+                ).fetchone()
+            )
+            relation_event = self._events.get_event(row["relation_event_id"])
+            current = validate_source_current(
+                source_brane_id,
+                dict(row),
+                heads,
+                first,
+                relation_event,
+                self._connection_creation(current.connection_id),
+            )
+            self._require_brane(current, first.id)
+            self._require_relation(current, relation_event.id)
+            return current
+
+    def audit(self, source_brane_id: str) -> CustomRemoteSource | None:
+        require_correlation_id(source_brane_id)
+        with self._read_boundary():
             current, first, latest, relation_event = self._lineage(source_brane_id)
             row = self._connection.execute(
                 "SELECT * FROM agent_tool_remote_sources WHERE source_brane_id = %s",
@@ -77,8 +121,8 @@ class PostgreSQLRemoteSourceStore:
                     raise RemoteSourcePersistenceError("remote_source_lineage_missing")
                 return None
             self._require_brane(current, first)
-            self._require_relation(current, relation_event)
-            if row is None or dict(row) != self._projection(current, latest):
+            self._require_relation(current, relation_event, audit=True)
+            if row is None or dict(row) != self._projection(current, latest, relation_event):
                 raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
             return current
 
@@ -170,6 +214,7 @@ class PostgreSQLRemoteSourceStore:
                 self._require_brane(current, first)
             self._write_relation(current, relation_event)
             self._write_projection(current, latest)
+            self._require_relation(current, relation_event, audit=True)
             return self._readback(current)
 
     def _lineage(self, source_brane_id):
@@ -181,6 +226,8 @@ class PostgreSQLRemoteSourceStore:
         current = first = latest = relation_event = None
         for row in cursor:
             event = _event(row)
+            if event.actor_id != "local.node.operator":
+                raise RemoteSourcePersistenceError("remote_source_lineage_invalid")
             replacement = replay_remote_source_event(
                 current,
                 event.event_type,
@@ -204,14 +251,17 @@ class PostgreSQLRemoteSourceStore:
     def _connection_creation(self, connection_id):
         validate_connection_id(connection_id)
         rows = self._connection.execute(
-            """SELECT * FROM events WHERE source = %s AND event_type = %s
-               AND (payload_json::jsonb ->> 'connection_id') COLLATE "C" = %s ORDER BY sequence LIMIT 2""",
-            (CONNECTION_EVENT_SOURCE, CONNECTION_CREATED_EVENT_TYPE, connection_id),
+            "SELECT * FROM events WHERE oauth_connection_id = %s AND event_type = %s "
+            "ORDER BY sequence LIMIT 2",
+            (connection_id, CONNECTION_CREATED_EVENT_TYPE),
         ).fetchall()
         if len(rows) != 1:
             raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
         event = _event(rows[0])
-        if parse_connection_created_payload(event.payload)["connection_id"] != connection_id:
+        if (
+            event.source != CONNECTION_EVENT_SOURCE
+            or parse_connection_created_payload(event.payload)["connection_id"] != connection_id
+        ):
             raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
         return event
 
@@ -235,26 +285,23 @@ class PostgreSQLRemoteSourceStore:
         ):
             raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
 
-    def _require_relation(self, source, event_id):
-        relations = tuple(
-            r
-            for r in self._relations.list_relations_for_brane(source.source_brane_id)
-            if r.relation_type == REMOTE_SOURCE_CONNECTION_RELATION
-        )
+    def _require_relation(self, source, event_id, *, audit=False):
         relation = self._relations.get_relation(source.relation_id)
-        if (
-            len(relations) != 1
-            or relation is None
-            or relations[0] != relation
-            or (
-                relation.relation_type,
-                relation.participants,
-                relation.source_event_id,
-                relation.weight,
-                relation.schema_version,
+        if audit:
+            relations = tuple(
+                r
+                for r in self._relations.list_relations_for_brane(source.source_brane_id)
+                if r.relation_type == REMOTE_SOURCE_CONNECTION_RELATION
             )
-            != (REMOTE_SOURCE_CONNECTION_RELATION, source.relation_participants, event_id, 1.0, 1)
-        ):
+            if relations != (relation,):
+                raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
+        if relation is None or (
+            relation.relation_type,
+            relation.participants,
+            relation.source_event_id,
+            relation.weight,
+            relation.schema_version,
+        ) != (REMOTE_SOURCE_CONNECTION_RELATION, source.relation_participants, event_id, 1.0, 1):
             raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
 
     def _write_relation(self, source, event_id):
@@ -272,31 +319,30 @@ class PostgreSQLRemoteSourceStore:
         )
 
     @staticmethod
-    def _projection(source, event_id):
-        return {
-            "source_brane_id": source.source_brane_id,
-            "revision": source.revision,
-            "state": source.state,
-            "content_json": canonical_json_bytes(source.content.payload).decode("utf-8"),
-            "content_digest": source.content.digest,
-            "connection_id": source.connection_id,
-            "connection_created_event_id": source.connection_created_event_id,
-            "source_binding_digest": source.binding.digest,
-            "source_event_id": event_id,
-        }
+    def _projection(source, event_id, relation_event_id):
+        return source_projection(source, event_id, relation_event_id)
 
     def _write_projection(self, source, event_id):
+        relation = self._connection.execute(
+            "SELECT source_event_id FROM relations WHERE id = %s",
+            (source.relation_id,),
+        ).fetchone()
+        if relation is None:
+            raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
+        projection = self._projection(source, event_id, relation["source_event_id"])
         self._connection.execute(
             "DELETE FROM agent_tool_remote_sources WHERE source_brane_id = %s",
             (source.source_brane_id,),
         )
         self._connection.execute(
             """INSERT INTO agent_tool_remote_sources (source_brane_id, revision, state, content_json,
-               content_digest, connection_id, connection_created_event_id, source_binding_digest, source_event_id)
+               content_digest, connection_id, connection_created_event_id, source_binding_digest,
+               source_event_id, relation_event_id)
                VALUES (%(source_brane_id)s, %(revision)s, %(state)s, %(content_json)s,
                %(content_digest)s, %(connection_id)s,
-               %(connection_created_event_id)s, %(source_binding_digest)s, %(source_event_id)s)""",
-            self._projection(source, event_id),
+               %(connection_created_event_id)s, %(source_binding_digest)s,
+               %(source_event_id)s, %(relation_event_id)s)""",
+            projection,
         )
 
     def _readback(self, source):
@@ -328,7 +374,12 @@ class PostgreSQLRemoteSourceStore:
                 try:
                     self._connection.execute("ROLLBACK TO SAVEPOINT remote_source_mutation")
                     self._connection.execute("RELEASE SAVEPOINT remote_source_mutation")
-                except Error:
+                except BaseException:
+                    from branespace.data_layer.postgresql.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
                     raise TransactionRollbackOutcomeUnknownError(
                         "remote_source_rollback_uncertain"
                     ) from None

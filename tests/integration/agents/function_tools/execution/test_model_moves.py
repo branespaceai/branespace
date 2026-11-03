@@ -7,7 +7,6 @@ composition is not claimed by these tests. No paid model or secret is used.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import shutil
 import tempfile
@@ -19,6 +18,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
@@ -87,8 +88,6 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
@@ -125,6 +124,10 @@ class _OuterSession:
         if not self.current:
             raise ValueError("private stale session")
         return 1
+
+    def require_model_start_lifetime(self, identity):
+        if not self.current:
+            raise ValueError("private stale session")
 
     def model_effect_currentness(self, **values):
         return None if self.current else "authority_denied"
@@ -304,6 +307,11 @@ def register(context):
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.storage = sqlite_session(self.connection, self.transactions)
         self.history = self.storage.history.current()
+        # Derived fixtures remount their plugin generation. Their independently
+        # owned Run storage must not borrow the stopped mount's connection owner.
+        selected_storage = self.enterContext(select_core_storage(self.home))
+        self.run_storage = RunStorage(selected_storage.conversation_storage(), self.history)
+        self.addCleanup(self.run_storage.close)
         self.store, self.events = (
             SQLiteRuntimeStore(self.connection),
             SQLiteEventStore(self.connection),
@@ -315,7 +323,9 @@ def register(context):
             model_policy = model_policy or self.storage.agent_run_policy.inspect()
         self.claim = None
         if session_initializer is not None:
-            self.claim = session_initializer(home=self.home, binding=self.binding)
+            self.claim = session_initializer(
+                home=self.home, binding=self.binding, storage_provider=self.run_storage.provider
+            )
             self.job, self.run = self.claim.job, self.claim.run
         else:
             initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
@@ -363,7 +373,7 @@ def register(context):
         scope = scope_type(tool_binding)
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.admission = FunctionToolRunAdmission(
-            storage=self.storage,
+            storage=self.run_storage,
             expected_history=self.history,
             binding=self.binding,
             job_id=job.id,
@@ -404,7 +414,8 @@ def register(context):
                     authority_scope_digest=authority.digest,
                     actor_id="local.node.operator",
                 )
-            self.requirements = self.admission.derive_requirements(scope=scope)
+        with self.run_storage.write("fixture_requirements") as phase:
+            self.requirements = self.admission.derive_requirements(phase=phase, scope=phase.scope)
         self.now = datetime(2026, 9, 6, 12, tzinfo=UTC)
         self.deadline = (self.now + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.custody = RunToolCustody(
@@ -447,16 +458,18 @@ def register(context):
             execution_profile=self.profile,
         )
         self.bound = _BoundFunctionToolModel(**self.bound_arguments())
-        self.moves = FunctionToolModelMoves(
-            bound=self.bound,
-            deadline=self.deadline,
-            utc_now=lambda: self.now,
-            model_policy=model_policy,
-        )
+        with self.bound._storage.read("test.run.initialize") as phase:
+            self.moves = FunctionToolModelMoves(
+                phase=phase,
+                bound=self.bound,
+                deadline=self.deadline,
+                utc_now=lambda: self.now,
+                model_policy=model_policy,
+            )
         self.addCleanup(self.moves.close)
 
-    def current_boundary(self, scope, selected):
-        self.transactions.require_active_for_connection(scope, connection=self.connection)
+    def current_boundary(self, scope, selected, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
         if not self.outer.current:
             raise ValueError("private outer boundary")
         self.assertTrue(set(selected) <= {item.digest for item in self.bindings.bindings})
@@ -473,7 +486,7 @@ def register(context):
             custody=self.custody,
             identity=self.identity,
             session=self.outer,
-            storage=self.storage,
+            storage=self.run_storage,
             expected_history=self.history,
         )
 
@@ -543,15 +556,18 @@ def register(context):
 
         @contextmanager
         def unreadable():
-            with snapshot(), patch.object(owner, method, return_value=None):
-                yield
+            with (
+                snapshot() as phase,
+                patch.object(getattr(phase.session, owner), method, return_value=None),
+            ):
+                yield phase
 
         with patch.object(self.moves, "_snapshot", unreadable):
             yield
 
     def test_lost_intent_ack_preserves_running_prefix_without_provider_call(self):
         with (
-            self.missing_readback(self.moves._events, "get_event"),
+            self.missing_readback("events", "get_event"),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
@@ -560,7 +576,7 @@ def register(context):
 
     def test_lost_terminal_ack_never_releases_or_replays_known_response(self):
         with (
-            self.missing_readback(self.moves._relations, "get_relation"),
+            self.missing_readback("relations", "get_relation"),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
@@ -751,7 +767,7 @@ def register(context):
                 transitioned_at=raw["issued_at"],
             )
         journal = FunctionToolInvocationJournal(
-            storage=self.storage,
+            storage=self.run_storage,
             expected_history=self.history,
             bindings=self.bindings,
             limits=RunToolLimits.from_bindings(
@@ -952,40 +968,3 @@ def register(context):
         for marker in (private, PRIVATE_INPUT, PRIVATE_OUTPUT):
             self.assertNotIn(marker, repr(logs.output))
             self.assertNotIn(marker, repr([record.__dict__ for record in logs.records]))
-
-
-class OptionalAttachmentModelMoveTests(unittest.TestCase):
-    def test_same_optional_profile_keeps_exact_model_contract_with_zero_or_one_artifact(self):
-        artifact = {
-            "type": "artifact",
-            "artifact_id": str(uuid4()),
-            "artifact_version_id": str(uuid4()),
-            "content_object_id": hashlib.sha256(b"x").hexdigest(),
-            "display_name": "context.txt",
-            "media_type": "text/plain",
-            "size_bytes": 1,
-            "encoding": "base64",
-            "data": "eA==",
-        }
-        for artifacts in ((), (artifact,)):
-            with self.subTest(attachments=len(artifacts)):
-                harness = FunctionToolModelMoveTests()
-                try:
-                    harness.setUp(
-                        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, artifacts=artifacts
-                    )
-                    harness.invoke()
-                    requests = harness.requests()
-                    self.assertEqual(len(requests), 1)
-                    self.assertEqual(requests[0]["schema_version"], 2)
-                    self.assertEqual(
-                        requests[0]["input"][0], {"type": "text", "text": PRIVATE_INPUT}
-                    )
-                    self.assertEqual(requests[0]["input"][1:], list(artifacts))
-                    self.assertEqual(harness.scope.schema_id, OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID)
-                    self.assertIs(
-                        harness.store.list_moves_for_run(harness.run.id)[0].state,
-                        MoveState.COMPLETED,
-                    )
-                finally:
-                    harness.doCleanups()

@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness import (
     durable as currentness_durable,
 )
@@ -16,6 +18,7 @@ from branespace.app.services.agents.tools.authority import admission as admissio
 from branespace.app.services.agents.tools.authority import execution_facts as facts_module
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
+    FunctionToolLeafScope,
     FunctionToolRunAdmission,
 )
 from branespace.app.services.agents.tools.authority.execution_facts import (
@@ -31,24 +34,30 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.disclosure import (
     sequential_function_tool_context_egress_scope_v5,
+)
+from branespace.kernel.domain.tools.agent.authority.read_authority import (
+    TypedToolReadAuthorityScope,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
     ModelToolsAuthorityScope,
 )
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.contract.tools.agent.test_run_approvals import approval_payload
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools.admission import test_run_admission as fixture
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _initialize,
     _initialized_home,
 )
-from tests.support.substrate.home import sqlite_session_arguments
 
 
 class FunctionToolExecutionFactsTests(unittest.TestCase):
@@ -150,12 +159,105 @@ class FunctionToolExecutionFactsTests(unittest.TestCase):
 
 
 class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
-    # Reuse fixture behavior without inheriting and rerunning its unrelated tests.
-    setUp = fixture.FunctionToolRunAdmissionTests.setUp
-    current_boundary = fixture.FunctionToolRunAdmissionTests.current_boundary
     authority_rows = fixture.FunctionToolRunAdmissionTests.authority_rows
-    grant = fixture.FunctionToolRunAdmissionTests.grant
-    derive = fixture.FunctionToolRunAdmissionTests.derive
+
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        initialize_selected_core(home)
+        self.provider = self.enterContext(select_core_storage(home)).conversation_storage()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.history = session.history.current()
+        self.run_storage = RunStorage(self.provider, self.history)
+        self.addCleanup(self.run_storage.close)
+        with self.run_storage.write("fixture_runtime") as phase:
+            runtime = RuntimeService(
+                runtime=phase.session.runtime,
+                events=phase.session.events,
+                transactions=phase.session.transactions,
+            )
+            job = runtime.create_job_in_current_transaction(
+                scope=phase.scope,
+                job_type="agent.run.v1",
+                payload={"schema_version": 1},
+                actor_id="local.node.operator",
+            )
+            runtime.transition_job_in_current_transaction(
+                scope=phase.scope,
+                job_id=job.id,
+                state=JobState.RUNNING,
+                actor_id="local.node.operator",
+            )
+            run = runtime.create_run_in_current_transaction(
+                scope=phase.scope,
+                job_id=job.id,
+                actor_id="local.node.operator",
+            )
+            runtime.transition_run_in_current_transaction(
+                scope=phase.scope,
+                run_id=run.id,
+                state=RunState.RUNNING,
+                actor_id="local.node.operator",
+            )
+            move = runtime.create_move_in_current_transaction(
+                scope=phase.scope,
+                run_id=run.id,
+                move_type="agent.run.model_inference.v1",
+                payload={"schema_version": 1},
+                actor_id="local.node.operator",
+            )
+            for state in (MoveState.RUNNING, MoveState.COMPLETED):
+                runtime.transition_move_in_current_transaction(
+                    scope=phase.scope,
+                    move_id=move.id,
+                    state=state,
+                    actor_id="local.node.operator",
+                )
+        self.prepared = ToolOperationApproval(
+            approval_payload()
+            | {
+                "job_id": job.id,
+                "run_id": run.id,
+                "source_model_move_id": move.id,
+            }
+        )
+        self.outer, self.bindings, self.evidence = fixture.registered_evidence()
+        scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
+        self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
+        self.calls = []
+        self.boundary_failure = False
+        self.gate = self.new_gate()
+        self.addCleanup(self.gate.close)
+
+    def current_boundary(self, scope, selected_bindings, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
+        self.assertTrue(set(selected_bindings) <= {item.digest for item in self.bindings.bindings})
+        self.calls.append("outer_worker_and_selected_provider_currentness")
+        if self.boundary_failure:
+            raise ValueError("private-boundary-diagnostic")
+        return self.evidence
+
+    def grant(self):
+        with self.run_storage.write("fixture_grants") as phase:
+            grants = ScopedPermissionGrantService(
+                grants=phase.session.scoped_permissions,
+                events=phase.session.events,
+                transactions=phase.session.transactions,
+            )
+            for capability, risk, authority in self.authority_rows():
+                grants.grant_in_current_transaction(
+                    scope=phase.scope,
+                    caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
+                    capability_name=capability,
+                    risk_class=risk,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope=authority.payload,
+                    authority_scope_digest=authority.digest,
+                    actor_id="fixture.operator",
+                )
+
+    def derive(self):
+        with self.run_storage.write("fixture_derive") as phase:
+            return self.gate.derive_requirements(phase=phase, scope=phase.scope)
 
     def new_gate(self, execution_facts=None):
         return FunctionToolRunAdmission(
@@ -166,7 +268,8 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
             leaf_scopes=(self.leaf,),
             read_current_boundary=self.current_boundary,
             execution_facts=execution_facts,
-            **sqlite_session_arguments(self.connection, self.transactions),
+            storage=self.run_storage,
+            expected_history=self.history,
         )
 
     def use_admitted_facts(self):
@@ -176,8 +279,10 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
         return facts
 
     def release(self):
-        with self.transactions.transaction() as scope:
-            self.gate.require_model_release(scope=scope, source_binding_digests=())
+        with self.run_storage.write("fixture_model_release") as phase:
+            self.gate.require_model_release(
+                phase=phase, scope=phase.scope, source_binding_digests=()
+            )
 
     def test_cold_handoffs_derive_scopes_but_hot_releases_reuse_expected_bytes(self):
         with patch.object(
@@ -190,18 +295,22 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
             self.grant()
             self.derive()
             fresh_payloads = []
-            grant_store = type(self.gate._storage.scoped_permissions)
-            read_grant = grant_store.get
+            with self.run_storage.read("fixture_grant_type") as phase:
+                grant_store = type(phase.session.scoped_permissions)
+            read_grant = grant_store.get_current_with_event_revision
 
             def read(store, **key):
-                record = read_grant(store, **key)
+                observed = read_grant(store, **key)
+                record, _ = observed
                 if record is not None:
                     fresh_payloads.append(record.authority_scope)
-                return record
+                return observed
 
             before = len(self.calls)
             with (
-                patch.object(grant_store, "get", autospec=True, side_effect=read),
+                patch.object(
+                    grant_store, "get_current_with_event_revision", autospec=True, side_effect=read
+                ),
                 patch.object(
                     admission_module, "canonical_json_bytes", wraps=canonical_json_bytes
                 ) as encode,
@@ -245,11 +354,13 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
         self.derive()
         self.release()
         authority = self.gate.context_egress_scope
-        with self.transactions.transaction() as scope:
+        with self.run_storage.write("fixture_revoke") as phase:
             ScopedPermissionGrantService(
-                grants=self.grants, events=self.storage.events, transactions=self.transactions
+                grants=phase.session.scoped_permissions,
+                events=phase.session.events,
+                transactions=phase.session.transactions,
             ).revoke_in_current_transaction(
-                scope=scope,
+                scope=phase.scope,
                 caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
                 capability_name="model.infer",
                 risk_class=RiskClass.HIGH,
@@ -270,9 +381,10 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
         )
         with self.assertRaises(FunctionToolAdmissionError):
             self.release()
-        self.assertEqual(
-            len(self.runtime_store.list_moves_for_run(self.prepared.payload["run_id"])), 1
-        )
+        with self.run_storage.read("fixture_moves") as phase:
+            self.assertEqual(
+                len(phase.session.runtime.list_moves_for_run(self.prepared.payload["run_id"])), 1
+            )
 
     def test_admitted_digest_does_not_replace_live_binding_or_owner_custody_check(self):
         facts = self.use_admitted_facts()
@@ -306,9 +418,17 @@ class FunctionToolDurableLineageTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.binding = SequentialAgentRunBinding(function_session_binding())
-        initialized = _initialize(_initialized_home(Path(temporary.name)), binding=self.binding)
+        app_home = _initialized_home(Path(temporary.name))
+        selected = self.enterContext(select_core_storage(app_home))
+        initialized = _initialize(
+            app_home, binding=self.binding, storage_provider=selected.conversation_storage()
+        )
         self.assertIsNotNone(initialized.custody)
         self.claim = initialized.custody.claim_for_worker_launch()
+        self.lineage = currentness_durable.SequentialRunLineage(
+            self.claim.job, self.claim.run, self.claim.delegation,
+            self.binding, self.claim.authority_scope,
+        )
 
     def matches(self, **overrides):
         arguments = dict(
@@ -321,17 +441,47 @@ class FunctionToolDurableLineageTests(unittest.TestCase):
             run=self.claim.run,
             delegation=self.claim.delegation,
         )
-        return currentness_durable._lineage_matches(**(arguments | overrides))
+        return self.lineage.matches(**(arguments | overrides))
 
-    def test_each_lineage_check_validates_job_and_current_binding_once(self):
+    def test_lineage_checks_compare_captured_values_without_rebuilding_binding(self):
         with patch.object(
             metadata_module,
             "validate_sequential_agent_run_binding",
             wraps=metadata_module.validate_sequential_agent_run_binding,
         ) as validate_binding:
-            for check in range(1, 4):
+            for _ in range(3):
                 self.assertTrue(self.matches())
-                self.assertEqual(validate_binding.call_count, 2 * check)
+            validate_binding.assert_not_called()
+
+    def test_capture_rejects_inconsistent_job_binding_and_delegation(self):
+        payload = to_json_compatible(self.claim.job.payload)
+        payload["binding_digest"] = "sha256:" + "0" * 64
+        with self.assertRaises(ValueError):
+            currentness_durable.SequentialRunLineage(
+                replace(self.claim.job, payload=payload), self.claim.run,
+                self.claim.delegation, self.binding, self.claim.authority_scope,
+            )
+        with self.assertRaises(ValueError):
+            currentness_durable.SequentialRunLineage(
+                self.claim.job, replace(self.claim.run, job_id=str(uuid4())),
+                self.claim.delegation, self.binding, self.claim.authority_scope,
+            )
+
+    def test_captured_and_current_metadata_cannot_rebase_the_fixed_lineage(self):
+        payload = to_json_compatible(self.claim.job.payload)
+        payload["invocation_id"] = str(uuid4())
+        changed = replace(self.claim.job, payload=payload)
+        self.assertFalse(self.matches(job=changed, captured_job=changed))
+        self.assertFalse(self.matches(captured_job=changed))
+        self.assertTrue(self.matches())
+
+    def test_lineage_does_not_cache_lifecycle_state_or_permission(self):
+        # State is deliberately outside the fixed coordinates. The currentness
+        # owner must independently reject a stopped Run or a revoked grant.
+        self.assertTrue(self.matches(
+            job=replace(self.claim.job, state=JobState.CANCELLED),
+            run=replace(self.claim.run, state=RunState.CANCELLED),
+        ))
 
     def test_later_checks_reject_changed_binding_and_each_durable_digest(self):
         self.assertTrue(self.matches())

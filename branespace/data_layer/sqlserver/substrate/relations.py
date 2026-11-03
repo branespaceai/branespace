@@ -52,15 +52,17 @@ class SQLServerRelationStore:
         participants = tuple(participants)
         validate_relation_participants(participants)
         with self._transactions.savepoint():
-            execute(
+            returned = row(
                 self._connection,
-                (
-                    "INSERT INTO relations (id,relation_type,source_event_id,weight,schema_vers"
-                    "ion) VALUES (%(id)s,%(relation_type)s,%(event_id)s,%(weight)s,%(schema_ver"
-                    "sion)s)"
-                ),
+                "DECLARE @created TABLE (created_at nvarchar(24)); "
+                "INSERT INTO relations (id,relation_type,source_event_id,weight,schema_version) "
+                "OUTPUT INSERTED.created_at INTO @created "
+                "VALUES (%(id)s,%(relation_type)s,%(event_id)s,%(weight)s,%(schema_version)s); "
+                "SELECT created_at FROM @created",
                 parameters,
             )
+            if returned is None:
+                raise BraneValidationError("relation was not persisted.")
             for participant in participants:
                 execute(
                     self._connection,
@@ -77,9 +79,74 @@ class SQLServerRelationStore:
                         "target_id": participant.target_id,
                     },
                 )
-        result = self.get_relation(relation_id)
-        if result is None:
-            raise BraneValidationError("relation was not persisted.")
+        return Relation(
+            id=parameters["id"],
+            relation_type=parameters["relation_type"],
+            source_event_id=parameters["event_id"],
+            created_at=returned["created_at"],
+            weight=parameters["weight"],
+            schema_version=parameters["schema_version"],
+            participants=participants,
+        )
+
+    def read_matches(self, selectors):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+
+        self._transactions.require_readable(self._connection)
+        return read_relation_matches(
+            self._connection, selectors, dialect='sqlserver', decode=_relation
+        )
+
+    def get_relations(self, relation_ids) -> dict[str, Relation]:
+        """Read exact graph witnesses in bounded sets within the caller's snapshot."""
+        self._transactions.require_readable(self._connection)
+        identities = tuple(
+            dict.fromkeys(require_non_empty("relation_id", value) for value in relation_ids)
+        )
+        result = {}
+        query = (
+            "SELECT r.id,r.relation_type,r.source_event_id,r.created_at,r.weight,r.schema_version,"
+            "p.role,p.target_type,p.target_id,p.position FROM relations r "
+            "LEFT JOIN relation_participants p ON p.relation_id=r.id "
+            "WHERE r.id IN ({}) ORDER BY r.id,p.position"
+        )
+        for offset in range(0, len(identities), 500):
+            batch = identities[offset : offset + 500]
+            parameters = {f"id{index}": value for index, value in enumerate(batch)}
+            placeholders = ",".join("%(" + name + ")s" for name in parameters)
+            found = rows(self._connection, query.format(placeholders), parameters)
+            grouped = {}
+            for found_row in found:
+                record, participants = grouped.setdefault(
+                    found_row["id"],
+                    (
+                        {
+                            key: found_row[key]
+                            for key in (
+                                "id",
+                                "relation_type",
+                                "source_event_id",
+                                "created_at",
+                                "weight",
+                                "schema_version",
+                            )
+                        },
+                        [],
+                    ),
+                )
+                if found_row["position"] is not None:
+                    participants.append(
+                        {
+                            key: found_row[key]
+                            for key in ("role", "target_type", "target_id", "position")
+                        }
+                    )
+            result.update(
+                {
+                    identity: _relation(record, participants)
+                    for identity, (record, participants) in grouped.items()
+                }
+            )
         return result
 
     def get_relation(self, relation_id: str) -> Relation | None:

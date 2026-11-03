@@ -46,7 +46,7 @@ class MemoryCorpusOperationBinding:
         ):
             raise unavailable()
 
-    def open(self, prepared, *, require_authority):
+    def open(self, prepared, *, require_authority, require_session_authority=None):
         if (
             self.owner.plugin_id != prepared.binding.provider_plugin_id
             or self.operation_binding_digest != prepared.binding.operation_binding_digest
@@ -63,6 +63,7 @@ class MemoryCorpusOperationBinding:
             causal_exclusion_id=self.causal_exclusion_id,
             observation=self.observation,
             require_authority=require_authority,
+            require_session_authority=require_session_authority,
         )
         return controller.__enter__()
 

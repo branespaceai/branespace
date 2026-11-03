@@ -14,8 +14,19 @@ class NotificationCenterNotFound(Exception):
 
 
 class NotificationCenterEndpoint(Protocol):
-    def notifications(self, *, limit: int, before: str | None, include_dismissed: bool) -> dict: ...
+    def notifications(
+        self,
+        *,
+        limit: int,
+        before: str | None,
+        include_dismissed: bool,
+        attention_filter: str | None = None,
+    ) -> dict: ...
 
     def attention(self, *, notification_id: str, action: str) -> dict: ...
+
+    def attention_batch(
+        self, *, action: str, through_revision: int, before: str | None
+    ) -> dict: ...
 
     def background_work(self, *, limit: int, cursor: str | None) -> dict: ...

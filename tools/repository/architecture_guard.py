@@ -15,10 +15,10 @@ from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
 if __package__ in (None, ""):
-    from layout_conventions import reviewed_convention_files
+    from layout_conventions import reviewed_convention_files, reviewed_mixed_layout
     from repository_paths import OwnedDirectory, inspect_owned_directories
 else:
-    from .layout_conventions import reviewed_convention_files
+    from .layout_conventions import reviewed_convention_files, reviewed_mixed_layout
     from .repository_paths import OwnedDirectory, inspect_owned_directories
 
 OWNED_DIRECTORY_ENTRY_LIMIT: Final = 15
@@ -604,7 +604,13 @@ def evaluate_architecture(
             )
         ordinary_files = set(directory.files) - STRUCTURAL_PYTHON_MODULES
         ordinary_files -= reviewed_convention_files(directory.path, current_date)
-        if ordinary_files and directory.directories:
+        if (
+            ordinary_files
+            and directory.directories
+            and not reviewed_mixed_layout(
+                directory.path, directory.files, directory.directories, current_date
+            )
+        ):
             errors.append(
                 Finding(
                     "error",
@@ -669,7 +675,9 @@ def evaluate_architecture(
                         f"{child_count} direct children require an exact reviewed budget",
                     )
                 )
-        if package.shape == "mixed":
+        if package.shape == "mixed" and not reviewed_mixed_layout(
+            package.path, package.direct_modules, package.child_packages, current_date
+        ):
             warnings.append(
                 Finding(
                     "warning",

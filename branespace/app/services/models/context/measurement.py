@@ -109,6 +109,11 @@ class ModelMeasurementSession:
         )
 
     def prepare(self, payload, *, requested_context_tokens=None):
+        """Own the native disclosure and result checks for this one preparation.
+
+        Compaction callers need no surrounding model-admission wrapper. They
+        may reuse an exact returned plan as data; generation still uses dispatch.
+        """
         self._guard()
         if selected_model_id(payload) != selected_model_id(self.envelope.payload):
             raise ContextBudgetError("model changed during context preparation")
@@ -157,7 +162,11 @@ class ModelMeasurementSession:
 
     def require_dispatch(self, prepared):
         self._guard()
-        if self._plan is not prepared:
+        self.require_prepared_identity(prepared)
+
+    def require_prepared_identity(self, prepared):
+        """Pure ownership of an existing plan; never permission to disclose it."""
+        if self._invalidated or self._plan is not prepared:
             raise ContextBudgetError("native request was not prepared by this operation")
 
     def validate_connection(self, record):

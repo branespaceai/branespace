@@ -612,6 +612,7 @@ class FunctionToolSubmissionTests(unittest.TestCase):
             app_home=self.f.profile.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(self.sessions.close)
         created = self.sessions.create_session(
             command_origin="local.cli",
             authority_scope=f"app_home:{self.sessions.app_home}",

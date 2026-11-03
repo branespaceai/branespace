@@ -46,11 +46,9 @@ class MountedRoutingInvocationTests(unittest.TestCase):
             runtime=binding.runtime,
             storage_provider=fixture.storage_provider,
             caller_plugin_id=binding.plugin_id,
-            provider_id=record.document.compaction_provider_id,
-            plugin_id=record.document.compaction_provider_plugin_id,
             command_origin="local.http",
-            require_current=source.context_owner.require_current,
-            profile_record=record,
+            read_model_current=lambda request: (source.context_owner.require_current(), None)[1],
+            context_owner=source.context_owner,
         )
         replace_plugin_settings(
             home=fixture.home,

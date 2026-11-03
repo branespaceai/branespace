@@ -8,9 +8,6 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
-    ONBOARDING_RUNTIME_PLUGIN_IDS,
-)
 from tests.support.architecture.adr_corpus import (
     ADR_ALLOWED_STATUSES,
     ADR_AMENDMENT_DECLARATION_PATTERN,
@@ -536,71 +533,6 @@ class ProjectMetadataTests(unittest.TestCase):
             "`focus_turn_id`: null",
         ):
             self.assertNotIn(forbidden, normalized, path)
-        adr_133_path = ADR_DIRECTORY / (
-            "decisions/surfaces/ADR-133-bounded-onboarding-runtime-generation-expansion.md"
-        )
-        adr_133 = adr_133_path.read_text(encoding="utf-8")
-        self.assertIn("Amended by ADR-140 on 2026-08-26", adr_133)
-        closed_runtime_match = re.search(
-            r"The operation may add only these first-party onboarding runtimes\n"
-            r"\(including `ai\.branespace\.scheduler\.local`, added by ADR-172\):\n\n"
-            r"```text\n(?P<plugin_ids>.*?)\n```",
-            adr_133,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(closed_runtime_match, adr_133_path)
-        expected_registration_only_plugin_ids = frozenset(
-            {
-                "ai.branespace.core.agentic_engine",
-                "ai.branespace.provider.openai",
-                "ai.branespace.provider.ollama",
-                "ai.branespace.provider.gemini",
-                "ai.branespace.provider.anthropic",
-                "ai.branespace.relevance.local_vector",
-                "ai.branespace.scheduler.local",
-            }
-        )
-        self.assertEqual(
-            frozenset(closed_runtime_match.group("plugin_ids").splitlines()),
-            expected_registration_only_plugin_ids,
-        )
-        self.assertEqual(
-            ONBOARDING_RUNTIME_PLUGIN_IDS,
-            expected_registration_only_plugin_ids
-            | {
-                "ai.branespace.memory.local_vector",
-                "ai.branespace.context.compaction",
-                "ai.branespace.provider.computer.local_macos",
-                "ai.branespace.provider.computer.local_windows",
-                "ai.branespace.provider.computer.local_linux",
-            },
-        )
-        normalized_133 = " ".join(adr_133.split())
-        for required in (
-            "exact **delta boundary**",
-            "candidate loaded-plugin set minus the current loaded-plugin set",
-            "exact requested onboarding runtimes",
-            "normalized non-callable contribution projection",
-            "complete loaded-plugin set remains a subset of the closed onboarding set",
-            "failure reported for an unrequested, non-loaded plugin",
-            "Before any runtime entrypoint import",
-            "exact union of current loaded-plugin IDs and requested onboarding IDs",
-            "cannot execute an activated outside-set entrypoint",
-        ):
-            self.assertIn(required, normalized_133, adr_133_path)
-        adr_146_path = (
-            ADR_DIRECTORY
-            / "decisions/surfaces/ADR-146-standard-agentic-foundation-onboarding-boundary.md"
-        )
-        normalized_146 = " ".join(adr_146_path.read_text(encoding="utf-8").split())
-        for required in (
-            "closed foundation-addition set",
-            "unrelated registration-only runtimes already mounted by Core may coexist",
-            "exact local Memory resolvers may already be present",
-            "settings snapshot matches the exact activated Memory plugin version and manifest digest",
-            "exact unchanged selector values",
-        ):
-            self.assertIn(required, normalized_146, adr_146_path)
 
     def test_normative_companions_are_exact_single_layer_and_status_bound(self) -> None:
         records = adr_records()

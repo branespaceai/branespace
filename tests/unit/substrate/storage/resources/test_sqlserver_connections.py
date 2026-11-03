@@ -1,0 +1,590 @@
+"""SQL Server ownership control-flow checks; native reset proof runs separately."""
+
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from branespace.data_layer.sqlserver.database.connection import (
+    SQLServerCleanupReceipt,
+    SQLServerConnection,
+    SQLServerDestination,
+)
+from branespace.data_layer.sqlserver.transactions import ownership
+from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.data_layer.transactions.connections import ConnectionOpenCleanupError
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+    CoreStoreIdentity,
+)
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+class _Cursor:
+    description = None
+
+    def __init__(self):
+        self.closed = False
+        self.executions = 0
+
+    def execute(self, *_args):
+        if self.closed:
+            raise RuntimeError("Closed fixture cursor")
+        self.executions += 1
+        return self
+
+    def fetchone(self):
+        return None
+
+    def nextset(self):
+        return False
+
+    def close(self):
+        self.closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+class _Native:
+    autocommit = True
+
+    def __init__(self):
+        self.closed = False
+        self.cursors = []
+
+    def cursor(self):
+        if self.closed:
+            raise RuntimeError("Closed fixture connection")
+        cursor = _Cursor()
+        self.cursors.append(cursor)
+        return cursor
+
+    def close(self):
+        self.closed = True
+
+
+class SQLServerConnectionOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        self.secret = "synthetic-first-credential"
+        self.binding_reads = 0
+        self.destination = SQLServerDestination(
+            "127.0.0.1", 1433, "fixture", "dbo", "runtime", self.credential, local_tcp=True
+        )
+        self.native = []
+        self.opened_bindings = []
+        self.enterContext(patch.object(ownership, "open_connection", self.open_connection))
+        self.enterContext(patch.object(ownership, "row", self.native_state))
+        self.reset = self.enterContext(patch.object(ownership, "_configure_session"))
+        self.owner = ownership.SQLServerRuntimeConnections(self.destination)
+
+    def tearDown(self):
+        if not self.owner.state().closing:
+            self.owner.close()
+
+    def credential(self):
+        self.binding_reads += 1
+        return self.secret
+
+    def test_provider_factories_withhold_failed_native_cleanup_and_preserve_body(self):
+        from contextlib import suppress
+
+        from branespace.data_layer.sqlserver.agents.composition import provider as composition
+        from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+
+        from .fixture import assert_provider_cleanup_boundary
+
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        history = CoreHistoryAdmission(identity, identity.history_id)
+
+        @contextmanager
+        def open_session(entry, readonly):
+            resources = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
+            provider = composition.SQLServerConversationProofProvider(
+                self.destination, identity.store_id, expected_history=history, connections=resources
+            )
+            try:
+                with (
+                    patch.object(composition, "require_current_session_admission", return_value=history),
+                    getattr(provider, entry)(readonly=readonly) as yielded,
+                ):
+                    session = getattr(yielded, "_session", yielded)
+
+                    def fail_close():
+                        self.native[-1].close = Mock(side_effect=OSError("native close failed"))
+
+                    yield session, fail_close
+            finally:
+                with suppress(CoreStorageUnavailable):
+                    resources.close()
+
+        assert_provider_cleanup_boundary(self, open_session)
+
+    @contextmanager
+    def open_connection(self, destination, *, strict_cleanup, cleanup_receipt=None):
+        self.assertTrue(strict_cleanup)
+        self.opened_bindings.append(destination.password())
+        native = _Native()
+        self.native.append(native)
+        connection = SQLServerConnection(native, destination)
+        connection._principal = destination.user
+        connection._native_identity = (5, 2, b"runtime", len(self.native))
+        try:
+            yield connection
+        finally:
+            native.close()
+            if cleanup_receipt is not None:
+                cleanup_receipt.confirmed = True
+
+    def native_state(self, connection, _sql):
+        self.assertIs(type(connection), SQLServerConnection)
+        return dict(
+            depth=0,
+            state=0,
+            db="fixture",
+            principal="runtime",
+            login="runtime",
+            namespace="dbo",
+            implicit_transactions=0,
+            database_id=5,
+            user_id=2,
+            login_sid=b"runtime",
+            session_id=connection._native_identity[3],
+        )
+
+    def test_foreign_destination_is_rejected_before_binding_or_transport(self):
+        for destination in (
+            replace(self.destination, database="foreign"),
+            replace(self.destination, user="foreign"),
+            replace(self.destination, password=lambda: "synthetic-other-credential"),
+        ):
+            with (
+                self.subTest(destination=destination.database),
+                self.assertRaises(ConversationStorageError),
+                self.owner.borrow(destination),
+            ):
+                self.fail("A foreign destination borrowed the selected owner.")
+        self.assertEqual(self.binding_reads, 0)
+        self.assertEqual(self.native, [])
+        self.assertEqual(self.owner.state().owned, 0)
+
+    def test_replaced_provider_cannot_retain_an_owner_for_another_destination(self):
+        from branespace.data_layer.sqlserver.agents.composition.provider import (
+            SQLServerConversationProofProvider,
+        )
+
+        provider = SQLServerConversationProofProvider(
+            self.destination, str(uuid4()), connections=self.owner
+        )
+        foreign = replace(provider, destination=replace(self.destination, database="foreign"))
+        with self.assertRaises(ConversationStorageError), foreign.session(readonly=True):
+            self.fail("A replaced provider opened the previous destination.")
+        reader = foreign.preparation_reader()
+        with self.assertRaises(ConversationStorageError), reader._open():
+            self.fail("A foreign confirmation reader opened the previous destination.")
+        reader.close()
+        self.assertEqual(self.binding_reads, 0)
+        self.assertEqual(self.native, [])
+
+    def test_bound_owner_rejects_replaced_or_missing_selection_pins_before_binding(self):
+        revision, history = object(), object()
+        owner = ownership.SQLServerRuntimeConnections(
+            self.destination, expected_revision=revision, expected_history=history
+        )
+        self.addCleanup(owner.close)
+        for requested in (
+            {},
+            {"expected_revision": object(), "expected_history": history},
+            {"expected_revision": revision, "expected_history": object()},
+        ):
+            with (
+                self.assertRaises(ConversationStorageError),
+                owner.borrow(self.destination, **requested),
+            ):
+                self.fail("A different selection used the retained owner.")
+        self.assertEqual(self.binding_reads, 0)
+        self.assertEqual(self.native, [])
+        with owner.borrow(
+            self.destination, expected_revision=revision, expected_history=history, readonly=True
+        ):
+            pass
+        self.assertEqual(len(self.native), 1)
+
+    def test_explicit_unbound_owner_allows_fresh_logical_selection_pins(self):
+        for _ in range(2):
+            with self.owner.borrow(
+                self.destination,
+                expected_revision=object(),
+                expected_history=object(),
+                readonly=True,
+            ):
+                pass
+        self.assertEqual(len(self.native), 1)
+
+    def test_warm_borrows_reuse_physical_transport_with_new_logical_owners(self):
+        with self.owner.borrow(self.destination, readonly=True) as first:
+            unit = SQLServerUnitOfWork(first, readonly=True)
+            native = first.native_for_validation()
+        with self.owner.borrow(self.destination, readonly=True) as second:
+            self.assertIs(second.native_for_validation(), native)
+            self.assertIsNot(second, first)
+            with self.assertRaises(TransactionScopeError):
+                unit._require_idle()
+        self.assertEqual(len(self.native), 1)
+        self.assertEqual(self.binding_reads, 2)
+        self.assertEqual(self.owner.state().idle, 1)
+        self.assertEqual(self.reset.call_count, 2)
+
+    def test_fixed_read_cleanup_returns_without_reobserving_or_resetting(self):
+        from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
+
+        with patch.object(ownership, "row", side_effect=AssertionError("redundant idle query")):
+            for _ in range(2):
+                receipt = SQLServerCleanupReceipt()
+                with self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection:
+                    with _snapshot(SQLServerUnitOfWork(connection, readonly=True)):
+                        pass
+                    self.assertFalse(receipt.confirmed)
+                self.assertTrue(receipt.confirmed)
+        self.assertEqual(len(self.native), 1)
+        self.assertEqual(self.owner.state().idle, 1)
+        self.reset.assert_not_called()
+
+    def test_fixed_read_cleanup_cannot_cover_activity_before_or_after_its_program(self):
+        from branespace.data_layer.sqlserver.database.connection import owned_cursor
+        from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
+
+        for before in (True, False):
+            with self.subTest(before=before), self.owner.borrow(self.destination, readonly=True) as connection:
+                def activity():
+                    with owned_cursor(connection) as cursor:
+                        cursor.execute("SET ROWCOUNT 1")
+
+                if before:
+                    activity()
+                with _snapshot(SQLServerUnitOfWork(connection, readonly=True)):
+                    pass
+                if not before:
+                    activity()
+        self.assertEqual(self.reset.call_count, 2)
+
+    def test_fixed_read_cleanup_does_not_survive_the_original_borrow(self):
+        from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
+
+        with (self.owner.borrow(self.destination, readonly=True) as connection,
+              _snapshot(SQLServerUnitOfWork(connection, readonly=True))):
+            pass
+        self.reset.assert_not_called()
+        with self.owner.borrow(self.destination, readonly=True):
+            pass
+        self.assertEqual(len(self.native), 1)
+        self.reset.assert_called_once()
+
+    def test_raw_exposure_after_fixed_read_discards_the_transport(self):
+        from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
+
+        with self.owner.borrow(self.destination, readonly=True) as connection:
+            with _snapshot(SQLServerUnitOfWork(connection, readonly=True)):
+                pass
+            self.assertIs(connection.native_for_validation()._native, self.native[0])
+        self.assertTrue(self.native[0].closed)
+        self.assertEqual(self.owner.state().idle, 0)
+        self.reset.assert_not_called()
+
+    def test_failed_fixed_cleanup_never_releases_or_reuses_the_transport(self):
+        from branespace.data_layer.sqlserver.transactions import fixed_reads
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        control = fixed_reads._control
+        def failed(connection, statement):
+            control(connection, statement)
+            if statement == fixed_reads._END:
+                raise OSError("lost native cleanup reply")
+
+        receipt = SQLServerCleanupReceipt()
+        with (self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection,
+              patch.object(fixed_reads, "_control", failed),
+              self.assertRaises(TransactionRollbackOutcomeUnknownError),
+              fixed_reads._snapshot(SQLServerUnitOfWork(connection, readonly=True))):
+            pass
+        self.assertFalse(receipt.confirmed)
+        self.assertTrue(self.native[0].closed)
+        self.assertEqual(self.owner.state().idle, 0)
+        self.reset.assert_not_called()
+
+    def test_captured_methods_and_unclosed_cursor_cannot_escape_their_borrow(self):
+        with self.owner.borrow(self.destination, readonly=True) as first:
+            cursor = first.cursor()
+            execute, new_cursor = cursor.execute, first.cursor
+        self.assertTrue(self.native[0].cursors[0].closed)
+        with self.owner.borrow(self.destination, readonly=True) as second:
+            for action in (lambda: execute("SELECT 1"), new_cursor, lambda: first.autocommit):
+                with self.assertRaises(TransactionScopeError):
+                    action()
+            with second.cursor() as current:
+                current.execute("SELECT 1")
+        self.assertEqual(len(self.native), 2)
+
+    def test_captured_connection_method_is_fenced_when_same_transport_is_reassigned(self):
+        with self.owner.borrow(self.destination, readonly=True) as first:
+            new_cursor = first.cursor
+        with (
+            self.owner.borrow(self.destination, readonly=True),
+            self.assertRaises(TransactionScopeError),
+        ):
+            new_cursor()
+        self.assertEqual(len(self.native), 1)
+
+    def test_raw_native_exposure_discards_transport(self):
+        with self.owner.borrow(self.destination, readonly=True) as connection:
+            self.assertIs(connection.native_for_validation()._native, self.native[0])
+        self.assertTrue(self.native[0].closed)
+        self.assertEqual(self.owner.state().owned, 0)
+        self.reset.assert_not_called()
+
+    def test_changed_binding_discards_old_idle_handle_before_opening(self):
+        with self.owner.borrow(self.destination, readonly=True):
+            pass
+        self.secret = "synthetic-second-credential"
+        with self.owner.borrow(self.destination, readonly=True):
+            pass
+        self.assertEqual(self.opened_bindings, ["synthetic-first-credential", self.secret])
+        self.assertTrue(self.native[0].closed)
+        self.assertEqual(self.binding_reads, 2)
+
+    def test_unavailable_fresh_credential_cannot_reuse_authenticated_idle_handle(self):
+        with self.owner.borrow(self.destination, readonly=True):
+            pass
+        self.secret = None
+        with (
+            self.assertRaises(ConversationStorageError),
+            self.owner.borrow(self.destination, readonly=True),
+        ):
+            self.fail("Unavailable credential admitted reuse")
+        self.assertEqual(len(self.native), 1)
+        self.assertEqual(self.owner.state().active, 0)
+
+    def test_body_failure_discards_without_reset_and_preserves_original(self):
+        original = ValueError("synthetic body failure")
+        with (
+            self.assertRaises(ValueError) as raised,
+            self.owner.borrow(self.destination) as connection,
+        ):
+            unit = SQLServerUnitOfWork(connection)
+            raise original
+        self.assertIs(raised.exception, original)
+        self.assertTrue(self.native[0].closed)
+        self.assertFalse(unit.retire())
+        self.reset.assert_not_called()
+
+    def test_native_failure_keeps_the_existing_content_free_storage_error_boundary(self):
+        with (
+            self.assertRaises(ConversationStorageError) as raised,
+            self.owner.borrow(self.destination),
+        ):
+            raise ownership.NativeError("synthetic private native details")
+        self.assertNotIn("private", str(raised.exception))
+        self.assertTrue(self.native[0].closed)
+        self.reset.assert_not_called()
+
+    def test_swallowed_unknown_transaction_cannot_mark_transport_reusable(self):
+        with self.owner.borrow(self.destination) as connection:
+            unit = SQLServerUnitOfWork(connection)
+            unit._uncertain = True
+        self.assertTrue(self.native[0].closed)
+        self.assertEqual(self.owner.state().owned, 0)
+        self.reset.assert_not_called()
+
+    def test_reset_failure_preserves_completed_result_but_fences_admission_and_close(self):
+        self.reset.side_effect = OSError("synthetic reset failure")
+        completed = False
+        with self.owner.borrow(self.destination):
+            completed = True
+        self.assertTrue(completed)
+        self.assertTrue(self.native[0].closed)
+        self.assertEqual(self.owner.state().cleanup_failures, 1)
+        with self.assertRaises(CoreStorageUnavailable), self.owner.borrow(self.destination):
+            self.fail("Reset failure admitted another borrower")
+        with self.assertRaises(CoreStorageUnavailable):
+            self.owner.close()
+
+    def test_changed_native_namespace_is_not_reset_or_reused(self):
+        with (
+            patch.object(ownership, "row", return_value={"db": "foreign"}),
+            self.owner.borrow(self.destination, readonly=True),
+        ):
+            pass
+        self.assertEqual(self.owner.state().cleanup_failures, 1)
+        self.assertTrue(self.native[0].closed)
+        self.reset.assert_not_called()
+        with self.assertRaises(CoreStorageUnavailable):
+            self.owner.close()
+
+    def test_operator_owner_is_distinct_and_does_not_retain_connections(self):
+        operator = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
+        for _ in range(2):
+            with operator.borrow(self.destination, readonly=True):
+                pass
+        self.assertEqual(len(self.native), 2)
+        self.assertEqual(operator.state().owned, 0)
+        operator.close()
+
+    def test_nonretaining_cleanup_waits_for_exact_native_close_without_reset(self):
+        self.owner.close()
+        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
+        receipt = SQLServerCleanupReceipt()
+        with (
+            patch.object(ownership, "row", wraps=self.native_state) as observed,
+            self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection,
+        ):
+            SQLServerUnitOfWork(connection)
+            self.assertFalse(receipt.confirmed)
+        self.assertTrue(receipt.confirmed)
+        self.assertTrue(self.native[-1].closed)
+        self.assertEqual(self.owner.state().owned, 0)
+        self.assertIsNone(self.owner._structural_profile)
+        self.assertEqual(observed.call_count, 1)
+        self.reset.assert_not_called()
+
+    def test_nonretaining_close_failure_withholds_receipt_and_fences_owner(self):
+        self.owner.close()
+        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
+        receipt = SQLServerCleanupReceipt()
+        with self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection:
+            SQLServerUnitOfWork(connection)
+            self.native[-1].close = Mock(side_effect=OSError("synthetic close failure"))
+        self.assertFalse(receipt.confirmed)
+        self.assertEqual(self.owner.state().failed_closures, 1)
+        with self.assertRaises(CoreStorageUnavailable):
+            self.owner.close()
+
+    def test_nonretaining_unknown_transaction_is_not_certified_by_native_close(self):
+        self.owner.close()
+        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
+        receipt = SQLServerCleanupReceipt()
+        with self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection:
+            SQLServerUnitOfWork(connection)._uncertain = True
+        self.assertFalse(receipt.confirmed)
+        self.assertTrue(self.native[-1].closed)
+        self.reset.assert_not_called()
+
+    def test_nonretaining_active_native_transaction_withholds_receipt(self):
+        self.owner.close()
+        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
+        receipt = SQLServerCleanupReceipt()
+        with (
+            patch.object(ownership, "row", return_value={"depth": 1}),
+            self.owner.borrow(self.destination, readonly=True, cleanup_receipt=receipt) as connection,
+        ):
+            SQLServerUnitOfWork(connection)
+        self.assertFalse(receipt.confirmed)
+        self.assertEqual(self.owner.state().cleanup_failures, 1)
+        self.assertTrue(self.native[-1].closed)
+        self.reset.assert_not_called()
+        with self.assertRaises(CoreStorageUnavailable):
+            self.owner.close()
+
+
+class SQLServerSelectedOwnerCompositionTests(unittest.TestCase):
+    def test_personal_facets_and_confirmation_readers_share_one_lazy_owner(self):
+        from branespace.data_layer.sqlserver.database.destination import SQLServerCoreDestination
+        from branespace.data_layer.sqlserver.runtime.provider import compose_core_storage
+
+        destination = SQLServerDestination(
+            "127.0.0.1", 1433, "fixture", "dbo", "runtime", lambda: "synthetic", local_tcp=True
+        )
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "1" * 64)
+        revision = CoreStorageRevision(identity, 1, "1" * 64, identity.bootstrap_digest)
+        target = SimpleNamespace(
+            host=destination.host,
+            port=destination.port,
+            database=destination.database,
+            namespace=destination.namespace,
+            runtime=lambda _vault: destination,
+            operator=lambda _vault: replace(destination, user="operator"),
+        )
+        context = SimpleNamespace(
+            destination=b"fixture", credentials=object(), revision=revision, history=None
+        )
+        with patch.object(SQLServerCoreDestination, "from_bytes", return_value=target):
+            services = compose_core_storage(context)
+        owner = services.conversations.connections
+        self.assertEqual(owner._revision, revision)
+        self.assertIsNone(owner._history)
+        self.assertIs(services.configuration.connections, owner)
+        self.assertIs(services.statistics._connections, owner)
+        self.assertIs(services.browser_bindings._connections, owner)
+        self.assertIs(services.conversations.preparation_reader()._connections, owner)
+        self.assertIs(services.configuration.preparation_reader()._connections, owner)
+        self.assertEqual(owner.state().owned, 0)
+        services.close()
+        self.assertTrue(owner.state().closed)
+
+
+class SQLServerFailedOpenCleanupTests(unittest.TestCase):
+    def test_standalone_recovery_cleanup_uses_only_its_operation_exception(self):
+        from branespace.data_layer.sqlserver.database import connection
+
+        from .fixture import assert_standalone_recovery_cleanup
+
+        destination = SQLServerDestination(
+            "127.0.0.1", 1433, "fixture", "dbo", "runtime", lambda: "synthetic", local_tcp=True
+        )
+
+        @contextmanager
+        def open_session(close_error):
+            native = Mock()
+            native.getinfo.return_value = "18.6"
+            native.close.side_effect = close_error
+            receipt = SQLServerCleanupReceipt()
+            with (
+                patch.object(connection.pyodbc, "connect", return_value=native),
+                patch.object(connection, "_configure_session"),
+                patch.object(connection, "row", return_value=dict(
+                    version=17, db=destination.database, principal=destination.user,
+                    namespace=destination.namespace, login=destination.user, owns_database=0,
+                    snapshots=1, database_id=5, user_id=2, login_sid=b"runtime", session_id=7,
+                )),
+                connection.open_connection(destination, namespace_required=False, cleanup_receipt=receipt),
+            ):
+                yield receipt, native.close
+
+        assert_standalone_recovery_cleanup(self, open_session, connection.__name__)
+
+    def test_failed_initialization_and_unconfirmed_close_remain_owned_and_fenced(self):
+        from branespace.data_layer.sqlserver.database import connection
+
+        destination = SQLServerDestination(
+            "127.0.0.1", 1433, "fixture", "dbo", "runtime", lambda: "synthetic", local_tcp=True
+        )
+        native = Mock()
+        native.getinfo.return_value = "18.6"
+        native.close.side_effect = OSError("synthetic lost close reply")
+        owner = ownership.SQLServerRuntimeConnections(destination)
+        with (
+            patch.object(connection.pyodbc, "connect", return_value=native),
+            patch.object(
+                connection, "_configure_session", side_effect=RuntimeError("setup failed")
+            ),
+            self.assertRaises(ConnectionOpenCleanupError),
+            owner.borrow(destination, readonly=True),
+        ):
+            self.fail("Unconfirmed setup cleanup exposed a connection")
+        self.assertEqual(owner.state().owned, 1)
+        self.assertEqual(owner.state().failed_closures, 1)
+        with self.assertRaises(CoreStorageUnavailable):
+            owner.close()
+        native.close.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

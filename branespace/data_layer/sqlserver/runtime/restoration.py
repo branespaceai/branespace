@@ -716,19 +716,32 @@ class SQLServerPersonalRestoreLease:
         # reconciled by receipt readback alone.
         finish_native_restoration(self._connection)
         self._require_open()
-        session = SQLServerConversationSession(
-            self._connection,
-            self._namespace._revision.identity.store_id,
-            expected_revision=self._source_revision,
-            expected_history=self._candidate_history,
-        )
-        try:
-            with session.transactions.transaction() as scope:
-                session.require_participants(scope)
-                admission = SQLServerHistoryStore(self._connection, session.transactions).publish(
-                    transition, scope=scope
+        # The prepared target schema deliberately has no new canonical
+        # admission until this exact authorized restore transition is published.
+        # Re-prove its bytes under the original exclusive lease; ordinary
+        # participants are admitted only after history and schema settle together.
+        with self.snapshot(self._candidate_history, revision=self._source_revision) as snapshot:
+            if snapshot.fingerprint() != self._confirmed:
+                raise CoreStorageUnavailable(
+                    "Confirmed restore replacement changed before publication."
                 )
-                session._expected_history = admission
+        transactions = SQLServerUnitOfWork(self._connection)
+        try:
+            with transactions.transaction() as scope:
+                self._require_open()
+                histories = SQLServerHistoryStore(self._connection, transactions)
+                if histories.current(scope=scope) != self._candidate_history:
+                    raise CoreStorageUnavailable(
+                        "Restore source history changed before publication."
+                    )
+                admission = histories.publish(transition, scope=scope)
+                session = SQLServerConversationSession(
+                    self._connection,
+                    self._namespace._revision.identity.store_id,
+                    expected_revision=self._namespace._revision,
+                    expected_history=admission,
+                    transactions=transactions,
+                )
                 publish_exclusions(session, scope, transition=transition, retention=retention)
                 session.require_participants(scope)
                 self._namespace._selection(self._connection, admission, session.transactions)

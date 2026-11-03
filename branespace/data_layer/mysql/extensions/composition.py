@@ -2,9 +2,9 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from branespace.data_layer.mysql.database.connection import MySQLDestination, open_connection
+from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt, MySQLDestination
 from branespace.data_layer.mysql.extensions.plugin_registry_sources import (
     MySQLPluginRegistrySourceStore,
 )
@@ -18,10 +18,12 @@ from branespace.data_layer.mysql.extensions.settings import (
     MySQLPluginSettingsStore,
 )
 from branespace.data_layer.mysql.runtime.history import MySQLHistoryReader
-from branespace.data_layer.mysql.runtime.provider_selection import require_session_admission
+from branespace.data_layer.mysql.runtime.provider_selection import require_current_session_admission
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.substrate.settings import MySQLSettingsStore
+from branespace.data_layer.mysql.transactions.connections import runtime_session
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
@@ -45,13 +47,18 @@ class MySQLPluginConfigurationSession:
         expected_revision=None,
         expected_history=None,
         readonly=False,
+        transactions=None,
     ) -> None:
         self._connection = connection
         self._expected_store_id = expected_store_id
         self._expected_revision = expected_revision
         self._expected_history = expected_history
         self._preparation_snapshot_active = False
-        self.transactions = MySQLUnitOfWork(connection, readonly=readonly)
+        self.transactions = (
+            transactions
+            if transactions is not None
+            else MySQLUnitOfWork(connection, readonly=readonly)
+        )
         self._history = MySQLHistoryReader(
             connection, self.transactions, expected_store_id=expected_store_id
         )
@@ -74,33 +81,22 @@ class MySQLPluginConfigurationSession:
         return self._history
 
     def require_participants(self, scope: TransactionScope) -> None:
-        for participant in (
-            self._history,
-            self.lifecycle,
-            self.settings,
-            self.events,
-            self.preparation_changes,
-            self.registry_sources,
-            self.settings_registry,
-        ):
-            self.transactions.require_active_for_connection(
-                scope, connection=participant._connection
-            )
+        self._require_read_participants()
+        self.transactions.require_active_for_connection(scope, connection=self._connection)
         self._require_selection(scope=scope)
 
     def _require_selection(self, *, scope=None):
         if scope is not None:
             self.transactions.require_active_for_connection(scope, connection=self._connection)
-        if self._expected_revision is None:
-            self._history.require_current(self._expected_history, scope=scope)
-        else:
-            require_session_admission(
-                self._connection,
-                expected_store_id=self._expected_store_id,
-                expected_revision=self._expected_revision,
-                expected_history=self._expected_history,
-                transactions=self.transactions,
-            )
+        require_current_session_admission(
+            self._connection,
+            expected_store_id=self._expected_store_id,
+            expected_revision=self._expected_revision,
+            expected_history=self._expected_history,
+            transactions=self.transactions,
+        )
+        if scope is not None:
+            self._fact_admitted_scope = scope
 
     def require_active(self, scope: TransactionScope) -> None:
         self.require_participants(scope)
@@ -150,6 +146,7 @@ class MySQLPluginConfigurationProofProvider:
     expected_store_id: str
     expected_revision: CoreStorageRevision | None = None
     expected_history: CoreHistoryAdmission | None = None
+    resources: object = field(default=None, repr=False, compare=False)
 
     def preparation_reader(self):
         return MySQLProfilePreparationChangeReader(
@@ -157,25 +154,42 @@ class MySQLPluginConfigurationProofProvider:
             self.expected_store_id,
             expected_revision=self.expected_revision,
             expected_history=self.expected_history,
+            resources=self.resources,
         )
 
+    @retain_session_facts("mysql", owner_attribute="resources", participant_names=("settings",))
     @contextmanager
     def session(self, *, readonly: bool = False) -> Iterator[MySQLPluginConfigurationSession]:
+        cleanup = MySQLCleanupReceipt()
         try:
-            with open_connection(self.destination) as connection:
-                session = MySQLPluginConfigurationSession(
-                    connection,
-                    self.expected_store_id,
-                    expected_revision=self.expected_revision,
-                    expected_history=self.expected_history,
-                    readonly=readonly,
-                )
-                require_session_admission(
+            with runtime_session(
+                self.destination,
+                resources=self.resources,
+                readonly=readonly,
+                cleanup_receipt=cleanup,
+                expected_revision=self.expected_revision,
+                expected_history=self.expected_history,
+            ) as (
+                connection,
+                transactions,
+            ):
+                admitted = require_current_session_admission(
                     connection,
                     expected_store_id=self.expected_store_id,
                     expected_revision=self.expected_revision,
                     expected_history=self.expected_history,
+                    transactions=transactions,
                 )
+                session = MySQLPluginConfigurationSession(
+                    connection,
+                    self.expected_store_id,
+                    expected_revision=self.expected_revision,
+                    expected_history=admitted,
+                    readonly=readonly,
+                    transactions=transactions,
+                )
+                session._fact_history = admitted
+                session._fact_cleanup_receipt = cleanup
                 yield session
         except ConversationStorageError, CoreStorageUnavailable:
             raise PluginConfigurationStorageError(

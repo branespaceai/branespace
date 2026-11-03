@@ -13,7 +13,7 @@ from collections import deque
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID
 
 from branespace.app.runtime.web_shell.control import (
@@ -536,6 +536,9 @@ class WebShellSupervisorTests(unittest.TestCase):
             rebound_url = TRUSTED_URL.replace(SHELL_ORIGIN, rebound_origin)
             sink = Mock()
             binding_store = Mock()
+            storage_owner = MagicMock()
+            storage_owner.__enter__.return_value = storage_owner
+            storage_owner.browser_binding_storage.return_value = binding_store
 
             def observe_rebind_marker(*, installation_id: str, storage_provider) -> int:
                 armed = load_installed_runtime_metadata(app_home)
@@ -547,7 +550,7 @@ class WebShellSupervisorTests(unittest.TestCase):
             with (
                 patch(
                     "branespace.app.runtime.web_shell.supervisor.select_core_storage",
-                    return_value=SimpleNamespace(browser_binding_storage=lambda: binding_store),
+                    return_value=storage_owner,
                 ) as selection,
                 patch(
                     "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",

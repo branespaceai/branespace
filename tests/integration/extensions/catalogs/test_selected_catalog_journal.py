@@ -137,9 +137,11 @@ class SelectedCatalogJournalContract:
 
     def raw(self, sql, parameters):
         with self.reopen().session() as storage, storage.transaction():
-            if type(storage._connection) is not sqlite3.Connection:
+            connection = storage._connection
+            native = getattr(connection, "native_for_validation", lambda: connection)()
+            if type(native) is not sqlite3.Connection:
                 sql = sql.replace("?", "%s")
-            storage._connection.execute(sql, parameters)
+            connection.execute(sql, parameters)
 
     def test_real_saved_editor_retains_exact_history_without_network_or_live_authority(self):
         self.prepare()
@@ -158,6 +160,41 @@ class SelectedCatalogJournalContract:
                 {binding["binding_id"]: self.connection.connection_id},
             )
             self.assertEqual(self.events(), before)
+
+    def test_saved_currentness_hydrates_once_and_public_currentness_reloads(self):
+        self.prepare()
+        observed, revision = self.observe()
+        identity = observed.record.payload["operation_id"]
+        reads = (
+            ("observation_at", {}),
+            ("saved_observation_with_readiness_and_authorization", {}),
+            (
+                "saved_observation_with_readiness_and_authorization",
+                {"readiness_revision": revision},
+            ),
+        )
+        with self.no_remote_resolution("saved currentness issued DNS"):
+            for method, fields in reads:
+                with (
+                    self.subTest(method=method, pinned=bool(fields)),
+                    self.reopen().session(readonly=True) as storage,
+                    storage.read_snapshot(),
+                ):
+                    store = storage.catalog_operations
+                    with patch.object(store, "get", wraps=store.get) as get:
+                        result = getattr(store, method)(revision, **fields)
+                    get.assert_called_once_with(identity)
+                    self.assertEqual(result if method == "observation_at" else result[0], observed)
+                    if method != "observation_at":
+                        self.assertEqual(result[1:3], (revision, observed))
+
+            # Detached facts from an earlier observation do not authorize reuse
+            # in a new snapshot: this public entry must hydrate independently.
+            with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+                store = storage.catalog_operations
+                with patch.object(store, "get", wraps=store.get) as get:
+                    self.assertEqual(store.require_observation_current(observed), revision)
+                get.assert_called_once_with(identity)
 
     def test_interrupted_dispatch_reopens_and_rejection_never_claims_no_request(self):
         self.prepare()
@@ -349,6 +386,38 @@ class SelectedCatalogJournalContract:
             self.mutate("rebuild", operation_id=identity)
         self.assertEqual(self.events(), before)
 
+    def test_parent_projection_locators_cannot_replace_canonical_revisions(self):
+        self.prepare()
+        observed, revision = self.observe()
+        identity = observed.record.payload["operation_id"]
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            relation = storage.relations.get_relation(identity)
+        before = self.events()
+        targets = {part.target_id for part in relation.participants}
+        wrong_parent = next(event.id for event in before if event.id not in targets)
+        for part in relation.participants:
+            if part.role not in ("connection", "grant"):
+                continue
+            with self.subTest(role=part.role):
+                # Point at an existing event, but not the canonical parent named
+                # by the reservation. Projection IDs are only row locators.
+                self.raw(
+                    "UPDATE relation_participants SET target_id=? WHERE relation_id=? AND role=?",
+                    (wrong_parent, identity, part.role),
+                )
+                try:
+                    for method, args in (("get", (identity,)), ("get_many", ((identity,),)),
+                                         ("historical_observation_at", (revision,))):
+                        with self.subTest(method=method), self.assertRaises(CatalogPersistenceUnavailable):
+                            self.read(method, *args)
+                finally:
+                    self.raw(
+                        "UPDATE relation_participants SET target_id=? WHERE relation_id=? AND role=?",
+                        (part.target_id, identity, part.role),
+                    )
+                self.assertEqual(self.read("historical_observation_at", revision), observed)
+        self.assertEqual(self.events(), before)
+
     def test_exact_revision_and_saved_binding_drift_never_guess_a_connection(self):
         self.prepare()
         observed, revision = self.observe()
@@ -396,13 +465,12 @@ class SelectedCatalogJournalContract:
         self.prepare()
         self.dispatch(self.reserve())
         event = self.events()[-1]
-        with self.reopen().session() as storage, storage.transaction():
-            storage.events.append(
-                event_type=event.event_type,
-                source=event.source,
-                actor_id=event.actor_id,
-                payload=event.payload,
-            )
+        # Corrupt storage directly: normal appends already refuse this duplicate.
+        self.raw(
+            "INSERT INTO events(id,event_type,actor_id,source,payload_json,created_at) "
+            "SELECT ?,event_type,actor_id,source,payload_json,created_at FROM events WHERE id=?",
+            (str(uuid4()), event.id),
+        )
         before = self.events()
         with self.assertRaises(CatalogPersistenceUnavailable):
             self.read()
@@ -562,11 +630,11 @@ class PostgreSQLCatalogJournalTests(SelectedCatalogJournalContract, unittest.Tes
     setUp = grants.PostgreSQLCatalogGrantTests.setUp
     reopen = grants.PostgreSQLCatalogGrantTests.reopen
 
-    def test_native_batch_has_five_set_reads_and_preserves_its_snapshot_across_commit(self):
+    def test_native_batch_and_history_are_one_read_and_keep_snapshot_across_commit(self):
         self.prepare()
         first = self.reserve()
         self.fresh_record()
-        second, _ = self.observe()
+        second, revision = self.observe()
         identities = (first.record.payload["operation_id"], self.record.payload["operation_id"])
         expected = (first, second)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
@@ -581,7 +649,11 @@ class PostgreSQLCatalogJournalTests(SelectedCatalogJournalContract, unittest.Tes
                 self.assertEqual(
                     storage.catalog_operations.get_many(identities * 32), expected * 32
                 )
-            self.assertEqual(len(statements), 5)
+            self.assertEqual(len(statements), 1)
+            statements.clear()
+            with patch.object(storage._connection, "execute", counted):
+                self.assertEqual(storage.catalog_operations.historical_observation_at(revision), second)
+            self.assertEqual(len(statements), 1)
             dispatched = self.dispatch(first)
             self.assertEqual(storage.catalog_operations.get_many(identities), expected)
         self.assertEqual(self.read("get_many", identities), (dispatched, second))

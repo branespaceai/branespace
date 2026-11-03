@@ -19,6 +19,7 @@ NOTICE_ID = "bd3895f5-3d4b-4207-beda-2b7c605ac24f"
 INBOX = "/api/v1/notifications"
 WORK = "/api/v1/background-work"
 ATTENTION = f"{INBOX}/{NOTICE_ID}/attention"
+BATCH = f"{INBOX}/attention"
 AUTH = {"Authorization": "Bearer notification-test"}
 
 
@@ -30,7 +31,7 @@ class NotificationHttpTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
         endpoint.notifications.assert_called_once_with(
-            limit=25, before="50", include_dismissed=True
+            limit=25, before="50", include_dismissed=True, attention_filter=None
         )
         response = client.get(WORK + "?limit=1&cursor=opaque-cursor", headers=AUTH)
         self.assertEqual(response.status_code, 200, response.text)
@@ -50,7 +51,12 @@ class NotificationHttpTests(unittest.TestCase):
 
     def test_authority_checked_before_body_or_query_and_endpoint(self):
         for headers in ({}, [("Authorization", "one"), ("Authorization", "two")]):
-            for method, path in (("GET", INBOX), ("GET", WORK), ("POST", ATTENTION)):
+            for method, path in (
+                ("GET", INBOX),
+                ("GET", WORK),
+                ("POST", ATTENTION),
+                ("POST", BATCH),
+            ):
                 with self.subTest(method=method, headers=headers):
                     endpoint = _endpoint()
                     response = _client(endpoint).request(
@@ -71,6 +77,9 @@ class NotificationHttpTests(unittest.TestCase):
             "before=1&before=2",
             "include_dismissed=1",
             "include_dismissed=true&include_dismissed=false",
+            "attention=all",
+            "attention=unread&attention=dismissed",
+            "attention=unknown",
         )
         work = ("cursor=", "cursor=%00", "cursor=a&cursor=b", "cursor=" + "x" * 1025)
         for path, queries in ((INBOX, common + inbox), (WORK, common + work)):
@@ -130,6 +139,42 @@ class NotificationHttpTests(unittest.TestCase):
         self.assertNotIn("private-sentinel", response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def test_batch_attention_requires_an_exact_bounded_cutoff_and_cursor(self):
+        endpoint = _endpoint()
+        client = _client(endpoint)
+        payload = {"action": "read", "through_revision": 70, "before": None}
+        response = client.post(BATCH, headers=AUTH, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        endpoint.attention_batch.assert_called_once_with(**payload)
+        endpoint.reset_mock()
+        for change in (
+            {"action": []},
+            {"action": "unread"},
+            {"through_revision": True},
+            {"through_revision": -1},
+            {"through_revision": 2**53},
+            {"before": "71"},
+            {"before": "01"},
+            {"before": 20},
+            {"before": "0"},
+            {"before": "١"},
+            {"private": "sentinel"},
+        ):
+            with self.subTest(change=change):
+                response = client.post(BATCH, headers=AUTH, json=payload | change)
+                self.assertEqual(response.status_code, 422, response.text)
+        for body, expected in (
+            ('{"action":"read","action":"dismiss","through_revision":70,"before":null}', 400),
+            ("{" + " " * 1024, 413),
+            ('{"action":"read"}', 422),
+        ):
+            response = client.post(BATCH, headers=AUTH, content=body)
+            self.assertEqual(response.status_code, expected, response.text)
+        response = client.post(BATCH + "?retry=true", headers=AUTH, json=payload)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(endpoint.mock_calls, [])
+
 
 class NotificationPersistenceHttpTests(unittest.TestCase):
     def test_real_store_pagination_attention_and_reopen(self):
@@ -185,6 +230,29 @@ class NotificationPersistenceHttpTests(unittest.TestCase):
             history = client.get(INBOX + "?include_dismissed=true", headers=AUTH).json()
             self.assertIsNotNone(history["items"][0]["dismissed_at"])
             self.assertGreater(history["revision"], first.json()["revision"])
+            dismissed = client.get(INBOX + "?attention=dismissed&limit=1", headers=AUTH)
+            self.assertEqual(dismissed.status_code, 200, dismissed.text)
+            self.assertEqual(
+                dismissed.json()["items"][0]["notification_id"], notices[2].notification_id
+            )
+            unread = client.get(INBOX + "?attention=unread&limit=1", headers=AUTH)
+            self.assertEqual(unread.status_code, 200, unread.text)
+            self.assertEqual(
+                unread.json()["items"][0]["notification_id"], notices[1].notification_id
+            )
+            batch = client.post(
+                BATCH,
+                headers=AUTH,
+                json={
+                    "action": "read",
+                    "through_revision": history["revision"],
+                    "before": None,
+                },
+            )
+            self.assertEqual(batch.status_code, 200, batch.text)
+            self.assertEqual(batch.json()["changed_count"], 2)
+            self.assertEqual(batch.json()["unread_count"], 0)
+            self.assertIsNone(batch.json()["next_cursor"])
             work = client.get(WORK, headers=AUTH)
             self.assertEqual(work.status_code, 200, work.text)
             self.assertEqual(work.json()["total_count"], 0)
@@ -192,12 +260,68 @@ class NotificationPersistenceHttpTests(unittest.TestCase):
             missing = client.post(ATTENTION, json={"action": "read"}, headers=AUTH)
             self.assertEqual(missing.status_code, 404, missing.text)
 
+    def test_attention_acknowledgement_survives_selected_owner_cleanup_failure(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        from branespace.app.runtime.storage import selection
+        from branespace.app.server.features.substrate_inspection.notifications import (
+            AppNotificationCenterEndpoint,
+        )
+        from branespace.app.services.governance.notifications.publication import (
+            publish_core_notification,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            selection.initialize_selected_core(home)
+            with selection.select_core_storage(home) as selected:
+                notice = publish_core_notification(
+                    "test.owner",
+                    "completed",
+                    "Completed",
+                    "Safe fact.",
+                    storage_provider=selected.conversation_storage(),
+                )
+            selected = selection.select_core_storage(home)
+
+            def close():
+                selected.close()
+                raise CoreStorageUnavailable("private native close detail")
+
+            owned = replace(selected, _services=replace(selected._services, close=close))
+            with (
+                patch.object(selection, "select_core_storage", return_value=owned),
+                self.assertLogs(selection.__name__, level="WARNING") as logs,
+            ):
+                result = AppNotificationCenterEndpoint(app_home=home).attention(
+                    notification_id=notice.notification_id, action="read"
+                )
+            self.assertIsNotNone(result["read_at"])
+            self.assertNotIn("private native", " ".join(logs.output))
+            with (
+                selection.select_core_storage(home) as reopened,
+                reopened.conversation_storage().session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
+                stored = session.notifications.get(notice.notification_id)
+                self.assertEqual(stored.read_at, result["read_at"])
+
 
 def _endpoint():
     endpoint = Mock()
     endpoint.notifications.return_value = {"items": [], "unread_count": 0}
     endpoint.background_work.return_value = {"items": [], "total_count": 0}
     endpoint.attention.return_value = {"notification_id": NOTICE_ID, "read_at": "now"}
+    endpoint.attention_batch.return_value = {
+        "action": "read",
+        "through_revision": 70,
+        "changed_count": 50,
+        "unread_count": 5,
+        "revision": 120,
+        "next_cursor": "21",
+    }
     return endpoint
 
 

@@ -36,6 +36,8 @@ OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_INFERENCE_PROVIDER_ID = "ai.branespace.provider.openai.default"
 LOCAL_RELEVANCE_PLUGIN_ID = "ai.branespace.relevance.local_vector"
 LOCAL_MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
+COMPACTION_PLUGIN_ID = "ai.branespace.context.compaction"
+COMPACTION_PROVIDER_ID = "ai.branespace.context.compaction.default"
 LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
 TOOLS_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
 BRAVE_PLUGIN_ID = "ai.branespace.search.brave"
@@ -363,6 +365,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 status = client.get("/api/v1/onboarding", headers=AUTHORIZATION)
                 self.assertEqual(status.status_code, 200, status.text)
                 self.assertEqual(status.json()["readiness_state"], "ready")
+                assert_compaction_foundation(self, client)
 
     def test_blank_http_node_prepares_openai_and_lists_models_without_restart(
         self,
@@ -455,6 +458,15 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 before = client.get("/api/v1/onboarding", headers=AUTHORIZATION)
                 self.assertEqual(before.status_code, 200, before.text)
                 self.assertFalse(provider(before.json(), "ollama")["runtime_loaded"])
+                compaction = next(
+                    item
+                    for item in before.json()["foundations"]
+                    if item["plugin_id"] == COMPACTION_PLUGIN_ID
+                )
+                self.assertTrue(compaction["source_discovered"])
+                self.assertEqual(compaction["readiness_requirement"], "runtime")
+                self.assertFalse(compaction["installed"])
+                self.assertFalse(compaction["runtime_loaded"])
 
                 prepared = client.post(
                     "/api/v1/onboarding/prepare-provider",
@@ -481,8 +493,23 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     headers=AUTHORIZATION,
                 )
                 self.assertEqual(inference.status_code, 200, inference.text)
+                options = inference.json()["options"]
+                self.assertEqual(len(options), 1)
+                facts = options[0].pop("context_facts")
+                self.assertRegex(facts.pop("revision"), r"^[0-9a-f]{64}$")
                 self.assertEqual(
-                    inference.json()["options"],
+                    facts,
+                    {
+                        "model_revision": MODEL_DIGEST,
+                        "context_window_tokens": 8192,
+                        "input_token_limit": None,
+                        "output_token_limit": None,
+                        "requires_runtime_allocation": True,
+                        "runtime_context_tokens": None,
+                    },
+                )
+                self.assertEqual(
+                    options,
                     [
                         {
                             "model_id": MODEL_ID,
@@ -548,6 +575,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 self.assertEqual(presets.status_code, 200, presets.text)
                 self.assertEqual(presets.json()["presets"][0]["model_id"], MODEL_ID)
                 self.assertEqual(presets.json()["presets"][0]["availability"], "available")
+                assert_compaction_foundation(self, client)
 
                 runtime = client.get("/api/v1/plugins/runtime", headers=AUTHORIZATION)
                 self.assertEqual(runtime.status_code, 200, runtime.text)
@@ -563,6 +591,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                         "ai.branespace.core.agentic_engine",
                         LOCAL_RELEVANCE_PLUGIN_ID,
                         LOCAL_MEMORY_PLUGIN_ID,
+                        COMPACTION_PLUGIN_ID,
                         LOCAL_COMPUTER_PLUGIN_ID,
                         "ai.branespace.scheduler.local",
                     },
@@ -612,6 +641,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     before_reapply.json()["readiness_state"],
                     "ready",
                 )
+                assert_compaction_foundation(self, client)
 
                 reapplied = client.post(
                     "/api/v1/onboarding/apply",
@@ -784,6 +814,64 @@ def activated_runtime_identity(
     if len(matches) != 1:
         raise AssertionError("runtime projection has no exact activated identity")
     return matches[0]
+
+
+def assert_compaction_foundation(test_case: unittest.TestCase, client: TestClient) -> None:
+    catalog = client.get("/api/v1/plugins", headers=AUTHORIZATION)
+    test_case.assertEqual(catalog.status_code, 200, catalog.text)
+    compaction = next(
+        entry for entry in catalog.json()["entries"] if entry["plugin_id"] == COMPACTION_PLUGIN_ID
+    )
+    for state in ("installed", "enabled", "activated", "runtime_loaded"):
+        test_case.assertTrue(compaction[state], state)
+    inference = client.get("/api/v1/agent-run-composition-presets?limit=100", headers=AUTHORIZATION)
+    test_case.assertEqual(inference.status_code, 200, inference.text)
+    document = inference.json()
+    default = next(
+        preset
+        for preset in document["presets"]
+        if preset["preset_id"] == document["default"]["preset_id"]
+    )
+    for preset in (default, default_sequential_preset(client)):
+        test_case.assertEqual(preset["compaction_provider_plugin_id"], COMPACTION_PLUGIN_ID)
+        test_case.assertEqual(preset["compaction_provider_id"], COMPACTION_PROVIDER_ID)
+        selection = {
+            "agent_provider_id": preset["agent_provider_id"],
+            "expected_agent_provider_plugin_id": preset["agent_provider_plugin_id"],
+            "model_provider_id": preset["model_provider_id"],
+            "expected_model_provider_plugin_id": preset["model_provider_plugin_id"],
+            "model_id": preset["model_id"],
+            "preset_id": preset["preset_id"],
+            "expected_preset_revision": preset["revision"],
+            "execution_profile": "agent.run.single_move.conversation_history.model_only.v1",
+        }
+        if preset is not default:
+            selection.update(
+                execution_profile="agent.run.sequential.conversation_tools_trusted_host.v4",
+                conversation_authority_agent_provider_id=default["agent_provider_id"],
+                expected_conversation_authority_agent_provider_plugin_id=default[
+                    "agent_provider_plugin_id"
+                ],
+                **{
+                    key: value
+                    for key, value in preset.items()
+                    if value is not None
+                    and key.startswith(("memory_", "image_generation_", "web_search_"))
+                },
+            )
+        authority = client.get(
+            "/api/v1/agent-runs/model-authority", headers=AUTHORIZATION, params=selection
+        )
+        test_case.assertEqual(authority.status_code, 200, authority.text)
+        test_case.assertEqual(authority.json()["state"], "missing")
+        grants = {grant["kind"]: grant for grant in authority.json()["required_grants"]}
+        test_case.assertEqual(grants["context_compaction"]["state"], "missing")
+        test_case.assertEqual(grants["compaction_summary"]["state"], "missing")
+        if preset is not default:
+            test_case.assertEqual(
+                grants["context_compaction"]["capability_name"], "context.compact"
+            )
+            test_case.assertEqual(grants["compaction_summary"]["capability_name"], "model.infer")
 
 
 def default_sequential_preset(client: TestClient) -> dict[str, object]:

@@ -16,6 +16,19 @@ from tests.support.substrate.sqlserver import (
 )
 
 
+def native_fixture_execute(session, statement, values=()):
+    """Execute fixed fixture SQL without importing unrelated application suites."""
+    from branespace.data_layer.sqlserver.database.statements import execute
+
+    parts = statement.replace("%s", "?").split("?")
+    assert len(parts) == len(values) + 1
+    sql = "".join(
+        part + ("%(" + str(index + 1) + ")s" if index < len(values) else "")
+        for index, part in enumerate(parts)
+    )
+    return execute(session._connection, sql, values)
+
+
 @unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
 class SQLServerRestoreFixture(unittest.TestCase):
     def setUp(self):
@@ -39,6 +52,7 @@ class SQLServerRestoreFixture(unittest.TestCase):
             self.identity.store_id,
             expected_revision=self.revision,
             expected_history=history,
+            connections=(self.native.operator_connections if operator else self.native.connections),
         )
 
     def configuration_provider(self, history=None):
@@ -51,6 +65,7 @@ class SQLServerRestoreFixture(unittest.TestCase):
             self.identity.store_id,
             expected_revision=self.revision,
             expected_history=history,
+            connections=self.native.connections,
         )
 
     def statistics_repository(self, history=None):
@@ -63,6 +78,7 @@ class SQLServerRestoreFixture(unittest.TestCase):
             expected_identity=self.identity,
             expected_revision=self.revision,
             expected_history=history,
+            connections=self.native.connections,
         )
 
     def bound_namespace(self, history=None):

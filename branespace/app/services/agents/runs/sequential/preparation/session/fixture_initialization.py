@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
@@ -41,12 +40,15 @@ def _initialize_sequential_agent_session_for_test_fixture(
     delegation_scope_seed: SequentialRunDelegationScopeSeed,
     computer_policy: SequentialRunComputerPolicy,
     computer_limits: SequentialRunComputerLimits,
+    storage_provider,
 ) -> SequentialAgentSessionInitializationResult:
-    """Create the post-consumption atomic prefix without claiming consent proof."""
+    """Create a fixture prefix using the caller's retained selected provider."""
 
+    if storage_provider is None:
+        raise TypeError("Fixture initialization requires a retained storage provider.")
     return _initialize_sequential_agent_session(
         app_home=app_home,
-        storage_provider=select_core_storage(app_home).conversation_storage(),
+        storage_provider=storage_provider,
         initiator=initiator,
         binding=binding,
         authority_scope=authority_scope,
@@ -74,16 +76,15 @@ def _consume_approved_challenge_for_test_fixture(
     prepare_result: SequentialRunPrepareResult,
     sealed_worker_settings: AgentRunSequentialWorkerSettings | None,
     sealed_authority: object | None,
+    storage_provider,
 ) -> SequentialAgentSessionInitializationResult:
     """Atomically consume fixture consent without claiming production authority."""
 
+    if storage_provider is None:
+        raise TypeError("Fixture consumption requires a retained storage provider.")
     return _initialize_sequential_agent_session(
         app_home=app_home,
-        storage_provider=(
-            select_core_storage(app_home).conversation_storage()
-            if sealed_authority is None
-            else sealed_authority.storage_provider
-        ),
+        storage_provider=storage_provider,
         initiator=initiator,
         binding=binding,
         authority_scope=authority_scope,

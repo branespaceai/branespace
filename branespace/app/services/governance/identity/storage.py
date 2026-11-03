@@ -1,22 +1,38 @@
 """Selected local identity custody, with no network or vault work inside SQL."""
 
+import sys
 from contextlib import contextmanager
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import close_selected_storage, select_core_storage
 from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 
-def select_origin_storage(home, storage_provider=None):
-    """Explicit host providers never consult or create a second home database."""
+def capture_origin_storage(home, storage_provider=None):
+    """Return an explicit owner only for a standalone retained identity consumer."""
     if storage_provider is not None:
-        return storage_provider
+        return storage_provider, None
     try:
-        return select_core_storage(home).conversation_storage()
+        selected = select_core_storage(home)
     except CoreStorageUnavailable:
         raise ConversationStorageError("Origin identity storage is unavailable.") from None
+    try:
+        return selected.conversation_storage(), selected
+    except BaseException as error:
+        close_selected_storage(selected, error=error)
+        raise
+
+
+@contextmanager
+def origin_storage_scope(home, storage_provider=None):
+    provider, owned = capture_origin_storage(home, storage_provider)
+    try:
+        yield provider
+    finally:
+        if owned is not None:
+            close_selected_storage(owned, error=sys.exception())
 
 
 @contextmanager

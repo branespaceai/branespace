@@ -9,21 +9,23 @@ from __future__ import annotations
 
 import sqlite3
 from collections import OrderedDict
-from dataclasses import dataclass, fields, is_dataclass
-from enum import Enum
+from dataclasses import dataclass
 from itertools import zip_longest
-from sys import getsizeof
 from threading import Lock
-from types import MappingProxyType
 
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
+from branespace.data_layer.transactions.observations import (
+    UnretainedObservation as _Uncacheable,
+)
+from branespace.data_layer.transactions.observations import (
+    detached as _detached,
+)
+from branespace.data_layer.transactions.observations import (
+    retained_size as _size,
+)
 
 _SCALARS = (str, int, float, bytes, type(None))
 _MISSING = object()
-
-
-class _Uncacheable(Exception):
-    """The ordinary replay remains available outside this bounded optimization."""
 
 
 def _typed(values):
@@ -130,61 +132,6 @@ def _matches(connection, reads):
         finally:
             cursor.close()
     return True
-
-
-def _detached(value, memo=None):
-    """Copy only the private, successfully reconstructed DTO graph.
-
-    Constructors have already validated this graph. Re-running them would repeat
-    the expensive work. No cached object is handed to a caller: even nominally
-    frozen DTOs can contain mutable FrozenJsonArray backing storage.
-    """
-    if memo is None:
-        memo = {}
-    if value is None or type(value) in (str, int, bool, float, bytes) or isinstance(value, Enum):
-        return value
-    if id(value) in memo:
-        return memo[id(value)]
-    if type(value) in (dict, MappingProxyType):
-        contents = {key: _detached(item, memo) for key, item in value.items()}
-        result = MappingProxyType(contents) if type(value) is MappingProxyType else contents
-    elif type(value) is tuple:
-        result = tuple(_detached(item, memo) for item in value)
-    elif type(value) is FrozenJsonArray:
-        result = FrozenJsonArray(_detached(item, memo) for item in value)
-    elif is_dataclass(value) and not isinstance(value, type):
-        result = object.__new__(type(value))
-        for field in fields(value):
-            object.__setattr__(result, field.name, _detached(getattr(value, field.name), memo))
-    else:
-        raise _Uncacheable
-    memo[id(value)] = result
-    return result
-
-
-def _size(value, seen=None):
-    """Conservative retained-graph accounting, including mapping proxy backing."""
-    if seen is None:
-        seen = set()
-    if id(value) in seen or isinstance(value, type):
-        return 0
-    seen.add(id(value))
-    size = getsizeof(value)
-    if type(value) in (dict, MappingProxyType):
-        if type(value) is MappingProxyType:
-            size += getsizeof(dict(value))
-        children = tuple(value.keys()) + tuple(value.values())
-    elif type(value) is FrozenJsonArray:
-        size += getsizeof(value.__dict__) + getsizeof(value._values)
-        children = tuple(value)
-    elif type(value) in (tuple, list):
-        children = value
-    elif is_dataclass(value) and not isinstance(value, type):
-        size += getsizeof(value.__dict__) if hasattr(value, "__dict__") else 0
-        children = tuple(getattr(value, field.name) for field in fields(value))
-    else:
-        children = ()
-    return size + sum(_size(item, seen) for item in children)
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,7 +253,7 @@ class _DependencyMemo:
             return value if result_index is None else value[result_index]
 
         if (
-            type(connection) is not sqlite3.Connection
+            type(native_sqlite_connection(connection)) is not sqlite3.Connection
             or connection.row_factory is not sqlite3.Row
             or connection.text_factory is not str
             or not connection.in_transaction

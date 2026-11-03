@@ -9,6 +9,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -33,6 +35,7 @@ from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
 )
 from branespace.kernel.domain.tools.remote.client_selections import (
+    REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
     REMOTE_CLIENT_SELECTION_EVENTS,
     SavedRemoteClientSelection,
     remote_client_selection_event,
@@ -41,7 +44,13 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.remote_client_selections import (
     RemoteClientSelectionPersistenceError,
 )
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.integration.substrate.status import test_selected_notifications as inbox
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -49,7 +58,140 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 OWNER = "ai.branespace.integration.mcp"
 
 
-class SelectedClientSelectionContract:
+class SelectionAcquisitionContract:
+    def acquire_selection(self, storage, identity):
+        from importlib import import_module
+
+        from branespace.data_layer.agent_custody.graph_sets.selections import (
+            read_selection_snapshot,
+        )
+
+        store = storage.remote_client_selections
+        module = import_module(type(store).__module__)
+        return read_selection_snapshot(
+            store, identity, dialect=self.dialect, implementations=module._GRAPH_READERS,
+        )
+
+    def test_selection_acquisition_streams_complete_history_and_graph_once(self):
+        self.prepare()
+        expected = self.catalog.save_selection(**self.review()).selection
+        identity = expected.payload["selection_id"]
+        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
+        with (self.reopen().session(readonly=True) as storage, storage.read_snapshot(),
+              meter.enabled(), meter.measure("small")):
+            self.assertEqual(self.acquire_selection(storage, identity), expected)
+            self.assertIsNone(self.acquire_selection(storage, str(uuid4())))
+        with self.reopen().session() as storage, storage.transaction() as scope:
+            # More than the former graph limit, with unrelated relations that
+            # the original decoder must still inspect rather than omit.
+            for _ in range(180):
+                storage.relations.create_relation(
+                    relation_id=str(uuid4()), relation_type="fixture.unrelated",
+                    participants=expected.relation_participants,
+                    source_event_id=expected.payload["connection_event_id"],
+                )
+            # Fixture events are outside the measured window. SQLite also
+            # crosses 512 history rows; no production read is truncated.
+            for revision in range(2, 521 if self.dialect == "sqlite" else 17):
+                replacement = SavedRemoteClientSelection(dict(
+                    expected.payload, revision=revision,
+                    state="selected" if revision % 2 else "cleared",
+                ))
+                kind, payload = remote_client_selection_event(expected, replacement)
+                storage.events.append(event_type=kind, source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+                                      actor_id="local.node.operator", payload=payload)
+                expected = replacement
+            storage.remote_client_selections.rebuild(scope=scope, selection_id=identity)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            with meter.enabled(), meter.measure("large"):
+                first = self.acquire_selection(storage, identity)
+                second = self.acquire_selection(storage, identity)
+            self.assertEqual(first, expected)
+            self.assertEqual(second, expected)
+            self.assertIsNot(first, second)
+            self.assertEqual(storage.remote_client_selections.get(identity), expected)
+            with patch.object(storage.remote_client_selections._events, "get_event", return_value=None) as custom:
+                with self.assertRaises(RemoteClientSelectionPersistenceError):
+                    storage.remote_client_selections.get(identity)
+                self.assertTrue(custom.called)
+        self.assertTrue(meter.report()["valid"])
+        for name in ("small", "large"):
+            self.assertEqual(meter.report()["windows"][name]["product"]["execute"], 2)
+
+    def test_selection_acquisition_rejects_graph_and_canonical_damage(self):
+        from importlib import import_module
+
+        self.prepare()
+        expected = self.catalog.save_selection(**self.review()).selection
+        identity = expected.payload["selection_id"]
+
+        def write(storage, sql, values):
+            if self.dialect in ("sqlite", "postgresql"):
+                storage._connection.execute(sql.replace("?", "%s") if self.dialect == "postgresql" else sql,
+                                            values).close()
+            else:
+                parts = sql.split("?")
+                sql = "".join(part + ((f":{index+1}" if self.dialect == "oracle" else f"%({index+1})s")
+                                      if index < len(values) else "") for index, part in enumerate(parts))
+                import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
+                    storage._connection, sql, values,
+                )
+
+        class RollbackFixture(Exception):
+            pass
+
+        corruptions = ("brane", "relation", "participant", "weight", "competing", "unrelated", "actor", "parent")
+        if self.dialect == "sqlite":
+            corruptions += ("adjacency",)
+        for defect in corruptions:
+            with (self.subTest(defect=defect), self.assertRaises(RollbackFixture),
+                  self.reopen().session() as storage, storage.transaction()):
+                if defect == "brane":
+                    write(storage, "UPDATE branes SET brane_type='fixture.foreign' WHERE id=?", (identity,))
+                elif defect == "relation":
+                    write(storage, "DELETE FROM relations WHERE id=?", (expected.relation_id,))
+                elif defect == "participant":
+                    write(storage, "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
+                          (expected.relation_id,))
+                elif defect == "weight":
+                    write(storage, "UPDATE relations SET weight=2 WHERE id=?", (expected.relation_id,))
+                elif defect == "adjacency":
+                    write(storage, "UPDATE relation_adjacency SET peer_role='foreign' WHERE relation_id=?",
+                          (expected.relation_id,))
+                elif defect in ("competing", "unrelated"):
+                    from branespace.kernel.domain.tools.remote.client_selections import (
+                        REMOTE_CLIENT_SELECTION_RELATION,
+                    )
+
+                    relation_id = str(uuid4())
+                    storage.relations.create_relation(
+                        relation_id=relation_id,
+                        relation_type=(REMOTE_CLIENT_SELECTION_RELATION
+                                       if defect == "competing" else "fixture.unrelated"),
+                        participants=expected.relation_participants,
+                        source_event_id=expected.payload["connection_event_id"],
+                    )
+                    if defect == "unrelated":
+                        write(storage, "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
+                              (relation_id,))
+                else:
+                    replacement = SavedRemoteClientSelection(dict(
+                        expected.payload, revision=2, state="cleared" if defect == "actor" else "selected",
+                        **({"connection_event_id": str(uuid4())} if defect == "parent" else {}),
+                    ))
+                    kind, payload = remote_client_selection_event(expected, replacement)
+                    storage.events.append(event_type=kind, source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+                                          actor_id="foreign.actor" if defect == "actor" else "local.node.operator",
+                                          payload=payload)
+                with self.assertRaises((ValueError, RemoteClientSelectionPersistenceError)):
+                    self.acquire_selection(storage, identity)
+                # A rejected streaming decode must close its native cursor.
+                self.assertGreater(storage.events.head_sequence(), 0)
+                raise RollbackFixture
+        self.assertEqual(self.catalog.read_selection(**self.query), expected)
+
+
+class SelectedClientSelectionContract(SelectionAcquisitionContract):
     initialize = inbox.SelectedInboxContract.initialize
     events = inbox.SelectedInboxContract.events
 
@@ -487,6 +629,7 @@ class SelectedClientSelectionContract:
 
 
 class SQLiteClientSelectionTests(SelectedClientSelectionContract, unittest.TestCase):
+    dialect = "sqlite"
     setUp = inbox.SQLiteInboxTests.setUp
     reopen = inbox.SQLiteInboxTests.reopen
 
@@ -495,6 +638,7 @@ class SQLiteClientSelectionTests(SelectedClientSelectionContract, unittest.TestC
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLClientSelectionTests(SelectedClientSelectionContract, unittest.TestCase):
+    dialect = "postgresql"
     setUp = inbox.PostgreSQLInboxTests.setUp
     reopen = inbox.PostgreSQLInboxTests.reopen
 
@@ -507,3 +651,41 @@ class PostgreSQLClientSelectionTests(SelectedClientSelectionContract, unittest.T
         with patch("sqlite3.connect", side_effect=AssertionError("unselected SQLite")) as opened:
             super().test_actual_http_option_save_inspect_clear_uses_selected_storage()
         opened.assert_not_called()
+
+
+class _NativeClientSelectionReads(SelectionAcquisitionContract):
+    initialize = SelectedClientSelectionContract.initialize
+    prepare = SelectedClientSelectionContract.prepare
+    new_catalog = SelectedClientSelectionContract.new_catalog
+    review = SelectedClientSelectionContract.review
+
+    def setUp(self):
+        self.fixture = self.fixture_type()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
+
+        self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
+        with self.fixture.provider().session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.current()
+        self.provider = self.fixture.provider(history)
+        self.initialize()
+
+    def reopen(self):
+        return self.provider
+
+
+class MySQLClientSelectionReadTests(_NativeClientSelectionReads, MySQLRestoreFixture):
+    dialect = "mysql"
+    fixture_type = MySQLRestoreFixture
+
+
+class OracleClientSelectionReadTests(_NativeClientSelectionReads, OracleRestoreFixture):
+    dialect = "oracle"
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerClientSelectionReadTests(_NativeClientSelectionReads, SQLServerRestoreFixture):
+    dialect = "sqlserver"
+    fixture_type = SQLServerRestoreFixture

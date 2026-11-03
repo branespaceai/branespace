@@ -6,7 +6,8 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import Mock, patch
@@ -14,12 +15,14 @@ from uuid import uuid4
 
 from branespace.app.services.agents.tools.preparation.changes import (
     ProfilePreparationChangesUnavailable,
+    ProfilePreparationChangeTracker,
 )
 from branespace.app.services.agents.tools.preparation.index import (
     ProfilePreparationIndex,
     ProfilePreparationLease,
     ProfilePreparationStale,
 )
+from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE as PROFILE_SOURCE,
@@ -112,6 +115,25 @@ class ProfilePreparationIndexTests(unittest.TestCase):
             profile, revision, lambda lease: self.configuration(lease, profile, extra=extra)
         )
 
+    @contextmanager
+    def read_connections(self):
+        connections = []
+        original = manager.connect_readonly_database
+
+        def opened(*args, **options):
+            connection = original(*args, **options)
+            connections.append(connection)
+            return connection
+
+        with patch.object(manager, "connect_readonly_database", opened):
+            yield connections
+
+    def assert_connections_returned(self, connections):
+        self.assertTrue(connections)
+        for connection in connections:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute("SELECT 1")
+
     def test_borrowed_lease_cannot_authenticate_a_substituted_configuration(self):
         original = self.prepare()
         substituted = self.configuration(original.lease)
@@ -120,6 +142,77 @@ class ProfilePreparationIndexTests(unittest.TestCase):
             original.lease.require_configuration(substituted)
         # Rejecting a caller's forgery does not invalidate the admitted object.
         original.lease.require_configuration(original)
+
+    def test_detached_observation_capture_and_reconcile_do_not_open_storage(self):
+        configuration = self.prepare()
+        observation = configuration.lease.capture_observation(configuration)
+        changes = self.index._tracker.changes_since(observation.cursor)
+        with patch.object(self.index._tracker, "changes_since", side_effect=AssertionError):
+            configuration.lease.reconcile_observation(observation, changes)
+            with self.assertRaises(ProfilePreparationStale):
+                configuration.lease.reconcile_observation(observation, changes)
+            following = configuration.lease.capture_observation(configuration)
+        configuration.lease.reconcile_observation(
+            following, self.index._tracker.changes_since(following.cursor)
+        )
+
+    def test_older_detached_observation_cannot_regress_shared_frontier(self):
+        configuration = self.prepare()
+        first = configuration.lease.capture_observation(configuration)
+        second = configuration.lease.capture_observation(configuration)
+        self.profile_changed(_OTHER_PROFILE, revision="B")
+        earlier = self.index._tracker.changes_since(first.cursor)
+        self.profile_changed(_OTHER_PROFILE, revision="C")
+        later = self.index._tracker.changes_since(second.cursor)
+        configuration.lease.reconcile_observation(second, later)
+        configuration.lease.reconcile_observation(first, earlier)
+        self.assertEqual(self.index._cursor, later.cursor)
+
+        pending = configuration.lease.capture_observation(configuration)
+        unchanged = self.index._tracker.changes_since(pending.cursor)
+        self.profile_changed()
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.require_current()
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.reconcile_observation(pending, unchanged)
+
+    def test_provisional_observation_does_not_publish_frontier_or_invalidation(self):
+        configuration = self.prepare()
+        original = self.index._cursor
+        for affected in (False, True):
+            observation = configuration.lease.capture_observation(configuration)
+            changes = self.index._tracker.changes_since(observation.cursor)
+            changes = replace(changes, cursor=replace(changes.cursor, sequence=changes.cursor.sequence + 1),
+                              changed_keys=frozenset({("profile", _PROFILE if affected else _OTHER_PROFILE)}))
+            with self.subTest(affected=affected):
+                if affected:
+                    with self.assertRaisesRegex(ProfilePreparationStale, "profile_preparation_stale"):
+                        configuration.lease.reconcile_observation(observation, changes, publish=False)
+                else:
+                    configuration.lease.reconcile_observation(observation, changes, publish=False)
+                self.assertEqual(self.index._cursor, original)
+                configuration.lease.require_local_configuration(configuration)
+        # A later committed read remains valid after the provisional writer rolls back.
+        configuration.lease.require_current()
+
+    def test_detached_observation_rejects_foreign_history_and_stays_invalid(self):
+        configuration = self.prepare()
+        observation = configuration.lease.capture_observation(configuration)
+        changes = self.index._tracker.changes_since(observation.cursor)
+        foreign = replace(changes, cursor=replace(changes.cursor, history_id=str(uuid4())))
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.reconcile_observation(observation, foreign)
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.capture_observation(configuration)
+
+    def test_failed_detached_acquisition_invalidates_captured_configuration(self):
+        configuration = self.prepare()
+        observation = configuration.lease.capture_observation(configuration)
+        configuration.lease.fail_observation(observation)
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.require_current()
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.fail_observation(observation)
 
     def start(self, operation):
         outcome = {}
@@ -345,10 +438,14 @@ class ProfilePreparationIndexTests(unittest.TestCase):
 
     def test_closed_or_lost_generation_remains_closed(self):
         for close_explicitly in (True, False):
-            with self.subTest(explicit_close=close_explicitly):
+            with (
+                self.subTest(explicit_close=close_explicitly),
+                self.read_connections() as connections,
+            ):
                 index = self.new_index()
                 old = self.prepare(index=index)
-                connection = index._tracker._reader._connection
+                self.assert_connections_returned(connections)
+                observed = len(connections)
                 if close_explicitly:
                     index.close()
                 else:
@@ -361,27 +458,27 @@ class ProfilePreparationIndexTests(unittest.TestCase):
                 with self.assertRaises(ProfilePreparationStale):
                     self.prepare(index=index)
                 self.assertTrue(index._tracker._reader._closed)
-                self.assertIsNone(index._tracker._reader._connection)
-                with self.assertRaises(sqlite3.ProgrammingError):
-                    connection.execute("SELECT 1")
+                self.assertEqual(len(connections), observed)
+                self.assert_connections_returned(connections)
 
     def test_close_during_build_never_publishes_the_result(self):
         captured = []
-        connections = []
 
         def build(lease):
             captured.append(lease)
-            connections.append(self.index._tracker._reader._connection)
+            self.assert_connections_returned(connections)
             self.index.close()
             return self.configuration(lease)
 
-        with self.assertRaises(ProfilePreparationStale):
+        with (
+            self.read_connections() as connections,
+            self.assertRaises(ProfilePreparationStale),
+        ):
             self.index.get_or_prepare(_PROFILE, "A", build)
         with self.assertRaises(ProfilePreparationStale):
             captured[0].require_current()
         self.assertTrue(self.index._tracker._reader._closed)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            connections[0].execute("SELECT 1")
+        self.assert_connections_returned(connections)
 
     def test_poisoned_cached_configuration_cannot_be_repaired_into_old_lease(self):
         old = self.prepare()
@@ -441,6 +538,68 @@ class ProfilePreparationIndexTests(unittest.TestCase):
         with self.assertRaises(ProfilePreparationStale):
             leases[0].require_current()
         self.prepare().lease.require_current()
+
+
+class PreparationStorageLifetimeTests(unittest.TestCase):
+    def test_tracker_retains_its_owned_selection_until_logical_reader_closes(self):
+        closed = []
+        reader = Mock()
+        reader.close.side_effect = lambda: closed.append("reader")
+        provider = Mock()
+        provider.preparation_reader.return_value = reader
+
+        @contextmanager
+        def storage(_home, _injected):
+            try:
+                yield provider
+            finally:
+                closed.append("selection")
+
+        with patch(
+            "branespace.app.services.agents.tools.preparation.changes.plugin_configuration_storage_scope",
+            storage,
+        ):
+            tracker = ProfilePreparationChangeTracker(Path("/disposable"))
+            self.assertEqual(closed, [])
+            tracker.acquire_snapshot()
+            tracker.close()
+            tracker.close()
+        self.assertEqual(closed, ["reader", "selection"])
+
+    def test_reader_construction_failure_closes_owned_selection(self):
+        closed = []
+        provider = Mock()
+        provider.preparation_reader.side_effect = ValueError("synthetic reader failure")
+
+        @contextmanager
+        def storage(_home, _injected):
+            try:
+                yield provider
+            finally:
+                closed.append("selection")
+
+        with (
+            patch(
+                "branespace.app.services.agents.tools.preparation.changes.plugin_configuration_storage_scope",
+                storage,
+            ),
+            self.assertRaisesRegex(ValueError, "synthetic reader failure"),
+        ):
+            ProfilePreparationChangeTracker(Path("/disposable"))
+        self.assertEqual(closed, ["selection"])
+
+    def test_tracker_does_not_select_or_close_an_injected_provider(self):
+        provider = Mock()
+        with patch(
+            "branespace.app.services.extensions.management.persistence.storage.selected_storage_scope",
+            side_effect=AssertionError("unexpected selection"),
+        ):
+            tracker = ProfilePreparationChangeTracker(
+                Path("/disposable"), storage_provider=provider
+            )
+            tracker.close()
+        provider.preparation_reader.return_value.close.assert_called_once_with()
+        provider.close.assert_not_called()
 
 
 if __name__ == "__main__":

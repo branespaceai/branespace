@@ -26,7 +26,7 @@ class MySQLRestoreFixture(unittest.TestCase):
         self.namespace.provision()
 
     def provider(self, history=None, *, operator=False):
-        from branespace.data_layer.mysql.agents.composition.session import (
+        from branespace.data_layer.mysql.agents.composition.provider import (
             MySQLConversationProofProvider,
         )
 

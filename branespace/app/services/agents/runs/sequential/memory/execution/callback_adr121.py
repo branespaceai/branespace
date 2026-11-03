@@ -5,6 +5,7 @@ from contextlib import suppress
 from pathlib import Path
 from threading import RLock, get_ident
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
 )
@@ -62,6 +63,7 @@ class SequentialADR121MemoryRecallOwner:
         "_prepared_owner",
         "_revalidate",
         "_state",
+        "_storage",
         "_vault",
     )
 
@@ -74,7 +76,8 @@ class SequentialADR121MemoryRecallOwner:
         prepared_owner: object,
         command_origin: str,
         vault: object | None,
-        event_reader: object,
+        event_reader: object = None,
+        storage: RunStorage | None = None,
         revalidate: Callable[[], str | None],
         pair_currentness: SequentialADR121MemoryPairCurrentness | None = None,
     ) -> None:
@@ -83,7 +86,11 @@ class SequentialADR121MemoryRecallOwner:
             or type(plugin_source_roots) is not tuple
             or type(mounted_runtime) is not MountedPluginRuntime
             or type(prepared_owner) is not _PreparedMemoryRecallProfileCoordination
-            or not callable(getattr(event_reader, "get_event", None))
+            or (
+                not callable(getattr(event_reader, "get_event", None))
+                if storage is None
+                else type(storage) is not RunStorage or event_reader is not None
+            )
             or not callable(revalidate)
             or (
                 pair_currentness is not None
@@ -98,6 +105,7 @@ class SequentialADR121MemoryRecallOwner:
         self._command_origin = command_origin
         self._vault = vault
         self._event_reader = event_reader
+        self._storage = storage
         self._revalidate = revalidate
         self._pair_currentness = pair_currentness
         self._owner_thread_id = get_ident()
@@ -213,7 +221,11 @@ class SequentialADR121MemoryRecallOwner:
             or draft is None
         ):
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-        intent_event = self._event_reader.get_event(intent_event_id)
+        if self._storage is None:
+            intent_event = self._event_reader.get_event(intent_event_id)
+        else:
+            with self._storage.read("memory_recall_dispatch_intent") as phase:
+                intent_event = phase.session.events.get_event(intent_event_id)
         if type(intent_event) is not Event:
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
         proven_intent = _prove_memory_operation_intent_draft(
@@ -315,6 +327,7 @@ class SequentialADR121MemoryRecallOwner:
             self._prepared_owner = None
             self._pair_currentness = None
             self._event_reader = None
+            self._storage = None
             self._intent_draft = None
             self._lane_custody = None
             self._vault = None

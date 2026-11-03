@@ -376,6 +376,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         setSystemOpen(true);
       } else if (target.profileId && target.profileRevision && (
         target.family === "agent.run.composition_preset.model_only.v1" ||
+        target.family === "agent.run.composition_preset.sequential_trusted_host.v5" ||
         target.family === "agent.run.composition_preset.sequential_function_tools_trusted_host.v1" ||
         target.family === "profile.routing.preset.v1")) {
         setSystemSectionRequest({ id: ++systemSectionRequestId, section: "profiles", setupProfileRequest: {

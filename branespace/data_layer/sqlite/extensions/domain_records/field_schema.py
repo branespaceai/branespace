@@ -222,7 +222,14 @@ def record_schema_objects(layout: RecordLayout, *, declarations: tuple[RecordLay
                     "BEGIN SELECT RAISE(ABORT,'Native record reference owner differs'); END",
                 )
             )
-    return (*objects, *mutation_guards(layout))
+    from branespace.data_layer.sqlite.transactions.change_tracking import trigger_name, trigger_sql
+
+    clocks = tuple(
+        NativeRecordObject(trigger_name(name, action), "trigger", trigger_sql(name, action))
+        for name in (identity_name, *tables)
+        for action in ("INSERT", "UPDATE", "DELETE")
+    )
+    return (*objects, *mutation_guards(layout), *clocks)
 
 
 def mutation_guards(layout):

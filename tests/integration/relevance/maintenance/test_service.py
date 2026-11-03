@@ -24,9 +24,6 @@ from branespace.app.services.relevance.maintenance.worker_protocol import (
     build_relevance_host_projection_worker_request,
     validate_relevance_host_projection_worker_recovery,
 )
-from branespace.app.services.relevance.maintenance.worker_protocol import (
-    validate_relevance_host_projection_worker_receipt as _validate_worker_receipt,
-)
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
@@ -52,7 +49,12 @@ from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance._authorization_harness import (
     LegacyAuthorizedMaintenanceHarness,
 )
-from tests.integration.relevance.maintenance._fixtures import NOW
+from tests.integration.relevance.maintenance._fixtures import (
+    NOW,
+    _not_committed_outcome,
+    _receipt,
+    _unknown_effect_outcome,
+)
 from tests.integration.relevance.maintenance._fixtures import (
     digest as _digest,
 )
@@ -103,7 +105,11 @@ class _MaintenanceHarness(
         self._operation_counter += 1
         return f"00000000-0000-4000-8000-{self._operation_counter:012d}"
 
-    def prepare_for_record(self, record, *, require_maintenance_authorization):
+    def prepare_for_record(
+        self, record, *, require_maintenance_authorization, consume_prepared=None
+    ):
+        # This synthetic planner has no retained ranking observation to consume.
+        # It deliberately exercises the ordinary subsequent capture instead.
         self.full_preparations += 1
         prepared = self._prepared(record)
         require_maintenance_authorization(prepared.maintenance_authority_scope)
@@ -135,6 +141,15 @@ class _MaintenanceHarness(
 
     def require_supported_facets(self, prepared) -> None:
         del prepared
+
+    def _build_revalidated_batch(self, *, record, prepared):
+        batch = self._build_batch(record=record, prepared=prepared)
+        current = self.revalidate_prepared(
+            record=record,
+            prepared=prepared,
+            require_maintenance_authorization=self._require_authorization,
+        )
+        return current, batch
 
     def _build_batch(self, *, record, prepared):
         del prepared
@@ -247,8 +262,14 @@ class _ReconciliationHarness(_MaintenanceHarness):
         self.created_routes: list[object] = []
         self._job_custody = self
 
-    def source_catalogs(self):
+    def source_catalogs(self, *, storage=None):
         return (self._source,), {self._source.source_plugin_id: (object(),)}
+
+    def prepare_reconciliation_inputs(self, *, source, records, active_scopes, storage):
+        return self._route
+
+    def _authorization_from_inputs(self, *, source, records, inputs):
+        return inputs
 
     def prepare_authorization_route(self, *, source, records, generation, admit_route=None):
         del admit_route
@@ -935,65 +956,3 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
             job = SQLiteRuntimeStore(connection).get_job(job_id)
         assert job is not None
         return job
-
-
-def _receipt(*, record, operation, finalize_unavailable: bool = False):
-    if operation.operation_kind is RelevanceHostProjectionOperationKind.SEED:
-        assert record.base_generation is not None
-        indexed = record.base_generation.indexed_through_revision
-        readiness = "indexing"
-    elif operation.operation_kind is RelevanceHostProjectionOperationKind.APPLY:
-        indexed = operation.through_revision
-        readiness = "indexing"
-    else:
-        indexed = operation.through_revision
-        readiness = "unavailable" if finalize_unavailable else "ready"
-    coverage = (
-        "partial"
-        if finalize_unavailable
-        else ("complete" if indexed == operation.target_corpus_revision else "lagging")
-    )
-    return _validate_worker_receipt(
-        {
-            "schema_id": "relevance.projection.host_local.provider_receipt.v1",
-            "schema_version": 1,
-            "operation_id": operation.operation_id,
-            "operation_kind": operation.operation_kind.value,
-            "batch_digest": operation.batch_digest,
-            "target_generation": dict(record.authorization.target_generation.payload),
-            "target_generation_digest": record.target_generation_digest,
-            "canonical_corpus_revision": operation.target_corpus_revision,
-            "indexed_through_revision": indexed,
-            "coverage": coverage,
-            "readiness": readiness,
-            "ranking_descriptor": dict(record.ranking_descriptor.payload),
-        },
-        record=record,
-        operation=operation,
-    )
-
-
-def _not_committed_outcome(*, record, operation, request):
-    return {
-        "schema_id": "relevance.projection.host_local.provider_recovery_outcome.v1",
-        "schema_version": 1,
-        "outcome": "not_committed",
-        "operation_state": "aborted",
-        "recovery_request_digest": request.digest,
-        "operation_digest": operation.digest,
-        "operation_route_digest": record.operation_route_digest,
-        "maintenance_route_digest": record.maintenance_route_digest,
-        "target_generation_digest": record.target_generation_digest,
-        "ranking_descriptor_digest": record.ranking_descriptor.digest,
-    }
-
-
-def _unknown_effect_outcome(*, record, operation, request):
-    payload = _not_committed_outcome(
-        record=record,
-        operation=operation,
-        request=request,
-    )
-    payload["outcome"] = "outcome_unknown"
-    payload["operation_state"] = "effect_unresolved"
-    return payload

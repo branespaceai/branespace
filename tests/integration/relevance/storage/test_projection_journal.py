@@ -48,7 +48,7 @@ class ProjectionJournalContract:
 
     def fixture(self, *, with_vectors=False):
         if with_vectors:
-            job_id, space, vectors, _ = MessageVectorContract.fixture(self)
+            job_id, space, vectors, _ = MessageVectorContract.fixture(self, open_apply=False)
         else:
             space, vectors = None, ()
             selected = metadata(1, source_plugin_id="test.source.a" + uuid4().hex)
@@ -100,8 +100,10 @@ class ProjectionJournalContract:
             expected_target_revision=parent.checkpoint.target_revision,
             operation_id=str(uuid4()),
             operation_kind=kind,
-            from_revision=1 if kind is RelevanceHostProjectionOperationKind.APPLY else 2,
-            through_revision=2,
+            from_revision=parent.checkpoint.indexed_through_revision + 1
+            if kind is RelevanceHostProjectionOperationKind.APPLY
+            else parent.checkpoint.target_corpus_revision,
+            through_revision=parent.checkpoint.target_corpus_revision,
             batch_digest=EXECUTE_DIGEST
             if kind is RelevanceHostProjectionOperationKind.APPLY
             else None,
@@ -148,8 +150,10 @@ class ProjectionJournalContract:
                 operation_id=record.operation.operation_id,
                 operation_kind=record.operation.operation_kind,
                 batch_digest=record.operation.batch_digest,
-                indexed_through_revision=2,
-                coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+                indexed_through_revision=record.operation.through_revision,
+                coverage=RelevanceHostProjectionCoverageState.COMPLETE
+                if record.operation.through_revision == parent.checkpoint.target_corpus_revision
+                else RelevanceHostProjectionCoverageState.LAGGING,
                 ranking_descriptor=parent.ranking_descriptor,
                 provider_receipt_digest="sha256:"
                 + hashlib.sha256(record.response_utf8).hexdigest(),
@@ -185,6 +189,78 @@ class ProjectionJournalContract:
         self.assertEqual(self.save(completed, dispatched), completed)
         self.assertEqual(self.read(completed), completed)
         self.assertFalse((self.home / "data" / "plugins").exists())
+
+    def test_plugin_latest_generation_preserves_exact_partial_selectors(self):
+        # Valid plugin identifiers have no short-text bound. The index may use
+        # a candidate digest, but the existing port still compares exact IDs.
+        plugin = "fixture.inspection.p" + uuid4().hex + "x" * 4096
+        authority = "kernel.domain_records/core_local"
+        other_authority = "kernel.domain_records/other_local"
+        corpus, other_corpus = "Résumé-Å", "résumé-Å"
+
+        def create(generation=1, *, source=plugin, owner=authority, dataset=corpus):
+            selected = metadata(
+                generation,
+                source_plugin_id=source,
+                source_authority_id=owner,
+                source_corpus_id=dataset,
+            )
+            with self.provider.session() as session, session.transaction() as scope:
+                job = session.runtime.create_job(
+                    job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=selected.payload
+                )
+                store = session.relevance_projections
+                record = store.create(
+                    scope=scope,
+                    authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
+                        job_id=job.id, metadata=selected
+                    ),
+                    target_corpus_revision=2,
+                    now=NOW,
+                )
+                return store.invalidate(
+                    job_id=record.job_id,
+                    authorization_digest=record.authorization_digest,
+                    expected_lifecycle_state=record.lifecycle_state,
+                    expected_acquisition_generation=record.acquisition_generation,
+                    expected_checkpoint_revision=record.checkpoint.revision,
+                    expected_target_revision=record.checkpoint.target_revision,
+                    now=NOW,
+                )
+
+        def latest(source=plugin, **selectors):
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                return session.relevance_projections.get_latest_for_source(
+                    source_plugin_id=source, **selectors
+                )
+
+        self.assertIsNone(latest())
+        first = create()
+        self.assertEqual(latest(), first)
+        for _ in range(8):
+            create(source="fixture.unrelated.p" + uuid4().hex)
+        self.assertEqual(latest(), first)
+        self.assertIsNone(latest(plugin[:-1]))
+        second = create(2)
+        self.assertEqual(latest(), second)
+        third = create(owner=other_authority)
+        fourth = create(dataset=other_corpus)
+        create(source=plugin[:-1] + "y")
+        self.assertEqual(latest(), fourth)
+        self.assertEqual(latest(source_authority_id=authority), fourth)
+        self.assertEqual(latest(source_corpus_id=corpus), third)
+        self.assertEqual(latest(source_authority_id=authority, source_corpus_id=corpus), second)
+        self.assertEqual(
+            latest(source_authority_id=other_authority, source_corpus_id=corpus), third
+        )
+        self.assertEqual(
+            latest(source_authority_id=authority, source_corpus_id=other_corpus), fourth
+        )
+        self.assertIsNone(
+            latest(source_authority_id=other_authority, source_corpus_id=other_corpus)
+        )
+        self.assertIsNone(latest(plugin[:-1]))
+        self.assertIsNone(latest(plugin.upper()))
 
     def test_wrong_job_or_unopened_operation_cannot_create_a_record(self):
         reserved, _, _ = self.fixture()
@@ -430,3 +506,50 @@ class SQLServerProjectionJournalTests(
     ProjectionJournalContract, SQLServerVectorFixture, unittest.TestCase
 ):
     engine = "sqlserver"
+
+    def test_plugin_latest_generation_preserves_exact_partial_selectors(self):
+        import json
+        from unittest.mock import patch
+
+        from branespace.data_layer.sqlserver.relevance import projection_operations
+        from tests.integration.relevance.performance.native_meter import sqlserver_statement_plan
+
+        captured = []
+        original = projection_operations.native_row
+
+        def observed(connection, statement, parameters):
+            result = original(connection, statement, parameters)
+            if "source_plugin_key=" in statement:
+                captured.append((statement, dict(parameters), result is None))
+            return result
+
+        with patch.object(projection_operations, "native_row", observed):
+            super().test_plugin_latest_generation_preserves_exact_partial_selectors()
+        plans = []
+        for absent in (False, True):
+            query = next(
+                (statement, parameters)
+                for statement, parameters, missing in reversed(captured)
+                if missing == absent and parameters["2"] is None and parameters["4"] is None
+            )
+            nodes = sqlserver_statement_plan(self.native.owner, query)
+            # Tiny fixtures may legitimately use a scan. Verify indexability
+            # separately, without adding a hint to the production query.
+            statement, parameters = query
+            seek_query = statement.replace(
+                "FROM relevance_host_projection_coordination WHERE",
+                "FROM relevance_host_projection_coordination WITH "
+                "(INDEX(relevance_projection_plugin_latest_idx), FORCESEEK) WHERE",
+            )
+            self.assertNotEqual(seek_query, statement)
+            seek_nodes = sqlserver_statement_plan(self.native.owner, (seek_query, parameters))
+            self.assertTrue(
+                any(
+                    node["operation"] == "Index Seek"
+                    and node.get("index") == "[relevance_projection_plugin_latest_idx]"
+                    for node in seek_nodes
+                ),
+                seek_nodes,
+            )
+            plans.append({"absent": absent, "nodes": nodes, "diagnostic_seek_nodes": seek_nodes})
+        print("SQLServer plugin latest plans " + json.dumps(plans), flush=True)

@@ -1,20 +1,64 @@
 """Caller-transaction local intent, separate from managed origin capture."""
 
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import Protocol
 
+from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionRecord,
+    AgentSessionTurnRecord,
+)
 from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
+@dataclass(frozen=True, slots=True)
+class PersonalQueueControl:
+    session_id: str
+    revision: int
+    paused: bool
+    reviewed_turn_id: str | None
+
+    def payload(self) -> dict:
+        return dict(
+            session_id=self.session_id,
+            revision=self.revision,
+            paused=self.paused,
+            reviewed_turn_id=self.reviewed_turn_id,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalQueueSnapshotFacts:
+    """Immutable observations; they grant no mutation or dispatch authority."""
+
+    session: AgentSessionRecord
+    inputs: tuple[PendingInput, ...]
+    control: PersonalQueueControl
+    route_since_control: RoutingAttempt | None
+    turns: tuple[tuple[str, AgentSessionTurnRecord | None], ...]
+
+
 class PersonalPendingInputReader(Protocol):
+    def snapshot_facts(self, session_id: str) -> PersonalQueueSnapshotFacts:
+        """Acquire queue reconciliation facts in one fixed, current read operation."""
+        ...
+
+    def ledger_is_empty(self) -> bool:
+        """Confirm absence of both canonical input events and projected input rows."""
+        ...
+
     def get(self, input_id: str) -> PendingInput | None: ...
     def list(self, session_id: str, *, active: bool = True) -> tuple[PendingInput, ...]: ...
     def control(self, session_id: str) -> dict: ...
     def latest_turn(self, session_id: str): ...
     def get_turn(self, turn_id: str): ...
+    def turn_for_run(self, run_id: str):
+        """Read the exact projected/canonical Run-to-turn join in this snapshot."""
+        ...
     def routing_since_control(self, session_id: str): ...
     def command(self, record: PendingInput) -> dict:
         """Read captured execution fields from this exact private snapshot."""
@@ -50,7 +94,6 @@ class BoundPersonalPendingInputs(PersonalPendingInputReader, Protocol):
         self, record: PendingInput, *, content: bytes | None = None, **changes
     ) -> PendingInput: ...
     def require_claim(self, record: PendingInput) -> PendingInput: ...
-    def turn_for_run(self, run_id: str): ...
     def steering_count(self, turn_id: str) -> int: ...
     def active_route(self, session_id: str): ...
     def route_by_request(self, digest: str): ...

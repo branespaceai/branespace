@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import report_storage_cleanup_failure
 from branespace.app.services.extensions.registry import (
     REGISTRY_PROTOCOL_VERSION,
     RegistryClientError,
@@ -69,7 +70,7 @@ from .recommendations import (
     OFFICIAL_PLUGIN_REGISTRY_BASE_URL,
     OFFICIAL_PLUGIN_REGISTRY_ID,
 )
-from .storage import read_source, source_storage
+from .storage import read_source, source_storage_scope
 
 CREATE_PLUGIN_REGISTRY_SOURCE_COMMAND = "kernel.plugin_registry_sources.create"
 REPLACE_PLUGIN_REGISTRY_SOURCE_COMMAND = "kernel.plugin_registry_sources.replace"
@@ -162,58 +163,63 @@ def create_plugin_registry_source(
         expected_registry_id=expected_registry_id,
         expected_identity_digest=expected_identity_digest,
     )
-    provider = _selected_storage(home, storage_provider)
-    try:
-        discovery = _discover_plugin_registry(
-            base_url=base_url,
+
+    def operation(provider):
+        try:
+            discovery = _discover_plugin_registry(
+                base_url=base_url,
+                allow_insecure_http=allow_insecure_http,
+                transport=transport,
+            )
+        except RegistryTransportError:
+            raise PluginRegistrySourceCommandUnavailable(
+                "plugin registry discovery is unavailable."
+            ) from None
+        except RegistryClientError:
+            raise PluginRegistrySourceCommandError(
+                "plugin registry discovery was rejected."
+            ) from None
+        if not discovery.anonymous_access:
+            raise PluginRegistrySourceCommandError(
+                "plugin registry does not allow the required anonymous read access."
+            )
+        if allow_insecure_http != discovery.base_url.startswith("http://"):
+            raise PluginRegistrySourceCommandError(
+                "allow_insecure_http must exactly acknowledge an HTTP registry source."
+            )
+        _require_curated_kind(
+            kind=kind,
+            base_url=discovery.base_url,
+            registry_id=discovery.registry_id,
             allow_insecure_http=allow_insecure_http,
-            transport=transport,
         )
-    except RegistryTransportError:
-        raise PluginRegistrySourceCommandUnavailable(
-            "plugin registry discovery is unavailable."
-        ) from None
-    except RegistryClientError:
-        raise PluginRegistrySourceCommandError("plugin registry discovery was rejected.") from None
-    if not discovery.anonymous_access:
-        raise PluginRegistrySourceCommandError(
-            "plugin registry does not allow the required anonymous read access."
+        if (
+            discovery.registry_id != expected_registry_id
+            or discovery.identity_digest != expected_identity_digest
+        ):
+            raise PluginRegistrySourceCommandConflict(
+                "plugin registry identity did not match the explicitly confirmed identity."
+            )
+        document = _document_from_discovery(
+            discovery=discovery,
+            kind=kind,
+            display_name=display_name,
+            enabled=enabled,
+            priority=priority,
+            allow_insecure_http=allow_insecure_http,
         )
-    if allow_insecure_http != discovery.base_url.startswith("http://"):
-        raise PluginRegistrySourceCommandError(
-            "allow_insecure_http must exactly acknowledge an HTTP registry source."
+        return _apply_mutation(
+            provider=provider,
+            operation=lambda service: service.create(
+                source_id=source_id_factory(),
+                document=document,
+                timestamp=_timestamp(clock),
+                command_origin=command_origin,
+                actor_id=actor_id,
+            ),
         )
-    _require_curated_kind(
-        kind=kind,
-        base_url=discovery.base_url,
-        registry_id=discovery.registry_id,
-        allow_insecure_http=allow_insecure_http,
-    )
-    if (
-        discovery.registry_id != expected_registry_id
-        or discovery.identity_digest != expected_identity_digest
-    ):
-        raise PluginRegistrySourceCommandConflict(
-            "plugin registry identity did not match the explicitly confirmed identity."
-        )
-    document = _document_from_discovery(
-        discovery=discovery,
-        kind=kind,
-        display_name=display_name,
-        enabled=enabled,
-        priority=priority,
-        allow_insecure_http=allow_insecure_http,
-    )
-    return _apply_mutation(
-        provider=provider,
-        operation=lambda service: service.create(
-            source_id=source_id_factory(),
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        ),
-    )
+
+    return _selected_storage(home, storage_provider, operation)
 
 
 def replace_plugin_registry_source(
@@ -242,50 +248,53 @@ def replace_plugin_registry_source(
         priority = validate_plugin_registry_priority(priority)
     except PluginRegistrySourceValidationError as exc:
         raise PluginRegistrySourceCommandError(str(exc)) from None
-    provider = _selected_storage(home, storage_provider)
-    try:
-        existing = read_source(provider, source_id)
-    except (
-        PluginRegistrySourceReadError,
-        PluginRegistrySourceProjectionError,
-        PluginConfigurationStorageError,
-        TransactionError,
-        ValueError,
-    ):
-        raise PluginRegistrySourceCommandUnavailable(
-            "plugin registry source state is unavailable."
-        ) from None
-    if existing is None:
-        raise PluginRegistrySourceCommandNotFound("plugin registry source was not found.")
-    current = existing.document
-    try:
-        document = PluginRegistrySourceDocument(
-            kind=current.kind,
-            registry_id=current.registry_id,
-            display_name=display_name,
-            base_url=current.base_url,
-            api_base_url=current.api_base_url,
-            protocol_version=current.protocol_version,
-            anonymous_access=current.anonymous_access,
-            enabled=enabled,
-            priority=priority,
-            allow_insecure_http=current.allow_insecure_http,
-            identity_digest=current.identity_digest,
-            trusted_keys=current.trusted_keys,
+
+    def operation(provider):
+        try:
+            existing = read_source(provider, source_id)
+        except (
+            PluginRegistrySourceReadError,
+            PluginRegistrySourceProjectionError,
+            PluginConfigurationStorageError,
+            TransactionError,
+            ValueError,
+        ):
+            raise PluginRegistrySourceCommandUnavailable(
+                "plugin registry source state is unavailable."
+            ) from None
+        if existing is None:
+            raise PluginRegistrySourceCommandNotFound("plugin registry source was not found.")
+        current = existing.document
+        try:
+            document = PluginRegistrySourceDocument(
+                kind=current.kind,
+                registry_id=current.registry_id,
+                display_name=display_name,
+                base_url=current.base_url,
+                api_base_url=current.api_base_url,
+                protocol_version=current.protocol_version,
+                anonymous_access=current.anonymous_access,
+                enabled=enabled,
+                priority=priority,
+                allow_insecure_http=current.allow_insecure_http,
+                identity_digest=current.identity_digest,
+                trusted_keys=current.trusted_keys,
+            )
+        except PluginRegistrySourceValidationError as exc:
+            raise PluginRegistrySourceCommandError(str(exc)) from exc
+        return _apply_mutation(
+            provider=provider,
+            operation=lambda service: service.replace(
+                source_id=source_id,
+                expected_revision=expected_revision,
+                document=document,
+                timestamp=_timestamp(clock),
+                command_origin=command_origin,
+                actor_id=actor_id,
+            ),
         )
-    except PluginRegistrySourceValidationError as exc:
-        raise PluginRegistrySourceCommandError(str(exc)) from exc
-    return _apply_mutation(
-        provider=provider,
-        operation=lambda service: service.replace(
-            source_id=source_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        ),
-    )
+
+    return _selected_storage(home, storage_provider, operation)
 
 
 def delete_plugin_registry_source(
@@ -308,17 +317,20 @@ def delete_plugin_registry_source(
         expected_revision = validate_plugin_registry_source_revision(expected_revision)
     except PluginRegistrySourceValidationError as exc:
         raise PluginRegistrySourceCommandError(str(exc)) from None
-    provider = _selected_storage(home, storage_provider)
-    return _apply_mutation(
-        provider=provider,
-        operation=lambda service: service.delete(
-            source_id=source_id,
-            expected_revision=expected_revision,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        ),
-    )
+
+    def operation(provider):
+        return _apply_mutation(
+            provider=provider,
+            operation=lambda service: service.delete(
+                source_id=source_id,
+                expected_revision=expected_revision,
+                timestamp=_timestamp(clock),
+                command_origin=command_origin,
+                actor_id=actor_id,
+            ),
+        )
+
+    return _selected_storage(home, storage_provider, operation)
 
 
 def _document_from_discovery(
@@ -463,42 +475,53 @@ def _apply_mutation(
                 transactions=session,
             )
             result = operation(service)
-    except (
-        PluginRegistrySourceRevisionConflict,
-        PluginRegistrySourceIdentityChanged,
-        PluginRegistrySourceUniquenessConflict,
-        PluginRegistrySourceCapacityExceeded,
-    ) as exc:
-        raise PluginRegistrySourceCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise PluginRegistrySourceCommandOutcomeUnknown(
-            "plugin registry source outcome is unknown; refetch before another command.",
-            storage_provider=provider,
-        ) from exc
-    except PluginRegistrySourceNotFound as exc:
-        raise PluginRegistrySourceCommandNotFound("plugin registry source was not found.") from exc
-    except (
-        PluginRegistrySourceDeleted,
-        KernelPluginRegistrySourceError,
-        PluginRegistrySourceValidationError,
-    ) as exc:
-        raise PluginRegistrySourceCommandError(str(exc)) from exc
-    except (
-        PluginRegistrySourceProjectionError,
-        PluginRegistrySourceReadError,
-        PluginConfigurationStorageError,
-        TransactionError,
-    ) as exc:
+    except BaseException as exc:
         if result is not None:
-            # The command already returned after its transaction completed.
-            # A session-cleanup failure cannot establish that it did not commit.
+            # The service returns only after its transaction completed. Later
+            # session cleanup cannot revoke that acknowledged result.
+            report_storage_cleanup_failure()
+        elif isinstance(
+            exc,
+            (
+                PluginRegistrySourceRevisionConflict,
+                PluginRegistrySourceIdentityChanged,
+                PluginRegistrySourceUniquenessConflict,
+                PluginRegistrySourceCapacityExceeded,
+            ),
+        ):
+            raise PluginRegistrySourceCommandConflict(str(exc)) from exc
+        elif isinstance(exc, TransactionOutcomeUnknownError):
             raise PluginRegistrySourceCommandOutcomeUnknown(
                 "plugin registry source outcome is unknown; refetch before another command.",
                 storage_provider=provider,
             ) from exc
-        raise PluginRegistrySourceCommandUnavailable(
-            "plugin registry source state is unavailable."
-        ) from exc
+        elif isinstance(exc, PluginRegistrySourceNotFound):
+            raise PluginRegistrySourceCommandNotFound(
+                "plugin registry source was not found."
+            ) from exc
+        elif isinstance(
+            exc,
+            (
+                PluginRegistrySourceDeleted,
+                KernelPluginRegistrySourceError,
+                PluginRegistrySourceValidationError,
+            ),
+        ):
+            raise PluginRegistrySourceCommandError(str(exc)) from exc
+        elif isinstance(
+            exc,
+            (
+                PluginRegistrySourceProjectionError,
+                PluginRegistrySourceReadError,
+                PluginConfigurationStorageError,
+                TransactionError,
+            ),
+        ):
+            raise PluginRegistrySourceCommandUnavailable(
+                "plugin registry source state is unavailable."
+            ) from exc
+        else:
+            raise
     return PluginRegistrySourceMutationResult(
         source=source_result(result.record),
         changed=result.changed,
@@ -522,13 +545,28 @@ def _require_command(
         raise PluginRegistrySourceCommandError(str(exc)) from exc
 
 
-def _selected_storage(home: Path | None, provider: PluginConfigurationProvider | None):
+def _selected_storage(home: Path | None, provider: PluginConfigurationProvider | None, operation):
+    result = None
     try:
-        return source_storage(home, provider)
-    except PluginConfigurationStorageError:
-        raise PluginRegistrySourceCommandUnavailable(
-            "Selected registry source storage is unavailable."
-        ) from None
+        with source_storage_scope(home, provider) as selected:
+            result = operation(selected)
+    except PluginRegistrySourceCommandOutcomeUnknown as error:
+        # Borrowed CLI/HTTP owners can support an exact pinned refetch. A
+        # standalone-owned facet has now closed and must never invite home
+        # reselection or pretend to remain usable after an uncertain outcome.
+        if provider is None:
+            error.storage_provider = None
+        raise
+    except BaseException as error:
+        if result is not None:
+            report_storage_cleanup_failure()
+        elif isinstance(error, PluginConfigurationStorageError):
+            raise PluginRegistrySourceCommandUnavailable(
+                "Selected registry source storage is unavailable."
+            ) from None
+        else:
+            raise
+    return result
 
 
 def _timestamp(clock: Callable[[], datetime]) -> str:

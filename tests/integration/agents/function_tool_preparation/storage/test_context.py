@@ -25,6 +25,17 @@ from tests.integration.agents.function_tool_preparation.storage import (
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as values
 
 
+def _context_computer_predicates(execution_profile, descriptor):
+    predicates = values.payloads(execution_profile)[1]["computer_predicates"]
+    if descriptor["platform_family"] == "windows":
+        executable = next(
+            shell["executable"] for shell in descriptor["shell_profiles"]
+            if shell["shell_profile_id"] == "shell.windows.cmd.v1"
+        )
+        return [dict(predicate, executable=executable) for predicate in predicates]
+    return predicates
+
+
 class ContextContract(fixture.ProfileFixture):
     authority = test_consent.ConsentContract.authority
     command = test_consent.ConsentContract.command
@@ -37,9 +48,9 @@ class ContextContract(fixture.ProfileFixture):
             profile=self.profile,
             computer=self.computer,
             claimed=self.turn,
-            computer_predicates=values.payloads(self.document.execution_profile)[1][
-                "computer_predicates"
-            ],
+            computer_predicates=_context_computer_predicates(
+                self.document.execution_profile, self.computer.safe_resource_descriptor,
+            ),
         )
 
     def test_canonical_input_and_history_reach_real_consent_and_one_run(self):

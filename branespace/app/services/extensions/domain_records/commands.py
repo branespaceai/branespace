@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from branespace.app.services.extensions.domain_records.authority import (
-    core_local_record_storage,
+    core_local_record_storage_scope,
     publish_record_fields,
     require_expected_local_domain_record_authority,
 )
@@ -104,55 +104,56 @@ def create_domain_record(
     storage=None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
-    storage = core_local_record_storage(app_home, storage)
-    plugin_source_roots = tuple(plugin_source_roots)
-    actor_id = DOMAIN_RECORD_ACTOR_ID if command_authority is None else command_authority.actor_id
-    activated, reference_targets, action_id = _preflight(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        record_type_id=record_type_id,
-        declaration_digest=declaration_digest,
-        action_id=action_id,
-        idempotency_key=idempotency_key,
-        storage=storage,
-    )
-    frozen = validate_domain_record_document(activated.declaration, document)
-    label, summary, semantic_text = project_domain_record_text(
-        activated.declaration,
-        frozen,
-    )
-    content = _content_bytes(activated, frozen)
-    content_object_id = ObjectId.from_bytes(content).value
-    scope = _scope(
-        command_name=DOMAIN_RECORD_CREATE_COMMAND,
-        command_authority=command_authority,
-        authority_scope=authority_scope,
-        principal=storage.principal,
-        activated=activated,
-    )
-    digest = command_idempotency_request_digest(
-        scope=scope,
-        payload={
-            "action_id": action_id,
-            "declaration_digest": declaration_digest,
-            "content_object_id": content_object_id,
-        },
-    )
-    with storage.open() as session:
-        events, projections, idempotency = (
-            session.events,
-            session.domain_records,
-            session.idempotency,
+    with core_local_record_storage_scope(app_home, storage) as storage:
+        plugin_source_roots = tuple(plugin_source_roots)
+        actor_id = (
+            DOMAIN_RECORD_ACTOR_ID if command_authority is None else command_authority.actor_id
         )
-        branes = BraneRegistryService(
-            branes=session.branes,
-            relations=session.relations,
-            events=events,
-            transactions=session.transactions,
+        activated, reference_targets, action_id = _preflight(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+            action_id=action_id,
+            idempotency_key=idempotency_key,
+            storage=storage,
+        )
+        frozen = validate_domain_record_document(activated.declaration, document)
+        label, summary, semantic_text = project_domain_record_text(
+            activated.declaration,
+            frozen,
+        )
+        content = _content_bytes(activated, frozen)
+        content_object_id = ObjectId.from_bytes(content).value
+        scope = _scope(
+            command_name=DOMAIN_RECORD_CREATE_COMMAND,
+            command_authority=command_authority,
+            authority_scope=authority_scope,
+            principal=storage.principal,
+            activated=activated,
+        )
+        digest = command_idempotency_request_digest(
+            scope=scope,
+            payload={
+                "action_id": action_id,
+                "declaration_digest": declaration_digest,
+                "content_object_id": content_object_id,
+            },
         )
         try:
-            with storage.transaction(session) as transaction:
+            with storage.command_writer() as (session, transaction):
+                events, projections, idempotency = (
+                    session.events,
+                    session.domain_records,
+                    session.idempotency,
+                )
+                branes = BraneRegistryService(
+                    branes=session.branes,
+                    relations=session.relations,
+                    events=events,
+                    transactions=session.transactions,
+                )
                 require_expected_local_domain_record_authority(
                     app_home=app_home,
                     plugin_source_roots=plugin_source_roots,
@@ -325,55 +326,55 @@ def replace_domain_record(
     storage=None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
-    storage = core_local_record_storage(app_home, storage)
-    plugin_source_roots = tuple(plugin_source_roots)
-    activated, reference_targets, action_id = _preflight(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        record_type_id=record_type_id,
-        declaration_digest=declaration_digest,
-        action_id=action_id,
-        idempotency_key=idempotency_key,
-        storage=storage,
-    )
-    record_id = validate_domain_record_uuid("record_id", record_id)
-    expected_revision = validate_domain_record_revision(
-        expected_revision,
-        field_name="expected_revision",
-    )
-    frozen = validate_domain_record_document(activated.declaration, document)
-    label, summary, semantic_text = project_domain_record_text(
-        activated.declaration,
-        frozen,
-    )
-    content = _content_bytes(activated, frozen)
-    content_object_id = ObjectId.from_bytes(content).value
-    return _mutate_existing(
-        kind="replace",
-        storage=storage,
-        command_authority=command_authority,
-        expected_authority=expected_authority,
-        plugin_source_roots=plugin_source_roots,
-        app_home=app_home,
-        authority_scope=authority_scope,
-        activated=activated,
-        action_id=action_id,
-        record_id=record_id,
-        expected_revision=expected_revision,
-        request_payload={
-            "action_id": action_id,
-            "declaration_digest": declaration_digest,
-            "record_id": record_id,
-            "expected_revision": expected_revision,
-            "content_object_id": content_object_id,
-        },
-        content=content,
-        projected_text=(label, summary, semantic_text),
-        reference_document=frozen,
-        reference_targets=reference_targets,
-        clock=clock,
-    )
+    with core_local_record_storage_scope(app_home, storage) as storage:
+        plugin_source_roots = tuple(plugin_source_roots)
+        activated, reference_targets, action_id = _preflight(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+            action_id=action_id,
+            idempotency_key=idempotency_key,
+            storage=storage,
+        )
+        record_id = validate_domain_record_uuid("record_id", record_id)
+        expected_revision = validate_domain_record_revision(
+            expected_revision,
+            field_name="expected_revision",
+        )
+        frozen = validate_domain_record_document(activated.declaration, document)
+        label, summary, semantic_text = project_domain_record_text(
+            activated.declaration,
+            frozen,
+        )
+        content = _content_bytes(activated, frozen)
+        content_object_id = ObjectId.from_bytes(content).value
+        return _mutate_existing(
+            kind="replace",
+            storage=storage,
+            command_authority=command_authority,
+            expected_authority=expected_authority,
+            plugin_source_roots=plugin_source_roots,
+            app_home=app_home,
+            authority_scope=authority_scope,
+            activated=activated,
+            action_id=action_id,
+            record_id=record_id,
+            expected_revision=expected_revision,
+            request_payload={
+                "action_id": action_id,
+                "declaration_digest": declaration_digest,
+                "record_id": record_id,
+                "expected_revision": expected_revision,
+                "content_object_id": content_object_id,
+            },
+            content=content,
+            projected_text=(label, summary, semantic_text),
+            reference_document=frozen,
+            reference_targets=reference_targets,
+            clock=clock,
+        )
 
 
 def tombstone_domain_record(
@@ -393,47 +394,47 @@ def tombstone_domain_record(
     storage=None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
-    storage = core_local_record_storage(app_home, storage)
-    plugin_source_roots = tuple(plugin_source_roots)
-    activated, _reference_targets, action_id = _preflight(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        record_type_id=record_type_id,
-        declaration_digest=declaration_digest,
-        action_id=action_id,
-        idempotency_key=idempotency_key,
-        storage=storage,
-    )
-    record_id = validate_domain_record_uuid("record_id", record_id)
-    expected_revision = validate_domain_record_revision(
-        expected_revision,
-        field_name="expected_revision",
-    )
-    return _mutate_existing(
-        kind="tombstone",
-        storage=storage,
-        expected_authority=expected_authority,
-        plugin_source_roots=plugin_source_roots,
-        command_authority=command_authority,
-        app_home=app_home,
-        authority_scope=authority_scope,
-        activated=activated,
-        action_id=action_id,
-        record_id=record_id,
-        expected_revision=expected_revision,
-        request_payload={
-            "action_id": action_id,
-            "declaration_digest": declaration_digest,
-            "record_id": record_id,
-            "expected_revision": expected_revision,
-        },
-        content=None,
-        projected_text=None,
-        reference_document=None,
-        reference_targets={},
-        clock=clock,
-    )
+    with core_local_record_storage_scope(app_home, storage) as storage:
+        plugin_source_roots = tuple(plugin_source_roots)
+        activated, _reference_targets, action_id = _preflight(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+            action_id=action_id,
+            idempotency_key=idempotency_key,
+            storage=storage,
+        )
+        record_id = validate_domain_record_uuid("record_id", record_id)
+        expected_revision = validate_domain_record_revision(
+            expected_revision,
+            field_name="expected_revision",
+        )
+        return _mutate_existing(
+            kind="tombstone",
+            storage=storage,
+            expected_authority=expected_authority,
+            plugin_source_roots=plugin_source_roots,
+            command_authority=command_authority,
+            app_home=app_home,
+            authority_scope=authority_scope,
+            activated=activated,
+            action_id=action_id,
+            record_id=record_id,
+            expected_revision=expected_revision,
+            request_payload={
+                "action_id": action_id,
+                "declaration_digest": declaration_digest,
+                "record_id": record_id,
+                "expected_revision": expected_revision,
+            },
+            content=None,
+            projected_text=None,
+            reference_document=None,
+            reference_targets={},
+            clock=clock,
+        )
 
 
 def _mutate_existing(
@@ -468,218 +469,217 @@ def _mutate_existing(
         activated=activated,
     )
     digest = command_idempotency_request_digest(scope=scope, payload=request_payload)
-    with storage.open() as session:
-        events, projections, idempotency = (
-            session.events,
-            session.domain_records,
-            session.idempotency,
-        )
-        branes = BraneRegistryService(
-            branes=session.branes,
-            relations=session.relations,
-            events=events,
-            transactions=session.transactions,
-        )
-        try:
-            with storage.transaction(session) as transaction:
-                require_expected_local_domain_record_authority(
-                    app_home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    declaring_plugin_id=activated.declaring_plugin_id,
-                    expected_authority=expected_authority,
-                    storage_session=session,
-                )
-                current_declaration, current_targets, _ = _preflight(
-                    app_home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    declaring_plugin_id=activated.declaring_plugin_id,
-                    record_type_id=activated.declaration.record_type_id,
-                    declaration_digest=activated.declaration_digest,
-                    action_id=action_id,
-                    idempotency_key=action_id,
-                    storage_session=session,
-                )
-                if current_declaration != activated:
-                    raise DomainRecordCommandUnavailable("The record declaration changed.")
-                reference_targets = current_targets
-                reservation = _reserve(
-                    idempotency,
-                    scope=scope,
-                    action_id=action_id,
-                    request_digest=digest,
-                    clock=clock,
-                )
-                if reservation.state is not CommandIdempotencyReservationState.RESERVED:
-                    return _duplicate_result(
-                        reservation,
-                        activated=activated,
-                        action_id=action_id,
-                        events=events,
-                        projections=projections,
-                    )
-                current = projections.get(
-                    declaring_plugin_id=activated.declaring_plugin_id,
-                    record_type_id=activated.declaration.record_type_id,
-                    record_id=record_id,
-                )
-                failure = _mutation_precondition_failure(
-                    current,
+    try:
+        with storage.command_writer() as (session, transaction):
+            events, projections, idempotency = (
+                session.events,
+                session.domain_records,
+                session.idempotency,
+            )
+            branes = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=events,
+                transactions=session.transactions,
+            )
+            require_expected_local_domain_record_authority(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                declaring_plugin_id=activated.declaring_plugin_id,
+                expected_authority=expected_authority,
+                storage_session=session,
+            )
+            current_declaration, current_targets, _ = _preflight(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                declaring_plugin_id=activated.declaring_plugin_id,
+                record_type_id=activated.declaration.record_type_id,
+                declaration_digest=activated.declaration_digest,
+                action_id=action_id,
+                idempotency_key=action_id,
+                storage_session=session,
+            )
+            if current_declaration != activated:
+                raise DomainRecordCommandUnavailable("The record declaration changed.")
+            reference_targets = current_targets
+            reservation = _reserve(
+                idempotency,
+                scope=scope,
+                action_id=action_id,
+                request_digest=digest,
+                clock=clock,
+            )
+            if reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                return _duplicate_result(
+                    reservation,
                     activated=activated,
-                    expected_revision=expected_revision,
+                    action_id=action_id,
+                    events=events,
+                    projections=projections,
                 )
-                if failure is not None:
-                    _fail(
-                        idempotency,
-                        reservation=reservation,
-                        scope=scope,
-                        action_id=action_id,
-                        record_id=record_id,
-                        reason=failure,
-                        clock=clock,
-                    )
-                    return _known_failure_result(
-                        activated=activated,
-                        action_id=action_id,
-                        state=failure,
-                        record_id=record_id,
-                        revision=(current.revision if current is not None else None),
-                        lifecycle_state=(
-                            current.lifecycle_state.value if current is not None else None
-                        ),
-                    )
-                if current is None:
-                    raise DomainRecordProjectionConflict(
-                        "domain record projection disappeared during mutation."
-                    )
-                if kind == "replace":
-                    if content is None or projected_text is None:
-                        raise DomainRecordCommandUnavailable(
-                            "Domain-record replacement content is unavailable."
-                        )
-                    version = branes.create_brane_in_current_transaction(
-                        scope=transaction,
-                        brane_type=activated.declaration.version_brane_type,
-                        actor_id=actor_id,
-                    )
-                    content_object_id = session.structured_content.publish(
-                        brane_id=version.id,
-                        schema_id=activated.declaration.record_schema_id,
-                        content=content,
-                        scope=transaction,
-                    ).object_id.value
-                    _create_version_relations(
-                        branes,
-                        transaction=transaction,
-                        activated=activated,
-                        record_id=record_id,
-                        version_id=version.id,
-                        content_object_id=content_object_id,
-                        document=reference_document,
-                        reference_targets=reference_targets,
-                        projections=projections,
-                        actor_id=actor_id,
-                    )
-                    create_historical_relations(
-                        session,
-                        branes,
-                        activated.schema_request,
-                        activated.declaration,
-                        version.id,
-                        reference_document,
-                        transaction,
-                        actor_id,
-                    )
-                    next_revision = expected_revision + 1
-                    event_type = activated.declaration.replaced_event_type
-                    event = events.append(
-                        event_type=event_type,
-                        actor_id=actor_id,
-                        source=DOMAIN_RECORD_EVENT_SOURCE,
-                        payload=_lifecycle_payload(
-                            activated=activated,
-                            action_id=action_id,
-                            record_id=record_id,
-                            revision=next_revision,
-                            version_id=version.id,
-                            content_object_id=content_object_id,
-                        ),
-                    )
-                    row = projections.replace(
-                        declaring_plugin_id=activated.declaring_plugin_id,
-                        record_type_id=activated.declaration.record_type_id,
-                        record_id=record_id,
-                        declaration_digest=activated.declaration_digest,
-                        expected_revision=expected_revision,
-                        current_version_brane_id=version.id,
-                        content_object_id=content_object_id,
-                        label=projected_text[0],
-                        summary=projected_text[1],
-                        semantic_text=projected_text[2],
-                        changed_event_id=event.id,
-                        changed_event_sequence=event.sequence,
-                        changed_event_at=event.created_at,
-                    )
-                    publish_record_fields(
-                        session,
-                        activated=activated,
-                        row=row,
-                        document=reference_document,
-                        scope=transaction,
-                    )
-                    result_state = "updated"
-                else:
-                    event = events.append(
-                        event_type=activated.declaration.tombstoned_event_type,
-                        actor_id=actor_id,
-                        source=DOMAIN_RECORD_EVENT_SOURCE,
-                        payload=_lifecycle_payload(
-                            activated=activated,
-                            action_id=action_id,
-                            record_id=record_id,
-                            revision=current.revision,
-                            version_id=current.current_version_brane_id,
-                            content_object_id=current.content_object_id,
-                        ),
-                    )
-                    row = projections.tombstone(
-                        declaring_plugin_id=activated.declaring_plugin_id,
-                        record_type_id=activated.declaration.record_type_id,
-                        record_id=record_id,
-                        declaration_digest=activated.declaration_digest,
-                        expected_revision=expected_revision,
-                        changed_event_id=event.id,
-                        changed_event_sequence=event.sequence,
-                        changed_event_at=event.created_at,
-                    )
-                    result_state = "tombstoned"
-                corpus_revision = projections.advance_corpus_revision(
-                    source_event_sequence=event.sequence
-                )
-                _complete(
+            current = projections.get(
+                declaring_plugin_id=activated.declaring_plugin_id,
+                record_type_id=activated.declaration.record_type_id,
+                record_id=record_id,
+            )
+            failure = _mutation_precondition_failure(
+                current,
+                activated=activated,
+                expected_revision=expected_revision,
+            )
+            if failure is not None:
+                _fail(
                     idempotency,
                     reservation=reservation,
                     scope=scope,
                     action_id=action_id,
                     record_id=record_id,
-                    event_id=event.id,
-                    event_sequence=event.sequence,
+                    reason=failure,
                     clock=clock,
                 )
-                return _success_result(
+                return _known_failure_result(
                     activated=activated,
                     action_id=action_id,
-                    state=result_state,
-                    row=row,
-                    corpus_revision=corpus_revision,
+                    state=failure,
+                    record_id=record_id,
+                    revision=(current.revision if current is not None else None),
+                    lifecycle_state=(
+                        current.lifecycle_state.value if current is not None else None
+                    ),
                 )
-        except HistoricalReferenceUnavailable as exc:
-            raise DomainRecordCommandRejected(
-                "An exact historical reference is unavailable or invalid."
-            ) from exc
-        except TransactionOutcomeUnknownError as exc:
-            raise DomainRecordCommandOutcomeUnknown(
-                "Domain-record mutation outcome is unknown; inspect the action before retrying."
-            ) from exc
+            if current is None:
+                raise DomainRecordProjectionConflict(
+                    "domain record projection disappeared during mutation."
+                )
+            if kind == "replace":
+                if content is None or projected_text is None:
+                    raise DomainRecordCommandUnavailable(
+                        "Domain-record replacement content is unavailable."
+                    )
+                version = branes.create_brane_in_current_transaction(
+                    scope=transaction,
+                    brane_type=activated.declaration.version_brane_type,
+                    actor_id=actor_id,
+                )
+                content_object_id = session.structured_content.publish(
+                    brane_id=version.id,
+                    schema_id=activated.declaration.record_schema_id,
+                    content=content,
+                    scope=transaction,
+                ).object_id.value
+                _create_version_relations(
+                    branes,
+                    transaction=transaction,
+                    activated=activated,
+                    record_id=record_id,
+                    version_id=version.id,
+                    content_object_id=content_object_id,
+                    document=reference_document,
+                    reference_targets=reference_targets,
+                    projections=projections,
+                    actor_id=actor_id,
+                )
+                create_historical_relations(
+                    session,
+                    branes,
+                    activated.schema_request,
+                    activated.declaration,
+                    version.id,
+                    reference_document,
+                    transaction,
+                    actor_id,
+                )
+                next_revision = expected_revision + 1
+                event_type = activated.declaration.replaced_event_type
+                event = events.append(
+                    event_type=event_type,
+                    actor_id=actor_id,
+                    source=DOMAIN_RECORD_EVENT_SOURCE,
+                    payload=_lifecycle_payload(
+                        activated=activated,
+                        action_id=action_id,
+                        record_id=record_id,
+                        revision=next_revision,
+                        version_id=version.id,
+                        content_object_id=content_object_id,
+                    ),
+                )
+                row = projections.replace(
+                    declaring_plugin_id=activated.declaring_plugin_id,
+                    record_type_id=activated.declaration.record_type_id,
+                    record_id=record_id,
+                    declaration_digest=activated.declaration_digest,
+                    expected_revision=expected_revision,
+                    current_version_brane_id=version.id,
+                    content_object_id=content_object_id,
+                    label=projected_text[0],
+                    summary=projected_text[1],
+                    semantic_text=projected_text[2],
+                    changed_event_id=event.id,
+                    changed_event_sequence=event.sequence,
+                    changed_event_at=event.created_at,
+                )
+                publish_record_fields(
+                    session,
+                    activated=activated,
+                    row=row,
+                    document=reference_document,
+                    scope=transaction,
+                )
+                result_state = "updated"
+            else:
+                event = events.append(
+                    event_type=activated.declaration.tombstoned_event_type,
+                    actor_id=actor_id,
+                    source=DOMAIN_RECORD_EVENT_SOURCE,
+                    payload=_lifecycle_payload(
+                        activated=activated,
+                        action_id=action_id,
+                        record_id=record_id,
+                        revision=current.revision,
+                        version_id=current.current_version_brane_id,
+                        content_object_id=current.content_object_id,
+                    ),
+                )
+                row = projections.tombstone(
+                    declaring_plugin_id=activated.declaring_plugin_id,
+                    record_type_id=activated.declaration.record_type_id,
+                    record_id=record_id,
+                    declaration_digest=activated.declaration_digest,
+                    expected_revision=expected_revision,
+                    changed_event_id=event.id,
+                    changed_event_sequence=event.sequence,
+                    changed_event_at=event.created_at,
+                )
+                result_state = "tombstoned"
+            corpus_revision = projections.advance_corpus_revision(
+                source_event_sequence=event.sequence
+            )
+            _complete(
+                idempotency,
+                reservation=reservation,
+                scope=scope,
+                action_id=action_id,
+                record_id=record_id,
+                event_id=event.id,
+                event_sequence=event.sequence,
+                clock=clock,
+            )
+            return _success_result(
+                activated=activated,
+                action_id=action_id,
+                state=result_state,
+                row=row,
+                corpus_revision=corpus_revision,
+            )
+    except HistoricalReferenceUnavailable as exc:
+        raise DomainRecordCommandRejected(
+            "An exact historical reference is unavailable or invalid."
+        ) from exc
+    except TransactionOutcomeUnknownError as exc:
+        raise DomainRecordCommandOutcomeUnknown(
+            "Domain-record mutation outcome is unknown; inspect the action before retrying."
+        ) from exc
 
 
 def _preflight(

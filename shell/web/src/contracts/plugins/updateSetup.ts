@@ -27,12 +27,54 @@ export interface UpdateSetupSnapshot {
   readonly checkedOwnerCount: number;
   readonly items: readonly UpdateSetupItem[];
 }
+export interface UpdateSetupContext {
+  readonly updatedPluginIds?: readonly string[];
+  readonly computerAllowance?: number;
+  readonly delegationLifetimeSeconds?: number;
+  readonly focus?: { readonly sessionId: string; readonly turnId?: string };
+}
+export interface UpdatePermissionRequirement {
+  readonly key: string;
+  readonly label: string;
+  readonly capabilityName: string;
+  readonly callerPluginId: string;
+  readonly recipient: string;
+  readonly dataEgressClass: string | null;
+  readonly riskClass: string;
+  readonly effectClass: string | null;
+  readonly disclosures: readonly string[];
+  readonly authorityScopeDigest: string;
+  readonly grantStatus: "missing" | "active" | "revoked";
+}
+export interface UpdatePermissionEntry {
+  readonly ownerKey: string;
+  readonly ownerKind: UpdateSetupOwnerKind;
+  readonly displayName: string;
+  readonly state: "eligible" | "ready" | "needs_attention";
+  readonly reasonCode: string | null;
+  readonly target: UpdateSetupTarget;
+  readonly requirements: readonly UpdatePermissionRequirement[];
+}
+export interface UpdatePermissionReview {
+  readonly reviewId: string;
+  readonly expiresInSeconds: number;
+  readonly entries: readonly UpdatePermissionEntry[];
+}
+export interface UpdatePermissionOperations {
+  review(options: UpdateSetupContext & { readonly signal?: AbortSignal }): Promise<UpdatePermissionReview>;
+  authorize(options: { readonly reviewId: string; readonly ownerKey: string; readonly idempotencyKey: string; readonly signal?: AbortSignal }): Promise<{
+    readonly ownerKey: string;
+    readonly state: "authorized" | "already_active";
+  }>;
+}
+/** A lost command response is never permission to repeat the command. */
+export class UpdatePermissionAuthorizationError extends Error {
+  constructor(readonly disposition: "rejected" | "unknown") {
+    super(disposition === "rejected" ? "The permission review changed or expired." : "The permission result could not be confirmed.");
+    this.name = "UpdatePermissionAuthorizationError";
+  }
+}
 export interface UpdateSetupOperations {
-  inspectUpdateSetup(options?: {
-    readonly updatedPluginIds?: readonly string[];
-    readonly computerAllowance?: number;
-    readonly delegationLifetimeSeconds?: number;
-    readonly focus?: { readonly sessionId: string; readonly turnId?: string };
-    readonly signal?: AbortSignal;
-  }): Promise<UpdateSetupSnapshot>;
+  inspectUpdateSetup(options?: UpdateSetupContext & { readonly signal?: AbortSignal }): Promise<UpdateSetupSnapshot>;
+  readonly permissions?: UpdatePermissionOperations;
 }

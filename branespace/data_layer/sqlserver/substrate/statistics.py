@@ -6,7 +6,6 @@ from datetime import date, timedelta
 
 from branespace.data_layer.sqlserver.database.connection import (
     SQLServerDestination,
-    open_connection,
 )
 from branespace.data_layer.sqlserver.database.migrations import require_migration_history
 from branespace.data_layer.sqlserver.database.statements import (
@@ -57,6 +56,7 @@ class SQLServerNativeStatsRepository:
         self,
         destination: SQLServerDestination,
         *,
+        connections,
         expected_identity: CoreStoreIdentity,
         expected_revision: CoreStorageRevision | None = None,
         expected_history: CoreHistoryAdmission | None = None,
@@ -74,6 +74,7 @@ class SQLServerNativeStatsRepository:
         ):
             raise CoreStorageUnavailable("Native statistics storage binding is invalid.")
         self._destination = destination
+        self._connections = connections
         self._identity = expected_identity
         self._revision = expected_revision
         self._history = expected_history
@@ -99,7 +100,12 @@ class SQLServerNativeStatsRepository:
 
     @contextmanager
     def _read(self):
-        with open_connection(self._destination) as connection:
+        with self._connections.borrow(
+            self._destination,
+            readonly=True,
+            expected_revision=self._revision,
+            expected_history=self._history,
+        ) as connection:
             transactions = SQLServerUnitOfWork(connection, readonly=True)
             with transactions.read_snapshot():
                 self._require_identity(connection, transactions=transactions)
@@ -107,7 +113,12 @@ class SQLServerNativeStatsRepository:
 
     @contextmanager
     def _write(self):
-        with open_connection(self._destination) as connection:
+        with self._connections.borrow(
+            self._destination,
+            nonblocking=True,
+            expected_revision=self._revision,
+            expected_history=self._history,
+        ) as connection:
             transactions = SQLServerUnitOfWork(connection)
             with transactions.transaction(defer_unstarted=True) as scope:
                 self._require_identity(connection, transactions=transactions, scope=scope)

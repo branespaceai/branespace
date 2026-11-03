@@ -60,6 +60,13 @@ class UnselectedSessions:
 
 
 class SelectedJobCustodyContract:
+    def test_fixed_commands_keep_exact_cas_events_and_failure_boundaries(self):
+        from tests.integration.relevance.commands.projection_contract import (
+            assert_fixed_projection_commands,
+        )
+
+        assert_fixed_projection_commands(self)
+
     create = SelectedProjectionContract.create
     runtime_service = SelectedProjectionContract.runtime_service
     fences = SelectedProjectionContract.fences
@@ -114,6 +121,7 @@ class SelectedJobCustodyContract:
                 maintenance_route_digest=lambda _: route_digest,
             ),
             maintenance_authority_scope=authority,
+            embedding_preplan=None,  # Custody-only fixture; no planner execution.
             provider_plan=SimpleNamespace(
                 ranking_descriptor=metadata(generation).ranking_descriptor,
                 embedding_target_digest=authority.embedding_target_digest,

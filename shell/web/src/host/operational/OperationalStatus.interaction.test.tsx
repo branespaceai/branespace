@@ -94,6 +94,157 @@ describe("global operational status", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(button(host, "Operational status: Alternate · 1")));
   });
 
+  test("shows a data table and dismisses an exact warning locally without clearing its status", async () => {
+    const { host, current } = mount();
+    await ready(host);
+    const table = host.querySelector('table[aria-label="Operational warnings"]');
+    expect([...table!.querySelectorAll("thead th")].map(cell => cell.textContent)).toEqual(["Issue", "Source", "State", "Last changed", "Actions"]);
+    expect(table?.querySelector("tbody tr td:last-child")?.textContent).toContain("Retry indexing");
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    expect(host.textContent).toContain("They remain unresolved");
+    expect(button(host, "Operational status: Alternate · 1")).toBeDefined();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+    expect(current.readOperationalFailureHistory).not.toHaveBeenCalled();
+    button(host, "Continue").click();
+    await ready(host);
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    button(host, "Show dismissed").click();
+    expect(host.querySelector('[data-operational-failure][data-dismissed="true"]')).not.toBeNull();
+    button(host, `Restore warning: ${failure.title}`).click();
+    expect(host.querySelector('[data-operational-failure][data-dismissed="true"]')).toBeNull();
+    expect(host.querySelector("[data-operational-failure]")).not.toBeNull();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("a stale warning can be dismissed while recovery remains unavailable", async () => {
+    const { host, current } = mount();
+    await ready(host);
+    current.readOperationalStatus.mockRejectedValue(new Error("offline"));
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(button(host, "Operational status: Status unavailable")).toBeDefined());
+    expect(button(host, "Retry indexing").disabled).toBe(true);
+    expect(button(host, `Dismiss warning: ${failure.title}`).disabled).toBe(false);
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    expect(button(host, "Operational status: Status unavailable")).toBeDefined();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("dismissal survives renewed operations while a newer warning revision reappears", async () => {
+    const { host, current, setAuthority } = mount();
+    await ready(host);
+    button(host, `Dismiss warning: ${failure.title}`).click();
+    const renewed = operations();
+    setAuthority(renewed);
+    await vi.waitFor(() => expect(renewed.readOperationalStatus).toHaveBeenCalledOnce());
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    renewed.readOperationalStatus.mockResolvedValue(snapshot([{ ...failure, revision: 2, title: "Updated warning" }]));
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(host.querySelector("[data-operational-failure]")?.textContent).toContain("Updated warning"));
+    expect(button(host, "Operational status: Alternate · 1")).toBeDefined();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+    expect(renewed.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("renewed operations cancel an unfinished dismiss-all read without hiding warnings", async () => {
+    const { host, current, setAuthority } = mount();
+    await ready(host);
+    let complete!: (value: OperationalStatusSnapshot) => void;
+    current.readOperationalStatus.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    button(host, "Dismiss all").click();
+    expect(button(host, "Reading warnings…").disabled).toBe(true);
+    const requestSignal = current.readOperationalStatus.mock.calls.at(-1)?.[1] as AbortSignal;
+    const renewed = operations();
+    setAuthority(renewed);
+    await vi.waitFor(() => expect(renewed.readOperationalStatus).toHaveBeenCalledOnce());
+    expect(requestSignal.aborted).toBe(true);
+    complete(snapshot());
+    await Promise.resolve();
+    expect(() => button(host, "Dismiss warnings")).toThrow();
+    expect(host.querySelector("[data-operational-failure]")).not.toBeNull();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("dismiss all reads every page and requires confirmation without dispatching recovery", async () => {
+    const second = { ...failure, id: "failure-2", title: "Second warning" };
+    const firstPage = { ...snapshot([failure], 2), nextCursor: "second" };
+    const current = operations(firstPage);
+    const { host } = mount(current);
+    await ready(host, "Operational status: Alternate · 2");
+    current.readOperationalStatus.mockImplementation(async (after?: string) => after === "second" ? snapshot([second], 2) : firstPage);
+    button(host, "Dismiss all").click();
+    await vi.waitFor(() => expect(button(host, "Dismiss warnings")).toBeDefined());
+    expect(current.readOperationalStatus).toHaveBeenLastCalledWith("second", expect.any(AbortSignal));
+    expect(host.textContent).toContain("Hide 2 warnings in this tab until it is reloaded");
+    expect(host.textContent).toContain("No operation will be retried");
+    expect(host.querySelector("[data-operational-failure]")).not.toBeNull();
+    button(host, "Cancel").click();
+    expect(host.querySelector("[data-operational-failure]")).not.toBeNull();
+    button(host, "Dismiss all").click();
+    await vi.waitFor(() => expect(button(host, "Dismiss warnings")).toBeDefined());
+    button(host, "Dismiss warnings").click();
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    button(host, "More failures").click();
+    await vi.waitFor(() => expect(button(host, "First page")).toBeDefined());
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    button(host, "Show dismissed").click();
+    expect(host.querySelector('[data-operational-failure="failure-2"]')).not.toBeNull();
+    expect(button(host, "Operational status: Alternate · 2")).toBeDefined();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("a failed later page leaves all warnings visible and never confirms dismiss all", async () => {
+    const firstPage = { ...snapshot([failure], 2), nextCursor: "second" };
+    const current = operations(firstPage);
+    const { host } = mount(current);
+    await ready(host, "Operational status: Alternate · 2");
+    current.readOperationalStatus.mockImplementation(async (after?: string) => {
+      if (after === "second") throw new Error("private backend detail");
+      return firstPage;
+    });
+    button(host, "Dismiss all").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Nothing was dismissed"));
+    expect(() => button(host, "Dismiss warnings")).toThrow();
+    expect(host.querySelector("[data-operational-failure]")).not.toBeNull();
+    expect(host.textContent).not.toContain("private backend detail");
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("new and changed warnings remain visible when an earlier dismiss-all review is confirmed", async () => {
+    const { host, current } = mount();
+    await ready(host);
+    button(host, "Dismiss all").click();
+    await vi.waitFor(() => expect(button(host, "Dismiss warnings")).toBeDefined());
+    current.readOperationalStatus.mockResolvedValue(snapshot([
+      { ...failure, revision: 2, title: "Updated warning" },
+      { ...failure, id: "failure-2", title: "New warning" },
+    ]));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(host.textContent).toContain("Updated warning"));
+    button(host, "Dismiss warnings").click();
+    expect(host.querySelectorAll("[data-operational-failure]")).toHaveLength(2);
+    expect(button(host, "Operational status: Alternate · 2")).toBeDefined();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
+  test("dismiss-all also hides an older displayed revision while later changes reappear", async () => {
+    const { host, current } = mount();
+    await ready(host);
+    current.readOperationalStatus.mockResolvedValue(snapshot([{ ...failure, revision: 2 }]));
+    button(host, "Dismiss all").click();
+    await vi.waitFor(() => expect(button(host, "Dismiss warnings")).toBeDefined());
+    button(host, "Dismiss warnings").click();
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(button(host, "Refresh status").disabled).toBe(false));
+    expect(host.querySelector("[data-operational-failure]")).toBeNull();
+    current.readOperationalStatus.mockResolvedValue(snapshot([{ ...failure, revision: 3, title: "Newer warning" }]));
+    button(host, "Refresh status").click();
+    await vi.waitFor(() => expect(host.querySelector("[data-operational-failure]")?.textContent).toContain("Newer warning"));
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
   test("failed reads show unavailable with the last list, never Normal, and no raw diagnostic", async () => {
     const { host, current } = mount();
     await ready(host);

@@ -14,6 +14,10 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.schema_maintenance import (
+    begin_profile_change,
+    complete_profile_change,
+)
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.services.branes.service import BraneRegistryService
 
@@ -163,15 +167,49 @@ class SQLiteRecordSchemaMaintenance:
         self.path, self.revision = path, revision
         self.history = expected_history
 
-    def prepare(self, request):
+    def _preparation_inputs(self, connection, plugin_id):
+        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+            SQLiteConversationSession,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+
+        session = SQLiteConversationSession(
+            connection, self.revision.identity, self.revision, expected_history=self.history
+        )
+        history = session.history.require_current(self.history)
+        return RecordSchemaPreparationInputs(
+            plugin_id,
+            self.revision,
+            history,
+            session.lifecycle.get(plugin_id),
+            session.plugin_activity.has_pending_agent_activity(),
+        )
+
+    def inspect_preparation_inputs(self, plugin_id):
+        from branespace.kernel.domain.extensions.plugins import validate_lifecycle_identifier
+
+        validate_lifecycle_identifier("plugin_id", plugin_id)
+        _require_target_file(self.path)
+        with closing(connect_existing_database(self.path)) as connection:
+            mode = connection.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()
+            if mode is None or mode[0].lower() != "exclusive":
+                raise RecordSchemaUnavailable("Native record maintenance exclusion is unavailable.")
+            connection.execute("BEGIN EXCLUSIVE")
+            try:
+                self._require_current(connection)
+                return self._preparation_inputs(connection, plugin_id)
+            finally:
+                connection.rollback()
+
+    def prepare(self, request, *, expected_inputs=None):
         try:
-            return self._prepare(request)
+            return self._prepare(request, expected_inputs=expected_inputs)
         except sqlite3.Error as exc:
             # Unknown commit/rollback outcomes have distinct transaction errors
             # and deliberately do not enter this sanitized native-error branch.
             raise RecordSchemaUnavailable("Native record preparation is unavailable.") from exc
 
-    def _prepare(self, request):
+    def _prepare(self, request, *, expected_inputs=None):
         plan = schema_plan(request)
         _require_target_file(self.path)
         with closing(connect_existing_database(self.path)) as connection:
@@ -191,8 +229,20 @@ class SQLiteRecordSchemaMaintenance:
                 raise
             with transactions.transaction() as scope:
                 self._require_current(connection)
+                if expected_inputs is not None:
+                    from branespace.kernel.domain.domain_records.storage import (
+                        RecordSchemaPreparationInputs,
+                    )
+
+                    if (
+                        type(expected_inputs) is not RecordSchemaPreparationInputs
+                        or self._preparation_inputs(connection, request.plugin_id)
+                        != expected_inputs
+                    ):
+                        raise RecordSchemaUnavailable("Record preparation inputs changed.")
+                profile_change = begin_profile_change(connection, "sqlite")
                 journal.enter(plan, scope)
-            with transactions.transaction():
+            with transactions.transaction() as scope:
                 self._require_current(connection)
                 for layout, objects in zip(plan.layouts, plan.objects, strict=True):
                     state = journal.layout(layout, objects)
@@ -203,6 +253,9 @@ class SQLiteRecordSchemaMaintenance:
                         if obj.name not in present:
                             connection.execute(obj.sql)
                 receipt = journal.settle(plan)
+                complete_profile_change(
+                    connection, "sqlite", profile_change, transactions=transactions, scope=scope
+                )
             return receipt
 
     def _require_current(self, connection):

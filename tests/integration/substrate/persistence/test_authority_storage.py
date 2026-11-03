@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -17,6 +17,7 @@ from branespace.data_layer.sqlite.governance.authority.composition import (
 from branespace.kernel.domain.governance.permissions import PermissionGrantStatus, RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+    ScopedPermissionGrant,
     ScopedPermissionGrantStatus,
     scoped_authority_scope_digest,
 )
@@ -149,6 +150,77 @@ class AuthorityStorageContract:
             )
         with self.assertRaises(ScopedPermissionGrantReadError):
             self.session.scoped_grants.get_current_with_event_revision(**SCOPED_KEY)
+
+    def test_scoped_set_reads_exact_keys_and_missing_evidence_in_one_call(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        first = self.grant_scoped()
+        wanted = (first.to_grant(), ScopedPermissionGrant(**(SCOPED_KEY | {
+            "caller_plugin_id": "Fixture.agent",
+        })))
+        with self.session.transaction():
+            store = self.session.scoped_grants
+            expected = tuple(store.get_current_with_event_revision(**asdict(key)) for key in wanted)
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with meter.enabled(), meter.measure("grant_set"):
+                observed = store.get_current_set_with_event_revisions(grants=wanted)
+            self.assertEqual(observed, expected)
+            self.assertEqual(observed[1], (None, None))
+            report = meter.report()
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["windows"]["grant_set"]["product"]["execute"], 1)
+        self.service("scoped").revoke(**SCOPED_KEY, actor_id="owner")
+        revoked = store.get_current_set_with_event_revisions(grants=wanted)
+        self.assertIs(revoked[0][0].status, ScopedPermissionGrantStatus.REVOKED)
+        self.assertGreater(revoked[0][1], observed[0][1])
+
+    def test_scoped_set_chunks_the_complete_ordered_set_without_truncation(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        records = []
+        for index in range(17):
+            payload = {**SCOPE, "model": f"fixture-{index}"}
+            records.append(self.service("scoped").grant(
+                **(SCOPED_KEY | {"authority_scope_digest": scoped_authority_scope_digest(payload)}),
+                authority_scope=payload, actor_id="owner",
+            ))
+        wanted = tuple(record.to_grant() for record in reversed(records))
+        store = self.session.scoped_grants
+        with self.session.transaction():
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with meter.enabled(), meter.measure("grant_set"):
+                result = store.get_current_set_with_event_revisions(grants=wanted)
+                self.assertEqual(store.get_current_set_with_event_revisions(grants=()), ())
+            self.assertEqual(tuple(record for record, _ in result), tuple(reversed(records)))
+            report = meter.report()
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["windows"]["grant_set"]["product"]["execute"], 3)
+        for invalid in (list(wanted), wanted[:1] * 2, (None,)):
+            with self.subTest(kind=type(invalid).__name__), self.assertRaises(ScopedPermissionGrantReadError):
+                store.get_current_set_with_event_revisions(grants=invalid)
+
+    def test_scoped_set_preserves_a_substituted_single_key_reader(self):
+        first = self.grant_scoped()
+        store = self.session.scoped_grants
+        with self.session.read_snapshot(), patch.object(
+            store, "get_current_with_event_revision", wraps=store.get_current_with_event_revision,
+        ) as reader:
+            result = store.get_current_set_with_event_revisions(grants=(first.to_grant(),))
+            self.assertEqual(result[0][0], first)
+            reader.assert_called_once_with(**SCOPED_KEY)
+
+    def test_scoped_set_rejects_noncanonical_evidence_in_any_member(self):
+        first = self.grant_scoped()
+        key = SCOPED_KEY | {"caller_plugin_id": "fixture.orphan"}
+        with self.session.transaction():
+            orphan = self.session.scoped_grants.grant(**key, authority_scope=SCOPE, granted_by="owner")
+        for wanted in ((first.to_grant(), orphan.to_grant()), (orphan.to_grant(), first.to_grant())):
+            with self.subTest(first=wanted[0].caller_plugin_id), self.assertRaises(ScopedPermissionGrantReadError):
+                self.session.scoped_grants.get_current_set_with_event_revisions(grants=wanted)
 
     def test_scoped_enumeration_filters_exactly_and_returns_bounded_canonical_order(self):
         service = self.service("scoped")
@@ -501,6 +573,10 @@ class PostgreSQLAuthorityStorageTests(AuthorityStorageContract, unittest.TestCas
         try:
             with self.assertRaises(TransactionScopeError):
                 self.session.scoped_grants.get_current_with_event_revision(**SCOPED_KEY)
+            with self.assertRaises(TransactionScopeError):
+                self.session.scoped_grants.get_current_set_with_event_revisions(
+                    grants=(ScopedPermissionGrant(**SCOPED_KEY),),
+                )
             with self.assertRaises(TransactionScopeError):
                 self.session.scoped_grants.list_current_grants(
                     **KEY, status=ScopedPermissionGrantStatus.ACTIVE, limit=1

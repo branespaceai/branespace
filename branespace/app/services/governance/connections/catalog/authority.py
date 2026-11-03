@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import FunctionType as _FunctionType
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agents.tools.preparation.tools import resolve_remote_tool_client
@@ -601,6 +602,7 @@ class RemoteCatalogAuthority:
         maintenance=False,
         _runtime_observation=None,
         _storage_session=None,
+        _source_inputs=None,
     ):
         authentication = selection.endpoint_projection.payload["authentication_class"]
         if (
@@ -616,7 +618,8 @@ class RemoteCatalogAuthority:
             else None
         )
         participants = self._prepare_catalog_participants(
-            selection, generation, _runtime_observation=_runtime_observation
+            selection, generation, _runtime_observation=_runtime_observation,
+            _source_inputs=_source_inputs,
         )
         recipient = (
             None
@@ -636,13 +639,15 @@ class RemoteCatalogAuthority:
             selection, generation, participants, oauth=oauth, recipient=recipient
         )
 
-    def _prepare_catalog_participants(self, selection, generation, *, _runtime_observation=None):
+    def _prepare_catalog_participants(
+        self, selection, generation, *, _runtime_observation=None, _source_inputs=None
+    ):
         """Materialize current caller and client facts before a credential read."""
         if _runtime_observation is not None and (
             type(_runtime_observation) is not _CatalogRuntimeObservation
         ):
             raise ValueError
-        published_inputs = (
+        published_inputs = _source_inputs if _source_inputs is not None else (
             self._options._published_inputs(generation) if _runtime_observation is None else None
         )
         published = published_inputs is not None
@@ -988,3 +993,7 @@ def _grant_writer(provider):
                 "remote_catalog_grant_outcome_unknown"
             ) from None
         raise
+
+
+_TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in RemoteCatalogAuthority.__dict__.items()
+    if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))

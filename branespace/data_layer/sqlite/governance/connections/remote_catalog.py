@@ -8,6 +8,10 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from itertools import permutations
 
+from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+    read_catalog_batch,
+    read_historical_catalog,
+)
 from branespace.data_layer.sqlite.database._dependency_memo import _DependencyMemo
 from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     RecipientAcceptancePersistenceError,
@@ -26,7 +30,12 @@ from branespace.data_layer.sqlite.substrate.relations.store import (
     SQLiteRelationStore,
     relation_from_rows,
 )
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -88,21 +97,16 @@ class SQLiteCatalogOperationStore:
     def get(self, operation_id: str) -> CatalogOperation | None:
         require_correlation_id(operation_id)
         with self._read_snapshot():
-            if not self._memo_eligible():
-                return self._get_snapshot(operation_id)
-
-            def reconstruct(connection):
-                if connection is self._connection:
-                    return self._get_snapshot(operation_id)
-                recorded = SQLiteCatalogOperationStore(connection, transactions=self._transactions)
-                return recorded._get_snapshot(operation_id)
-
-            return _catalog_get_memo.read(
-                self._connection,
-                key=(operation_id, SQLiteCatalogOperationStore._get_snapshot),
-                reconstruct=reconstruct,
-                retain=lambda result: type(result) is CatalogOperation,
-            )
+            if (
+                self._memo_eligible()
+                and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
+                and self._connection.row_factory is sqlite3.Row
+                and self._connection.text_factory is str
+            ):
+                # Match the other native adapters: acquire the complete journal
+                # and graph as sets, including every redundant projection check.
+                return self.get_many((operation_id,))[0]
+            return self._get_snapshot(operation_id)
 
     def get_many(self, operation_ids: tuple[str, ...]) -> tuple[CatalogOperation | None, ...]:
         """Read at most 64 historical operations with one bounded set of SQL reads.
@@ -118,15 +122,24 @@ class SQLiteCatalogOperationStore:
             return ()
         with self._read_snapshot():
             if not self._memo_eligible() or (
-                type(self._connection) is not sqlite3.Connection
+                type(native_sqlite_connection(self._connection)) is not sqlite3.Connection
                 or self._connection.row_factory is not sqlite3.Row
                 or self._connection.text_factory is not str
             ):
                 return tuple(self.get(identity) for identity in operation_ids)
 
-            return self._get_batch_snapshot(operation_ids)
+            return read_graph_observation(
+                self, operation_ids, lambda: self._get_batch_snapshot(operation_ids),
+                participant="catalog_operations", implementations=_GRAPH_READERS,
+            )
 
     def _get_batch_snapshot(self, identities):
+        result = read_catalog_batch(self, identities, dialect="sqlite", memo=_catalog_get_memo)
+        if result is not NotImplemented:
+            return result
+        return self._get_large_batch_snapshot(identities)
+
+    def _get_large_batch_snapshot(self, identities):
         # Read the same complete inputs as _get_snapshot; index only within this
         # SQLite snapshot. SQL dependency renewal includes all projection rows,
         # not merely a journal head, so same-head corruption also invalidates reuse.
@@ -284,7 +297,11 @@ class SQLiteCatalogOperationStore:
             == {"_connection", "_transactions", "_events", "_branes", "_relations"}
             and all(
                 type(store) is expected
-                and set(vars(store)) == {"_connection"}
+                and set(vars(store)) == (
+                    {"_connection", "_transactions"}
+                    if expected is SQLiteEventStore else {"_connection"}
+                )
+                and (expected is not SQLiteEventStore or store._transactions is None)
                 and store._connection is self._connection
                 for store, expected in (
                     (self._events, SQLiteEventStore),
@@ -369,7 +386,8 @@ class SQLiteCatalogOperationStore:
         """Resolve one exact canonical observation; never reconstruct its contents."""
         with self._read_snapshot():
             current = self.historical_observation_at(revision)
-            if self.require_observation_current(current) != revision:
+            current_revision, _ = self._require_loaded_observation_current(current)
+            if current_revision != revision:
                 raise ValueError
             return current
 
@@ -378,6 +396,18 @@ class SQLiteCatalogOperationStore:
         with self._read_snapshot():
             if type(revision) is not int or not 0 < revision < 2**63:
                 raise ValueError
+            if (
+                self._memo_eligible()
+                and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
+                and self._connection.row_factory is sqlite3.Row
+                and self._connection.text_factory is str
+            ):
+                result = read_historical_catalog(
+                    self, revision, dialect="sqlite", implementations=_GRAPH_READERS,
+                    event_decoder=event_from_row, memo=_catalog_get_memo,
+                )
+                if result is not NotImplemented:
+                    return result
             row = self._connection.execute(
                 "SELECT * FROM events WHERE sequence = ?", (revision,)
             ).fetchone()
@@ -436,7 +466,7 @@ class SQLiteCatalogOperationStore:
         """
         with self._read_snapshot():
             original = self.historical_observation_at(revision)
-            original_revision, authorization = self._require_observation_current(original)
+            original_revision, authorization = self._require_loaded_observation_current(original)
             if original_revision != revision:
                 raise ValueError
             value = original.record.payload
@@ -494,7 +524,18 @@ class SQLiteCatalogOperationStore:
         return revision
 
     def _require_observation_current(self, expected: CatalogOperation):
-        """A later observed mismatch permanently invalidates this observation.
+        """A detached expected operation needs its own fresh canonical read."""
+        with self._read_snapshot():
+            if type(expected) is not CatalogOperation or expected.state != "observed":
+                raise ValueError
+            if self.get(expected.record.payload["operation_id"]) != expected:
+                raise ValueError
+            return self._require_loaded_observation_current(expected)
+
+    def _require_loaded_observation_current(self, expected: CatalogOperation):
+        """Check currentness after canonical loading in this same snapshot.
+
+        A later observed mismatch permanently invalidates this observation.
 
         Compare the same source/client/connection across operation identities,
         including observations by another host owner. A later change back does
@@ -506,8 +547,6 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             value = expected.record.payload
             authorization = self._require_recipient(expected.record, observation=True)
-            if self.get(value["operation_id"]) != expected:
-                raise ValueError
             own = self._connection.execute(
                 """SELECT sequence FROM events WHERE event_type IN (
                        'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
@@ -865,8 +904,18 @@ class SQLiteCatalogOperationStore:
                 try:
                     self._connection.execute("ROLLBACK TO SAVEPOINT catalog_operation_mutation")
                     self._connection.execute("RELEASE SAVEPOINT catalog_operation_mutation")
-                except sqlite3.Error:
+                except BaseException:
+                    from branespace.data_layer.sqlite.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
                     raise CatalogPersistenceUnavailable(
                         "catalog_operation_rollback_uncertain"
                     ) from None
                 raise
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    SQLiteCatalogOperationStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+)

@@ -24,17 +24,13 @@ from branespace.app.runtime.storage.selection import (
     select_core_storage,
 )
 from branespace.app.server.application.managed import ManagedConversationApplication
-from branespace.app.services.governance.identity.local import initialize_local_identity
+from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.app.services.governance.identity.managed import run_managed_identity_command
 from branespace.app.services.governance.managed_access.access_token import (
     ManagedAccessTokenVerifier,
 )
 from branespace.app.services.governance.managed_access.config import OidcClientConfiguration
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-    SQLiteConversationStorageProvider,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.managed_identity import ExternalIdentityKey
 from branespace.surfaces.http.application.managed import create_managed_asgi_app
 from branespace.surfaces.http.features.governance.managed_access.contracts import (
@@ -50,10 +46,10 @@ class ManagedHttpTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name) / "service"
-        initialize_selected_core(self.home)
-        self.operator = initialize_local_identity(self.home)
+        self.home = ensure_home(Path(directory.name) / "service")
         self.prepare_storage()
+        with self.operator_provider.session() as session, session.transaction() as scope:
+            self.operator = initialize_local_identity_in_session(session, scope=scope)
         self.issuer = ProtocolIssuer()
         self.addCleanup(self.issuer.close)
         self.configuration = OidcClientConfiguration(
@@ -72,11 +68,16 @@ class ManagedHttpTests(unittest.TestCase):
         self.mount(self.namespace.start_service())
 
     def prepare_storage(self):
-        self.provider = SQLiteConversationStorageProvider(database_path(self.home))
+        from branespace.data_layer.sqlite.database.manager import database_path
+        from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
+
+        initialize_selected_core(self.home)
+        selected = self.enterContext(select_core_storage(self.home))
+        self.provider = selected.conversation_storage()
         self.operator_provider = self.provider
         self.namespace = SQLiteManagedNamespace(
             database_path(self.home),
-            expected_store_id=select_core_storage(self.home).binding.store_id,
+            expected_store_id=selected.binding.store_id,
         )
         self.namespace.provision()
 
@@ -255,15 +256,27 @@ class ManagedHttpTests(unittest.TestCase):
 
     def test_drain_committed_between_early_permit_and_writer_defeats_authorization(self):
         original = self.handle.admission
+        fixed = self.handle._fixed_admission
+        entered = []
 
         @contextmanager
         def drain_after_permit(session):
             with original(session):
+                entered.append("generic")
                 self.namespace.drain()
                 yield
 
-        with patch.object(self.handle, "admission", drain_after_permit):
+        @contextmanager
+        def drain_after_fixed_permit(session, acquisition):
+            with fixed(session, acquisition):
+                entered.append("fixed")
+                self.namespace.drain()
+                yield
+
+        with (patch.object(self.handle, "admission", drain_after_permit),
+                patch.object(self.handle, "_fixed_admission", drain_after_fixed_permit)):
             response = self.client.get(PREFIX + "/profile", headers=self.headers("alice"))
+        self.assertEqual(len(entered), 1)
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"detail": "unavailable"})
 
@@ -297,9 +310,9 @@ class ManagedPostgreSQLHttpTests(ManagedHttpTests):
     def prepare_storage(self):
         from psycopg import sql
 
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.data_layer.postgresql.database.connection import (
             PostgreSQLDestination,
             open_connection,
@@ -344,7 +357,11 @@ class ManagedPostgreSQLHttpTests(ManagedHttpTests):
 
         self.addCleanup(cleanup)
         self.namespace.provision_runtime_access()
-        self.provider = PostgreSQLConversationProofProvider(runtime, store_id)
+        with self.operator_provider.session(readonly=True) as session, session.read_snapshot():
+            initial_history = session.history.current()
+        self.provider = PostgreSQLConversationProofProvider(
+            runtime, store_id, expected_history=initial_history
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,296 @@
+# Operation-owned storage: implementation and measurement
+
+R&D, 2026-11-03. This is implementation evidence, not architecture authority.
+ADR-175 owns selected storage; ADR-123 and its exact companion own Run admission,
+settlement and cancellation. The owner approved this direction after the manual
+Recall → model → Observe walkthrough.
+
+## Reference and accounting
+
+Use `SQLiteMemoryTests.test_memory_corpus_and_conversation_use_the_same_selected_database`.
+Measure only `execute_function_tool_cli_turn`, after fixture/custody preparation
+and before assertions. The synthetic worker recalls one seeded proposition,
+invokes one embedding child and one main model, and declines new Memory during
+Observe. The compactor uses the real context journal. No Computer effect occurs.
+
+The trace at `/private/tmp/brane-sql-walkthrough-gm7pwgiz/execution.json` contains
+2,017 Python executes and 22 batches. Its nine workflow steps are not database
+operation measurements. It contains 158 explicit transaction starts and 356
+SELECT/CTE submissions outside explicit transactions. The latter count names
+submissions, not engine-internal table access or a claim about cursor overlap.
+
+One logical storage operation is one coherent read acquisition or one transaction.
+Count independent confirmation, nested sessions and receipt acquisitions separately;
+a facade name cannot hide them. Native statements and transport protocol work stay
+visible within their owner. Driver submissions are not wire round trips. Record
+batch cardinality, opens/closes/live connections and uninstrumented latency
+separately. Fixture work and exceptional reconciliation have separate budgets.
+
+## Target normal-path operation map
+
+The initial ceiling is 19 operations for this exact bounded scenario, on every
+adapter, with the independently observable work below. This is a design budget,
+not an achieved measurement or the theoretical minimum. Ordinary acknowledgements
+and pure validation add zero operations. Combine adjacent writes where semantics
+permit, then tighten the ceiling instead of adding categories.
+
+| Owner operation | Reads | Transactions | Purpose |
+| --- | ---: | ---: | --- |
+| Worker admission | 1 | 0 | Run, turn, dependencies and input authority |
+| Seal supplied text | 0 | 0 | In-memory handles under the worker/cancellation gate |
+| Recall claim | 0 | 1 | Admit Move and Memory invocation; capture required facts |
+| Recall generation callback | 1 | 0 | Provider-requested coherent generation snapshot |
+| Query embedding claim / settle | 0 | 2 | Child admission, then known outcome and provenance |
+| Recall corpus page callback | 1 | 0 | Snapshot metadata and bounded memory rows together |
+| Recall settle and delivery | 0 | 1 | Outcome, trace, relation, Move terminal; serialized release |
+| Model context inputs | 1 | 0 | Context and authority facts shared by pure validators |
+| Context journal begin / progress / publish | 0 | 3 | Existing durable transitions around this fixture's compactor |
+| Main model claim / settle and delivery | 0 | 2 | Admission and exact outcome; serialized release |
+| Worker/Run terminal | 0 | 1 | Canonical terminal facts and Job/Run projection changes |
+| Observe claim | 0 | 1 | Claim the one mandatory observation lane |
+| Observe generation callback | 1 | 0 | Provider-requested coherent snapshot |
+| Observe reserve / decline callback | 0 | 1 | Reservation and declined outcome in one transaction |
+| Observe settle | 0 | 1 | Observation-lane terminal and invocation provenance |
+| Turn publication | 0 | 1 | Output, graph and completed turn atomically |
+| **Total** | **5** | **14** | **19 logical operations** |
+
+Context journal transitions remain explicit until their publication semantics are
+reviewed; the budget must not erase durable progress to lower a number. Additional
+provider database callbacks, genuine child effects or pages have declared costs.
+Changing this fixture's callback sequence to meet the budget is not an improvement.
+Independent plugin apps use the same storage contracts without manufacturing a Run.
+
+Review correction: the first version also placed notification publication in the
+last transaction. ADR-169 says a missed best-effort notice cannot rewrite a
+completed operation. The current notification path remains a separate read and
+writer. Its integration or separate justified operation budget is unresolved;
+the 19-operation table is therefore not yet a complete accepted closeout budget.
+Do not silently put notification failure into the completed turn's transaction,
+or omit its database work from the measured total.
+
+## Contract and migration rules
+
+RunStorage owns Agent operations; selected-storage contracts own native realization.
+Pass scoped detached facts explicitly. Pure validators perform no I/O. Never carry
+a transaction through an embedding/model/network call, implicitly join arbitrary
+plugin callbacks, or export raw Core SQL. Provider writes update/invalidate affected
+facts within the operation.
+
+Claim predicates include every applicable authority dependency, not just delegation
+revision. Revocation after claim does not erase an admitted outcome. Settle records
+it while preserving revocation and decides subsequent eligibility. Preserve the
+cancellation/delivery gate through bounded enqueue. Retained settlement results do
+not independently authorize later callbacks or disclosures.
+
+Exact results become available only after acknowledged commit and scope cleanup.
+Commit acknowledgement, logical cleanup and safe transport disposal are separate
+facts. Unknown commit does not imply rollback. Known commit plus failed cleanup
+permits neither replay nor unsafe continuation. Remove normal receipt rereads only
+with the corresponding contract amendment; measure remaining distinct receipts
+honestly until their owners are converted.
+
+Complete an operation through all participants and remove its superseded path.
+Do not add private structural fingerprints, silent fast-path fallbacks, ambient
+transactions or permission-decision caches. Per-engine statement budgets remain
+necessary: hundreds of queries inside one transaction still fail the objective.
+
+## First converted storage operation
+
+Shared canonical-event append serves embedding and inference provenance, including
+Memory's embedding child. Memory's own conditional event writer remains to migrate.
+Its budget is one writer acquisition and zero independent receipt snapshots on
+normal success. ADR-175 permits its exact validated event after acknowledged
+commit and confirmed cleanup. Remove the old receipt reader. This slice does not
+yet convert whole Move claim/settle or meet the turn's 19-operation budget.
+
+## Implemented and measured checkpoint, 2026-11-03
+
+The same action now executes **1,810 statements plus 22 batches**, compared with
+**2,017 statements plus 22 batches** in the manual walkthrough. The reduction is
+207 executes (10.3%). This is an intermediate result, not an acceptable final
+turn cost or completion of the operation plan. In particular, Observe is unchanged.
+
+| Workflow step | Original executes | Current executes | Current batches |
+| --- | ---: | ---: | ---: |
+| Before first worker request | 139 | 128 | 0 |
+| Seal text and deliver its handle | 35 | 0 | 0 |
+| Recall request | 514 | 485 | 2 |
+| Recall delivery | 35 | 29 | 0 |
+| Model request, including context preparation | 487 | 446 | 4 |
+| Model delivery | 35 | 29 | 0 |
+| Worker completion and Run finalization | 126 | 116 | 0 |
+| Automatic Observe | 345 | 345 | 0 |
+| Turn publication and cleanup | 301 | 232 | 16 |
+| **Total** | **2,017** | **1,810** | **22** |
+
+Each execute is a Python native-driver submission, including transaction and
+admission protocol statements. It is neither a table-access count nor an assertion
+that each statement is a separate transaction. Batch cardinalities were not
+captured by this walkthrough; 22 batches does not mean 22 affected rows.
+
+The native-boundary ledger records 158 → 141 explicit transaction starts and
+356 → 263 autocommit read submissions, with no unclosed transaction in either
+action trace. The trace lacks named acquisition ownership, so these are not a
+measured portable logical-operation total. Lowering statements within a surviving
+acquisition does not establish that a whole operation has been converted.
+
+The action opens/closes four physical connections, starts and ends with seven live
+fixture-prepared connections, and peaks at nine. The original action opened five,
+closed four, and increased live connections from seven to eight, peaking at ten.
+Fixture preparation and cleanup are excluded from these figures. The full test's
+115 opens/closes are not per-turn connection counts. Fixture ResourceWarnings
+remain; this checkpoint does not establish that every connection leak is fixed.
+
+The source-preserving capture and native-boundary analysis are in
+`/private/tmp/brane-operation-ownership-7e2athsb/capture-reviewed/` and
+`/private/tmp/brane-operation-ownership-7e2athsb/reviewed-metrics.json`.
+The capture completed successfully, with no template/observer errors or source
+changes during measurement. Subsequent changes before the native checkpoint were
+limited to tests and documentation, not product code. Temporary raw evidence may
+expire; this report preserves the measured totals and scope.
+
+### What changed structurally
+
+- Canonical-event commands return the exact validated Event after acknowledged
+  commit and confirmed cleanup. Inference and embedding consumers no longer open
+  a normal-success receipt snapshot. Unknown commit and failed cleanup remain
+  distinct; neither authorizes replay or unsafe continuation.
+- Pure worker text sealing and its handle delivery acquire no storage. Actual
+  disclosure and effect callbacks retain their authority and cancellation gates.
+- Model start now has one shared selected-storage writer for authority facts,
+  Move allocation, selection, intent and child-start provenance. The parallel
+  generic/closed implementations and their eligibility fingerprints were removed.
+  Normal start no longer opens its own receipt snapshot; terminal receipts remain.
+- Recall and Observe pair validation obtains one complete raw fact set. When
+  invoked inside a Run operation, it uses that operation's session and exact scope
+  rather than opening nested storage. Standalone consumers retain an owned read.
+  Uncommitted facts cannot advance retained publication frontiers.
+- The pure configured-model route check uses the existing Run storage operation
+  for Profile facts. Its observation ends before participant callbacks. The
+  Computer resource resolver is an actual plugin callback, so the surrounding
+  currentness checks remain fresh and separate from this reuse.
+- Turn publication proves the selected history and completed Run once, inside
+  its existing writer. The duplicate read-only completion proof and independent
+  configuration read were removed. Cancellation and contradictory terminal
+  evidence still prevent publication.
+- PostgreSQL, MySQL, SQL Server and Oracle allocate a Move sequence through the
+  parent join rather than fetching the Run separately. Missing parents and native
+  value fidelity retain focused contract coverage.
+
+These changes use shared application/data-layer contracts. No feature behavior
+moved into the kernel, no plugin gained a raw Core table interface, and no
+standalone plugin app was made dependent on Agent Run custody.
+
+### Latency and verification
+
+After the native test runners finished, three fresh SQLite runs without the SQL
+profiler took **1.898, 1.880 and 1.954 seconds** for the action only (median 1.898).
+Lightweight wall-clock wrappers separate these phases; fixture work is excluded.
+
+| Phase | Observed seconds, three samples |
+| --- | ---: |
+| Recall | 0.366–0.382 |
+| Main model and context preparation | 0.581–0.611 |
+| Observe | 0.205–0.215 |
+| Recall and model delivery together | 0.059–0.063 |
+| Other orchestration and publication | 0.643–0.686 |
+
+These are synthetic-provider action timings, not Web Shell refresh or real model
+latency. No comparable unprofiled original 2,017-execute baseline was captured,
+so this report makes no latency-improvement claim. SQL-profiler elapsed times
+must not substitute for these measurements. Samples and runner are
+`/private/tmp/brane-operation-ownership-7e2athsb/latency.json` and `latency.py`.
+
+The complete Memory workflow and the actual Computer-resolver observation-scope
+regression passed on **SQLite, PostgreSQL, MySQL, SQL Server and Oracle**. The four
+native engines each ran both tests against the final product source. Their
+statements were not instrumented in this checkpoint; this establishes shared
+behavior, not equal statement counts. The disposable runner, results and logs
+are `run_native_reviewed.py`, `native-reviewed-results.json`, and
+`native-reviewed/` under the same temporary evidence directory. No timeout was
+increased. The native checkpoint is focused conformance, not release qualification.
+
+Exact final commands, from the repository root:
+
+```sh
+.venv/bin/python /private/tmp/brane-operation-ownership-7e2athsb/capture-reviewed/capture.py
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_profile_observation_ends_before_computer_resource_resolver
+.venv/bin/python /private/tmp/brane-operation-ownership-7e2athsb/run_native_reviewed.py
+.venv/bin/python /private/tmp/brane-operation-ownership-7e2athsb/latency.py
+.venv/bin/python -m unittest tests.integration.agents.function_tool_preparation.profiles.test_profile_configuration tests.integration.agents.function_tools.storage.test_launch.SQLiteLaunchTests.test_public_launch_denies_compaction_revoked_between_context_observations tests.integration.agents.function_tools.storage.test_launch.SQLiteLaunchTests.test_public_launch_uses_closed_context_without_empty_retention_writer tests.architecture.governance.test_storage_baseline_adr tests.architecture.governance.test_accepted_identity_storage_adrs.AcceptedIdentityStorageAdrTests.test_decisions_pass_admission_and_reciprocal_spine tests.architecture.governance.test_accepted_identity_storage_adrs.AcceptedIdentityStorageAdrTests.test_storage_retains_semantics_without_sqlite_neutralization tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_executable_plugin_sources_do_not_import_app_or_data_layer tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_executable_plugins_do_not_import_sibling_entrypoint_modules tests.integration.extensions.authorization.costs.test_sqlite_operations
+.venv/bin/python -m unittest tests.architecture.governance.test_storage_baseline_adr tests.architecture.governance.test_accepted_identity_storage_adrs.AcceptedIdentityStorageAdrTests.test_decisions_pass_admission_and_reciprocal_spine
+```
+
+The combined focused command passed 37 of 38 tests. Its sole failure was the
+ADR-175 text length limit; a redundant review instruction was removed, and the
+final six-test ADR command passed. Full Profile behavior (20 tests), the two
+real compaction checks, import/plugin boundaries and ledger tests passed. Earlier
+slice checks covered the canonical-event outcome/cleanup matrix, atomic model
+start, pair revocation and rollback, and publication cancellation/receipt faults.
+The earlier pair/index regression run passed 47 tests.
+
+Ruff passed for all 79 changed Python files. The scoped structural check passed
+for those files and their 52 containing directories: no changed source exceeds
+1,000 physical lines and no affected source directory exceeds 15 entries or mixes
+files and subdirectories except the conventional package marker. This is not a
+repository-wide structural or exhaustive-suite claim. No release artifacts,
+dependent repository pins or canonical qualification evidence were generated.
+
+### Review findings retained in the next work
+
+An initial Profile reuse block covered all of `_read_composition`. Review traced
+its Computer check to `resource_resolver.resolve()` and removed that reuse. The
+corrected capture is 1,810, not the earlier 1,806. The new regression exercises
+the real resolver and verifies that the reusable Profile observation has ended
+before it runs. This does not claim that the resolver itself is outside all DB
+transactions: that older boundary remains to be corrected.
+
+A concurrent mutation probe could not establish a revocation result because its
+independent writer failed while that read lease remained open. The failed probe
+was preserved as diagnostic evidence, not counted as a passing authority test.
+Separate real grant-revocation, cancellation, provisional rollback and callback
+mutation tests remain the authority evidence for this slice.
+
+Two compaction-revocation tests had patched a retired context-only acquisition
+method and injected no mutation. They now patch the actual composed acquisition,
+assert the mutation happened and verify that model dispatch is blocked. The
+Profile model fixture also now initializes canonical Run/session provenance;
+production admission was not relaxed to accept its formerly incomplete setup.
+
+The next operation conversions must address:
+
+1. Memory lane admission and corpus callbacks: the current trace still has 26
+   scoped-grant snapshot acquisitions across Recall and Observe (156 executes
+   including acquisition protocol and grant reads), plus runtime checks. Collect
+   the required authority and generation facts once per actual operation and pass
+   them to pure validators. Keep real provider callbacks outside host transactions.
+2. Model request preparation and settlement: repeated complete currentness
+   acquisitions, context journal work and terminal receipts remain. Preserve each
+   real child effect and durable transition; remove repeated proofs within their
+   owners. Authority at settle belongs in the serialized writer predicates.
+3. Computer metadata preparation: move the actual resolver/readiness callbacks
+   before native acquisition, then validate their returned identity and fresh
+   durable facts inside the admitting operation. Publication-lock ordering must
+   be checked together with native lease ordering; successful single-turn tests
+   do not prove contention behavior.
+4. Notification publication and complete accounting: resolve its best-effort
+   transaction semantics, assign every acquisition to an operation, and keep all
+   remaining database work visible in the portable budget.
+
+Do not close this plan on the current reduction. The final gates remain the
+complete operation map, small justified per-engine execute counts, meaningful
+authority/failure tests, and uninstrumented consumer latency.
+
+## Acceptance
+
+- Extra pure validators add zero acquisitions and zero repeated fact reads.
+- Repeated access to unchanged facts in one operation adds zero SQL.
+- Rows within one page add no per-row authority reads; extra pages are explicit.
+- Real effects add their declared claim/settle work; unrelated history and inactive
+  plugins do not multiply authority work.
+- Cold and warm paths meet the same logical budget, with explicit statement costs.
+- Fault cases cover revocation before claim and during an effect, cancellation
+  before enqueue, known rollback, lost commit acknowledgement, and cleanup failure
+  after known commit. None replays an uncertain external effect.
+- Use SQLite for the rapid loop, then verify the completed operation contract on
+  all adapters. Timeout tuning and exhaustive release gates are outside this loop.

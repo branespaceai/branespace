@@ -1,10 +1,10 @@
 """Selected personal source pinning around egress and uncertain commits."""
 
 import io
-import sqlite3
+import sys
 import tempfile
 import unittest
-from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +23,8 @@ from branespace.app.services.extensions.registry_sources import (
     replace_plugin_registry_source,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from tests.integration.extensions.registry_sources import (
     test_plugin_registry_source_services as fixtures,
 )
@@ -31,7 +33,8 @@ from tests.integration.extensions.registry_sources import (
 class RegistrySourceGuardTests(unittest.TestCase):
     def setUp(self):
         self.home = fixtures._initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
-        self.provider = select_core_storage(self.home).plugin_configuration_storage()
+        self.selected = self.enterContext(select_core_storage(self.home))
+        self.provider = self.selected.plugin_configuration_storage()
 
     def create(self, *, provider=None):
         probe = probe_plugin_registry_source(
@@ -125,15 +128,19 @@ class RegistrySourceGuardTests(unittest.TestCase):
             list_plugin_registry_sources(home=unbound)
         self.assertEqual(tuple(unbound.iterdir()), before)
 
-    def test_committed_creation_with_failed_close_requires_pinned_refetch(self):
-        self._creation_with_failed_close(lost_ack=False)
+    def test_committed_creation_survives_later_session_cleanup_failure(self):
+        with (
+            _fail_registry_session_cleanup(self.provider),
+            self.assertLogs("branespace.app.runtime.storage.selection", level="WARNING") as logs,
+        ):
+            result = self.create()
+        self.assertTrue(result.changed)
+        self.assertEqual(result.source.status, "active")
+        self.assertNotIn("private cleanup", str(logs.output))
 
     def test_failed_close_preserves_unknown_commit_outcome(self):
-        self._creation_with_failed_close(lost_ack=True)
-
-    def _creation_with_failed_close(self, *, lost_ack):
         with (
-            _fail_registry_connection_cleanup(lost_ack=lost_ack),
+            _fail_registry_session_cleanup(self.provider, lost_ack=True),
             self.assertRaises(PluginRegistrySourceCommandOutcomeUnknown) as raised,
         ):
             self.create()
@@ -149,36 +156,17 @@ class RegistrySourceGuardTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
 
     def test_lost_commit_ack_preserves_provider_and_refetch_does_not_retry_or_reselect(self):
-        original_connect = sqlite3.connect
-
-        class LostAckConnection(sqlite3.Connection):
-            pending_registry_write = False
-            lost_acks = 0
-
-            def execute(self, sql, parameters=()):
-                result = super().execute(sql, parameters)
-                if "INSERT INTO plugin_registry_sources" in sql:
-                    self.pending_registry_write = True
-                if sql == "COMMIT" and self.pending_registry_write:
-                    type(self).lost_acks += 1
-                    self.pending_registry_write = False
-                    raise OSError("synthetic lost acknowledgement after actual commit")
-                return result
-
-        def connect(*args, **kwargs):
-            return original_connect(*args, **kwargs, factory=LostAckConnection)
-
         with (
-            patch("sqlite3.connect", connect),
+            _lost_commit_ack() as lost_acks,
             self.assertRaises(PluginRegistrySourceCommandOutcomeUnknown) as raised,
         ):
             self.create()
         self.assertIs(raised.exception.storage_provider, self.provider)
-        self.assertEqual(LostAckConnection.lost_acks, 1)
+        self.assertEqual(len(lost_acks), 1)
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             patch(
-                "branespace.app.services.extensions.management.persistence.storage.select_core_storage",
+                "branespace.app.runtime.storage.selection.select_core_storage",
                 side_effect=AssertionError("unknown refetch must retain the original provider"),
             ),
             redirect_stdout(stdout),
@@ -205,29 +193,42 @@ class RegistrySourceGuardTests(unittest.TestCase):
 
 
 @contextmanager
-def _fail_registry_connection_cleanup(*, lost_ack):
-    original_connect = sqlite3.connect
+def _lost_commit_ack():
+    original = SQLiteUnitOfWork._execute_owned_transaction
+    lost_acks = []
 
-    class FailedCloseConnection(sqlite3.Connection):
-        registry_write = False
+    def execute(manager, statement):
+        result = original(manager, statement)
+        if statement == "COMMIT":
+            lost_acks.append(True)
+            raise OSError("synthetic lost acknowledgement after actual native commit")
+        return result
 
-        def execute(self, sql, parameters=()):
-            result = super().execute(sql, parameters)
-            if "INSERT INTO plugin_registry_sources" in sql:
-                self.registry_write = True
-            if sql == "COMMIT" and self.registry_write and lost_ack:
-                raise OSError("synthetic lost acknowledgement after actual commit")
-            return result
+    with patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", execute):
+        yield lost_acks
 
-        def close(self):
-            super().close()
-            if self.registry_write:
-                raise sqlite3.OperationalError("synthetic close failure after actual close")
 
-    def connect(*args, **kwargs):
-        return original_connect(*args, **kwargs, factory=FailedCloseConnection)
+@contextmanager
+def _fail_registry_session_cleanup(provider, *, lost_ack=False):
+    original = type(provider).session
 
-    with patch("sqlite3.connect", connect):
+    @contextmanager
+    def session(value, **options):
+        try:
+            with original(value, **options) as opened:
+                yield opened
+        finally:
+            if not options.get("readonly"):
+                primary = sys.exception()
+                if primary is not None:
+                    primary.add_note("Synthetic session cleanup failed.")
+                else:
+                    raise PluginConfigurationStorageError("synthetic private cleanup")
+
+    with ExitStack() as custody:
+        if lost_ack:
+            custody.enter_context(_lost_commit_ack())
+        custody.enter_context(patch.object(type(provider), "session", session))
         yield
 
 

@@ -18,7 +18,6 @@ from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any, NoReturn
 
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
     MountedComputerResourceCatalog,
@@ -551,7 +550,7 @@ def prepare_sequential_run_computer_resource(
     web_presenter: _SequentialRunWebPresenterContext | None = None,
     remote_presenter=None,
     channel_grant_review=None,
-    storage_provider=None,
+    storage_provider,
 ) -> SequentialRunComputerResourcePreparation:
     """Derive exact ADR-123 values from one freshly mounted ADR-122 resource."""
 
@@ -564,11 +563,9 @@ def prepare_sequential_run_computer_resource(
     direct = prepared_resource.binding
     if type(direct) is not ComputerExecutionBinding:
         raise TypeError("mounted computer binding is invalid.")
-    provider = (
-        select_core_storage(home).conversation_storage()
-        if storage_provider is None
-        else storage_provider
-    )
+    if storage_provider is None:
+        raise TypeError("computer resource preparation requires selected runtime storage.")
+    provider = storage_provider
     with provider.session(readonly=True) as session, session.read_snapshot():
         history = session.history.current()
         session.computer_delegation_policy.inspect().policy.require_permits(

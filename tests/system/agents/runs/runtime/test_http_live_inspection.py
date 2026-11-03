@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import threading
 import unittest
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 
 import branespace.app.services.agents.runs.sequential.callbacks.model.facts as model_facts
+from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerBootstrapSession
 from branespace.app.server.application import main as server_main
 from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
@@ -59,6 +61,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     parse_sequential_run_prepare_result,
 )
@@ -273,6 +276,108 @@ class SequentialHttpLiveInspectionRuntimeSystemTests(unittest.TestCase):
 
 
 class SequentialHttpPhysicalResourceContentionSystemTests(unittest.TestCase):
+    def test_http_worker_and_actual_model_handler_hold_no_native_storage_lease(self):
+        source = (
+            "def handle(request, context):\n"
+            "    base = context.seal_base_blocks(tuple(request['goal']))\n"
+            "    result = context.invoke_bound_model_inference(layout=base, generation={})\n"
+            "    return {'schema_version': 1, 'output': "
+            "[{'type': block['type'], 'text': block['text']} for block in result['output']]}\n"
+        )
+        original_source = model_fixtures._provider_runtime_source
+
+        def model_source(**kwargs):
+            original = original_source(**kwargs)
+            rejected = (
+                'raise AssertionError("provider handler must not run during options inspection")'
+            )
+            self.assertEqual(original.count(rejected), 1)
+            return original.replace(
+                rejected,
+                "return {'schema_version': 1, 'output': [{'type': 'text', 'text': 'done'}]}",
+            )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            with (
+                patch.object(c, "_agent_source", return_value=source),
+                patch.object(model_fixtures, "_provider_runtime_source", side_effect=model_source),
+            ):
+                arranged = c.arrange_fixture(root, paths=c.ContentionPaths(root))
+            with (
+                _patched_host_facts(),
+                patch.object(
+                    server_main,
+                    "_generate_http_command_authority_secret",
+                    return_value=c.AUTHORITY_TOKEN,
+                ),
+            ):
+                app = server_main.create_server_app(
+                    app_home=arranged.app_home, plugin_source_roots=(arranged.plugin_source_root,)
+                )
+                with TestClient(app) as client:
+                    resources = self._resource_references(client)
+                    packet = self._prepare_and_approve(
+                        client,
+                        home=arranged.app_home,
+                        resource_reference=resources[c.ALIAS_A_LABEL],
+                        goal="lease-free model",
+                    )
+                    owners, readings, observer_errors = set(), [], []
+                    runtime = app.state.plugin_runtime.loading_result
+                    handler = next(
+                        item.handler
+                        for item in runtime.provider_handlers
+                        if item.provider_id == model_fixtures.PROVIDER_ID
+                    )
+                    while hasattr(handler, "__wrapped__"):
+                        handler = handler.__wrapped__
+                    lease = ConnectionOwner.lease
+                    execute = AgentRunSequentialWorkerBootstrapSession.execute
+
+                    @contextmanager
+                    def observe_lease(owner, *args, **kwargs):
+                        owners.add(owner)
+                        with lease(owner, *args, **kwargs) as borrowed:
+                            yield borrowed
+
+                    def observe(label):
+                        try:
+                            readings.append(
+                                (label, sum(owner.state().active for owner in tuple(owners)))
+                            )
+                        except Exception as error:
+                            observer_errors.append(type(error).__name__)
+
+                    def observed_execute(worker, **kwargs):
+                        observe("worker.execute")
+                        return execute(worker, **kwargs)
+
+                    def profile(frame, event, _argument):
+                        if event == "call" and frame.f_code is handler.__code__:
+                            observe("model.infer")
+
+                    self.assertIsNone(sys.getprofile())
+                    self.assertIsNone(threading.getprofile())
+                    with (
+                        patch.object(ConnectionOwner, "lease", observe_lease),
+                        patch.object(
+                            AgentRunSequentialWorkerBootstrapSession, "execute", observed_execute
+                        ),
+                    ):
+                        try:
+                            threading.setprofile_all_threads(profile)
+                            response = c.start_run(
+                                client, packet=packet, idempotency_key="lease-free-http"
+                            )
+                        finally:
+                            threading.setprofile_all_threads(None)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["state"], "succeeded", response.text)
+                    self.assertTrue(owners)
+                    self.assertEqual(observer_errors, [])
+                    self.assertEqual(readings, [("worker.execute", 0), ("model.infer", 0)])
+
     def test_two_alias_runs_contend_at_t1_through_authenticated_http(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

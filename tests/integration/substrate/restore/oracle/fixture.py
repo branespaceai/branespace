@@ -19,6 +19,10 @@ class OracleRestoreFixture(unittest.TestCase):
         self.native = initialize_fixture(self)
         self.operator, self.runtime = self.native.owner, self.native.runtime
         self.identity = self.native.identity
+        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+
+        self.connection_owner = OracleConnectionOwner(self.runtime)
+        self.addCleanup(self.connection_owner.close)
         self.revision = CoreStorageRevision(
             self.identity, 1, "1" * 64, self.identity.bootstrap_digest
         )
@@ -27,7 +31,7 @@ class OracleRestoreFixture(unittest.TestCase):
         self.namespace.provision()
 
     def provider(self, history=None, *, operator=False):
-        from branespace.data_layer.oracle.agents.composition.session import (
+        from branespace.data_layer.oracle.agents.composition.provider import (
             OracleConversationProofProvider,
         )
 
@@ -36,6 +40,7 @@ class OracleRestoreFixture(unittest.TestCase):
             self.identity.store_id,
             expected_revision=self.revision,
             expected_history=history,
+            connection_owner=None if operator else self.connection_owner,
         )
         self.addCleanup(provider.close)
         return provider
@@ -50,6 +55,7 @@ class OracleRestoreFixture(unittest.TestCase):
             self.identity.store_id,
             expected_revision=self.revision,
             expected_history=history,
+            connection_owner=self.connection_owner,
         )
 
     def statistics_repository(self, history=None):
@@ -60,6 +66,7 @@ class OracleRestoreFixture(unittest.TestCase):
             expected_identity=self.identity,
             expected_revision=self.revision,
             expected_history=history,
+            connection_owner=self.connection_owner,
         )
 
     def bound_namespace(self, history=None):

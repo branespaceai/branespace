@@ -21,11 +21,14 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
 
         owner = object.__new__(module.FunctionToolOperationApprovals)
         owner._journal = SimpleNamespace(
-            _now=lambda: timestamp(clock[0]), _monotonic_time=lambda: clock[1]
+            _now=lambda: timestamp(clock[0]),
+            _monotonic_time=lambda: clock[1],
+            _transaction=lambda: nullcontext(SimpleNamespace(scope=object())),
         )
         rendering = "unchanged exact review"
         approval = SimpleNamespace(
             payload={
+                "approval_id": str(uuid4()),
                 "deadline": timestamp(120),
                 "call_ordinal": 1,
                 "trusted_rendering_digest": module._rendering_digest(rendering),
@@ -37,14 +40,16 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
             arguments={},
         )
         owner._presenter = object()
-        owner._resolve_presenter = lambda: owner._presenter
+        owner._resolve_presenter = lambda **_: owner._presenter
         owner._readback = lambda _: None
+        owner._read_approval = lambda _: approval
         owner._closed = Event()
-        owner._require_history = lambda _: (object(), None, None, None)
+        owner._busy = False
+        owner._require_history = lambda _, **kwargs: (object(), None, None, None)
         owner._render = lambda *_: rendering
         owner._terminate = Mock(side_effect=lambda state, code: (state, code))
 
-        def require_current(*_):
+        def require_current(*_, **kwargs):
             if not decision:
                 clock[0] += elapsed
                 clock[1] += elapsed
@@ -52,7 +57,6 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
                 raise module.FunctionToolAdmissionError("binding_changed")
 
         owner._admission = SimpleNamespace(
-            _transactions=object(),
             require_current=require_current,
             _binding=SimpleNamespace(payload={"host_generation_id": str(uuid4())}),
         )
@@ -94,10 +98,7 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
                     "mac": "hmac-sha256:" + "c" * 64,
                 }
             )
-        with (
-            patch.object(module, "runtime_currentness_transaction", return_value=nullcontext()),
-            patch.object(module, "require_remembered_consent", return_value=None),
-        ):
+        with patch.object(module, "require_remembered_consent", return_value=None):
             result = owner.decide(proof) if decision else owner._refresh()
         return owner, result
 
@@ -134,3 +135,77 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
                 self.assertEqual(result, (state, diagnostic))
                 owner._terminate.assert_called_once()
                 self.assertFalse(owner._busy)
+
+
+class OperationApprovalPhaseTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        from branespace.app.runtime.storage.selection import (
+            initialize_selected_core,
+            select_core_storage,
+        )
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+        from branespace.app.services.agents.tools.execution.operations import (
+            FunctionToolInvocationJournal,
+        )
+        from branespace.bootstrap.home.paths import ensure_home
+
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        home = ensure_home(Path(directory) / "home")
+        initialize_selected_core(home)
+        selected = self.enterContext(select_core_storage(home))
+        provider = selected.conversation_storage()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.storage = RunStorage(provider, history)
+        self.addCleanup(self.storage.close)
+        self.journal = object.__new__(FunctionToolInvocationJournal)
+        self.journal._storage, self.journal._history = self.storage, history
+        self.owner = object.__new__(module.FunctionToolOperationApprovals)
+        self.owner._journal = self.journal
+
+    def test_read_repositories_expire_before_the_next_approval_phase(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        approval_id = str(uuid4())
+        with self.owner._snapshot() as first:
+            old = first.session.tool_approvals
+            self.assertIsNone(old.get_by_id(approval_id))
+        self.assertIsNone(self.storage._phase)
+        with self.owner._snapshot() as second:
+            self.assertIsNone(second.session.tool_approvals.get_by_id(approval_id))
+            with self.assertRaises(TransactionScopeError):
+                old.get_by_id(approval_id)
+        self.assertIsNone(self.owner._read_approval(approval_id))
+        self.assertIsNone(self.storage._phase)
+
+    def test_explicit_write_phase_is_joined_and_foreign_owner_is_rejected(self):
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        with (
+            self.storage.write("approval_phase_fixture") as phase,
+            self.owner._snapshot(phase=phase, scope=phase.scope) as observed,
+        ):
+            self.assertIs(observed, phase)
+            self.assertIs(observed.session, phase.session)
+        other = RunStorage(self.storage.provider, self.storage.history)
+        self.addCleanup(other.close)
+        with (
+            other.read("foreign_owner_fixture") as phase,
+            self.assertRaises(TransactionScopeError),
+            self.owner._snapshot(phase=phase),
+        ):
+            self.fail("Foreign Run storage phase was admitted")
+        with (
+            self.assertRaises(module.FunctionToolOperationApprovalUnavailable),
+            self.owner._snapshot(scope=object()),
+        ):
+            self.fail("Detached transaction scope acquired a phase")
+        self.assertIsNone(self.storage._phase)

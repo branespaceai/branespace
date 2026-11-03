@@ -7,11 +7,10 @@ from branespace.kernel.domain.model_context.compaction import canonical_coverage
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_EVENT_SOURCE,
     CONTEXT_OPERATION_STARTED,
-    CONVERSATION_CONTEXT_OPERATION,
 )
 
+from . import readback
 from .journal import ContextJournal
-from .readback import _require_link, read_generation
 
 
 def reusable_context(owner, units, *, target, compactor, profile_revision):
@@ -19,44 +18,42 @@ def reusable_context(owner, units, *, target, compactor, profile_revision):
     if not units:
         return units, {}
     before = None
-    with owner.storage_provider.session(readonly=True) as session, session.read_snapshot():
+    with readback._context_read_session(owner.storage_provider) as session:
         owner.require_in_session(session)
         while True:
-            page = session.relations.read_adjacency_window(
-                anchor_target_type="brane",
-                anchor_target_id=owner.conversation_id,
-                relation_type=CONVERSATION_CONTEXT_OPERATION,
+            page = session.conversations.read_context_operation_candidates(
+                conversation_id=owner.conversation_id,
+                model_target=target,
+                compaction_provider_id=compactor.provider_id,
+                compaction_revision=compactor.configuration_revision,
+                profile_revision=profile_revision,
                 limit=100,
                 before_sequence=before,
             )
             if not page:
                 return units, {}
-            for entry in page:
-                if entry.peer_role != "operation" or entry.peer_target_type != "brane":
-                    raise ContextBudgetError("context cache relation invalid")
-                operation = entry.peer_target_id
-                _require_link(
-                    session,
-                    CONVERSATION_CONTEXT_OPERATION,
-                    (
-                        ("conversation", "brane", owner.conversation_id),
-                        ("operation", "brane", operation),
-                    ),
-                )
-                starts = session.events.list_events_by_type(
-                    event_types=(CONTEXT_OPERATION_STARTED,),
-                    operation_id=operation,
-                )
-                if len(starts) != 1 or starts[0].source != CONTEXT_EVENT_SOURCE:
-                    raise ContextBudgetError("context cache operation evidence invalid")
-                start = starts[0].payload
+            for candidate in page:
+                start = candidate.payload
+                operation = start.get("operation_id")
                 if (
-                    start["model_target"] != asdict(target)
-                    or start["compaction_provider_id"] != compactor.provider_id
+                    candidate.event_type != CONTEXT_OPERATION_STARTED
+                    or candidate.source != CONTEXT_EVENT_SOURCE
+                    or type(operation) is not str or not operation
+                    or start.get("conversation_id") != owner.conversation_id
+                    or start.get("model_target") != asdict(target)
+                    or start.get("compaction_provider_id") != compactor.provider_id
+                    or "compaction_revision" not in start
                     or start["compaction_revision"] != compactor.configuration_revision
-                    or start["profile_revision"] != profile_revision
+                    or start.get("profile_revision") != profile_revision
                 ):
-                    continue
+                    raise ContextBudgetError("context cache operation evidence invalid")
+                # Exact operation history detects duplicate starts even when another
+                # occurrence carries different bindings or lies on another page.
+                starts = session.events.list_events_by_type(
+                    event_types=(CONTEXT_OPERATION_STARTED,), operation_id=operation,
+                )
+                if len(starts) != 1 or starts[0] != candidate:
+                    raise ContextBudgetError("context cache operation evidence invalid")
                 journal = ContextJournal(
                     storage_provider=owner.storage_provider,
                     principal=owner.principal,
@@ -65,8 +62,8 @@ def reusable_context(owner, units, *, target, compactor, profile_revision):
                     actor_id=None,
                     require_current=owner.require_current,
                 )
-                cached = read_generation(
-                    journal, read_source=owner.read_source, summaries_only=True
+                cached = readback._read_generation_in_session(
+                    journal, session, read_source=owner.read_source, summaries_only=True
                 )
                 if cached is None or not cached[2]:
                     continue
@@ -89,7 +86,7 @@ def reusable_context(owner, units, *, target, compactor, profile_revision):
                     for unit in previous
                 )
                 return (*restored, *units[position:]), summaries
-            cursor = min(entry.source_event_sequence for entry in page)
+            cursor = min(event.sequence for event in page)
             if before is not None and cursor >= before:
                 raise ContextBudgetError("context cache cursor did not advance")
             before = cursor

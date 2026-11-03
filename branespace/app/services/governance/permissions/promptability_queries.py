@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
@@ -58,57 +59,60 @@ def inspect_system_permission_gate_promptability(
         runtime_loading_result=runtime_loading_result,
         storage_provider=storage_provider,
     )
-    effective_grant_state, grant_read_error = effective_grant_state_for_preflight(
-        preflight,
-        storage_provider=storage_provider,
-    )
-    missing_subject_facts = missing_prompt_subject_facts(
-        preflight,
-        effective_grant_state=effective_grant_state,
-    )
-    promptability, promptability_reason = classify_promptability(
-        preflight,
-        effective_grant_state=effective_grant_state,
-        missing_subject_facts=missing_subject_facts,
-        effective_grant_read_error=grant_read_error,
-    )
+    with runtime_result_scope(
+        preflight.runtime_loading_result, owned=runtime_loading_result is None
+    ):
+        effective_grant_state, grant_read_error = effective_grant_state_for_preflight(
+            preflight,
+            storage_provider=storage_provider,
+        )
+        missing_subject_facts = missing_prompt_subject_facts(
+            preflight,
+            effective_grant_state=effective_grant_state,
+        )
+        promptability, promptability_reason = classify_promptability(
+            preflight,
+            effective_grant_state=effective_grant_state,
+            missing_subject_facts=missing_subject_facts,
+            effective_grant_read_error=grant_read_error,
+        )
 
-    return PermissionPromptabilityInspectionResult(
-        app_home=preflight.app_home,
-        source_surface=PROMPTABILITY_SOURCE_SURFACE,
-        diagnostic_source=PROMPTABILITY_DIAGNOSTIC_SOURCE,
-        caller_plugin_id=preflight.caller_plugin_id,
-        capability_name=preflight.capability_name,
-        requested_provider_id=preflight.requested_provider_id,
-        selected_provider_id=preflight.selected_provider_id,
-        selected_provider_plugin_id=preflight.selected_provider_plugin_id,
-        selected_capability_name=preflight.selected_capability_name,
-        selected_risk_class=preflight.selected_risk_class,
-        preflight_state=preflight.preflight_state,
-        preflight_reason=preflight.preflight_reason,
-        admission_state=preflight.admission_state,
-        admission_reason=preflight.admission_reason,
-        permission_allowed=preflight.permission_allowed,
-        permission_reason=preflight.permission_reason,
-        caller_active=preflight.caller_active,
-        caller_declares_capability=preflight.caller_declares_capability,
-        handler_ready=preflight.handler_ready,
-        effective_grant_state=effective_grant_state,
-        promptability=promptability,
-        promptability_reason=promptability_reason,
-        missing_subject_facts=missing_subject_facts,
-        database_error=preflight.database_error,
-        grant_read_error=grant_read_error or preflight.grant_read_error,
-        runtime_lifecycle_error=preflight.runtime_lifecycle_error,
-        runtime_activation_error=preflight.runtime_activation_error,
-        runtime_failed_import_count=preflight.runtime_failed_import_count,
-        runtime_failed_entrypoint_count=preflight.runtime_failed_entrypoint_count,
-        runtime_failed_provider_validation_count=(
-            preflight.runtime_failed_provider_validation_count
-        ),
-        source_error_count=preflight.source_error_count,
-        source_conflict_count=preflight.source_conflict_count,
-    )
+        return PermissionPromptabilityInspectionResult(
+            app_home=preflight.app_home,
+            source_surface=PROMPTABILITY_SOURCE_SURFACE,
+            diagnostic_source=PROMPTABILITY_DIAGNOSTIC_SOURCE,
+            caller_plugin_id=preflight.caller_plugin_id,
+            capability_name=preflight.capability_name,
+            requested_provider_id=preflight.requested_provider_id,
+            selected_provider_id=preflight.selected_provider_id,
+            selected_provider_plugin_id=preflight.selected_provider_plugin_id,
+            selected_capability_name=preflight.selected_capability_name,
+            selected_risk_class=preflight.selected_risk_class,
+            preflight_state=preflight.preflight_state,
+            preflight_reason=preflight.preflight_reason,
+            admission_state=preflight.admission_state,
+            admission_reason=preflight.admission_reason,
+            permission_allowed=preflight.permission_allowed,
+            permission_reason=preflight.permission_reason,
+            caller_active=preflight.caller_active,
+            caller_declares_capability=preflight.caller_declares_capability,
+            handler_ready=preflight.handler_ready,
+            effective_grant_state=effective_grant_state,
+            promptability=promptability,
+            promptability_reason=promptability_reason,
+            missing_subject_facts=missing_subject_facts,
+            database_error=preflight.database_error,
+            grant_read_error=grant_read_error or preflight.grant_read_error,
+            runtime_lifecycle_error=preflight.runtime_lifecycle_error,
+            runtime_activation_error=preflight.runtime_activation_error,
+            runtime_failed_import_count=preflight.runtime_failed_import_count,
+            runtime_failed_entrypoint_count=preflight.runtime_failed_entrypoint_count,
+            runtime_failed_provider_validation_count=(
+                preflight.runtime_failed_provider_validation_count
+            ),
+            source_error_count=preflight.source_error_count,
+            source_conflict_count=preflight.source_conflict_count,
+        )
 
 
 def effective_grant_state_for_preflight(

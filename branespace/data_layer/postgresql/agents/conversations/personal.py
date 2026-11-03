@@ -5,12 +5,18 @@ from contextlib import contextmanager
 from itertools import groupby
 from uuid import uuid4
 
+from branespace.data_layer.agent_custody.turns.candidates import (
+    conversation_candidate_query,
+    conversation_inventory_query,
+)
+from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkWitness
+from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.postgresql.agents.conversations.attachments import (
     first_appearance_attachment_versions,
 )
 from branespace.data_layer.postgresql.runtime.history import history_snapshot
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
-from branespace.data_layer.turn_custody.idle_proof import NoWorkWitness
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     LOCAL_TURN_ORIGINS,
     TURN_EVENT_TYPES,
@@ -44,11 +50,13 @@ class PostgreSQLPersonalTurnStore:
         history,
         expected_history=None,
         no_work_proof=None,
+        read_adapter=None,
     ):
         self._connection, self._transactions = connection, transactions
         self._turns, self._identities, self._ownership = turns, identities, ownership
         self._history, self._expected_history = history, expected_history
         self._no_work_proof = no_work_proof
+        self._read_adapter = read_adapter
 
     @contextmanager
     def _snapshot(self, principal_scope, allowed_profiles, scope):
@@ -87,16 +95,19 @@ class PostgreSQLPersonalTurnStore:
             ).fetchall()
         )
 
-    def _validate(self, record, events, principal_scope, current):
+    def _validate(self, record, events, principal_scope, current, *, ownership=None):
         managed = require_turn_facts(record, events)
         owner = (
             principal_scope
             if managed is None
             else PrincipalScope(managed.principal_id, managed.private_space_id)
         )
-        self._ownership.require_private_scope(owner)
-        if self._ownership.get_owned(record.conversation_id, owner) is None:
-            raise AgentSessionTurnValidationError("Personal turn has no canonical private owner.")
+        if ownership is None:
+            self._ownership.require_private_scope(owner)
+            ownership = self._ownership.get_owned(record.conversation_id, owner)
+        # The inventory owner supplies only its just-read canonical ownership;
+        # no callback or write separates that acquisition from these predicates.
+        require_turn_ownership(record, owner, ownership)
         history_id = current.identity.history_id
         if managed is not None:
             if managed.store_id != current.identity.store_id:
@@ -114,7 +125,14 @@ class PostgreSQLPersonalTurnStore:
             )
         return record
 
-    def _read(self, turn_id, principal_scope, current, *, before_sequence=None):
+    def _read(self, turn_id, principal_scope, current, *, before_sequence=None, ownership=None):
+        if self._read_adapter is not None:
+            value = self._read_adapter.acquire(
+                self, turn_id, principal_scope, current,
+                before_sequence=before_sequence, ownership=ownership,
+            )
+            if value is not NotImplemented:
+                return value
         record = self._turns._projection(validate_uuid("turn_id", turn_id))
         events = self._facts(turn_id, before_sequence)
         if record is None and not events:
@@ -123,7 +141,7 @@ class PostgreSQLPersonalTurnStore:
             raise AgentSessionTurnValidationError(
                 "Canonical personal turn projection is unavailable."
             )
-        return self._validate(record, events, principal_scope, current)
+        return self._validate(record, events, principal_scope, current, ownership=ownership)
 
     @staticmethod
     def _require_selected(record, allowed_profiles):
@@ -167,7 +185,7 @@ class PostgreSQLPersonalTurnStore:
         # existence; the canonical validator proves their interval and ordering.
 
     @contextmanager
-    def _active_candidates(self, principal_scope, current):
+    def _active_candidates(self, principal_scope, current, *, conversation_id=None):
         # Enumerate every canonical/projected identity. A terminal-looking head
         # is not a closure proof. Only the bounded domain validator can omit it.
         query = (
@@ -188,8 +206,18 @@ class PostgreSQLPersonalTurnStore:
             "projected.state IN ('completed','failed','cancelled','outcome_unknown')) "
             "ORDER BY candidates.turn_id NULLS FIRST, facts.sequence"
         )
+        arguments = (list(TURN_EVENT_TYPES),)
+        if conversation_id is not None:
+            query = conversation_candidate_query(
+                turn_key="payload_json::jsonb->>'turn_id' COLLATE \"C\"",
+                conversation_key="payload_json::jsonb->>'conversation_id' COLLATE \"C\"",
+                conversation_bind="%(conversation_id)s",
+                ordering="candidates.turn_id NULLS FIRST",
+                history_column=True,
+            )
+            arguments = {"conversation_id": conversation_id}
         with self._connection.cursor(name="personal_turn_candidates_" + uuid4().hex) as cursor:
-            cursor.execute(query, (list(TURN_EVENT_TYPES),))
+            cursor.execute(query, arguments)
             records = self._candidate_records(cursor, principal_scope, current)
             try:
                 yield records
@@ -378,7 +406,9 @@ class PostgreSQLPersonalTurnStore:
             conversation_id = validate_uuid("conversation_id", conversation_id)
             if self._ownership.get_owned(conversation_id, principal_scope) is None:
                 raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-            with self._active_candidates(principal_scope, current) as records:
+            with self._active_candidates(
+                principal_scope, current, conversation_id=conversation_id
+            ) as records:
                 active = [
                     record
                     for record in records
@@ -393,44 +423,22 @@ class PostgreSQLPersonalTurnStore:
     def _conversation_rows(
         self, conversation_id, *, after_sequence, before_sequence, limit, terminal
     ):
-        values = [conversation_id, list(TURN_EVENT_TYPES), conversation_id]
-        latest = (
-            " AND z.rank = 1 AND z.event_type IN ('kernel.conversation.turn.completed',"
-            "'kernel.conversation.turn.failed','kernel.conversation.turn.cancelled')"
-            if terminal
-            else ""
+        query, parameters = conversation_inventory_query(
+            conversation_id, dialect="postgresql", after_sequence=after_sequence,
+            before_sequence=before_sequence, limit=limit, terminal=terminal,
         )
-        projected = " AND state IN ('completed','failed','cancelled')" if terminal else ""
-        where = ""
-        if after_sequence is not None:
-            where += " AND accepted_sequence > %s"
-            values.append(after_sequence)
-        if before_sequence is not None:
-            where += " AND accepted_sequence < %s"
-            values.append(before_sequence)
-        values.append(limit)
-        return self._connection.execute(
-            "WITH facts AS (SELECT payload_json::jsonb->>'turn_id' COLLATE \"C\" AS turn_id, sequence, event_type, "
-            "ROW_NUMBER() OVER (PARTITION BY payload_json::jsonb->>'turn_id' COLLATE \"C\" "
-            "ORDER BY sequence DESC) AS rank "
-            "FROM events WHERE payload_json::jsonb->>'conversation_id' COLLATE \"C\" = %s AND event_type = ANY(%s)), "
-            "candidates AS (SELECT a.turn_id, a.sequence AS accepted_sequence FROM facts a "
-            "JOIN facts z ON z.turn_id = a.turn_id WHERE a.event_type = 'kernel.conversation.turn.accepted'"
-            + latest
-            + " UNION SELECT turn_id, COALESCE((SELECT MIN(sequence) FROM facts "
-            "WHERE facts.turn_id = conversation_agent_turns.turn_id "
-            "AND event_type = 'kernel.conversation.turn.accepted'), accepted_event_sequence) "
-            "FROM conversation_agent_turns WHERE conversation_id = %s"
-            + projected
-            + "), inventory AS (SELECT turn_id, MIN(accepted_sequence) AS accepted_sequence "
-            "FROM candidates GROUP BY turn_id) "
-            "SELECT turn_id FROM inventory WHERE 1=1"
-            + where
-            + " ORDER BY accepted_sequence "
-            + ("DESC" if terminal else "ASC")
-            + " LIMIT %s",
-            tuple(values),
-        ).fetchall()
+        cursor = self._connection.execute(query, parameters)
+        try:
+            return cursor.fetchall()
+        finally:
+            cursor.close()
+
+    def _read_inventory_record(self, turn_id, principal_scope, current, ownership):
+        return self._read_owned_inventory_record(turn_id, principal_scope, current, ownership)
+
+    def _read_owned_inventory_record(self, turn_id, principal_scope, current, ownership):
+        """Candidate: join only this inventory's already acquired ownership facts."""
+        return self._read(turn_id, principal_scope, current, ownership=ownership)
 
     def _inventory(
         self,
@@ -454,10 +462,11 @@ class PostgreSQLPersonalTurnStore:
             if value is not None and (type(value) is not int or not minimum <= value < 2**63):
                 raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
         conversation_id = validate_uuid("conversation_id", conversation_id)
-        if self._ownership.get_owned(conversation_id, principal_scope) is None:
+        ownership = self._ownership.get_owned(conversation_id, principal_scope)
+        if ownership is None:
             raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
         records = tuple(
-            self._read(row["turn_id"], principal_scope, current)
+            self._read_inventory_record(row["turn_id"], principal_scope, current, ownership)
             for row in self._conversation_rows(
                 conversation_id,
                 after_sequence=after_sequence,
@@ -510,15 +519,36 @@ class PostgreSQLPersonalTurnStore:
         after_sequence=None,
         scope=None,
     ):
+        # Validate before lookup: Python considers True == 1 and 1.0 == 1,
+        # but neither is an admitted integer selector for this contract.
+        conversation_id = validate_uuid("conversation_id", conversation_id)
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise AgentSessionTurnValidationError("Personal turn inventory limit is invalid.")
+        if after_sequence is not None and (
+            type(after_sequence) is not int or not 0 <= after_sequence < 2**63
+        ):
+            raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            return self._inventory(
-                conversation_id,
-                principal_scope,
-                current,
-                after_sequence=after_sequence,
-                before_sequence=None,
-                limit=limit,
-                terminal=False,
+            return read_observed_record(
+                self,
+                participant="personal_turns",
+                key=(
+                    "for_conversation",
+                    conversation_id,
+                    after_sequence,
+                    limit,
+                    principal_scope,
+                    allowed_profiles,
+                ),
+                read=lambda: self._inventory(
+                    conversation_id,
+                    principal_scope,
+                    current,
+                    after_sequence=after_sequence,
+                    before_sequence=None,
+                    limit=limit,
+                    terminal=False,
+                ),
             )
 
     def insert_queued(

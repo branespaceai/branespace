@@ -120,8 +120,7 @@ def _binding_unavailable(action, owner, runtime):
     return "The original recovery binding is unavailable or has changed. Review plugin settings."
 
 
-def _failure_view(failure, *, owner, mounted_runtime):
-    lifecycle = owner.lifecycle.get(failure.plugin_id)
+def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
     runtime = None if mounted_runtime is None else mounted_runtime.loading_result
     mounted = runtime is not None and runtime.active_capabilities.has_plugin(failure.plugin_id)
     if mounted:
@@ -320,12 +319,19 @@ class AppOperationalEndpoint:
             more = bool(failures) and bool(
                 store.list_active(limit=1, after=failures[-1].failure_id)
             )
+            lifecycles = {}
+            for failure in failures:
+                if failure.plugin_id not in lifecycles:
+                    lifecycles[failure.plugin_id] = owner.lifecycle.get(failure.plugin_id)
             result = {
                 "mode": "alternate" if total else "normal",
                 "unresolved_count": total,
                 "observed_at": datetime.now(UTC).isoformat(),
                 "failures": [
-                    _failure_view(f, owner=owner, mounted_runtime=self.mounted) for f in failures
+                    _failure_view(
+                        f, owner=owner, mounted_runtime=self.mounted,
+                        lifecycle=lifecycles[f.plugin_id],
+                    ) for f in failures
                 ],
                 "next_cursor": failures[-1].failure_id if more else None,
             }
@@ -364,7 +370,10 @@ class AppOperationalEndpoint:
         except KeyError:
             raise OperationalNotFound from None
         with self._storage(readonly=True) as owner, owner.snapshot():
-            view = _failure_view(outcome.failure, owner=owner, mounted_runtime=self.mounted)
+            view = _failure_view(
+                outcome.failure, owner=owner, mounted_runtime=self.mounted,
+                lifecycle=owner.lifecycle.get(outcome.failure.plugin_id),
+            )
         return {
             "failure": view,
             "resolved": outcome.resolved,

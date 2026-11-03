@@ -2,11 +2,20 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog_metadata
+from branespace.app.runtime.plugins.sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+    initialize_selected_core,
+)
 from branespace.app.server.features.onboarding.composition import AppOnboardingReader
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
@@ -21,9 +30,18 @@ from branespace.app.services.models.embedding_presets import (
     set_default_model_embedding_target_preset,
 )
 from branespace.app.services.onboarding import inspect_onboarding
+from branespace.app.services.onboarding.observation import acquire_onboarding_observation
+from branespace.app.services.onboarding.provider_catalog import ONBOARDING_PROVIDERS
+from branespace.app.services.onboarding.queries import (
+    OnboardingQueryError,
+    _project_onboarding_status,
+    project_onboarding_observation,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.surfaces.http.features.onboarding.schemas import OnboardingResponse
+from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 
 
 class OnboardingStatusTests(unittest.TestCase):
@@ -74,127 +92,30 @@ class OnboardingStatusTests(unittest.TestCase):
                 home=home,
                 plugin_source_roots=(Path("plugins"),),
             )
-            with (
-                patch(
-                    "branespace.app.services.onboarding.queries.list_plugins",
-                    return_value=_ready_plugin_inventory(home),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "inspect_standard_memory_settings_currentness",
-                    return_value=SimpleNamespace(state="current"),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "list_sequential_agent_run_composition_presets",
-                    return_value=SimpleNamespace(default=SimpleNamespace()),
-                ),
-            ):
-                ready = inspect_onboarding(
-                    home=home,
-                    plugin_source_roots=(Path("plugins"),),
+            # Readiness rules consume explicit supplied facts. Database acquisition
+            # and exact release/default validation are exercised separately below.
+            def readiness(inventory, *, memory="current", sequential=True):
+                return _project_onboarding_status(
+                    plugin_result=inventory, connections=(),
+                    default_inference=complete.default_inference,
+                    default_embedding=complete.default_embedding,
+                    has_default=True, has_embedding_default=True,
+                    has_default_sequential=sequential, memory_settings_state=memory,
+                    discovery=discover_source_plugins((Path("plugins"),)),
+                    default_connections={item.connection_type_id: False for item in ONBOARDING_PROVIDERS},
+                    executable_lookup=lambda _: None,
                 )
-            with (
-                patch(
-                    "branespace.app.services.onboarding.queries.list_plugins",
-                    return_value=_ready_plugin_inventory(
-                        home,
-                        omitted_plugin_id="ai.branespace.core.tools",
-                    ),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "inspect_standard_memory_settings_currentness",
-                    return_value=SimpleNamespace(state="current"),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "list_sequential_agent_run_composition_presets",
-                    return_value=SimpleNamespace(default=SimpleNamespace()),
-                ),
-            ):
-                existing_home_before_tools_source = inspect_onboarding(
-                    home=home,
-                    plugin_source_roots=(Path("plugins"),),
-                )
-            with (
-                patch(
-                    "branespace.app.services.onboarding.queries.list_plugins",
-                    return_value=_ready_plugin_inventory(
-                        home,
-                        omitted_plugin_id="ai.branespace.core.domain_records",
-                    ),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "inspect_standard_memory_settings_currentness",
-                    return_value=SimpleNamespace(state="current"),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "list_sequential_agent_run_composition_presets",
-                    return_value=SimpleNamespace(default=SimpleNamespace()),
-                ),
-            ):
-                missing_domain_record_contract_source = inspect_onboarding(
-                    home=home,
-                    plugin_source_roots=(Path("plugins"),),
-                )
-            with (
-                patch(
-                    "branespace.app.services.onboarding.queries.list_plugins",
-                    return_value=_ready_plugin_inventory(home),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "inspect_standard_memory_settings_currentness",
-                    return_value=SimpleNamespace(state="current"),
-                ),
-            ):
-                missing_sequential_default = inspect_onboarding(
-                    home=home,
-                    plugin_source_roots=(Path("plugins"),),
-                )
-            with (
-                patch(
-                    "branespace.app.services.onboarding.queries.list_plugins",
-                    return_value=_ready_plugin_inventory(home, agentic_drift=True),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "inspect_standard_memory_settings_currentness",
-                    return_value=SimpleNamespace(state="current"),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "list_sequential_agent_run_composition_presets",
-                    return_value=SimpleNamespace(default=SimpleNamespace()),
-                ),
-            ):
-                drifted = inspect_onboarding(
-                    home=home,
-                    plugin_source_roots=(Path("plugins"),),
-                )
-            with (
-                patch(
-                    "branespace.app.services.onboarding.queries.list_plugins",
-                    return_value=_ready_plugin_inventory(home),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "inspect_standard_memory_settings_currentness",
-                    return_value=SimpleNamespace(state="stale"),
-                ),
-                patch(
-                    "branespace.app.services.onboarding.queries."
-                    "list_sequential_agent_run_composition_presets",
-                    return_value=SimpleNamespace(default=SimpleNamespace()),
-                ),
-            ):
-                stale_memory_settings = inspect_onboarding(
-                    home=home,
-                    plugin_source_roots=(Path("plugins"),),
-                )
+
+            ready = readiness(_ready_plugin_inventory(home))
+            existing_home_before_tools_source = readiness(_ready_plugin_inventory(
+                home, omitted_plugin_id="ai.branespace.core.tools",
+            ))
+            missing_domain_record_contract_source = readiness(_ready_plugin_inventory(
+                home, omitted_plugin_id="ai.branespace.core.domain_records",
+            ))
+            missing_sequential_default = readiness(_ready_plugin_inventory(home), sequential=False)
+            drifted = readiness(_ready_plugin_inventory(home, agentic_drift=True))
+            stale_memory_settings = readiness(_ready_plugin_inventory(home), memory="stale")
 
         self.assertTrue(inference_only.has_default_preset)
         self.assertFalse(inference_only.has_default_embedding_preset)
@@ -202,7 +123,7 @@ class OnboardingStatusTests(unittest.TestCase):
         self.assertTrue(complete.has_default_preset)
         self.assertTrue(complete.has_default_embedding_preset)
         self.assertEqual(complete.state, "configured")
-        self.assertEqual(complete.schema_version, 6)
+        self.assertEqual(complete.schema_version, 7)
         self.assertEqual(complete.readiness_state, "repair_required")
         self.assertFalse(complete.restart_required)
         self.assertTrue(complete.readiness_blockers)
@@ -304,17 +225,19 @@ class OnboardingStatusTests(unittest.TestCase):
                     "/usr/local/bin/ollama" if name == "ollama" else None
                 ),
             )
-            projection = AppOnboardingReader(
-                app_home=home,
-                plugin_source_roots=(Path("plugins"),),
-                runtime_loaded_plugin_ids=(),
+            projection = self.enterContext(
+                AppOnboardingReader(
+                    app_home=home,
+                    plugin_source_roots=(Path("plugins"),),
+                    runtime_loaded_plugin_ids=(),
+                )
             ).inspect()
             response = OnboardingResponse.from_result(projection)
 
         self.assertEqual(result.state, "needs_setup")
         self.assertFalse(result.has_default_preset)
         self.assertFalse(result.has_default_embedding_preset)
-        self.assertEqual(result.schema_version, 6)
+        self.assertEqual(result.schema_version, 7)
         self.assertEqual(result.readiness_state, "indeterminate")
         self.assertEqual(result.readiness_blockers, ())
         self.assertIsNone(result.default_inference)
@@ -328,8 +251,33 @@ class OnboardingStatusTests(unittest.TestCase):
             self.assertEqual(
                 providers[key].model_provider_id, f"ai.branespace.provider.{plugin}.default"
             )
-            self.assertIsNone(providers[key].embedding_provider_id)
+            self.assertEqual(
+                providers[key].embedding_provider_id,
+                "ai.branespace.provider.gemini.embedding" if key == "google" else None,
+            )
             self.assertEqual(providers[key].suggested_model_ids, ())
+        self.assertEqual(
+            set(providers),
+            {
+                "openai",
+                "anthropic",
+                "google",
+                "ollama",
+                "vllm",
+                "azure",
+                "bedrock",
+                "vertex",
+                "cloudflare",
+            },
+        )
+        self.assertEqual(providers["vllm"].kind, "local")
+        self.assertEqual(providers["vllm"].model_provider_id, "ai.branespace.provider.vllm.local")
+        self.assertEqual(
+            providers["vllm"].embedding_provider_id, "ai.branespace.provider.vllm.embedding"
+        )
+        self.assertEqual(providers["vllm"].required_secret_names, ())
+        self.assertEqual(providers["vllm"].suggested_base_url, "http://127.0.0.1:8000")
+        self.assertEqual(providers["vllm"].suggested_model_ids, ())
         self.assertEqual(providers["openai"].required_secret_names, ("api_key",))
         self.assertEqual(
             providers["openai"].suggested_model_ids,
@@ -412,6 +360,281 @@ class OnboardingStatusTests(unittest.TestCase):
         self.assertFalse(foundations["ai.branespace.relevance.local_vector"].source_discovered)
 
 
+class OnboardingObservationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.home = ensure_home(Path(self.temporary) / "home")
+        initialize_selected_core(self.home)
+        self.provider = self.enterContext(conversation_storage_scope(self.home))
+
+    def inspect(self, **kwargs):
+        return inspect_onboarding(
+            home=self.home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            storage_provider=self.provider,
+            executable_lookup=lambda _: None,
+            **kwargs,
+        )
+
+    def test_empty_result_matches_and_callbacks_have_no_lease_or_nested_queries(self):
+        expected = inspect_onboarding(
+            home=self.home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            storage_provider=self.provider,
+            executable_lookup=lambda _: None,
+        )
+        active = 0
+        leases = 0
+        provider = self.provider
+
+        class TrackedProvider:
+            @contextmanager
+            def session(self, **kwargs):
+                nonlocal active, leases
+                with provider.session(**kwargs) as session:
+                    active += 1
+                    leases += 1
+                    try:
+                        yield session
+                    finally:
+                        active -= 1
+
+        def source_callback(roots):
+            self.assertEqual(active, 0)
+            return discover_source_plugins(roots)
+
+        def executable_callback(_):
+            self.assertEqual(active, 0)
+            return None
+
+        def catalog_callback(*args):
+            self.assertEqual(active, 0)
+            return read_plugin_catalog_metadata(*args)
+
+        def runtime_callback(**kwargs):
+            self.assertEqual(active, 0)
+            return ()
+
+        with ExitStack() as patches:
+            for name in (
+                "extensions.management.lifecycle.list_plugins",
+                "governance.connections.list_connections",
+                "governance.connections.resolve_global_default_connection",
+                "agents.composition_presets.list_agent_run_composition_presets",
+                "agents.composition_presets.get_agent_run_composition_preset",
+                "models.embedding_presets.list_model_embedding_target_presets",
+                "models.embedding_presets.get_model_embedding_target_preset",
+                "agents.sequential_presets.list_sequential_agent_run_composition_presets",
+                "onboarding.standard_memory_settings.inspect_standard_memory_settings_currentness",
+            ):
+                patches.enter_context(patch(
+                    "branespace.app.services." + name,
+                    side_effect=AssertionError("nested query service"),
+                ))
+            patches.enter_context(
+                patch(
+                    "branespace.app.services.onboarding.queries.discover_source_plugins",
+                    side_effect=source_callback,
+                )
+            )
+            patches.enter_context(
+                patch(
+                    "branespace.app.services.extensions.management.lifecycle.queries."
+                    "read_plugin_catalog_metadata",
+                    side_effect=catalog_callback,
+                )
+            )
+            patches.enter_context(
+                patch(
+                    "branespace.app.services.onboarding.queries.current_onboarding_runtime_plugin_ids",
+                    side_effect=runtime_callback,
+                )
+            )
+            actual = inspect_onboarding(
+                home=self.home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                storage_provider=TrackedProvider(),
+                mounted_runtime=object(),
+                executable_lookup=executable_callback,
+            )
+        self.assertEqual(actual, expected)
+        self.assertEqual((active, leases), (0, 1))
+
+    def test_default_contract_validation_and_next_operation_currentness(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+        from branespace.app.services.governance.connections import onboard_connection
+        from tests.integration.connections.test_connection_onboarding import (
+            OPENAI_CONNECTION_TYPE_ID,
+            OPENAI_PLUGIN_ID,
+            RecordingSecretVault,
+            activate_openai_plugin,
+        )
+
+        activate_openai_plugin(self.home)
+        onboard_connection(
+            home=self.home,
+            storage_provider=self.provider,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            display_name="Test OpenAI",
+            settings={},
+            secret_values={},
+            explicit_secret_refs={"api_key": "env:TEST_OPENAI_KEY"},
+            set_default=True,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            vault=RecordingSecretVault(existing_refs=("env:TEST_OPENAI_KEY",)),
+        )
+        expected = inspect_onboarding(
+            home=self.home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            storage_provider=self.provider,
+            executable_lookup=lambda _: None,
+        )
+        self.assertEqual(self.inspect(), expected)
+        observation = acquire_onboarding_observation(self.provider)
+        discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
+        candidates = discover_activation_manifest_candidates(discovery)
+
+        def project(facts=observation, sources=discovery, contracts=candidates):
+            return project_onboarding_observation(
+                home=self.home,
+                roots=PLUGIN_SOURCE_ROOTS,
+                observation=facts,
+                discovery=sources,
+                activation_candidates=contracts,
+                runtime_loaded_plugin_ids=frozenset(),
+                executable_lookup=lambda _: None,
+            )
+
+        def available(result):
+            return next(
+                item for item in result.providers if item.provider_key == "openai"
+            ).default_connection_available
+
+        self.assertTrue(available(project()))
+        record = observation.connections[0]
+        for invalid in (
+            replace(record, connection_type_digest="sha256:" + "0" * 64),
+            replace(record, settings={"undeclared": True}),
+            replace(record, secret_refs={}),
+        ):
+            with self.subTest(invalid=invalid.connection_type_digest, settings=invalid.settings):
+                self.assertFalse(available(project(replace(observation, connections=(invalid,)))))
+        changed = tuple(
+            replace(item, manifest=replace(item.manifest, version="99.0.0"))
+            if item.plugin_id == OPENAI_PLUGIN_ID
+            else item
+            for item in candidates
+        )
+        self.assertFalse(available(project(contracts=changed)))
+        disable_plugin(
+            home=self.home,
+            plugin_id=OPENAI_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            storage_provider=self.provider,
+        )
+        # A detached result describes one snapshot, never a mixed later reread.
+        self.assertTrue(available(project()))
+        self.assertFalse(available(self.inspect()))
+
+    def test_unconfirmed_cleanup_does_not_release_onboarding_facts(self):
+        from types import SimpleNamespace
+
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        provider, exited = self.provider, []
+
+        class UnconfirmedCleanup:
+            @contextmanager
+            def session(self, **kwargs):
+                with provider.session(**kwargs) as session:
+                    yield session
+                # Model a native owner which reports uncertainty after physical
+                # cleanup without raising from its context manager.
+                session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+                exited.append(True)
+
+        with self.assertRaisesRegex(TransactionScopeError, "cleanup is unconfirmed"):
+            acquire_onboarding_observation(UnconfirmedCleanup())
+        self.assertEqual(exited, [True])
+        self.assertEqual(acquire_onboarding_observation(provider).connections, ())
+
+    def test_corrupt_activation_is_reported_without_inventing_empty_configuration(self):
+        from tests.integration.connections.test_connection_onboarding import activate_openai_plugin
+
+        activate_openai_plugin(self.home)
+        provider = self.provider
+
+        class CorruptActivation:
+            @contextmanager
+            def session(self, **kwargs):
+                with (
+                    provider.session(**kwargs) as session,
+                    patch.object(
+                        session.lifecycle,
+                        "current_activation_facts",
+                        side_effect=ValueError("bad projection"),
+                    ),
+                ):
+                    yield session
+
+        facts = acquire_onboarding_observation(CorruptActivation())
+        self.assertEqual(facts.activation_error, "registry invalid: bad projection")
+        self.assertIsNone(facts.lifecycle_error)
+        self.assertEqual(len(facts.lifecycle_records), 1)
+        result = inspect_onboarding(
+            home=self.home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            storage_provider=CorruptActivation(),
+            executable_lookup=lambda _: None,
+        )
+        self.assertEqual(result.readiness_state, "indeterminate")
+        openai = next(item for item in result.providers if item.provider_key == "openai")
+        self.assertTrue(openai.installed)
+        self.assertFalse(openai.activated)
+        self.assertEqual(
+            result,
+            inspect_onboarding(
+                home=self.home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                storage_provider=CorruptActivation(),
+                executable_lookup=lambda _: None,
+            ),
+        )
+
+    def test_failed_acquisition_releases_lease_and_sanitizes_native_error(self):
+        provider = self.provider
+        active = 0
+
+        class FailedConnectionRead:
+            @contextmanager
+            def session(self, **kwargs):
+                nonlocal active
+                with (
+                    provider.session(**kwargs) as session,
+                    patch.object(
+                        session.connections,
+                        "list_records",
+                        side_effect=ConversationStorageError("private native detail"),
+                    ),
+                ):
+                    active += 1
+                    try:
+                        yield session
+                    finally:
+                        active -= 1
+
+        with self.assertRaisesRegex(OnboardingQueryError, "temporarily unavailable") as caught:
+            inspect_onboarding(
+                home=self.home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                storage_provider=FailedConnectionRead(),
+            )
+        self.assertNotIn("private native detail", str(caught.exception))
+        self.assertEqual(active, 0)
+        self.assertEqual(self.inspect().state, "needs_setup")
+
+
 def _ready_plugin_inventory(
     home: Path,
     *,
@@ -419,6 +642,8 @@ def _ready_plugin_inventory(
     omitted_plugin_id: str | None = None,
 ) -> PluginListResult:
     plugin_ids = (
+        "ai.branespace.context.compaction",
+        "ai.branespace.core.context_assembly",
         "ai.branespace.core.conversations",
         "ai.branespace.core.agent_runtime",
         "ai.branespace.core.artifacts",
@@ -439,6 +664,7 @@ def _ready_plugin_inventory(
     )
     source_only_plugin_ids = frozenset(
         {
+            "ai.branespace.core.context_assembly",
             "ai.branespace.core.agent_runtime",
             "ai.branespace.core.artifacts",
             "ai.branespace.core.computer_resources",

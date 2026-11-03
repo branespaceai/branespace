@@ -8,6 +8,7 @@ from itertools import groupby
 
 from oracledb import Connection
 
+from branespace.data_layer.domain_record_fields.current_set import require_owned_ids
 from branespace.data_layer.domain_record_fields.layout import RecordFieldsIntegrityError
 from branespace.data_layer.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
@@ -113,6 +114,10 @@ class OracleDomainRecordProjectionStore:
 
     def _row(self, row):
         self._require_owned(row["record_id"])
+        return self._decode_row(row)
+
+    @staticmethod
+    def _decode_row(row):
         record = _row_from_oracle(row)
         if row["storage_key"] != _key(
             record.declaring_plugin_id, record.record_type_id, record.record_id
@@ -314,6 +319,55 @@ class OracleDomainRecordProjectionStore:
     def list_page(
         self,
         *,
+        declaring_plugin_id,
+        record_type_id,
+        declaration_digest,
+        limit,
+        after_changed_event_sequence=None,
+        after_record_id=None,
+    ):
+        return tuple(
+            self._row(row)
+            for row in self._page_rows(
+                declaring_plugin_id=declaring_plugin_id,
+                record_type_id=record_type_id,
+                declaration_digest=declaration_digest,
+                limit=limit,
+                after_changed_event_sequence=after_changed_event_sequence,
+                after_record_id=after_record_id,
+            )
+        )
+
+    def read_page_evidence(self, request):
+        from branespace.data_layer.domain_record_fields.page import read_page
+
+        fields = OracleDomainRecordFieldStore(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=self._principal_scope,
+        )
+        return read_page(self, request, engine="oracle", fields=fields)
+
+    def read_set_evidence(self, request):
+        from branespace.data_layer.domain_record_fields.page import read_set
+
+        fields = OracleDomainRecordFieldStore(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=self._principal_scope,
+        )
+        return read_set(self, request, engine="oracle", fields=fields)
+
+    def get_many(self, selectors):
+        from branespace.data_layer.domain_record_fields.current_set import read_many
+
+        return read_many(self, selectors, engine="oracle")
+
+    def _page_rows(
+        self,
+        *,
         declaring_plugin_id: str,
         record_type_id: str,
         declaration_digest: str,
@@ -359,7 +413,7 @@ class OracleDomainRecordProjectionStore:
             parameters,
             clob_parameters=("plugin", "record_type"),
         )
-        return tuple(self._row(record) for record in records)
+        return tuple(records)
 
     def list_semantic_snapshot(self, *, limit: int) -> tuple[DomainRecordCurrentRow, ...]:
         """Read a deterministic bounded active corpus window for derived projections."""
@@ -474,8 +528,7 @@ class OracleDomainRecordProjectionStore:
                         clob_parameters=("plugin", "declarations"),
                     )
                 ) as identities:
-                    for item in identities:
-                        self._require_owned(item["record_id"])
+                    require_owned_ids(self, (item["record_id"] for item in identities))
             records = native_rows(
                 self._connection,
                 "SELECT requested.ordinal,COUNT(record_view.record_id) AS active_count FROM "
@@ -548,7 +601,7 @@ class OracleDomainRecordProjectionStore:
         with self._transactions.coherent_read():
             statement = (
                 (
-                    "SELECT storage_key,record_type_id,record_id,changed_event_sequence FROM "
+                    "SELECT storage_key,declaring_plugin_id,record_type_id,record_id,changed_event_sequence FROM "
                     "plugin_domain_record_current WHERE lifecycle_state='active'"
                 )
                 + predicate
@@ -577,15 +630,31 @@ class OracleDomainRecordProjectionStore:
                     if len(selected) == limit:
                         break
             result = []
-            for key in selected:
-                record = native_row(
-                    self._connection,
-                    f"SELECT {_RECORD_COLUMNS} FROM plugin_domain_record_current WHERE storage_key=:key",
-                    {"key": key["storage_key"]},
+            for item in selected:
+                if item["storage_key"] != _key(
+                    item["declaring_plugin_id"], item["record_type_id"], item["record_id"]
+                ):
+                    raise DomainRecordProjectionConflict(
+                        "Domain record coordinate index is inconsistent."
+                    )
+            for offset in range(0, len(selected), 100):
+                wanted = tuple(
+                    (item["declaring_plugin_id"], item["record_type_id"], item["record_id"])
+                    for item in selected[offset : offset + 100]
                 )
-                if record is None:
+                current = (
+                    self.get_many(wanted)
+                    if self._principal_scope is not None
+                    else tuple(
+                        self.get(
+                            declaring_plugin_id=plugin, record_type_id=kind, record_id=identity
+                        )
+                        for plugin, kind, identity in wanted
+                    )
+                )
+                if any(row is None for row in current):
                     raise DomainRecordProjectionConflict("Domain record snapshot disappeared.")
-                result.append(self._row(record))
+                result.extend(current)
             return tuple(result)
 
 

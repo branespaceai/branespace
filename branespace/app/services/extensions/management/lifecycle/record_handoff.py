@@ -6,6 +6,7 @@ existing shared owners and the initiating HTTP actor and command origin.
 """
 
 import hashlib
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from uuid import UUID, uuid4
 
@@ -97,7 +98,7 @@ class RecordPreparationIntent:
 
 
 def capture_record_preparation_intent(
-    *, home, plugin_source_roots, result, core_generation_id, actor_id
+    *, home, plugin_source_roots, result, core_generation_id, actor_id, selected_storage=None
 ) -> RecordPreparationIntent:
     """Pin one failed activation while its Core still retains runtime custody."""
     if (
@@ -107,30 +108,32 @@ def capture_record_preparation_intent(
     ):
         raise RecordSchemaUnavailable("Record preparation requires an exact activation attempt.")
     home = resolve_home(home)
-    selected = select_core_storage(home)
-    request = inspect_record_schema_preparation(
-        home=home,
-        plugin_id=result.plugin_id,
-        plugin_source_roots=tuple(plugin_source_roots),
-        selected=selected,
-    )
-    if request is None or _request_identity(request) != (
-        result.plugin_id,
-        result.version,
-        result.manifest_digest,
-        result.runtime_artifact_revision,
-    ):
-        raise RecordSchemaUnavailable("The plugin changed after the activation attempt.")
-    return RecordPreparationIntent(
-        request_id=str(uuid4()),
-        core_generation_id=core_generation_id,
-        actor_id=actor_id,
-        plugin_id=request.plugin_id,
-        version=request.plugin_version,
-        manifest_digest=request.manifest_digest,
-        runtime_artifact_revision=request.runtime_artifact_revision,
-        storage_binding_digest=_binding_digest(selected),
-    )
+    with (
+        nullcontext(selected_storage) if selected_storage is not None else select_core_storage(home)
+    ) as selected:
+        request = inspect_record_schema_preparation(
+            home=home,
+            plugin_id=result.plugin_id,
+            plugin_source_roots=tuple(plugin_source_roots),
+            selected=selected,
+        )
+        if request is None or _request_identity(request) != (
+            result.plugin_id,
+            result.version,
+            result.manifest_digest,
+            result.runtime_artifact_revision,
+        ):
+            raise RecordSchemaUnavailable("The plugin changed after the activation attempt.")
+        return RecordPreparationIntent(
+            request_id=str(uuid4()),
+            core_generation_id=core_generation_id,
+            actor_id=actor_id,
+            plugin_id=request.plugin_id,
+            version=request.plugin_version,
+            manifest_digest=request.manifest_digest,
+            runtime_artifact_revision=request.runtime_artifact_revision,
+            storage_binding_digest=_binding_digest(selected),
+        )
 
 
 def execute_record_preparation_intent(*, home, plugin_source_roots, intent, custody):
@@ -140,18 +143,18 @@ def execute_record_preparation_intent(*, home, plugin_source_roots, intent, cust
     home = resolve_home(home)
     require_storage_maintenance(custody, home)
     roots = tuple(plugin_source_roots)
-    selected = select_core_storage(home)
-    _require_binding(selected, intent)
-    request = inspect_record_schema_preparation(
-        home=home, plugin_id=intent.plugin_id, plugin_source_roots=roots, selected=selected
-    )
-    if request is None or _request_identity(request) != (
-        intent.plugin_id,
-        intent.version,
-        intent.manifest_digest,
-        intent.runtime_artifact_revision,
-    ):
-        raise RecordSchemaUnavailable("The plugin changed before record schema preparation.")
+    with select_core_storage(home) as selected:
+        _require_binding(selected, intent)
+        request = inspect_record_schema_preparation(
+            home=home, plugin_id=intent.plugin_id, plugin_source_roots=roots, selected=selected
+        )
+        if request is None or _request_identity(request) != (
+            intent.plugin_id,
+            intent.version,
+            intent.manifest_digest,
+            intent.runtime_artifact_revision,
+        ):
+            raise RecordSchemaUnavailable("The plugin changed before record schema preparation.")
     prepare_record_schema_under_maintenance(
         home=home,
         plugin_id=intent.plugin_id,
@@ -160,25 +163,25 @@ def execute_record_preparation_intent(*, home, plugin_source_roots, intent, cust
         expected_request=request,
     )
     require_storage_maintenance(custody, home)
-    selected = select_core_storage(home)
-    _require_binding(selected, intent)
-    result = activate_plugin(
-        home=home,
-        plugin_id=intent.plugin_id,
-        plugin_source_roots=roots,
-        command_origin=intent.command_origin,
-        actor_id=intent.actor_id,
-        expected_identity=PluginLifecycleExpectedIdentity(
-            source_version=intent.version,
-            source_manifest_digest=intent.manifest_digest,
-            lifecycle_version=intent.version,
-            lifecycle_state="enabled",
-        ),
-        storage_provider=selected.conversation_storage(),
-    )
-    if result.activated is not True:
-        raise RecordSchemaUnavailable("The prepared plugin could not be activated.")
-    return result
+    with select_core_storage(home) as selected:
+        _require_binding(selected, intent)
+        result = activate_plugin(
+            home=home,
+            plugin_id=intent.plugin_id,
+            plugin_source_roots=roots,
+            command_origin=intent.command_origin,
+            actor_id=intent.actor_id,
+            expected_identity=PluginLifecycleExpectedIdentity(
+                source_version=intent.version,
+                source_manifest_digest=intent.manifest_digest,
+                lifecycle_version=intent.version,
+                lifecycle_state="enabled",
+            ),
+            storage_provider=selected.conversation_storage(),
+        )
+        if result.activated is not True:
+            raise RecordSchemaUnavailable("The prepared plugin could not be activated.")
+        return result
 
 
 def _request_identity(request):

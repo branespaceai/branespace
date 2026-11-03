@@ -8,7 +8,8 @@ interruption. No model calls or DDL belong in this controller.
 """
 
 import inspect
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from threading import Lock, get_ident
 
 from branespace.kernel.ports.memory.corpus import (
@@ -56,13 +57,26 @@ class _CorpusContext:
         return "<scoped Memory corpus context>"
 
 
+@dataclass(slots=True)
+class _ReadCompletion:
+    body_completed: bool = False
+    owner_closed: bool = False
+
+
 class _SelectedMemoryTransactionController:
     """Shared transaction custody for corpus and manager views; host-only."""
 
-    def __init__(self, *, storage_provider, mode, require_authority):
-        if type(mode) is not Mode or not callable(require_authority):
+    def __init__(
+        self, *, storage_provider, mode, require_authority, require_session_authority=None
+    ):
+        if (
+            type(mode) is not Mode
+            or not callable(require_authority)
+            or (require_session_authority is not None and not callable(require_session_authority))
+        ):
             raise unavailable()
         self._provider, self._authority = storage_provider, require_authority
+        self._session_authority = require_session_authority
         self._mode = mode
         self._lock, self._thread = Lock(), get_ident()
         self._busy, self._active, self._entered = False, False, False
@@ -85,9 +99,22 @@ class _SelectedMemoryTransactionController:
             self._close_session()
             raise
 
-    def _check_authority(self):
+    def _check_authority(self, *, session=None, before_acquisition=False):
+        from .commands import _MemoryProviderSessionAuthority
+
         try:
-            if synchronous(self._authority()) is not None:
+            if (
+                before_acquisition
+                and type(self._session_authority) is _MemoryProviderSessionAuthority
+            ):
+                result = self._session_authority.require_selected_provider(self._provider)
+            else:
+                result = (
+                    self._authority()
+                    if session is None or self._session_authority is None
+                    else self._session_authority(session)
+                )
+            if synchronous(result) is not None:
                 raise unavailable()
         except BaseException as error:
             with self._lock:
@@ -110,6 +137,32 @@ class _SelectedMemoryTransactionController:
             if self._busy:
                 raise unavailable()
 
+    def _has_admitted_read(self):
+        from .commands import _MemoryProviderSessionAuthority
+
+        return (self._mode is Mode.READ
+                and type(self._session_authority) is _MemoryProviderSessionAuthority)
+
+    @contextmanager
+    def _transaction(self, read_completion):
+        if self._has_admitted_read():
+            with self._session_authority.read_session(
+                self._provider, completion=read_completion
+            ) as session:
+                self._session = session
+                yield None
+                read_completion.body_completed = True
+            return
+        self._session_manager = self._provider.session(readonly=self._mode is Mode.READ)
+        self._session = self._session_manager.__enter__()
+        transaction = (
+            self._session.transaction()
+            if self._mode is Mode.WRITE
+            else self._session.read_snapshot()
+        )
+        with transaction as scope:
+            yield scope
+
     def with_transaction(self, work):
         self.require_outside_transaction()
         if (
@@ -118,25 +171,22 @@ class _SelectedMemoryTransactionController:
             or inspect.isgeneratorfunction(work)
         ):
             raise unavailable()
-        self._check_authority()
+        # Only the closed host check can defer its SQL until the selected
+        # transaction below. Generic callbacks retain their original guard.
+        self._check_authority(before_acquisition=True)
         with self._lock:
             if not self._active or self._busy:
                 raise unavailable()
             self._busy = True
         scope, entered, completed, view_active = None, False, False, False
+        failed = False
+        read_completion = _ReadCompletion()
         outcome = Outcome.OUTCOME_UNKNOWN
         try:
-            self._session_manager = self._provider.session(readonly=self._mode is Mode.READ)
-            self._session = self._session_manager.__enter__()
-            transaction = (
-                self._session.transaction()
-                if self._mode is Mode.WRITE
-                else self._session.read_snapshot()
-            )
-            with transaction as scope:
+            with self._transaction(read_completion) as scope:
                 entered, view_active = True, True
                 self._require_live()
-                self._check_authority()
+                self._check_authority(session=self._session)
 
                 def dispatch(action, **kwargs):
                     if not view_active:
@@ -147,15 +197,33 @@ class _SelectedMemoryTransactionController:
                 try:
                     result = synchronous(work(self._view_type(dispatch)))
                     self._require_live()
-                    self._check_authority()
+                    # Writers require authority before commit. Generic hooks keep
+                    # their original ordering. An admitted immutable read has no
+                    # effect to commit: fresh release authority follows cleanup.
+                    if not self._has_admitted_read():
+                        self._check_authority()
                 finally:
                     view_active = False
+            if self._has_admitted_read():
+                self._require_live()
+                self._check_authority()
             completed = True
             outcome = Outcome.KNOWN_COMMITTED if self._mode is Mode.WRITE else Outcome.KNOWN_READ
-            self._require_live()
-            self._check_authority()
+            if not self._has_admitted_read():
+                try:
+                    self._close_session(strict=True)
+                except BaseException as error:
+                    outcome = Outcome.OUTCOME_UNKNOWN
+                    if not isinstance(error, Exception):
+                        raise
+                    raise TransactionOutcomeUnknownError(
+                        "Memory database session release is unconfirmed."
+                    ) from error
+                self._require_live()
+                self._check_authority()
             return result
         except BaseException as error:
+            failed = True
             if isinstance(error, TransactionAdmissionBusy) and not entered:
                 outcome = Outcome.KNOWN_ROLLED_BACK
             if not completed and entered:
@@ -170,6 +238,10 @@ class _SelectedMemoryTransactionController:
                         pass
                     else:
                         outcome = Outcome.KNOWN_ROLLED_BACK
+            cleanup = getattr(self._session, "_fact_cleanup_receipt", None)
+            if (read_completion.body_completed and not read_completion.owner_closed
+                    or cleanup is not None and cleanup.confirmed is not True):
+                outcome = Outcome.OUTCOME_UNKNOWN
             with self._lock:
                 self._active = False
             if not isinstance(error, Exception):
@@ -177,16 +249,21 @@ class _SelectedMemoryTransactionController:
             raise unavailable() from None
         finally:
             view_active = False
-            with self._lock:
-                # Include failed admission too; only the adapter can prove
-                # that contention happened before any mutation was possible.
-                self._sessions.append(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        len(self._sessions) + 1, self._mode, outcome
+            try:
+                self._close_session(strict=True)
+            except BaseException:
+                outcome = Outcome.OUTCOME_UNKNOWN
+                if not failed:
+                    raise
+            finally:
+                with self._lock:
+                    # Include failed admission and unconfirmed physical cleanup.
+                    self._sessions.append(
+                        MemoryProviderDatabaseSessionSnapshot(
+                            len(self._sessions) + 1, self._mode, outcome
+                        )
                     )
-                )
-                self._busy = False
-            self._close_session()
+                    self._busy = False
 
     def freeze_and_revoke(self):
         with self._lock:
@@ -209,12 +286,20 @@ class _SelectedMemoryTransactionController:
 
     interrupt_and_revoke = freeze_and_revoke
 
-    def _close_session(self):
+    def _close_session(self, *, strict=False):
         manager, self._session_manager = self._session_manager, None
-        if manager is not None:
+        session, self._session = self._session, None
+        if manager is None:
+            return
+        if not strict:
+            # Preserve an existing body exception; this path releases no result.
             with suppress(Exception):
                 manager.__exit__(None, None, None)
-        self._session = None
+            return
+        manager.__exit__(None, None, None)
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("Memory database cleanup is unconfirmed.")
 
     def __exit__(self, *_exc):
         self.freeze_and_revoke()
@@ -235,6 +320,7 @@ class SelectedMemoryCorpusController(_SelectedMemoryTransactionController):
         causal_exclusion_id,
         observation=None,
         require_authority,
+        require_session_authority=None,
     ):
         if (
             type(owner) is not MemoryCorpusOwner
@@ -256,6 +342,7 @@ class SelectedMemoryCorpusController(_SelectedMemoryTransactionController):
             storage_provider=storage_provider,
             mode=Mode.WRITE if purpose == "observe" else Mode.READ,
             require_authority=require_authority,
+            require_session_authority=require_session_authority,
         )
 
     def _dispatch(self, session, scope, action, **kwargs):

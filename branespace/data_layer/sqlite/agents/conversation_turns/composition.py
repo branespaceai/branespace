@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
 
+from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.sqlite.agents.artifact_approvals.store import (
     SQLiteComputerArtifactApprovalStore,
 )
@@ -73,10 +73,6 @@ from branespace.data_layer.sqlite.computer_executions.sequential_operations impo
     SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.computer_executions.store import SQLiteComputerExecutionStore
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
-    SQLiteDatabaseSessionFactory,
-)
 from branespace.data_layer.sqlite.extensions.domain_records.session import (
     SQLiteDomainRecordFieldStore,
 )
@@ -165,13 +161,15 @@ from branespace.data_layer.sqlite.relevance.vectors.journal import (
 )
 from branespace.data_layer.sqlite.relevance.vectors.records import SQLiteRecordVectorStore
 from branespace.data_layer.sqlite.relevance.vectors.store import SQLiteMessageVectorStore
-from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
-from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
-from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.sqlite.runtime.history import (
+    SQLiteHistoryReader,
+)
+from branespace.data_layer.sqlite.runtime.provider_selection import (
+    require_current_session_admission,
+)
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.content.store import SQLiteStructuredContentStore
 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
-    SQLiteProfilePreparationChangeReader,
     SQLiteProfilePreparationSessionReader,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -195,18 +193,20 @@ from branespace.data_layer.sqlite.transactions.admission import (
     defer_unstarted_write,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import (
+    sqlite_observation_phase,
     sqlite_read_snapshot,
     sqlite_transaction_utc_timestamp,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.turn_custody.idle_proof import NoWorkProof
+from branespace.data_layer.transactions.admission import (
+    participant_admission,
+    require_admitted_participants,
+)
+from branespace.data_layer.transactions.runtime_jobs import ObservedRuntimeJobCommands
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
-    CoreStorageRevision,
     CoreStorageUnavailable,
-    CoreStoreIdentity,
 )
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionError,
@@ -216,9 +216,47 @@ from branespace.kernel.ports.substrate.transactions import (
 
 
 class SQLiteConversationSession:
+    def oauth_resource_reader(self):
+        from branespace.data_layer.authorization_journal.phase.components import components
+        from branespace.data_layer.authorization_journal.resource.observation import (
+            ResourcePhaseReader,
+        )
+
+        return ResourcePhaseReader(self, components(dialect="sqlite"))
+
+    def oauth_source_reader(self):
+        """Bind native sign-in input routines to this session's captured admission."""
+        from branespace.data_layer.authorization_journal.phase.components import components
+        from branespace.data_layer.authorization_journal.phase.source_observation import (
+            SourcePhaseReader,
+        )
+
+        return SourcePhaseReader(self, components(dialect="sqlite"))
+
+    def oauth_refresh_reader(self):
+        """Bind closed native refresh routines to this session's captured admission."""
+        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+        from branespace.data_layer.authorization_journal.phase.components import components
+
+        return RefreshPhaseReader(self, components(dialect="sqlite"))
+
     @property
     def admitted_history(self):
         return self._expected_history
+
+    def require_observed_history(
+        self, expected: CoreHistoryAdmission | None
+    ) -> CoreHistoryAdmission:
+        """Check an exact phase observation, or inspect history outside an owned phase."""
+        phase = self.transactions._storage_phase
+        if phase is None:
+            return self.history.require_current(expected)
+        if phase.session is not self:
+            raise TransactionScopeError("Storage observation belongs to another session.")
+        phase.require_scope(phase.scope)
+        if type(expected) is not CoreHistoryAdmission or phase.observation.history != expected:
+            raise CoreStorageUnavailable("Core history differs from its admitted history.")
+        return phase.observation.history
 
     def __init__(
         self,
@@ -232,6 +270,7 @@ class SQLiteConversationSession:
     ) -> None:
         self._connection = connection
         self._expected_identity = expected_identity
+        self._checked_admission = None
         self._expected_revision = expected_revision
         self._expected_history = expected_history
         self._idle_proof = idle_proof
@@ -253,7 +292,7 @@ class SQLiteConversationSession:
             connection, self.transactions, require_readable=self.require_coherent_read
         )
         self.deletions = SQLiteAgentSessionDeletionStore(connection, self.transactions)
-        self.events = SQLiteEventStore(connection)
+        self.events = SQLiteEventStore(connection, transactions=self.transactions)
         self.preparation_changes = SQLiteProfilePreparationSessionReader(
             connection,
             is_snapshot_active=lambda: self._preparation_snapshot_active,
@@ -266,7 +305,6 @@ class SQLiteConversationSession:
         self.relations = SQLiteRelationStore(connection)
         self.notifications = SQLiteNotificationRepository(connection)
         self.idempotency = SQLiteCommandIdempotencyRegistry(connection)
-        self.local_identity = SQLiteLocalIdentityStore(connection, transactions=self.transactions)
         self.origin_attempts = SQLiteOriginAttemptStore(connection, transactions=self.transactions)
         self.managed_contexts = SQLiteManagedContextStore(
             connection, transactions=self.transactions
@@ -277,7 +315,10 @@ class SQLiteConversationSession:
         self.managed_identities = SQLiteManagedIdentityStore(
             connection, transactions=self.transactions
         )
-        self.ownership = SQLiteResourceOwnershipStore(connection, transactions=self.transactions)
+        self.local_identity = SQLiteLocalIdentityStore(connection, transactions=self.transactions)
+        self.ownership = SQLiteResourceOwnershipStore(
+            connection, transactions=self.transactions, local_identity=self.local_identity
+        )
         self.domain_records = SQLiteDomainRecordProjectionStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
@@ -296,6 +337,7 @@ class SQLiteConversationSession:
             history=self.history,
             no_work_proof=idle_proof,
             expected_history=expected_history,
+            read_adapter=_PERSONAL_READS,
         )
         self.profile_history = SQLiteProfileHistoryReader(connection, self.transactions)
         self.presets = SQLiteAgentRunCompositionPresetStore(connection)
@@ -338,6 +380,9 @@ class SQLiteConversationSession:
             connection, transactions=self.transactions
         )
         self.runtime = SQLiteRuntimeStore(connection)
+        self.runtime_jobs = ObservedRuntimeJobCommands(
+            runtime=self.runtime, events=self.events, transactions=self.transactions
+        )
         self.memory_authorizations = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
         self.background_work = SQLiteBackgroundWorkReader(
             connection, identities=self.local_identity, conversations=self.conversations
@@ -394,7 +439,7 @@ class SQLiteConversationSession:
             history=self.history,
             expected_history=expected_history,
         )
-        self.routing_profiles = SQLiteRoutingProfileStore(connection)
+        self.routing_profiles = SQLiteRoutingProfileStore(connection, transactions=self.transactions)
         self.routing_attempts = SQLiteRoutingAttemptStore(connection, self.transactions)
         self.schedules = SQLiteScheduleStore(
             connection,
@@ -407,14 +452,22 @@ class SQLiteConversationSession:
         self.lifecycle = SQLitePluginLifecycleStore(connection)
         self.settings = SQLitePluginSettingsStore(connection)
         self.settings_registry = SQLiteSettingsStore(connection)
-        self.registry_sources = SQLitePluginRegistrySourceStore(connection)
-        self.operational_failures = SQLiteOperationalFailureStore(connection)
+        self.registry_sources = SQLitePluginRegistrySourceStore(connection, transactions=self.transactions)
+        self.operational_failures = SQLiteOperationalFailureStore(connection, self.transactions)
         self.relevance_projections = SQLiteRelevanceHostProjectionCoordinationStore(
             connection, transactions=self.transactions
         )
-        self.relevance_queries = SQLiteRelevanceQueryOperationStore(connection)
-        self.relevance_messages = SQLiteMessageRelevanceSource(connection)
+        self.relevance_queries = SQLiteRelevanceQueryOperationStore(connection, transactions=self.transactions)
+        self.relevance_messages = SQLiteMessageRelevanceSource(
+            connection, transactions=self.transactions
+        )
         self.relevance_journal = SQLiteRelevanceProjectionJournalStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
+        self.message_vectors = SQLiteMessageVectorStore(
             connection,
             self.transactions,
             coordination=self.relevance_projections,
@@ -425,12 +478,7 @@ class SQLiteConversationSession:
             self.transactions,
             coordination=self.relevance_projections,
             journal=self.relevance_journal,
-            require_readable=self.require_coherent_read,
-        )
-        self.message_vectors = SQLiteMessageVectorStore(
-            connection,
-            self.transactions,
-            coordination=self.relevance_projections,
+            vectors=self.message_vectors,
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = SQLiteRecordVectorStore(self.message_vectors)
@@ -463,9 +511,9 @@ class SQLiteConversationSession:
             require_readable=self.require_coherent_read,
             expected_history=expected_history,
         )
-        self.permissions = SQLitePermissionGrantStore(connection)
-        self.scoped_permissions = SQLiteScopedPermissionGrantStore(connection)
-        self.connections = SQLiteConnectionStore(connection)
+        self.permissions = SQLitePermissionGrantStore(connection, transactions=self.transactions)
+        self.scoped_permissions = SQLiteScopedPermissionGrantStore(connection, transactions=self.transactions)
+        self.connections = SQLiteConnectionStore(connection, transactions=self.transactions)
         self.enrolled_nodes = SQLiteEnrolledNodeStore(connection, transactions=self.transactions)
 
     @contextmanager
@@ -482,9 +530,8 @@ class SQLiteConversationSession:
                     if type(error) is not SQLiteWriterAdmissionTimeout:
                         raise
                     raise TransactionAdmissionBusy("Core write admission is busy.") from error
-                self.require_participants(scope)
-                yield scope
-                self.require_participants(scope)
+                with participant_admission(self, scope):
+                    yield scope
         except BaseException:
             if self._idle_proof is not None:
                 self._idle_proof.fail()
@@ -504,11 +551,11 @@ class SQLiteConversationSession:
                 raise TransactionError("Transaction body failed after admission.") from error
 
     def transaction_utc_timestamp(self, scope):
-        self.require_participants(scope)
+        self.require_active(scope)
         return sqlite_transaction_utc_timestamp(self._connection)
 
     def sequential_initialization_runtime(self, *, scope, job_id, run_id):
-        self.require_participants(scope)
+        self.require_active(scope)
         return SQLiteSequentialInitializationRuntimeStore(
             self._connection,
             job_id=job_id,
@@ -518,7 +565,8 @@ class SQLiteConversationSession:
         )
 
     def require_active(self, scope):
-        self.require_participants(scope)
+        if not require_admitted_participants(self, scope):
+            self.require_participants(scope)
 
     def require_rolled_back(self, scope):
         if self.transactions._connection is not self._connection:
@@ -559,130 +607,75 @@ class SQLiteConversationSession:
             require_choice_current=require_choice_current,
         )
 
-    def require_participants(self, scope: TransactionScope) -> None:
-        for participant in (
-            self.history,
-            self.agent_run_policy,
-            self.computer_delegation_policy,
-            self.response_construction_selection,
-            self.deletions,
-            self.preparation_changes,
-            self.lifecycle,
-            self.settings,
-            self.settings_registry,
-            self.registry_sources,
-            self.operational_failures,
-            self.relevance_projections,
-            self.relevance_queries,
-            self.relevance_messages,
-            self.spatial_candidates,
-            self.domain_records,
-            self.record_fields,
-            self.structured_content,
-            self.message_vectors,
-            self.record_vectors,
-            self.memory_corpus,
-            self.relevance_journal,
-            self.relevance_generations,
-            self.managed_input_content,
-            self.domain_record_changes,
-            self.feedback,
-            self.notifications,
-            self.background_work,
-            self.profile_history,
-            self.turns,
-            self.personal_turns,
-            self.function_tool_turns,
-            self.presets,
-            self.routing_profiles,
-            self.routing_attempts,
-            self.schedules,
-            self.channel_records,
-            self.embedding_presets,
-            self.sequential_presets,
-            self.agent_profile_presets,
-            self.sequential_revision_use,
-            self.computer_quarantine,
-            self.computer_executions,
-            self.sequential_computer_operations,
-            self.sequential_computer_approvals,
-            self.runtime,
-            self.memory_authorizations,
-            self.tool_approvals,
-            self.artifact_approvals,
-            self.tool_invocations,
-            self.plugin_view_results,
-            self.direct_resource_invocations,
-            self.tool_rejections,
-            self.remote_sources,
-            self.remote_client_selections,
-            self.recipient_acceptance,
-            self.catalog_operations,
-            self.sequential_delegations,
-            self.sequential_challenges,
-            self.plugin_activity,
-            self.intake,
-            self.pending_inputs,
-            self.personal_inputs,
-            self.permissions,
-            self.scoped_permissions,
-            self.connections,
-            self.enrolled_nodes,
-            self.events,
-            self.branes,
-            self.relations,
-            self.idempotency,
-            self.local_identity,
-            self.managed_identities,
-            self.managed_contexts,
-            self.local_node_bindings,
-            self.origin_attempts,
-            self.conversations,
-            self.ownership,
-        ):
-            self.transactions.require_active_for_connection(
-                scope, connection=participant._connection
-            )
+    def require_participant_lifetime(self, scope: TransactionScope) -> None:
+        """Check helper custody locally; never substitute for boundary admission."""
+        self._require_read_participants()
+        if self.transactions._connection is not self._connection:
+            raise TransactionScopeError("Transaction owner belongs to another storage session.")
+        phase = self.transactions._storage_phase
+        if phase is not None:
+            if phase.session is not self:
+                raise TransactionScopeError("Storage observation belongs to another session.")
+            phase.require_scope(scope)
+        else:
+            self.transactions.require_active(scope)
 
-        self.transactions.require_active_for_connection(
-            scope, connection=self.tool_approvals.remembered._db
+    def require_participants(self, scope: TransactionScope) -> None:
+        # Participant identity is local; native transaction evidence belongs to
+        # their shared owner, not to each repository in this inventory.
+        self._require_read_participants()
+
+        phase = self.transactions._storage_phase
+        if phase is not None:
+            if phase.session is not self or self.transactions._connection is not self._connection:
+                raise TransactionScopeError("Storage observation belongs to another session.")
+            # The phase owns the current native check. Nothing executable runs
+            # between its check and this return; do not check the same owner
+            # again around these local participant comparisons.
+            phase.require_scope(scope)
+            return
+        self.transactions.require_active_for_connection(scope, connection=self._connection)
+        key = (
+            scope,
+            self.history,
+            self._expected_identity,
+            self._expected_revision,
+            self._expected_history,
         )
-        self.transactions.require_active_for_connection(
-            scope, connection=self.tool_approvals.delegations._db
-        )
-        self.transactions.require_active_for_connection(
-            scope, connection=self.native_tool_checks._db
-        )
-        self.transactions.require_active_for_connection(scope, connection=self.client_setups._db)
-        self.transactions.require_active_for_connection(
-            scope, connection=self.sequential_diagnostics._db
-        )
-        self._require_selection(scope=scope)
+        if self._checked_admission != key or not self.transactions.pristine_writer(scope):
+            self._checked_admission = None
+            self._require_selection(scope=scope)
+            self._checked_admission = key
 
     def _require_selection(self, *, scope=None):
-        if self._expected_identity is not None:
-            require_core_store_identity(self._connection, self._expected_identity)
-        if self._expected_revision is not None:
-            require_selected_revision(
-                self._connection, self._expected_revision, expected_history=self._expected_history
-            )
+        phase = self.transactions._storage_phase
+        if phase is not None:
+            if phase.session is not self:
+                raise TransactionScopeError("Storage observation belongs to another session.")
+            phase.require_scope(scope)
+            return
         if any(
             value is not None
             for value in (self._expected_identity, self._expected_revision, self._expected_history)
         ):
-            self.history.require_current(self._expected_history, scope=scope)
+            require_current_session_admission(
+                self._connection,
+                expected_identity=self._expected_identity,
+                expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+                transactions=self.transactions,
+                scope=scope,
+            )
 
     def _require_read_participants(self):
-        if self.sequential_diagnostics._db is not self._connection:
-            raise TransactionScopeError("Read participant belongs to another storage session.")
-        if self.client_setups._db is not self._connection:
-            raise TransactionScopeError("Read participant belongs to another storage session.")
-        if self.native_tool_checks._db is not self._connection:
-            raise TransactionScopeError("Read participant belongs to another storage session.")
-        if self.tool_approvals.delegations._db is not self._connection:
-            raise TransactionScopeError("Read participant belongs to another storage session.")
-        if self.tool_approvals.remembered._db is not self._connection:
-            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.transactions._retired:
+            raise TransactionScopeError("The SQLite storage session is no longer active.")
+        for participant in (
+            self.sequential_diagnostics, self.client_setups, self.native_tool_checks,
+            self.tool_approvals.delegations, self.tool_approvals.remembered,
+        ):
+            if participant._db is not self._connection:
+                raise TransactionScopeError("Read participant belongs to another storage session.")
         for participant in (
             self.history,
             self.agent_run_policy,
@@ -766,10 +759,70 @@ class SQLiteConversationSession:
             if participant._connection is not self._connection:
                 raise TransactionScopeError("Read participant belongs to another storage session.")
 
+    def relevance_query_message_facts(self, request):
+        from branespace.data_layer.relevance.query.messages import read_relevance_query_messages
+
+        return read_relevance_query_messages(self, request, dialect="sqlite")
+
+    def memory_participant_facts(self, request):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            read_memory_participant_facts,
+        )
+
+        return read_memory_participant_facts(self, request, dialect="sqlite")
+
+    def prepare_context_publication(self, request, *, scope):
+        from branespace.data_layer.agent_custody.context_journal.publication import (
+            prepare_publication,
+        )
+
+        return prepare_publication(self, request, scope=scope)
+
+    def apply_context_publication(self, command, *, scope):
+        from branespace.data_layer.agent_custody.context_journal.publication import (
+            apply_publication,
+        )
+
+        return apply_publication(self, command, scope=scope, dialect="sqlite")
+
+    def apply_sequential_terminal(self, command, *, scope):
+        from branespace.data_layer.agent_custody.terminal.command import apply_sequential_terminal
+
+        return apply_sequential_terminal(self, command, scope=scope)
+
+    def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
+        from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
+
+        return prepare_model_start(self, job_id=job_id, run_id=run_id,
+                                   delegation_id=delegation_id, scope=scope, dialect="sqlite")
+
+    def apply_function_tool_model_start(self, command, *, scope):
+        from branespace.data_layer.agent_custody.model_start.command import apply_model_move
+
+        return apply_model_move(self, command, scope=scope, dialect="sqlite")
+
+    def apply_function_tool_native_start(self, command, *, scope):
+        from branespace.data_layer.agent_custody.model_start.native import apply_native_move
+
+        return apply_native_move(self, command, scope=scope, dialect='sqlite')
+
+    def observe_core_writer_reads(self, *, scope):
+        from branespace.data_layer.transactions.observations import (
+            observe_core_writer_reads,
+        )
+
+        return observe_core_writer_reads(self, scope=scope, dialect="sqlite")
+
+
     def require_coherent_read(self):
         self._require_read_participants()
         if not self._connection.in_transaction:
             raise TransactionScopeError("Read joins require this session's active snapshot.")
+
+    def observation_phase(self, acquire, confirm, *, writer=False, defer_unstarted=False):
+        if type(defer_unstarted) is not bool or (defer_unstarted and not writer):
+            raise TransactionScopeError("Only a writer can defer unstarted admission.")
+        return sqlite_observation_phase(self, acquire, confirm, writer=writer)
 
     @contextmanager
     def read_snapshot(self):
@@ -777,7 +830,10 @@ class SQLiteConversationSession:
             self._idle_proof.begin_snapshot()
         try:
             self._require_read_participants()
-            with sqlite_read_snapshot(self._connection):
+            with (
+                sqlite_read_snapshot(self._connection, transactions=self.transactions),
+                self.transactions.observed_snapshot(),
+            ):
                 self._require_selection()
                 self._preparation_snapshot_active = True
                 try:
@@ -794,66 +850,28 @@ class SQLiteConversationSession:
             if self._idle_proof is not None:
                 self._idle_proof.settle_snapshot()
 
-
-@dataclass(frozen=True, slots=True)
-class SQLiteConversationStorageProvider:
-    path: Path
-    expected_identity: CoreStoreIdentity | None = None
-    expected_revision: CoreStorageRevision | None = None
-    expected_history: CoreHistoryAdmission | None = None
-
-    _no_work_proof: NoWorkProof = field(
-        default_factory=NoWorkProof, init=False, repr=False, compare=False
-    )
-
-    @contextmanager
-    def session(
-        self, *, readonly: bool = False, wait_for_locks: bool = True
-    ) -> Iterator[SQLiteConversationSession]:
-        sessions = SQLiteDatabaseSessionFactory(self.path)
-        proof = self._no_work_proof.lease(readonly=readonly)
-        try:
-            opener = (
-                sessions.readonly(wait_for_locks=wait_for_locks)
-                if readonly
-                else sessions.existing()
-                if wait_for_locks
-                else sessions.nonblocking_existing()
-            )
-            with opener as connection:
-                with sqlite_read_snapshot(connection):
-                    identity = self.expected_identity
-                    if identity is None:
-                        identity = (
-                            SQLiteHistoryReader(connection, SQLiteUnitOfWork(connection))
-                            .require_current(self.expected_history)
-                            .identity
-                        )
-                    session = SQLiteConversationSession(
-                        connection,
-                        identity,
-                        self.expected_revision,
-                        expected_history=self.expected_history,
-                        idle_proof=proof,
-                    )
-                    session._require_selection()
-                yield session
-        except DatabaseSessionError, CoreStorageUnavailable:
-            proof.fail()
-            raise ConversationStorageError("conversation storage is unavailable.") from None
-        except BaseException:
-            proof.fail()
-            raise
-        else:
-            proof.finish_session(clean=True)
-
-    def runtime_session(self, *, readonly: bool = False):
-        return self.session(readonly=readonly)
-
-    def preparation_reader(self):
-        return SQLiteProfilePreparationChangeReader(
-            self.path,
-            expected_identity=self.expected_identity,
-            expected_revision=self.expected_revision,
-            expected_history=self.expected_history,
+    def read_function_tool_invocation_currentness(self, request, *, scope, checkpoint=None):
+        from branespace.data_layer.agent_custody.currentness.invocation import (
+            read_invocation_currentness,
         )
+
+        return read_invocation_currentness(self, request, scope=scope, checkpoint=checkpoint, dialect="sqlite",
+                                           graph_adapter=_INVOCATION_GRAPH)
+
+
+_INVOCATION_GRAPH = InvocationGraphAdapter(
+    "sqlite", SQLiteFunctionToolTurnStore, SQLiteAgentSessionTurnStore,
+    SQLiteLocalIdentityStore, SQLiteSequentialRunChallengeStore,
+    SQLitePersonalTurnStore, SQLiteHistoryReader, SQLiteResourceOwnershipStore,
+)
+
+_CONTEXT_GRAPH = ContextGraphAdapter(
+    "sqlite", SQLitePersonalTurnStore, SQLiteAgentSessionTurnStore,
+    SQLiteLocalIdentityStore, SQLiteHistoryReader, SQLiteResourceOwnershipStore,
+    SQLiteBraneStore, SQLiteEventStore, SQLiteFunctionToolTurnStore,
+)
+
+_PERSONAL_READS = PersonalTurnReadAdapter(
+    "sqlite", SQLitePersonalTurnStore, SQLiteAgentSessionTurnStore,
+    SQLiteLocalIdentityStore, SQLiteResourceOwnershipStore, SQLiteHistoryReader,
+)

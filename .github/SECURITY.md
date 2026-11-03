@@ -137,6 +137,14 @@ computer output, or other sensitive user data.
   follows the selected model's authorization. Skill read receipts contain only
   identity, revision, path, digest, and size, with brane/Run provenance.
 
+- ADR-081/133/146's 2026-10-25 onboarding amendment admits a separate
+  provider-owned Ollama setup capability. Human review binds the Core host,
+  runtime acquisition and exact selected models before effects. Registration,
+  activation, catalogue reads and inference never install software or download
+  models. Durable setup inspection does not replay an uncertain operation;
+  cancellation does not claim rollback. Credentials remain scoped vault values,
+  and setup completion grants no model or computer authority.
+
 Branespace is currently a local-first, same-user, trusted-host system:
 
 - ADR-170's R&D implementation connects explicitly paired remote channels to
@@ -816,6 +824,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   rollback are outside that local replacement profile.
 - The approved normal update boundary (ADR-162/175, 2026-10-16) binds the exact
   candidate, installation owner, affected consumers and previous running state.
+  ADR-162's 2026-10-26 stock-Homebrew exception permits settled removal before
+  full candidate inspection through an operation-bound native handoff. Private
+  selections remain with their ordinary-account owner; temporary tickets alone
+  grant no authority. Candidate authentication and exact storage admission still
+  precede database mutation and restart. Old-package rollback callbacks cannot replay
+  maintenance or revive a consumed/uncertain handoff. Known-safe restoration
+  needs positive proof; otherwise the hold survives reboot for explicit native
+  repair. This accepted boundary authorizes implementation, not a shipped cask.
   Same-user coordinators fence intake and prove work settlement; busy/unreachable
   consumers postpone before file mutation. Forceful shutdown is not readiness.
   The owning manager alone replaces package files. Native shared/exclusive custody
@@ -1168,6 +1184,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Those fixtures use synthetic application admission; they do not qualify a signed
   release or establish Homebrew upgrade behavior. Full retirement/removal and
   release-receipt rehearsals remain separate.
+  The stock Homebrew handoff uses only supported declarative temp hooks. A
+  root-owned reference inside that operation's private temp directory is bound
+  to the directory's identity, canonical-path digest and initiating ordinary
+  parent's OS PID/start identity. A retained reference alone cannot authorize
+  another command or revive an uninstalled service. Protected native records
+  contain public consumer coordinates; exact home selections stay in private
+  account journals. The first candidate is retained before private inspection
+  or maintenance. An old rollback hook can only acknowledge an already-proven
+  old-release restoration; it cannot initiate one. Restoration verifies each
+  old database with the old runtime and preserves the first candidate binding.
+  Private startup fences survive registration removal and file completion until
+  the exact account's restoration is ready. Existing storage admission, backup
+  and canonical-receipt repair own all database behavior. The retained native
+  Finish update command works outside the removed application. Source and
+  focused checks do not qualify a privileged, signed Homebrew deployment.
   Private instance/service readers keep current-user custody. Reading the inert
   plugin catalogue grants no installation, activation or permission. Exact
   interpreter, release, compatibility and storage checks remain; root ownership

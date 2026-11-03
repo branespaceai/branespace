@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
 from branespace.surfaces.http.application.dependencies import get_http_services
@@ -99,8 +100,14 @@ async def _body(request, schema):
 
 
 async def _query(request, allowed):
+    try:
+        async for chunk in request.stream():
+            if chunk:
+                raise_http_error(422, "Routing Profile query is invalid.")
+    except ClientDisconnect:
+        raise_http_error(400, "Request disconnected before validation completed.")
     pairs = list(request.query_params.multi_items())
-    if await request.body() or len(pairs) != len(dict(pairs)) or set(dict(pairs)) - allowed:
+    if len(pairs) != len(dict(pairs)) or set(dict(pairs)) - allowed:
         raise_http_error(422, "Routing Profile query is invalid.")
     return dict(pairs)
 

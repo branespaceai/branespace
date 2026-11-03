@@ -254,6 +254,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
     def _model_storage_reference_findings(self, relative_path: Path, source: str) -> list[str]:
         model_terms = ("model_invocation", "model invocation", "kernel.model.invocation.")
+        tree = None
+        if relative_path.suffix == ".py":
+            tree = ast.parse(source)
+            # Prose is not a storage declaration. Keep every executable string
+            # and identifier, including SQL outside the admitted read methods.
+            for node in ast.walk(tree):
+                if (
+                    isinstance(
+                        node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+                    )
+                    and node.body
+                    and isinstance(node.body[0], ast.Expr)
+                    and isinstance(node.body[0].value, ast.Constant)
+                    and isinstance(node.body[0].value.value, str)
+                ):
+                    node.body = node.body[1:]
+            source = ast.unparse(tree)
         if not any(term in source.lower() for term in model_terms):
             return []
         # Baselines also contain unrelated DDL. Model facts must remain event indexes.
@@ -304,7 +321,7 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         }
         if relative_path not in readers:
             return [str(relative_path)]
-        tree = ast.parse(source)
+        tree = ast.parse(source) if tree is None else tree
         reader_name = readers[relative_path]
         reader = tree
         if reader_name is not None:
@@ -378,6 +395,18 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         for path, source in cases:
             with self.subTest(path=path, source=source):
                 self.assertTrue(self._model_storage_reference_findings(Path(path), source))
+
+    def test_model_fact_guard_ignores_prose_but_keeps_executable_model_sql(self) -> None:
+        path = Path("data_layer/example/vector_values.py")
+        prose = (
+            'def compare():\n    """Separate model invocations can differ."""\n    return True\n'
+        )
+        self.assertEqual(self._model_storage_reference_findings(path, prose), [])
+        self.assertTrue(
+            self._model_storage_reference_findings(
+                path, prose + '\nQUERY = "SELECT * FROM model_invocations"\n'
+            )
+        )
 
     def test_native_model_read_projections_reject_mutating_sql(self) -> None:
         for engine in ("mysql", "oracle", "sqlserver"):

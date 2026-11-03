@@ -233,6 +233,7 @@ def _pre_handler_gate(
     participant: PreparedMemoryRecallParticipant,
     operation_participant: PreparedMemoryRecallParticipant,
     revalidate_outer_flow: Callable[[], str | None],
+    input_owner=None,
 ) -> str | None:
     if type(operation_participant) is not PreparedMemoryRecallParticipant:
         return "unavailable"
@@ -243,6 +244,7 @@ def _pre_handler_gate(
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
         participant=operation_participant,
+        input_owner=input_owner,
     )
     if current.state is _CurrentMemoryRecallState.DENIED:
         return "authority_denied"
@@ -272,6 +274,7 @@ def _final_empty_recall_state(
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryRecallParticipant,
     revalidate_outer_flow: Callable[[], str | None],
+    input_owner=None,
 ) -> str | None:
     operation_scope: PluginRuntimeOperationScope | None = None
     try:
@@ -282,6 +285,7 @@ def _final_empty_recall_state(
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             participant=participant,
+            input_owner=input_owner,
         )
         if current.state is _CurrentMemoryRecallState.DENIED:
             return "authority_denied"
@@ -318,6 +322,7 @@ def _final_reveal_state(
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryRecallParticipant,
     revalidate_outer_flow: Callable[[], str | None],
+    input_owner=None,
 ) -> str | None:
     reveal_scope: PluginRuntimeOperationScope | None = None
     try:
@@ -333,6 +338,7 @@ def _final_reveal_state(
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             participant=participant,
+            input_owner=input_owner,
         )
         if current.state is _CurrentMemoryRecallState.DENIED:
             return "reveal_denied"
@@ -371,12 +377,14 @@ def _post_intent_current_failure_state(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryRecallParticipant,
+    input_owner=None,
 ) -> str:
     current = _inspect_current_participant(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
         participant=participant,
+        input_owner=input_owner,
     )
     return (
         "authority_denied" if current.state is _CurrentMemoryRecallState.DENIED else "unavailable"

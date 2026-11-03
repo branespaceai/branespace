@@ -25,7 +25,9 @@ from tests.unit.app.services.onboarding.runtime_reconciliation_fixtures import (
 
 class SequentialPresetComputerSelectionMigrationTests(TestCase):
     def setUp(self):
-        self.storage = SimpleNamespace(provider=Mock(), _legacy_local_reads_allowed=True)
+        self.storage = SimpleNamespace(
+            provider=Mock(), _legacy_local_reads_allowed=True, close=Mock()
+        )
         selected = patch(f"{MODULE}.select_sequential_profile_storage", return_value=self.storage)
         selected.start()
         self.addCleanup(selected.stop)

@@ -120,6 +120,7 @@ class OAuthMcpCatalogTests(unittest.TestCase):
     network = attempt_fixture.OAuthDiscoveryAttemptTests.network
     documents = attempt_fixture.OAuthDiscoveryAttemptTests.documents
     inspect = attempt_fixture.OAuthDiscoveryAttemptTests.inspect
+    assert_durable_current = attempt_fixture.OAuthDiscoveryAttemptTests.assert_durable_current
     open_attempt = attempt_fixture.OAuthDiscoveryAttemptTests.open_attempt
     _exchange_case = attempt_fixture.OAuthDiscoveryAttemptTests._exchange_case
 
@@ -134,8 +135,16 @@ class OAuthMcpCatalogTests(unittest.TestCase):
             allow_refresh=allow_refresh,
         )
         self.authorization, self.vault = authorization, vault
+        runtime = self.commands._mounted.loading_result
+        handler = next(
+            item.handler
+            for item in runtime.provider_handlers
+            if item.capability_name == "mcp.catalog.read"
+        )
+        # Each test owns a freshly mounted generation and its exact module.
+        self.http = handler.__wrapped__.__globals__["http"]
         authority = RemoteCatalogAuthority(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=runtime._publication_metadata.storage_provider,
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,

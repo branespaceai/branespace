@@ -6,7 +6,10 @@ import asyncio
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.commands import (
@@ -31,6 +34,11 @@ from branespace.app.services.models.provider_options import (
     list_model_provider_options_from_mounted_runtime,
     resolve_model_provider_option,
 )
+from branespace.app.services.models.provider_options.queries import _select_model_provider
+from branespace.app.services.models.provider_options.storage import (
+    model_options_storage,
+    published_model_inputs,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.models.provider_options import (
     CONNECTION_TYPE_ID,
@@ -47,6 +55,81 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PublishedModelProviderOptionsTests(unittest.TestCase):
+    def model_currentness(self):
+        mounted = mount_plugin_runtime(
+            home=self.fixture.app_home,
+            loading_result=self.runtime,
+            source_roots=(self.fixture.plugin_source_root,),
+        )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        inputs = published_model_inputs(
+            self.fixture.app_home,
+            (self.fixture.plugin_source_root,),
+            self.runtime,
+            _select_model_provider(self.runtime, provider_id=PROVIDER_ID),
+            mounted_runtime=mounted,
+        )
+        _, check = model_options_storage(
+            self.fixture.app_home, self.runtime, revalidate=inputs["revalidate"]
+        )
+        return mounted, check
+
+    def test_model_history_and_publication_use_the_same_owned_read(self) -> None:
+        mounted, check = self.model_currentness()
+        with patch.object(
+            mounted._published_currentness.reader,
+            "read",
+            side_effect=AssertionError("publication opened a second read"),
+        ):
+            check()
+            check()
+            disable_plugin(
+                **self.command,
+                plugin_id=PROVIDER_PLUGIN_ID,
+                plugin_source_roots=(self.fixture.plugin_source_root,),
+            )
+            with self.assertRaises(ModelProviderOptionsError):
+                check()
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(self.fixture.query_log(), [])
+
+    def test_concurrent_model_checks_acquire_snapshots_in_frontier_order(self) -> None:
+        _, check = self.model_currentness()
+        provider = self.runtime._publication_metadata.storage_provider
+        phase_session = type(provider).phase_session
+        first, second, release, started = Event(), Event(), Event(), Event()
+
+        @contextmanager
+        def observed(instance, **options):
+            if first.is_set():
+                second.set()
+            else:
+                first.set()
+                if not release.wait(5):
+                    raise AssertionError("first model read did not resume")
+            with phase_session(instance, **options) as owner:
+                yield owner
+
+        def concurrent_check():
+            started.set()
+            check()
+
+        with (
+            patch.object(type(provider), "phase_session", observed),
+            ThreadPoolExecutor(max_workers=2) as workers,
+        ):
+            earlier = workers.submit(check)
+            try:
+                self.assertTrue(first.wait(2))
+                later = workers.submit(concurrent_check)
+                self.assertTrue(started.wait(2))
+                self.assertFalse(second.wait(0.1), "concurrent snapshots can invert the frontier")
+            finally:
+                release.set()
+            earlier.result(timeout=5)
+            later.result(timeout=5)
+        self.assertTrue(second.is_set())
+
     def test_mounted_options_keep_loaded_source_but_observe_canonical_disable(self) -> None:
         mounted = mount_plugin_runtime(
             home=self.fixture.app_home,

@@ -90,6 +90,15 @@ def require_same_selection(paths: ServicePaths, spec: WebShellLaunchSpec) -> boo
 
 def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     """Status never initializes storage or opens the selected database."""
+    from branespace.app.runtime.custody.homebrew.checkpoint import handoff_pending
+
+    if handoff_pending(paths):
+        return {
+            "state": "needs_attention",
+            "reason": "homebrew_repair_required",
+            "start_at_login": False,
+            "background_registered": False,
+        }
     if registration_update_pending(paths):
         result = management.status(paths)
         return {
@@ -216,7 +225,10 @@ def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
         if not require_same_selection(paths, spec):
             raise DesktopServiceError("service_registration_required")
         select(spec)  # Exact installed release/home, before stopping the foreground.
-        select_core_storage(paths.home)  # Failed or unsettled maintenance cannot finish.
+        # Failed or unsettled maintenance cannot finish; release the readiness
+        # owner before stopping the foreground and handing off to the service.
+        with select_core_storage(paths.home):
+            pass
         stop_foreground(paths)
         if runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
             runner.record(paths, "stopped", attempts=[])
@@ -294,8 +306,8 @@ def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
     selected = select(spec)  # Exact release and prepared identity before any stop.
     metadata = load_installed_runtime_metadata(paths.home)
     assert metadata is not None
-    store = select_core_storage(paths.home).browser_binding_storage()
-    bindings = store.list_for_installation(selected.installation_id)
+    with select_core_storage(paths.home) as storage:
+        bindings = storage.browser_binding_storage().list_for_installation(selected.installation_id)
     if not any(
         binding.installation_id == selected.installation_id
         and binding.shell_origin == metadata.shell_origin

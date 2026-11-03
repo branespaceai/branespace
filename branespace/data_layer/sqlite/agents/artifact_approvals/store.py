@@ -32,7 +32,7 @@ class SQLiteComputerArtifactApprovalStore:
         with (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         ):
             rows = self._connection.execute(
                 """SELECT id, source, payload_json FROM events WHERE event_type = ?

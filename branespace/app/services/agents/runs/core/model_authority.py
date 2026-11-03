@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -101,6 +102,9 @@ from .authority_commands import (
     read_required_snapshot as _read_required_snapshot,
 )
 from .authority_commands import (
+    read_required_with_review as _read_required_with_review,
+)
+from .authority_commands import (
     with_compaction_authority,
 )
 from .bindings import (
@@ -109,7 +113,7 @@ from .bindings import (
     prepare_agent_run_surface_binding,
     revalidate_prepared_agent_run_binding,
 )
-from .dtos import AgentRunModelAuthorityResult
+from .dtos import AgentRunModelAuthorityResult, AgentRunModelAuthorityReview
 
 AGENT_RUN_MODEL_AUTHORITY_GRANT_COMMAND = "kernel.agent_runs.model_authority.grant"
 AGENT_RUN_MODEL_AUTHORITY_REVOKE_COMMAND = "kernel.agent_runs.model_authority.revoke"
@@ -251,7 +255,7 @@ def inspect_agent_run_model_authority(
                 expected_revision=expected_preset_revision,
                 expected_digest=expected_compaction_scope_digest,
             )
-            records = _read_required_from_store(session.scoped_permissions, derived)
+            records, review = _read_required_with_review(session.scoped_permissions, derived)
     except AgentRunModelAuthorityError:
         raise
     except (
@@ -268,6 +272,7 @@ def inspect_agent_run_model_authority(
         operation="inspect",
         state=_conjunction_state(records),
         records=records,
+        review=review,
     )
 
 
@@ -301,6 +306,8 @@ def grant_agent_run_model_authority(
     preset_id: str | None = None,
     expected_preset_revision: str | None = None,
     expected_compaction_scope_digest: str | None = None,
+    expected_review: AgentRunModelAuthorityReview | None = None,
+    require_review_current: Callable[[], None] | None = None,
 ) -> AgentRunModelAuthorityResult:
     _require_command_allowed(
         AGENT_RUN_MODEL_AUTHORITY_GRANT_COMMAND,
@@ -359,7 +366,11 @@ def grant_agent_run_model_authority(
                 require_review=True,
             )
             grant_store = session.scoped_permissions
-            existing = _read_required_from_store(grant_store, derived)
+            existing, review = _read_required_with_review(grant_store, derived)
+            if expected_review is not None and expected_review != review:
+                raise AgentRunModelAuthorityRejected("Reviewed model permissions changed.")
+            if require_review_current is not None:
+                require_review_current()
             already_granted = _all_active(existing)
             reactivated = any(
                 record is not None and record.status is ScopedPermissionGrantStatus.REVOKED
@@ -380,6 +391,9 @@ def grant_agent_run_model_authority(
                 ),
                 actor_id=actor_id,
             )
+            records, review = _read_required_with_review(grant_store, derived)
+            if require_review_current is not None:
+                require_review_current()
     except TransactionOutcomeUnknownError as exc:
         raise AgentRunModelAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
     except (
@@ -404,6 +418,7 @@ def grant_agent_run_model_authority(
         records=records,
         already_granted=already_granted,
         reactivated=reactivated,
+        review=review,
     )
 
 

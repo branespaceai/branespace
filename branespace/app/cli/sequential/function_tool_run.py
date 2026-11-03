@@ -23,9 +23,11 @@ from branespace.app.cli.sequential.sequential_agent_runs import (
     _read_bounded_utf8_stdin,
     _sequential_computer_predicates_from_args,
 )
+from branespace.app.cli.storage.lifetime import run_storage_command, runtime_storage_arguments
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
@@ -38,6 +40,9 @@ from branespace.app.services.agents.sessions.context.function_tool_context impor
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
+)
+from branespace.app.services.agents.sessions.personal.storage import (
+    personal_execution_storage_from_selection,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
@@ -125,7 +130,16 @@ def register_run_parser(commands, *, add_home_argument, add_plugin_source_roots_
     parser.set_defaults(func=run)
 
 
-def run(args):
+def run(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run(args, *, selected_storage):
     """Keep roles, consent, worker and SIGINT custody on their foreground owner."""
     service = claimed = owner = None
     try:
@@ -144,9 +158,18 @@ def run(args):
         lifetime = parse_positive_cli_int(
             "delegation lifetime", args.delegation_lifetime_seconds, max_value=MAX_EXACT_INTEGER
         )
-        home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
+        home, roots = (
+            resolve_home(args.home),
+            plugin_source_roots_from_args(
+                args, storage_provider=selected_storage.plugin_configuration_storage()
+            ),
+        )
         with ExitStack() as resources:
-            mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+            mounted = load_and_mount_plugin_runtime(
+                home=home,
+                plugin_source_roots=roots,
+                **runtime_storage_arguments(selected_storage),
+            )
             resources.callback(lambda: asyncio.run(mounted.stop()))
             asyncio.run(mounted.start())
             authority = RemoteCatalogAuthority.for_controlling_terminal(
@@ -173,7 +196,14 @@ def run(args):
                     remote_catalog=catalog,
                 )
             )
-            service = AgentSessionService(app_home=home, plugin_source_roots=roots)
+            execution_storage = personal_execution_storage_from_selection(selected_storage)
+            service = AgentSessionService(
+                app_home=home,
+                plugin_source_roots=roots,
+                storage_provider=execution_storage.provider,
+                native_stats_repository=execution_storage.statistics,
+                execution_storage=execution_storage,
+            )
             submitted, claimed = submit_function_tool_cli_turn(
                 service=service,
                 profile=roles.profile,

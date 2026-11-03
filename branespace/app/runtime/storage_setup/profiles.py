@@ -20,6 +20,7 @@ from branespace.app.runtime.storage.selection import (
     _selected_provider,
     admitted_provider,
     initialize_selected_core_under_maintenance,
+    owned_storage_services,
     select_core_storage,
 )
 from branespace.bootstrap.storage.binding import CoreStorageBinding
@@ -121,10 +122,12 @@ class PersonalSetupProfile:
         )
 
     def validate(self, intent):
-        self._services(intent)
+        with owned_storage_services(self._services(intent)):
+            pass
 
     def probe(self, intent, vault):
-        self._services(intent, vault).probe_initialization()
+        with owned_storage_services(self._services(intent, vault)) as services:
+            services.probe_initialization()
 
     def initialize(self, home, custody, intent, vault):
         initialize_selected_core_under_maintenance(
@@ -192,7 +195,8 @@ class ManagedSetupProfile(PersonalSetupProfile):
             maintain_managed_core_under_maintenance,
         )
 
-        return maintain_managed_core_under_maintenance(home, custody=custody, vault=vault)
+        with maintain_managed_core_under_maintenance(home, custody=custody, vault=vault):
+            pass
 
 
 def setup_profile(home, profile_id, provider_id):

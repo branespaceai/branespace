@@ -37,6 +37,16 @@ from branespace.kernel.services.extensions.plugins.activation import (
 from tests.support.extensions.plugin_activation import plugin_domain_record_manifest
 
 
+class _SelectedFixture(SimpleNamespace):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        from branespace.app.runtime.storage.selection import close_selected_storage
+
+        close_selected_storage(self, error=error)
+
+
 class RecordPreparationHandoffTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -69,9 +79,10 @@ class RecordPreparationHandoffTests(unittest.TestCase):
         self.success = replace(self.failed, activated=True, failure_code=None)
         self.binding_bytes = b'{"fixture":"exact selected binding"}\n'
         self.storage_provider = object()
-        self.selected = SimpleNamespace(
+        self.selected = _SelectedFixture(
             binding=SimpleNamespace(to_bytes=lambda: self.binding_bytes),
             conversation_storage=lambda: self.storage_provider,
+            close=Mock(),
         )
         self.select = self._patch("select_core_storage", return_value=self.selected)
         self.inspect = self._patch("inspect_record_schema_preparation", return_value=self.request)

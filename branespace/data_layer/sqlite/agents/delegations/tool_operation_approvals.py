@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import read_approval_snapshot
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
     SQLiteRememberedToolApprovalStore,
 )
@@ -16,6 +17,7 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
@@ -48,7 +50,7 @@ class SQLiteToolOperationApprovalStore:
     def __init__(self, connection: sqlite3.Connection, *, transactions: SQLiteUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
-        self._events = SQLiteEventStore(connection)
+        self._events = SQLiteEventStore(connection, transactions=transactions)
         self._branes = SQLiteBraneStore(connection)
         self._delegations = SQLiteToolDelegationStore(connection, transactions=transactions)
         self._remembered = SQLiteRememberedToolApprovalStore(connection, transactions=transactions)
@@ -68,7 +70,7 @@ class SQLiteToolOperationApprovalStore:
             self._read_boundary(),
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection),
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             rows = self._connection.execute(
                 """SELECT source, json_extract(payload_json, '$.approval_id') AS approval_id
@@ -96,7 +98,18 @@ class SQLiteToolOperationApprovalStore:
 
     def get_by_id(self, approval_id: str) -> ToolOperationApproval | None:
         require_correlation_id(approval_id)
-        with self._read_boundary():
+        with (
+            self._read_boundary(),
+            nullcontext() if self._connection.in_transaction else sqlite_read_snapshot(
+                self._connection, transactions=self._transactions
+            ),
+        ):
+            acquired = read_approval_snapshot(
+                self, approval_id, dialect="sqlite", implementations=_APPROVAL_READERS,
+                lineage_sql=_APPROVAL_LINEAGE_SQL,
+            )
+            if acquired is not NotImplemented:
+                return acquired
             canonical, latest, first = self._lineage(approval_id)
             row = self._connection.execute(
                 "SELECT * FROM agent_tool_operation_approvals WHERE approval_id = ?", (approval_id,)
@@ -140,7 +153,7 @@ class SQLiteToolOperationApprovalStore:
             self._read_boundary(),
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection),
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             if self.get_by_id(approval.payload["approval_id"]) != approval:
                 raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
@@ -312,8 +325,7 @@ class SQLiteToolOperationApprovalStore:
         self, approval_id: str
     ) -> tuple[ToolOperationApproval | None, str | None, str | None]:
         rows = self._connection.execute(
-            """SELECT id, payload_json FROM events WHERE source = ? AND event_type = ?
-               AND json_extract(payload_json, '$.approval_id') = ? ORDER BY sequence LIMIT 4""",
+            _APPROVAL_LINEAGE_SQL,
             (TOOL_APPROVAL_EVENT_SOURCE, TOOL_APPROVAL_EVENT_TYPE, approval_id),
         ).fetchall()
         if len(rows) > 3:
@@ -384,6 +396,16 @@ class SQLiteToolOperationApprovalStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary():
             self._connection.execute("SAVEPOINT agent_tool_approval_mutation")
             try:
@@ -396,3 +418,10 @@ class SQLiteToolOperationApprovalStore:
                 except sqlite3.Error:
                     raise ToolApprovalPersistenceError("approval_rollback_uncertain") from None
                 raise
+
+
+_APPROVAL_LINEAGE_SQL = (
+    'SELECT id, payload_json FROM events WHERE source = ? AND event_type = ?\n               AND '
+    "json_extract(payload_json, '$.approval_id') = ? ORDER BY sequence LIMIT 4"
+)
+_APPROVAL_READERS = graph_reader_implementations(SQLiteToolOperationApprovalStore, SQLiteBraneStore)

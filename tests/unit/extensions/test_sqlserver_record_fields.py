@@ -260,6 +260,7 @@ class SQLServerSelectedRecordPortTests(unittest.TestCase):
             ownership=self.ownership,
         ).for_private_scope(self.principal)
         self.catalog = Mock()
+        self.catalog.plan.side_effect = record_recovery.schema_plan
         self.catalog.preparation.return_value = {"completion_event_id": "settled"}
         self.catalog.layout.return_value = {"completion_event_id": "settled"}
         self.enterContext(patch.object(record_recovery, "SchemaCatalog", return_value=self.catalog))

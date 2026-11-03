@@ -41,7 +41,7 @@ from branespace.app.services.memory.revectorizations.provider.context import (
     _MemoryRevectorizationActiveGenerationRole,
     _MemoryRevectorizationProviderContextPhase,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (

@@ -73,7 +73,9 @@ def get_source_build(
         (
             f"SELECT "
             f"{COLUMNS}"
-            f" FROM relevance_host_projection_coordination WHERE (CASE WHEN "
+            f" FROM relevance_host_projection_coordination WHERE "
+            f"source_coordinate_key=[__core__].core_scoped_grant_coordinate("
+            f"%(1)s,%(2)s,%(3)s,N'relevance.projection.source',N'v1') AND (CASE WHEN "
             f"CONVERT(varbinary(max),source_authority_id)=CONVERT(varbinary(max),%(1)s) "
             f"THEN 0 WHEN source_authority_id IS NULL OR %(1)s IS NULL THEN NULL ELSE 1 "
             f"END)=0 AND (CASE WHEN CONVERT(varbinary(max),source_corpus_id)=CONVERT(varbina"
@@ -111,12 +113,19 @@ def get_latest_source_generation(
     source_corpus_id: str | None = None,
 ) -> RelevanceHostProjectionCoordinationRecord | None:
     """Inspect prior coordination across provider/route changes, never private vectors."""
+    source_coordinate = (
+        "source_coordinate_key=[__core__].core_scoped_grant_coordinate("
+        "%(3)s,%(5)s,%(1)s,N'relevance.projection.source',N'v1') AND "
+        if source_authority_id is not None and source_corpus_id is not None
+        else "source_plugin_key=[__core__].core_scoped_grant_coordinate("
+        "N'all',N'all',%(1)s,N'relevance.projection.plugin',N'v1') AND "
+    )
     row = native_row(
         connection,
         (
             f"SELECT "
             f"{COLUMNS}"
-            f" FROM relevance_host_projection_coordination WHERE (CASE WHEN "
+            f" FROM relevance_host_projection_coordination WHERE {source_coordinate}(CASE WHEN "
             f"CONVERT(varbinary(max),([__core__].core_json_scalar(authorization_json,N'$',N'sour"
             f"ce_plugin_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))=CONVERT(varbinary(max),"
             f"%(1)s) THEN 0 WHEN ([__core__].core_json_scalar(authorization_json,N'$',N'source_p"
@@ -156,7 +165,9 @@ def get_latest_source_provider_generation(
         (
             f"SELECT "
             f"{COLUMNS}"
-            f" FROM relevance_host_projection_coordination WHERE (CASE WHEN "
+            f" FROM relevance_host_projection_coordination WHERE "
+            f"source_coordinate_key=[__core__].core_scoped_grant_coordinate("
+            f"%(1)s,%(2)s,%(3)s,N'relevance.projection.source',N'v1') AND (CASE WHEN "
             f"CONVERT(varbinary(max),source_authority_id)=CONVERT(varbinary(max),%(1)s) THEN 0 "
             f"WHEN source_authority_id IS NULL OR %(1)s IS NULL THEN NULL ELSE 1 END)=0 AND "
             f"(CASE WHEN CONVERT(varbinary(max),source_corpus_id)=CONVERT(varbinary(max),%(2)s) "
@@ -349,6 +360,7 @@ def advance_checkpoint(
     provider_receipt_digest: str,
     now: str,
     transactions,
+    _observed_job=None,
 ) -> RelevanceHostProjectionCoordinationRecord:
     exact_acquisition = _positive_revision(
         "expected_acquisition_generation", expected_acquisition_generation
@@ -363,7 +375,7 @@ def advance_checkpoint(
     exact_descriptor = _ranking_descriptor(ranking_descriptor)
     exact_receipt = _digest("provider_receipt_digest", provider_receipt_digest)
     exact_now = _timestamp("now", now)
-    _require_live_active(connection, current)
+    _require_live_active(connection, current, observed_job=_observed_job)
     if exact_descriptor != current.ranking_descriptor:
         raise RelevanceHostProjectionValidationError(
             "provider ranking descriptor does not match the target generation."
@@ -639,12 +651,20 @@ def _same_operation_request(
 
 
 def _require_live_active(
-    connection: Connection, current: RelevanceHostProjectionCoordinationRecord
+    connection: Connection, current: RelevanceHostProjectionCoordinationRecord,
+    *, observed_job=None,
 ) -> None:
     if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE:
         raise RelevanceHostProjectionValidationError(
             "only active relevance projection coordination can dispatch work."
         )
+    if observed_job is not None:
+        from branespace.kernel.domain.relevance.host_projection_jobs import (
+            require_projection_job_authorization,
+        )
+
+        require_projection_job_authorization(current.authorization, observed_job)
+        return
     row = native_row(
         connection,
         (

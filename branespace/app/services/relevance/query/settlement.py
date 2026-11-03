@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from uuid import UUID
 
 from branespace.app.services.operational_failures.commands import (
@@ -11,17 +11,52 @@ from branespace.app.services.operational_failures.commands import (
 from branespace.app.services.operational_failures.query import publish_query_settlement
 from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
 from branespace.app.services.relevance.persistence.operations import (
+    QueryStorage,
     ReceiptIdentityUnavailable,
-    query_storage,
+    require_retained_query_selection,
+)
+from branespace.app.services.relevance.sources.storage import (
+    RelevanceSourceStorage,
+    require_relevance_storage_provider,
 )
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationRecord,
     RelevanceQueryOperationState,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 from .preparation_values import _timestamp
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@contextmanager
+def _settlement_owner(owner):
+    with _deferred_settlement_owner(owner) as value:
+        yield value
+
+
+@contextmanager
+def _deferred_settlement_owner(owner):
+    """Keep the availability witness on its original lease across the callback."""
+    require_retained_query_selection(owner)
+    provider = require_relevance_storage_provider(owner._storage_provider)
+    history, principal = owner._storage_history, owner._storage_principal
+    with provider.session() as session:
+        @contextmanager
+        def writer():
+            with session.transaction() as scope:
+                session.require_participants(scope)
+                source = RelevanceSourceStorage(session=session,
+                    expected_history=history, existing_snapshot=True)
+                storage = QueryStorage(source, principal=principal)
+                yield storage, scope
+                source._require_current(scope)
+
+        yield session.relevance_queries, writer
+    receipt = getattr(session, "_fact_cleanup_receipt", None)
+    if receipt is not None and receipt.confirmed is not True:
+        raise CoreStorageUnavailable("Query settlement cleanup was not confirmed.")
 
 
 def _report_settlement_failure(operation, error: Exception) -> None:
@@ -59,8 +94,7 @@ def settle_query_operation(
     _retained_reporting_custody: bool = False,
 ) -> bool:
     try:
-        with query_storage(owner) as storage:
-            service, store = storage.service, storage.queries
+        with _settlement_owner(owner) as (store, writer):
             availability_revision = None
             if (
                 succeeded
@@ -79,7 +113,7 @@ def settle_query_operation(
                     candidate = store.capture_availability_revision()
                     if availability_is_current() is True:
                         availability_revision = candidate
-            with storage.transaction() as scope:
+            with writer() as (storage, scope):
                 current = storage.retained_operation(operation)
                 if current.provider_plugin_id is not None:
                     if provider_plugin_id not in (None, current.provider_plugin_id):
@@ -114,7 +148,7 @@ def settle_query_operation(
                 )
                 if provider_plugin_id is not None:
                     publish_query_settlement(
-                        service, current, provider_plugin_id, captured=captured, scope=scope
+                        storage.service, current, provider_plugin_id, captured=captured, scope=scope
                     )
         return True
     except Exception as error:

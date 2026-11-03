@@ -113,8 +113,9 @@ _CONNECTION_FIELDS = (
             "The existing Oracle schema-owner account used for setup and schema updates, for "
             "example BRANE_CORE. Enter exactly the same uppercase name as Core schema owner. "
             "Use an empty dedicated schema with sufficient tablespace quota. It needs CREATE "
-            "SESSION, CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW, and EXECUTE "
-            "on SYS.DBMS_LOCK. Your administrator must provision these before setup."
+            "SESSION, CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW, CREATE "
+            "PROCEDURE, and direct EXECUTE on SYS.DBMS_LOCK and SYS.DBMS_CRYPTO. "
+            "Your administrator must provision these before setup."
         ),
         section="accounts",
     ),

@@ -1,82 +1,100 @@
 """Private ownership projected from exact canonical graph facts."""
 
+import json
+from contextlib import closing
+
 from psycopg import Connection
 
+from branespace.data_layer.postgresql.governance.identity.current import require_private_scope
 from branespace.data_layer.postgresql.runtime.exclusions import excluded_conversation_ids
-from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
-from branespace.data_layer.postgresql.substrate.graph import (
-    PostgreSQLBraneStore,
-    PostgreSQLRelationStore,
-)
+from branespace.data_layer.postgresql.substrate.events import _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.fact_readers import local_identity_proves_private_scope
+from branespace.data_layer.transactions.phase import read_observed_record
+from branespace.data_layer.transactions.query_parts import owned_resource_statement
 from branespace.kernel.domain.governance.identity import (
-    PRINCIPAL_BRANE_TYPE,
-    PRIVATE_SPACE_BRANE_TYPE,
-    PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
     RESOURCE_OWNERSHIP_RELATION_TYPE,
     PrincipalScope,
     ResourceAuthorityError,
     ResourceOwnership,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import (
+    Brane,
+    Relation,
+    RelationParticipant,
+    RelationTargetType,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
     require_relation_fact,
 )
 
+_FACT_COLUMNS = {
+    "n": ("id", "brane_type", "source_event_id", "created_at"),
+    "c": ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at"),
+    "r": ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version"),
+    "e": ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at"),
+    "p": ("position", "role", "target_type", "target_id"),
+}
+_FACT_SELECT = ",".join(
+    f"{alias}.{name} AS {alias}_{name}" for alias, names in _FACT_COLUMNS.items() for name in names
+)
+_OWNED_RESOURCE_QUERY = owned_resource_statement(
+    dialect="postgresql", ownership_fields=tuple(ResourceOwnership.__dataclass_fields__),
+    fact_columns=_FACT_COLUMNS,
+)
+# Fetch complete canonical evidence together. Candidate ambiguity and excess
+# participants remain visible, but an invalid graph cannot expand the result.
+_FACT_QUERY = (
+    "WITH ownership_candidates AS (SELECT r.id FROM relations r "
+    "JOIN relation_participants p ON p.relation_id=r.id "
+    "AND p.role='resource' AND p.target_type='brane' "
+    "WHERE r.relation_type=%(kind)s AND p.target_id=%(resource_id)s LIMIT 2) "
+    "SELECT " + _FACT_SELECT + ","
+    "(SELECT COUNT(*) FROM ownership_candidates) AS candidate_count,"
+    "(SELECT MIN(id) FROM ownership_candidates) AS candidate_id "
+    "FROM branes n "
+    "LEFT JOIN events c ON c.id=n.source_event_id "
+    "LEFT JOIN relations r ON r.id=%(relation_id)s "
+    "LEFT JOIN events e ON e.id=%(event_id)s "
+    "LEFT JOIN relation_participants p ON p.relation_id=r.id "
+    "WHERE n.id=%(resource_id)s ORDER BY p.position LIMIT 4"
+)
+
+
+_BATCH_QUERY = (
+    "WITH wanted AS (SELECT * FROM jsonb_to_recordset(%(wanted)s::jsonb) AS w(resource_id "
+    "text,relation_id text,event_id text)) SELECT " + _FACT_SELECT + ","
+    "CASE WHEN oc.id IS NULL THEN 0 ELSE 1 END AS candidate_count,oc.id AS candidate_id "
+    "FROM wanted w JOIN branes n ON n.id=w.resource_id "
+    "LEFT JOIN events c ON c.id=n.source_event_id "
+    "LEFT JOIN relations r ON r.id=w.relation_id "
+    "LEFT JOIN events e ON e.id=w.event_id "
+    "LEFT JOIN LATERAL (SELECT cr.id FROM relation_participants cp "
+    "JOIN relations cr ON cr.id=cp.relation_id WHERE cp.target_type='brane' "
+    "AND cp.target_id=w.resource_id AND cp.role='resource' AND cr.relation_type=%(kind)s LIMIT 2) oc ON TRUE "
+    "LEFT JOIN LATERAL (SELECT * FROM relation_participants "
+    "WHERE relation_id=r.id ORDER BY position LIMIT 4) p ON TRUE "
+    "ORDER BY n.id,oc.id,p.position"
+)
+
+
+def _fact_record(row, alias):
+    return {name: row[alias + "_" + name] for name in _FACT_COLUMNS[alias]}
+
 
 class PostgreSQLResourceOwnershipStore:
-    def __init__(self, connection: Connection, transactions: PostgreSQLUnitOfWork) -> None:
+    def __init__(
+        self, connection: Connection, transactions: PostgreSQLUnitOfWork, *, local_identity=None
+    ) -> None:
         self._connection = connection
         self._transactions = transactions
-        self._branes = PostgreSQLBraneStore(connection, transactions)
-        self._relations = PostgreSQLRelationStore(connection, transactions)
-        self._events = PostgreSQLEventStore(connection, transactions)
+        self._local_identity = local_identity
 
     def require_private_scope(self, principal_scope: PrincipalScope) -> None:
-        creation_sequences = []
-        for identity, brane_type in (
-            (principal_scope.principal_id, PRINCIPAL_BRANE_TYPE),
-            (principal_scope.private_space_id, PRIVATE_SPACE_BRANE_TYPE),
-        ):
-            brane = self._branes.get_brane(identity)
-            event = None if brane is None else self._events.get_event(brane.source_event_id)
-            require_brane_fact(brane, event, brane_type=brane_type)
-            creation_sequences.append(event.sequence)
-        rows = self._connection.execute(
-            """
-            SELECT r.id FROM relations r
-            JOIN relation_participants s ON s.relation_id = r.id
-                AND s.role = 'space' AND s.target_type = 'brane' AND s.position = 2
-            WHERE r.relation_type = %s AND s.target_id = %s LIMIT 2
-            """,
-            (
-                PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-                principal_scope.private_space_id,
-            ),
-        ).fetchall()
-        if len(rows) != 1:
-            raise ResourceAuthorityError("Private space ownership is unavailable.")
-        relation = self._relations.get_relation(rows[0]["id"])
-        event = None if relation is None else self._events.get_event(relation.source_event_id)
-        require_relation_fact(
-            relation,
-            event,
-            relation_type=PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-            participants=(
-                RelationParticipant(
-                    "owner", RelationTargetType.BRANE, principal_scope.principal_id, 1
-                ),
-                RelationParticipant(
-                    "space", RelationTargetType.BRANE, principal_scope.private_space_id, 2
-                ),
-            ),
-        )
-        if any(sequence >= event.sequence for sequence in creation_sequences):
-            raise ResourceAuthorityError(
-                "Private space ownership precedes its canonical identities."
-            )
+        if not local_identity_proves_private_scope(self, principal_scope):
+            require_private_scope(self._connection, principal_scope)
 
     def create(self, ownership: ResourceOwnership, *, scope: TransactionScope) -> None:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
@@ -97,40 +115,117 @@ class PostgreSQLResourceOwnershipStore:
             ),
         )
 
+    def get_owned_many(self, resource_ids, principal_scope):
+        from branespace.data_layer.transactions.fact_readers import read_owned_records
+
+        return read_owned_records(self, resource_ids, principal_scope, dialect='postgresql')
+
     def get_owned(
-        self, resource_id: str, principal_scope: PrincipalScope
+        self, resource_id: str, principal_scope: PrincipalScope, *, brane_type: str | None = None
     ) -> ResourceOwnership | None:
-        if resource_id in excluded_conversation_ids(self._connection, self._transactions):
+        if (
+            type(resource_id) is not str or type(principal_scope) is not PrincipalScope
+            or brane_type is not None and (type(brane_type) is not str or not brane_type)
+        ):
+            raise ResourceAuthorityError("Private ownership selectors are invalid.")
+        principal_scope.__post_init__()
+        facts = read_observed_record(
+            self,
+            participant="ownership",
+            key=("owned_resource_with_brane", resource_id, principal_scope),
+            read=lambda: self._get_owned(resource_id, principal_scope),
+        )
+        if facts is None:
             return None
-        row = self._connection.execute(
-            "SELECT * FROM resource_ownerships "
-            "WHERE resource_id = %s AND principal_id = %s AND private_space_id = %s",
-            (resource_id, principal_scope.principal_id, principal_scope.private_space_id),
-        ).fetchone()
-        if row is None:
-            return None
-        ownership = ResourceOwnership(**row)
-        self._require_ownership_fact(ownership)
+        ownership, resource = facts
+        if brane_type is not None and resource.brane_type != brane_type:
+            raise ResourceAuthorityError("Private resource has a different brane type.")
         return ownership
 
-    def _require_ownership_fact(self, ownership: ResourceOwnership) -> None:
-        rows = self._connection.execute(
-            """SELECT r.id FROM relations r
-            JOIN relation_participants p ON p.relation_id = r.id
-                AND p.role = 'resource' AND p.target_type = 'brane' AND p.position = 1
-            WHERE r.relation_type = %s AND p.target_id = %s LIMIT 2""",
-            (RESOURCE_OWNERSHIP_RELATION_TYPE, ownership.resource_id),
-        ).fetchall()
-        if len(rows) != 1 or rows[0]["id"] != ownership.ownership_relation_id:
+    def _get_owned(self, resource_id, principal_scope):
+        if resource_id in excluded_conversation_ids(self._connection, self._transactions):
+            return None
+        parameters = {
+            "resource_id": resource_id, "principal_id": principal_scope.principal_id,
+            "private_space_id": principal_scope.private_space_id, "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
+        }
+        with closing(self._connection.execute(_OWNED_RESOURCE_QUERY, parameters)) as cursor:
+            records = tuple(dict(record) for record in cursor.fetchall())
+        if not records:
+            return None
+        ownership = ResourceOwnership(**{
+            name: records[0]["owned_" + name] for name in ResourceOwnership.__dataclass_fields__
+        })
+        resource = self._require_ownership_records(
+            ownership, records if records[0]["n_id"] is not None else (),
+        )
+        return ownership, resource
+
+    def _require_ownership_facts(self, ownerships: tuple[ResourceOwnership, ...]) -> None:
+        if (
+            type(ownerships) is not tuple
+            or len(ownerships) > 101
+            or any(type(value) is not ResourceOwnership for value in ownerships)
+            or len({value.resource_id for value in ownerships}) != len(ownerships)
+        ):
+            raise ResourceAuthorityError("Resource ownership page is invalid.")
+        if not ownerships:
+            return
+        parameters = {
+            "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
+            "wanted": json.dumps(
+                [
+                    {
+                        "resource_id": value.resource_id,
+                        "relation_id": value.ownership_relation_id,
+                        "event_id": value.source_event_id,
+                    }
+                    for value in ownerships
+                ]
+            ),
+        }
+        grouped = {value.resource_id: [] for value in ownerships}
+        records = read_observed_record(
+            self,
+            participant="ownership",
+            key=("ownership_graph", ownerships),
+            read=lambda: tuple(self._connection.execute(_BATCH_QUERY, parameters).fetchall()),
+        )
+        for record in records:
+            resource_id = record["n_id"]
+            if resource_id not in grouped or len(grouped[resource_id]) >= 8:
+                raise ResourceAuthorityError("Resource ownership evidence exceeds its bound.")
+            grouped[resource_id].append(record)
+        for ownership in ownerships:
+            self._require_ownership_records(ownership, grouped[ownership.resource_id])
+
+    def _require_ownership_fact(self, ownership: ResourceOwnership) -> Brane:
+        parameters = {
+            "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
+            "resource_id": ownership.resource_id,
+            "relation_id": ownership.ownership_relation_id,
+            "event_id": ownership.source_event_id,
+        }
+        records = self._connection.execute(_FACT_QUERY, parameters).fetchall()
+        return self._require_ownership_records(ownership, records)
+
+    @staticmethod
+    def _require_ownership_records(ownership, records):
+        if (
+            len(records) != 3
+            or records[0]["candidate_count"] != 1
+            or records[0]["candidate_id"] != ownership.ownership_relation_id
+        ):
             raise ResourceAuthorityError("Resource ownership is ambiguous or unavailable.")
-        resource = self._branes.get_brane(ownership.resource_id)
-        event = None if resource is None else self._events.get_event(resource.source_event_id)
-        if resource is None:
-            raise ResourceAuthorityError("Resource ownership has no canonical resource.")
-        require_brane_fact(resource, event, brane_type=resource.brane_type)
-        resource_sequence = event.sequence
-        relation = self._relations.get_relation(ownership.ownership_relation_id)
-        event = self._events.get_event(ownership.source_event_id)
+        first = records[0]
+        resource = Brane(**_fact_record(first, "n"))
+        created = None if first["c_id"] is None else _event(_fact_record(first, "c"))
+        require_brane_fact(resource, created, brane_type=resource.brane_type)
+        relation = Relation(
+            **_fact_record(first, "r"),
+            participants=tuple(RelationParticipant(**_fact_record(row, "p")) for row in records),
+        )
+        event = None if first["e_id"] is None else _event(_fact_record(first, "e"))
         require_relation_fact(
             relation,
             event,
@@ -143,5 +238,6 @@ class PostgreSQLResourceOwnershipStore:
                 ),
             ),
         )
-        if resource_sequence >= event.sequence:
+        if created.sequence >= event.sequence:
             raise ResourceAuthorityError("Resource ownership precedes its canonical resource.")
+        return resource

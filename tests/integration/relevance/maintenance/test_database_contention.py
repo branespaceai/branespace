@@ -88,6 +88,11 @@ class _ImmediateStorage:
     def __init__(self, provider):
         self.provider = provider
 
+    def phase_session(self, *, readonly=False, expected_history=None):
+        return self.provider.phase_session(
+            readonly=readonly, wait_for_locks=False, expected_history=expected_history
+        )
+
     @contextmanager
     def session(self, *, readonly=False):
         with self.provider.session(readonly=readonly) as session:

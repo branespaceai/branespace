@@ -2,9 +2,14 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from branespace.data_layer.oracle.database.connection import OracleDestination, open_connection
+from branespace.data_layer.oracle.database.connection import (
+    OracleCleanupReceipt,
+    OracleConnectionOwner,
+    OracleDestination,
+    open_connection,
+)
 from branespace.data_layer.oracle.extensions.plugin_registry_sources import (
     OraclePluginRegistrySourceStore,
 )
@@ -18,10 +23,13 @@ from branespace.data_layer.oracle.extensions.settings import (
     OraclePluginSettingsStore,
 )
 from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
-from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
+from branespace.data_layer.oracle.runtime.provider_selection import (
+    require_current_session_admission,
+)
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.substrate.settings import OracleSettingsStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
@@ -74,33 +82,22 @@ class OraclePluginConfigurationSession:
         return self._history
 
     def require_participants(self, scope: TransactionScope) -> None:
-        for participant in (
-            self._history,
-            self.lifecycle,
-            self.settings,
-            self.events,
-            self.preparation_changes,
-            self.registry_sources,
-            self.settings_registry,
-        ):
-            self.transactions.require_active_for_connection(
-                scope, connection=participant._connection
-            )
+        self._require_read_participants()
+        self.transactions.require_active_for_connection(scope, connection=self._connection)
         self._require_selection(scope=scope)
 
     def _require_selection(self, *, scope=None):
         if scope is not None:
             self.transactions.require_active_for_connection(scope, connection=self._connection)
-        if self._expected_revision is None:
-            self._history.require_current(self._expected_history, scope=scope)
-        else:
-            require_session_admission(
-                self._connection,
-                expected_store_id=self._expected_store_id,
-                expected_revision=self._expected_revision,
-                expected_history=self._expected_history,
-                transactions=self.transactions,
-            )
+        require_current_session_admission(
+            self._connection,
+            expected_store_id=self._expected_store_id,
+            expected_revision=self._expected_revision,
+            expected_history=self._expected_history,
+            transactions=self.transactions,
+        )
+        if scope is not None:
+            self._fact_admitted_scope = scope
 
     def require_active(self, scope: TransactionScope) -> None:
         self.require_participants(scope)
@@ -150,33 +147,49 @@ class OraclePluginConfigurationProofProvider:
     expected_store_id: str
     expected_revision: CoreStorageRevision | None = None
     expected_history: CoreHistoryAdmission | None = None
+    connection_owner: OracleConnectionOwner | None = field(default=None, repr=False, compare=False)
 
     def preparation_reader(self):
         return OracleProfilePreparationChangeReader(
             self.destination,
             self.expected_store_id,
+            connection_owner=self.connection_owner,
             expected_revision=self.expected_revision,
             expected_history=self.expected_history,
         )
 
+    @retain_session_facts("oracle", participant_names=("settings",))
     @contextmanager
     def session(self, *, readonly: bool = False) -> Iterator[OraclePluginConfigurationSession]:
         try:
-            with open_connection(self.destination) as connection:
-                session = OraclePluginConfigurationSession(
-                    connection,
-                    self.expected_store_id,
-                    expected_revision=self.expected_revision,
-                    expected_history=self.expected_history,
-                    readonly=readonly,
-                )
-                require_session_admission(
+            cleanup = OracleCleanupReceipt()
+            with open_connection(
+                self.destination,
+                connection_owner=self.connection_owner,
+                expected_revision=self.expected_revision,
+                expected_history=self.expected_history,
+                cleanup_receipt=cleanup,
+                readonly=readonly,
+            ) as connection:
+                admitted = require_current_session_admission(
                     connection,
                     expected_store_id=self.expected_store_id,
                     expected_revision=self.expected_revision,
                     expected_history=self.expected_history,
                 )
-                yield session
+                session = OraclePluginConfigurationSession(
+                    connection,
+                    self.expected_store_id,
+                    expected_revision=self.expected_revision,
+                    expected_history=admitted,
+                    readonly=readonly,
+                )
+                session._fact_history = admitted
+                session._fact_cleanup_receipt = cleanup
+                try:
+                    yield session
+                finally:
+                    cleanup.transactions = session.transactions
         except ConversationStorageError, CoreStorageUnavailable:
             raise PluginConfigurationStorageError(
                 "Plugin configuration storage is unavailable."

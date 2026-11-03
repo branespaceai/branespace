@@ -52,7 +52,7 @@ class SelectedRuntimeObservationContract:
     def test_captured_provider_does_not_reselect_the_home(self):
         self.prepare()
         with patch(
-            "branespace.app.services.governance.connections.lifecycle.storage.select_core_storage",
+            "branespace.app.runtime.storage.selection.select_core_storage",
             side_effect=AssertionError("catalog observer reselected home"),
         ):
             owner = self.observation()
@@ -167,7 +167,7 @@ class SelectedRuntimeObservationContract:
             @contextmanager
             def session(self, *, readonly=False):
                 with provider.session(readonly=readonly) as storage:
-                    read = storage.lifecycle.list_records
+                    read = storage.lifecycle.current_activation_facts
 
                     def intervene():
                         records = read()
@@ -178,7 +178,7 @@ class SelectedRuntimeObservationContract:
                                 writes[0].result(timeout=5)
                         return records
 
-                    with patch.object(storage.lifecycle, "list_records", intervene):
+                    with patch.object(storage.lifecycle, "current_activation_facts", intervene):
                         yield storage
 
         # PostgreSQL commits during the snapshot. SQLite may wait for the reader

@@ -356,6 +356,7 @@ def prepare_recovery_archive(
     import json
     import os
     import time
+    from dataclasses import replace
     from types import SimpleNamespace
 
     from branespace.data_layer.sqlserver.database.migrations import run_forward_migrations
@@ -428,63 +429,83 @@ def prepare_recovery_archive(
             archive._backup(connection, workspace, empty, deadline)
             archive._restore(connection, workspace, source, files, targets, deadline)
 
-            def require_current():
-                archive._deadline(deadline)
-                lock.require_held()
-                source.require_held()
-                if row(connection, "SELECT DB_NAME() AS name")["name"] != workspace:
-                    raise CoreStorageUnavailable(
-                        "SQL Server preparation left its recovery workspace."
-                    )
-
-            def remaining():
-                require_current()
-                return max(1, min(300, int(deadline - time.monotonic())))
-
-            lease = SimpleNamespace(_require_open=require_current)
-            if archive._command(
-                connection,
-                "DBCC CHECKDB("
-                + archive.identifier(workspace)
-                + ") WITH NO_INFOMSGS,ALL_ERRORMSGS",
-                deadline=deadline,
+            # RESTORE selects the workspace on the media-control session, but
+            # that session's immutable provenance still names the original DB.
+            # Give workspace transactions their own exact coordinate and lock;
+            # retain original Core exclusion on the independent control session.
+            with (
+                open_connection(
+                    replace(owner._operator, database=workspace),
+                    maintenance=True,
+                ) as workspace_connection,
+                _initialization_lock(
+                    workspace_connection, owner._operator.namespace
+                ) as workspace_custody,
             ):
-                raise CoreStorageUnavailable("SQL Server source database verification failed.")
-            with native_snapshot(
-                lease,
-                connection,
-                fingerprint.history,
-                recovery.source,
-                timeout=remaining(),
-                migrations=plan.source,
-                expected_profile=plan.declaration.catalog_profile,
-            ) as snapshot:
-                if snapshot.fingerprint() != fingerprint:
-                    raise CoreStorageUnavailable(
-                        "SQL Server workspace differs from its original backup."
-                    )
-            run_forward_migrations(
-                connection, require_custody=require_current, migrations=plan.target
-            )
-            with native_snapshot(
-                lease,
-                connection,
-                fingerprint.history,
-                recovery.source,
-                timeout=remaining(),
-                migrations=plan.target,
-                admission_migration_digest=plan.source_digest,
-            ) as snapshot:
-                prepared = archive.export_core(snapshot, prepared_archive_path, database=workspace)
-                actual = prepared.fingerprint
-                if (actual.history, actual.event_id, actual.event_sequence) != (
-                    fingerprint.history,
-                    fingerprint.event_id,
-                    fingerprint.event_sequence,
+
+                def require_current():
+                    archive._deadline(deadline)
+                    lock.require_held()
+                    workspace_custody.require_held()
+                    source.require_held()
+                    if row(workspace_connection, "SELECT DB_NAME() AS name")["name"] != workspace:
+                        raise CoreStorageUnavailable(
+                            "SQL Server preparation left its recovery workspace."
+                        )
+
+                def remaining():
+                    require_current()
+                    return max(1, min(300, int(deadline - time.monotonic())))
+
+                lease = SimpleNamespace(_require_open=require_current)
+                if archive._command(
+                    workspace_connection,
+                    "DBCC CHECKDB("
+                    + archive.identifier(workspace)
+                    + ") WITH NO_INFOMSGS,ALL_ERRORMSGS",
+                    deadline=deadline,
                 ):
-                    raise CoreStorageUnavailable(
-                        "SQL Server preparation changed canonical history."
+                    raise CoreStorageUnavailable("SQL Server source database verification failed.")
+                with native_snapshot(
+                    lease,
+                    workspace_connection,
+                    fingerprint.history,
+                    recovery.source,
+                    timeout=remaining(),
+                    migrations=plan.source,
+                    expected_profile=plan.declaration.catalog_profile,
+                ) as snapshot:
+                    if snapshot.fingerprint() != fingerprint:
+                        raise CoreStorageUnavailable(
+                            "SQL Server workspace differs from its original backup."
+                        )
+                run_forward_migrations(
+                    workspace_connection, require_custody=require_current, migrations=plan.target
+                )
+                with native_snapshot(
+                    lease,
+                    workspace_connection,
+                    fingerprint.history,
+                    recovery.source,
+                    timeout=remaining(),
+                    migrations=plan.target,
+                    admission_migration_digest=plan.source_digest,
+                ) as snapshot:
+                    prepared = archive.export_core(
+                        snapshot,
+                        prepared_archive_path,
+                        database=workspace,
+                        operator_destination=owner._operator,
                     )
+                    actual = prepared.fingerprint
+                    if (actual.history, actual.event_id, actual.event_sequence) != (
+                        fingerprint.history,
+                        fingerprint.event_id,
+                        fingerprint.event_sequence,
+                    ):
+                        raise CoreStorageUnavailable(
+                            "SQL Server preparation changed canonical history."
+                        )
             archive._restore(
                 connection, workspace, empty, archive._logical(targets), targets, deadline
             )

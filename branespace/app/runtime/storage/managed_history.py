@@ -1,11 +1,12 @@
 """Compose external history exclusion with selected native storage admission."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
 from branespace.bootstrap.storage.history import CoreHistoryBinding, admitted_history
-from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
 from branespace.kernel.ports.substrate.namespace import ManagedStorageMaintenance
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,18 +42,283 @@ class HistoryBoundStorage:
         ):
             yield session
 
+    def runtime_catalog_facts(self, *, expected_history=None):
+        if expected_history is not None and expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Runtime catalog differs from its admitted history.")
+        with admitted_history(self.binding):
+            return self.native.runtime_catalog_facts(expected_history=self.binding.admission)
+
     def runtime_session(self, *, readonly=False):
         return self.session(readonly=readonly)
+
+    @contextmanager
+    def phase_session(self, *, readonly=False, wait_for_locks=True, expected_history=None):
+        if expected_history is not None and expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Storage phase differs from its admitted history.")
+        with (
+            admitted_history(self.binding),
+            self.native.phase_session(
+                readonly=readonly, wait_for_locks=wait_for_locks,
+                expected_history=self.binding.admission,
+            ) as owner,
+        ):
+            yield owner
+
+    @contextmanager
+    def projection_query_session(
+        self, *, generation, authorization_digest, vector_space, expected_history
+    ):
+        with (
+            admitted_history(self.binding),
+            self.native.projection_query_session(
+                generation=generation,
+                authorization_digest=authorization_digest,
+                vector_space=vector_space,
+                expected_history=expected_history,
+            ) as session,
+        ):
+            yield session
 
     def preparation_reader(self):
         with admitted_history(self.binding):
             return HistoryBoundPreparationReader(self.binding, self.native.preparation_reader())
+
+    def agent_work_availability(self, *, due_at):
+        with admitted_history(self.binding):
+            return self.native.agent_work_availability(due_at=due_at)
+
+    def pending_input_work_available(self):
+        with admitted_history(self.binding):
+            return self.native.pending_input_work_available()
+
+    def context_currentness_facts(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Context facts differ from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.context_currentness_facts(request)
+
+    def projection_planning_currentness_facts(self, request, *, expected_fixed=None):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Projection planning differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.projection_planning_currentness_facts(
+                request, expected_fixed=expected_fixed,
+            )
+
+    def memory_participant_facts(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Memory facts differ from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.memory_participant_facts(request)
+
+    def relevance_completed_focus_facts(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Completed focus differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.relevance_completed_focus_facts(request)
+
+    def relevance_query_authority_facts(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Query authority differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.relevance_query_authority_facts(request)
+
+    def permission_admission_facts(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Permission facts differ from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.permission_admission_facts(request)
+
+    def function_tool_currentness_facts(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Selected Run facts differ from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.function_tool_currentness_facts(request)
+
+    def model_move_receipt(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Model receipt differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.model_move_receipt(request)
+
+    @contextmanager
+    def managed_conversation_entry(self, request, *, namespace):
+        from dataclasses import replace
+
+        if request.expected_history not in (None, self.binding.admission):
+            raise CoreStorageUnavailable("Managed entry differs from admitted history.")
+        with (
+            admitted_history(self.binding),
+            self.native.managed_conversation_entry(
+                replace(request, expected_history=self.binding.admission), namespace=namespace
+            ) as entry,
+        ):
+            yield entry
+
+    def inspect_managed_conversations(self, request, *, namespace):
+        from dataclasses import replace
+
+        if request.expected_history not in (None, self.binding.admission):
+            raise CoreStorageUnavailable("Managed metadata differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.inspect_managed_conversations(
+                replace(request, expected_history=self.binding.admission), namespace=namespace
+            )
+
+    def execute_relevance_query_command(self, command):
+        if command.expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Query command differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.execute_relevance_query_command(command)
+
+    def execute_projection_command(self, command):
+        if command.expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Projection command differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.execute_projection_command(command)
+
+    def begin_context_operation(self, command, *, expected_history=None):
+        if expected_history not in (None, self.binding.admission):
+            raise CoreStorageUnavailable("Context begin differs from admitted history.")
+        committed = False
+        try:
+            with admitted_history(self.binding):
+                result = self.native.begin_context_operation(
+                    command, expected_history=self.binding.admission,
+                )
+                committed = True
+            return result
+        except BaseException as error:
+            if committed:
+                raise TransactionOutcomeUnknownError("Context begin history cleanup is unconfirmed.") from error
+            raise
+
+    def record_context_progress(self, command, *, expected_history=None):
+        if expected_history not in (None, self.binding.admission):
+            raise CoreStorageUnavailable("Context progress differs from admitted history.")
+        committed = False
+        try:
+            with admitted_history(self.binding):
+                result = self.native.record_context_progress(
+                    command, expected_history=self.binding.admission,
+                )
+                committed = True
+            return result
+        except BaseException as error:
+            if committed:
+                raise TransactionOutcomeUnknownError("Context progress history cleanup is unconfirmed.") from error
+            raise
+
+    def append_canonical_event(self, command, *, wait_for_locks=True):
+        if command.expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Canonical event differs from admitted history.")
+        with admitted_history(self.binding):
+            return self.native.append_canonical_event(command, wait_for_locks=wait_for_locks)
+
+    def queued_turn_work_available(self):
+        with admitted_history(self.binding):
+            return self.native.queued_turn_work_available()
+
+    def scheduler_work_availability(self, *, due_at):
+        with admitted_history(self.binding):
+            return self.native.scheduler_work_availability(due_at=due_at)
+
+    @contextmanager
+    def oauth_resource_session(self, *, expected_history):
+        if expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Resource owner differs from its admitted history.")
+        with ExitStack() as stack:
+            with admitted_history(self.binding):
+                owner = stack.enter_context(self.native.oauth_resource_session(
+                    expected_history=expected_history
+                ))
+            yield HistoryBoundResourceReadOwner(self.binding, owner)
+
+    @contextmanager
+    def oauth_refresh_session(self, *, readonly=False, wait_for_locks=True, expected_history=None):
+        if expected_history is not None and expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Refresh owner differs from its admitted history.")
+        with (
+            admitted_history(self.binding),
+            self.native.oauth_refresh_session(
+                readonly=readonly, wait_for_locks=wait_for_locks,
+                expected_history=self.binding.admission,
+            ) as owner,
+        ):
+            yield owner
+
+    def oauth_refresh_confirmation_reader(self, *, expected_history=None):
+        if expected_history is not None and expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Refresh confirmation differs from its admitted history.")
+        with admitted_history(self.binding):
+            return HistoryBoundRefreshConfirmation(
+                self.binding, self.native.oauth_refresh_confirmation_reader(
+                    expected_history=self.binding.admission,
+                )
+            )
+
+    def oauth_source_confirmation_reader(self):
+        with admitted_history(self.binding):
+            return HistoryBoundRefreshConfirmation(
+                self.binding, self.native.oauth_source_confirmation_reader()
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryBoundRefreshConfirmation:
+    binding: CoreHistoryBinding
+    native: object
+
+    def observe_phase(self, acquire, *, cursor=None):
+        with admitted_history(self.binding):
+            return self.native.observe_phase(acquire, cursor=cursor)
+
+    def close(self):
+        self.native.close()
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryBoundResourceReadOwner:
+    binding: CoreHistoryBinding
+    native: object
+
+    def read_current(self, request):
+        try:
+            # The logical owner spans effects; external history custody belongs
+            # only to each fixed acquisition and its complete native cleanup.
+            with admitted_history(self.binding):
+                return self.native.read_current(request)
+        except BaseException:
+            self.native.close()
+            raise
+
+    def close(self):
+        self.native.close()
+
+    def execute_command(self, command, *, environment):
+        try:
+            with admitted_history(self.binding):
+                return self.native.execute_command(command, environment=environment)
+        except BaseException:
+            self.native.close()
+            raise
+
+    def discard_retained_facts(self):
+        self.native.discard_retained_facts()
 
 
 @dataclass(frozen=True, slots=True)
 class HistoryBoundPreparationReader:
     binding: CoreHistoryBinding
     native: object
+
+    def observe_current(self, *, cursor=None):
+        with admitted_history(self.binding):
+            return self.native.observe_current(cursor=cursor)
+
+    def observe_phase(self, acquire, *, cursor=None):
+        with admitted_history(self.binding):
+            return self.native.observe_phase(acquire, cursor=cursor)
 
     def read(self, *, cursor=None, max_events=512, runtime_only=False):
         with admitted_history(self.binding):

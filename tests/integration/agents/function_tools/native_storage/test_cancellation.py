@@ -17,6 +17,9 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
+from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+    SelectedFunctionToolCurrentness,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
@@ -41,7 +44,6 @@ from branespace.app.services.computer_executions.custody.gates import (
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import test_profile
@@ -176,6 +178,37 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         self.assertEqual(cancellation.state, "revoked", cancellation.reason_code)
         self.assert_cancelled(terminal)
 
+    def test_live_cancellation_consumes_its_acquired_turn_facts(self):
+        lifecycle = SelectedFunctionToolCurrentness.lifecycle
+        require_turn = FunctionToolRunCurrentness._require_turn_current
+        acquired, consumed = [], []
+
+        def inspect(selected, source, **values):
+            status, rows = lifecycle(selected, source, **values)
+            if (selected is not source._selected
+                    and values["phase"] is Phase.CANCELLATION_TRANSACTION and rows is not None):
+                acquired.append((selected, values["storage_phase"], rows))
+            return status, rows
+
+        def validate(source, **values):
+            selected = values.get("persistence")
+            if selected is not None and selected is not source._selected:
+                self.assertTrue(acquired, "cancellation has no acquired private turn")
+                owner, phase, rows = acquired[-1]
+                self.assertIs(selected, owner)
+                self.assertIs(values["phase"], phase)
+                self.assertIs(values.get("rows"), rows)
+                consumed.append(rows)
+            return require_turn(source, **values)
+
+        with (
+            patch.object(SelectedFunctionToolCurrentness, "lifecycle", inspect),
+            patch.object(FunctionToolRunCurrentness, "_require_turn_current", validate),
+        ):
+            self.assert_cancelled(self.run_cancellation()[0])
+        self.assertTrue(consumed)
+        self.assertEqual(len(consumed), len(acquired))
+
     def assert_cancelled(self, terminal):
         self.assertEqual(terminal.state, "cancelled", terminal.reason_code)
         self.assertEqual(len(self.signals), 1)
@@ -221,7 +254,10 @@ class SelectedCancellationContract(SelectedWorkerFixture):
             view = values["currentness"]
             self.assertIs(type(view), live_cancellation._FunctionToolLiveCancellationCurrentness)
             source = view._source
-            arguments = dict(job=source._job, run=source._run, delegation=source._delegation)
+            arguments = dict(
+                job=source._job, run=source._run, delegation=source._delegation,
+                storage_phase=None,
+            )
             for phase in (Phase.TERMINAL_TRANSACTION, Phase.TERMINAL_READBACK):
                 self.assertIs(
                     view.inspect_lifecycle_currentness(phase=phase, **arguments),
@@ -259,20 +295,30 @@ class SelectedCancellationContract(SelectedWorkerFixture):
 
     def test_revocation_rollback_sends_no_signal_and_allows_a_fresh_attempt(self):
         compose = live_cancellation._compose_sequential_agent_run_cancellation
+        rolled_back = []
 
         def attempt(control, turn):
             self.request_turn_cancellation(turn)
 
             def rollback(**values):
                 cancellation = compose(**values)
-                store = cancellation._delegations
-                compare = store.compare_and_set
+                original = cancellation._write_storage
 
-                def changed(**arguments):
-                    compare(**arguments)
-                    raise RuntimeError("synthetic cancellation rollback")
+                @contextmanager
+                def failed_writer():
+                    with original() as (phase, scope):
+                        store = phase.session.sequential_delegations
+                        compare = store.compare_and_set
 
-                store.compare_and_set = changed
+                        def changed(**arguments):
+                            compare(**arguments)
+                            rolled_back.append(True)
+                            raise RuntimeError("synthetic cancellation rollback")
+
+                        with patch.object(store, "compare_and_set", changed):
+                            yield phase, scope
+
+                cancellation._write_storage = failed_writer
                 return cancellation
 
             with patch.object(
@@ -284,6 +330,7 @@ class SelectedCancellationContract(SelectedWorkerFixture):
             return self.cancel_once(control, turn)
 
         self.assert_cancelled(self.run_cancellation(attempt)[0])
+        self.assertEqual(rolled_back, [True])
 
     def test_lost_revocation_acknowledgement_does_not_signal_or_revoke_again(self):
         compose = live_cancellation._compose_sequential_agent_run_cancellation
@@ -294,8 +341,7 @@ class SelectedCancellationContract(SelectedWorkerFixture):
 
             def uncertain(**values):
                 cancellation = compose(**values)
-                manager = cancellation._transactions
-                original = manager.transaction
+                original = cancellation._write_storage
 
                 @contextmanager
                 def lost_commit():
@@ -306,7 +352,7 @@ class SelectedCancellationContract(SelectedWorkerFixture):
                         "synthetic lost revocation acknowledgement"
                     )
 
-                manager.transaction = lost_commit
+                cancellation._write_storage = lost_commit
                 return cancellation
 
             with patch.object(
@@ -413,23 +459,26 @@ class PostgreSQLCancellationTests(SelectedCancellationContract, unittest.TestCas
         self.assert_cancelled(self.run_cancellation(attempt)[0])
         self.assertEqual(reached, [True])
 
-    def test_cancellation_composition_refuses_a_foreign_transaction_participant(self):
-        compose = live_cancellation._compose_sequential_agent_run_cancellation
+    def test_cancellation_inspection_refuses_a_foreign_transaction_participant(self):
+        inspect = live_cancellation._FunctionToolLiveCancellationCurrentness.inspect_lifecycle_currentness
         checked = []
 
-        def inspect(**values):
-            view = values["currentness"]
+        def foreign_participant(view, **values):
             self.assertIsNot(view._selected.storage, view._source._selected.storage)
+            phase = values["storage_phase"]
+            self.assertIs(phase.owner, view._selected.storage)
             with (
                 self.reopen().session() as foreign,
-                patch.object(view._selected.storage, "runtime", foreign.runtime),
-                self.assertRaises(TransactionScopeError),
+                patch.object(phase.session, "runtime", foreign.runtime),
             ):
-                compose(**values)
+                self.assertIs(inspect(view, **values), SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
             checked.append(True)
-            return compose(**values)
+            return inspect(view, **values)
 
-        with patch.object(live_cancellation, "_compose_sequential_agent_run_cancellation", inspect):
+        with patch.object(
+            live_cancellation._FunctionToolLiveCancellationCurrentness,
+            "inspect_lifecycle_currentness", foreign_participant,
+        ):
             self.assert_cancelled(self.run_cancellation()[0])
         self.assertEqual(checked, [True])
 
@@ -438,16 +487,22 @@ class PostgreSQLCancellationTests(SelectedCancellationContract, unittest.TestCas
             live_cancellation._FunctionToolLiveCancellationCurrentness.inspect_lifecycle_currentness
         )
         checked = []
+        require_grants = FunctionToolRunCurrentness._require_model_grants
 
         def independent(view, **values):
-            grants = view._source._selected.storage.scoped_permissions
-            with patch.object(
-                grants,
-                "get_current_with_event_revision",
-                side_effect=AssertionError("cancellation read the Run thread's writer"),
-            ):
+            thread = get_ident()
+
+            def own_phase(source, *, phase, persistence=None, **arguments):
+                if get_ident() == thread and source is view._source:
+                    self.assertIs(persistence, view._selected)
+                    self.assertIs(phase, values["storage_phase"])
+                    self.assertIs(phase.owner, view._selected.storage)
+                    self.assertIsNot(phase.owner, source._selected.storage)
+                    checked.append(True)
+                return require_grants(source, phase=phase, persistence=persistence, **arguments)
+
+            with patch.object(FunctionToolRunCurrentness, "_require_model_grants", own_phase):
                 result = inspect(view, **values)
-            checked.append(True)
             return result
 
         with patch.object(

@@ -19,6 +19,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.runtime.initialization import read_core_store_identity
 from branespace.data_layer.sqlite.runtime.locks import FileLock, file_lock
 from branespace.data_layer.sqlite.runtime.schema import SCHEMA, SCHEMA_CHECKSUM, runtime_authorizer
+from branespace.data_layer.sqlite.transactions.native import _SQLiteRuntimeLease
 from branespace.kernel.ports.substrate.namespace import (
     NamespaceAdmissionError,
     NamespaceStamp,
@@ -218,6 +219,17 @@ def _require_sqlite_session(namespace, session):
     return connection
 
 
+def _require_runtime_guard(connection):
+    if type(connection) is _SQLiteRuntimeLease:
+        # Keep the selected owner's stronger lease/thread/settings guard intact.
+        # Replacing it is a native escape and deliberately retires the transport.
+        connection.require_runtime_profile()
+    elif type(connection) is sqlite3.Connection:
+        connection.set_authorizer(runtime_authorizer)
+    else:
+        raise NamespaceAdmissionError("Managed admission requires its exact runtime connection.")
+
+
 class SQLiteManagedOperator:
     """Explicit same-user captain custody; never claims the service owner lock."""
 
@@ -237,7 +249,7 @@ class SQLiteManagedOperator:
         connection = _require_sqlite_session(self._namespace, session)
         with file_lock(self._namespace._barrier_path, shared=True):
             self._require_open()
-            connection.set_authorizer(runtime_authorizer)
+            _require_runtime_guard(connection)
             current, phase = self._namespace._state(connection)
             require_admission(current=current, expected=self.stamp, phase=phase)
             identity = id(connection)
@@ -268,14 +280,30 @@ class SQLiteManagedService:
         self._owner = owner
         self._admitted_connections: set[int] = set()
 
-    @contextmanager
     def admission(self, session):
+        return self._admission(session)
+
+    def _fixed_admission(self, session, acquisition):
+        return self._admission(session, acquisition)
+
+    def _admission_state(self, session, acquisition):
+        if acquisition is not None:
+            from branespace.data_layer.agent_custody.managed.namespace import fixed_namespace_state
+
+            return fixed_namespace_state(acquisition, self, session)
+        return self._namespace._state(session._connection)
+
+    @contextmanager
+    def _admission(self, session, acquisition=None):
         connection = _require_sqlite_session(self._namespace, session)
         self._owner.require_active()
         with file_lock(self._namespace._barrier_path, shared=True):
             self._owner.require_active()
-            connection.set_authorizer(runtime_authorizer)
-            current, phase = self._namespace._state(connection)
+            if acquisition is None:
+                _require_runtime_guard(connection)
+            else:
+                acquisition.require_runtime_guard(self, session)
+            current, phase = self._admission_state(session, acquisition)
             require_admission(current=current, expected=self.stamp, phase=phase)
             identity = id(connection)
             if identity in self._admitted_connections:
@@ -286,12 +314,22 @@ class SQLiteManagedService:
             finally:
                 self._admitted_connections.discard(identity)
 
-    def validate_transaction(self, session, scope) -> None:
+    def validate_transaction(self, session, scope):
+        self._validate_transaction(session, scope)
+
+    def _fixed_validate_transaction(self, session, scope, acquisition):
+        self._validate_transaction(session, scope, acquisition)
+
+    def _validate_transaction(self, session, scope, acquisition=None):
         if id(session._connection) not in self._admitted_connections:
             raise NamespaceAdmissionError("Current authority requires active managed admission.")
-        session.require_participants(scope)
+        if acquisition is None:
+            session.require_participants(scope)
+        else:
+            session._require_read_participants()
+            session.transactions.require_active_for_connection(scope, connection=session._connection)
         self._owner.require_active()
-        current, phase = self._namespace._state(session._connection)
+        current, phase = self._admission_state(session, acquisition)
         require_admission(current=current, expected=self.stamp, phase=phase)
 
     def close(self) -> None:

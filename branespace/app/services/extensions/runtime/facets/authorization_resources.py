@@ -13,12 +13,10 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
     OAuthProtectedResourceCompatibility,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     digest,
-    value_digest,
 )
 
 
@@ -41,14 +39,10 @@ class AuthorizationResourceRuntimeFacet:
 
     @property
     def digest(self):
-        return value_digest(
-            OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID + ".activated",
-            {
-                "descriptor_digest": self.descriptor.digest,
-                "provider_plugin_id": self.plugin_id,
-                "activated_manifest_digest": self.activated_manifest_digest,
-                "runtime_artifact_revision": self.runtime_artifact_revision,
-            },
+        return self.descriptor.activated_digest(
+            provider_plugin_id=self.plugin_id,
+            activated_manifest_digest=self.activated_manifest_digest,
+            runtime_artifact_revision=self.runtime_artifact_revision,
         )
 
 

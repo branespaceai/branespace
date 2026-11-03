@@ -7,6 +7,7 @@ from contextlib import contextmanager
 
 from pyodbc import Connection, Error
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import read_approval_snapshot
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.data_layer.sqlserver.database.statements import execute as native_execute
 from branespace.data_layer.sqlserver.database.statements import row as native_row
@@ -17,6 +18,7 @@ from branespace.data_layer.sqlserver.sequential.challenges import (
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.tools.agent.authority.approvals import (
@@ -121,6 +123,12 @@ class SQLServerToolOperationApprovalStore:
     def get_by_id(self, approval_id: str) -> ToolOperationApproval | None:
         require_correlation_id(approval_id)
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
+            acquired = read_approval_snapshot(
+                self, approval_id, dialect="sqlserver", implementations=_APPROVAL_READERS,
+                lineage_sql=_APPROVAL_LINEAGE_SQL,
+            )
+            if acquired is not NotImplemented:
+                return acquired
             canonical, latest, first = self._lineage(approval_id)
             row = native_row(
                 self._connection,
@@ -353,13 +361,7 @@ class SQLServerToolOperationApprovalStore:
         rows = native_rows(
             self._connection,
             (
-                "SELECT id, payload_json FROM events WHERE source = 'kernel.agent_tools' AND "
-                "event_type = 'kernel.agent_tool.operation_approval.transitioned' AND (CASE "
-                "WHEN (LEN((([__core__].core_json_scalar(payload_json,N'$',N'approval_id',N'1')"
-                " COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                "([__core__].core_json_scalar(payload_json,N'$',N'approval_id',N'1') COLLATE "
-                "Latin1_General_100_BIN2_UTF8) END) = %(1)s ORDER BY sequence OFFSET 0 ROWS "
-                "FETCH NEXT 4 ROWS ONLY"
+                _APPROVAL_LINEAGE_SQL
             ),
             (approval_id,),
         )
@@ -441,6 +443,16 @@ class SQLServerToolOperationApprovalStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary(), self._transactions.savepoint():
             yield
 
@@ -885,3 +897,15 @@ class SQLServerToolDelegationStore:
         self._tx.require_active_for_connection(scope, connection=self._db)
         with self._tx.savepoint():
             yield
+
+
+_APPROVAL_LINEAGE_SQL = (
+    "SELECT id, payload_json FROM events WHERE source = 'kernel.agent_tools' AND event_type = "
+    "'kernel.agent_tool.operation_approval.transitioned' AND (CASE WHEN "
+    "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'approval_id',N'1') COLLATE "
+    "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+    "([__core__].core_json_scalar(payload_json,N'$',N'approval_id',N'1') COLLATE "
+    'Latin1_General_100_BIN2_UTF8) END) = %(1)s ORDER BY sequence OFFSET 0 ROWS FETCH NEXT 4 ROWS '
+    'ONLY'
+)
+_APPROVAL_READERS = graph_reader_implementations(SQLServerToolOperationApprovalStore, SQLServerBraneStore)

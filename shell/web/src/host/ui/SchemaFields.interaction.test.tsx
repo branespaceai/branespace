@@ -16,12 +16,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(schema: JsonValue, initial: Record<string, JsonValue> = {}) {
+function mount(schema: JsonValue, initial: Record<string, JsonValue> = {}, showDefaultHints = false) {
   const [values, setValues] = createSignal(initial);
   const changed = vi.fn((next: Record<string, JsonValue>) => setValues(next));
   const host = document.createElement("div");
   document.body.append(host);
-  disposers.push(render(() => <SchemaFields schema={schema} values={values()} onChange={changed} />, host));
+  disposers.push(render(() => <SchemaFields schema={schema} values={values()} onChange={changed} showDefaultHints={showDefaultHints} />, host));
   return { host, values, changed };
 }
 
@@ -111,6 +111,27 @@ test("rendering uses caller values without applying schema defaults or interpret
   endpoint.dispatchEvent(new Event("input", { bubbles: true }));
   expect(values()).toEqual({ endpoint: "Chosen value", display_name: "Saved value", retained: "unrelated value" });
   expect(host.textContent).not.toContain("Server URL");
+});
+
+test("default hints display declared values without submitting them or replacing explicit values", () => {
+  const { host, values, changed } = mount({ properties: {
+    endpoint: { type: "string", default: "http://127.0.0.1:11434" },
+    budget: { type: "integer", default: 8 },
+    zero: { type: "number", default: 0 },
+    custom: { type: "string", default: "Suggested" },
+    unset: { type: "string" },
+  } }, { custom: "Saved" }, true);
+  expect(input(host, "Endpoint").placeholder).toBe("Default: http://127.0.0.1:11434");
+  expect(input(host, "Budget").placeholder).toBe("Default: 8");
+  expect(input(host, "Zero").placeholder).toBe("Default: 0");
+  expect(input(host, "Unset").placeholder).toBe("");
+  expect(input(host, "Endpoint").value).toBe("");
+  expect(input(host, "Budget").value).toBe("");
+  expect(input(host, "Custom").value).toBe("Saved");
+  expect(changed).not.toHaveBeenCalled();
+  input(host, "Custom").value = "Edited";
+  input(host, "Custom").dispatchEvent(new Event("input", { bubbles: true }));
+  expect(values()).toEqual({ custom: "Edited" });
 });
 
 test("declared multiline defaults stay inherited until edited and reset removes only the override", () => {

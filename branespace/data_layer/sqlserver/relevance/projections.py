@@ -313,6 +313,7 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
                     f"relevance_host_projection_abandonments abandoned WHERE abandoned.job_id = "
                     f"jobs.id ) AND NOT EXISTS ( SELECT 1 FROM "
                     f"relevance_host_projection_coordination frozen WHERE "
+                    f"frozen.source_coordinate_key=coordination.source_coordinate_key AND "
                     f"frozen.lifecycle_state = 'outcome_unknown' AND NOT EXISTS ( SELECT 1 FROM "
                     f"relevance_host_projection_abandonments abandoned WHERE abandoned.job_id = "
                     f"frozen.job_id ) AND (CASE WHEN CONVERT(varbinary(max),frozen.source_author"
@@ -400,7 +401,9 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
                 "ary(max),%(7)s) THEN 0 WHEN jobs.job_type IS NULL OR %(7)s IS NULL THEN "
                 "NULL ELSE 1 END)=0 AND jobs.state IN ('queued', 'running') ) AND NOT "
                 "EXISTS ( SELECT 1 FROM relevance_host_projection_coordination frozen "
-                "WHERE frozen.lifecycle_state = 'outcome_unknown' AND NOT EXISTS ( SELECT "
+                "WHERE frozen.source_coordinate_key="
+                "relevance_host_projection_coordination.source_coordinate_key AND "
+                "frozen.lifecycle_state = 'outcome_unknown' AND NOT EXISTS ( SELECT "
                 "1 FROM relevance_host_projection_abandonments abandoned WHERE "
                 "abandoned.job_id = frozen.job_id ) AND (CASE WHEN "
                 "CONVERT(varbinary(max),frozen.source_authority_id)=CONVERT(varbinary(max),"
@@ -707,6 +710,8 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
                     "UPDATE relevance_host_projection_coordination SET lifecycle_state = "
                     "'invalidated', readiness_state = 'unavailable', invalidated_at = "
                     "%(1)s, updated_at = %(2)s WHERE lifecycle_state = 'promoted' AND "
+                    "source_coordinate_key=[__core__].core_scoped_grant_coordinate("
+                    "%(3)s,%(4)s,%(5)s,N'relevance.projection.source',N'v1') AND "
                     "(CASE WHEN CONVERT(varbinary(max),source_authority_id)=CONVERT(varbina"
                     "ry(max),%(3)s) THEN 0 WHEN source_authority_id IS NULL OR %(3)s IS "
                     "NULL THEN NULL ELSE 1 END)=0 AND (CASE WHEN "
@@ -762,6 +767,9 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
                 raise RelevanceHostProjectionValidationError(
                     "host relevance projection promotion lost its exact fence."
                 )
+            from branespace.data_layer.sqlserver.models.artifacts import SQLServerVectorArtifacts
+
+            SQLServerVectorArtifacts(self._connection).promote(current.job_id)
             record = record_from_row(row)
             return record
 

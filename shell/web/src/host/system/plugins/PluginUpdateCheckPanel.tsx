@@ -11,6 +11,12 @@ export function PluginUpdateBatchDialog(props: {
   readonly state: PluginUpdateBatchState;
   readonly onConfirm: () => void;
   readonly onClose: () => void;
+  readonly lifecycleError?: string;
+  readonly lifecycleStatus?: string;
+  readonly verificationAvailable?: boolean;
+  readonly verificationBusy?: boolean;
+  readonly onVerify?: () => void;
+  readonly onInspect?: (pluginId: string) => void;
 }) {
   const reviewing = () => props.state.phase === "review";
   const running = () => props.state.phase === "running";
@@ -18,6 +24,15 @@ export function PluginUpdateBatchDialog(props: {
     description="Update the selected local releases, then finish setup once."
     closeLabel={running() ? "Stop remaining updates" : "Close plugin updates"} onClose={props.onClose}
     footer={<div class="plugin-detail-dialog__footer">
+      <Show when={props.state.phase === "stopped" && props.verificationAvailable}>
+        <Button variant="secondary" disabled={props.verificationBusy} onClick={props.onVerify}>
+          {props.verificationBusy ? "Verifying runtime…" : "Retry runtime verification"}
+        </Button>
+      </Show>
+      <Show when={props.state.phase === "stopped" && props.state.interruptedPluginId && props.onInspect}>
+        <Button variant="secondary" disabled={props.verificationBusy}
+          onClick={() => props.onInspect?.(props.state.interruptedPluginId!)}>Review plugin</Button>
+      </Show>
       <Button variant={reviewing() || running() ? "quiet" : "primary"} onClick={props.onClose} disabled={running() && props.state.stopRequested}>
         {reviewing() ? "Cancel" : running() ? props.state.stopRequested ? "Stopping…" : "Stop remaining updates" : "Done"}
       </Button>
@@ -25,8 +40,13 @@ export function PluginUpdateBatchDialog(props: {
     </div>}>
     <p>These releases are available from configured local sources. Previously enabled plugins will be enabled again, and previously active plugins will be activated again. Disabled plugins will stay disabled.</p>
     <Show when={reviewing()}><UiAlert severity="warning">Activation may apply plugin migrations. Branespace may reconnect more than once. Stopping leaves completed changes applied; it does not roll them back.</UiAlert></Show>
-    <Show when={props.state.message}>{(message) => <UiAlert role="status"
-      severity={props.state.phase === "stopped" ? "warning" : props.state.phase === "complete" ? "success" : "info"}>{message()}</UiAlert>}</Show>
+    <Show when={props.state.phase === "stopped" ? props.lifecycleError ?? props.lifecycleStatus ?? props.state.message : props.state.message}>{(message) => <UiAlert role="status"
+      severity={props.state.phase === "stopped" ? "warning" : props.state.phase === "complete" ? "success" : "info"}>
+      {message()}
+      <Show when={props.state.phase === "stopped" && (props.lifecycleError || props.lifecycleStatus)}>
+        <p>Remaining updates are stopped. No command was retried.</p>
+      </Show>
+    </UiAlert>}</Show>
     <UiKeyValueTable label="Reviewed plugin updates">
       <For each={props.state.items}>{(item) => <tr>
         <th scope="row">{item.plugin.name}</th><td>

@@ -23,9 +23,12 @@ export function createNotificationCenterController(options: {
   const [notificationError, setNotificationError] = createSignal<string>();
   const [workError, setWorkError] = createSignal<string>();
   const [attentionError, setAttentionError] = createSignal<string>();
+  const [attentionMessage, setAttentionMessage] = createSignal<string>();
+  const [bulkAction, setBulkAction] = createSignal<"read" | "dismiss">();
+  const [bulkCount, setBulkCount] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set());
-  const [includeDismissed, setIncludeDismissed] = createSignal(false);
+  const [filter, setFilter] = createSignal<"all" | "unread" | "dismissed">("all");
   const [before, setBefore] = createSignal<string>();
   const [cursor, setCursor] = createSignal<string>();
   const [visible, setVisible] = createSignal(!document.hidden);
@@ -50,6 +53,7 @@ export function createNotificationCenterController(options: {
       generation++; currentOperations = operations;
       for (const mutation of mutations) mutation.abort();
       attention.clear(); setBusy(new Set<string>()); setNotifications(undefined); setWork(undefined);
+      setBulkAction(undefined); setBulkCount(0); setAttentionMessage(undefined);
       setBefore(undefined); setCursor(undefined); setAttentionError(undefined);
       unreadRevision = 0; setUnread({ count: undefined, unavailable: true });
     }
@@ -68,6 +72,9 @@ export function createNotificationCenterController(options: {
     const confirmed = attention.get(item.id);
     return confirmed && confirmed.revision > item.revision ? confirmed : item;
   }
+  function matchesFilter(item: LocalNotification): boolean {
+    return filter() === "dismissed" ? !!item.dismissedAt : !item.dismissedAt && (filter() !== "unread" || !item.readAt);
+  }
   function refresh(): Promise<void> {
     if (!active()) return Promise.resolve();
     if (inflight) { refreshQueued = true; return inflight; }
@@ -84,18 +91,19 @@ export function createNotificationCenterController(options: {
     const attempt = (async () => {
       const results = await Promise.allSettled([
         withDeadline(operations.listNotifications({ limit: detailed ? 50 : 1, before: detailed ? before() : undefined,
-          includeDismissed: detailed && includeDismissed(), signal: request.signal }), DEADLINE_MS, "Notification read"),
+          includeDismissed: false, attention: detailed && filter() !== "all" ? filter() as "unread" | "dismissed" : undefined,
+          signal: request.signal }), DEADLINE_MS, "Notification read"),
         detailed ? withDeadline(operations.listBackgroundWork({ cursor: cursor(), signal: request.signal }), DEADLINE_MS, "Background work read") : Promise.resolve(undefined),
       ]);
       if (!active() || ticket !== sequence || operations !== options.operations()) return;
       const [notices, jobs] = results;
-      if (readAttentionRevision === attentionRevision && busy().size === 0) {
+      if (readAttentionRevision === attentionRevision && busy().size === 0 && !bulkAction()) {
         if (notices.status === "fulfilled") {
           const page = notices.value;
           if (page.revision >= unreadRevision) {
             unreadRevision = page.revision;
             setUnread({ count: page.unreadCount, unavailable: false });
-            if (detailed) setNotifications({ ...page, items: page.items.map(retained).filter(item => includeDismissed() || !item.dismissedAt) });
+            if (detailed) setNotifications({ ...page, items: page.items.map(retained).filter(matchesFilter) });
             setNotificationError(undefined);
           }
         } else {
@@ -120,16 +128,16 @@ export function createNotificationCenterController(options: {
 
   async function changeAttention(item: LocalNotification, action: "read" | "dismiss") {
     const operations = options.operations();
-    if (!operations || busy().has(item.id) || disposed) return;
+    if (!operations || busy().has(item.id) || bulkAction() || disposed) return;
     const epoch = generation, request = new AbortController(); mutations.add(request);
     attentionRevision++;
-    setBusy(current => new Set(current).add(item.id)); setAttentionError(undefined);
+    setBusy(current => new Set(current).add(item.id)); setAttentionError(undefined); setAttentionMessage(undefined);
     try {
       const changed = await withDeadline(operations.changeNotificationAttention(item.id, action, request.signal), DEADLINE_MS, "Notification attention");
       if (disposed || epoch !== generation || operations !== options.operations()) return;
       attention.set(item.id, retained(changed));
       setNotifications(page => page ? { ...page, items: page.items.map(value => value.id === item.id ? retained(changed) : value)
-        .filter(value => includeDismissed() || !value.dismissedAt) } : page);
+        .filter(matchesFilter) } : page);
     } catch {
       if (!disposed && epoch === generation) setAttentionError("The attention change could not be confirmed. Refresh to inspect its saved state; no command was repeated.");
     } finally {
@@ -141,9 +149,39 @@ export function createNotificationCenterController(options: {
       }
     }
   }
+  async function changeAllAttention(action: "read" | "dismiss", throughRevision = notifications()?.revision) {
+    const operations = options.operations();
+    if (!operations || bulkAction() || busy().size || disposed || notificationError() || throughRevision === undefined) return;
+    const epoch = generation, request = new AbortController(); mutations.add(request);
+    stopRead(); attentionRevision++; setBulkAction(action); setBulkCount(0);
+    setAttentionError(undefined); setAttentionMessage(undefined);
+    let before: string | undefined;
+    try {
+      do {
+        const result = await withDeadline(operations.changeNotificationAttentionBatch({ action, throughRevision, before,
+          signal: request.signal }), 30_000, "Notification attention batch");
+        if (disposed || epoch !== generation || operations !== options.operations()) return;
+        setBulkCount(value => value + result.changedCount);
+        unreadRevision = Math.max(unreadRevision, result.revision);
+        setUnread({ count: result.unreadCount, unavailable: false });
+        before = result.nextCursor ?? undefined;
+      } while (before !== undefined);
+      setAttentionMessage(`${bulkCount()} ${bulkCount() === 1 ? "notification" : "notifications"} ${action === "read" ? "marked as read" : "dismissed"}.`);
+    } catch {
+      if (!disposed && epoch === generation) setAttentionError(
+        `The last change could not be confirmed. ${bulkCount()} ${bulkCount() === 1 ? "notification was" : "notifications were"} confirmed ${action === "read" ? "read" : "dismissed"} before it stopped. Refresh to check the inbox; no command was repeated.`);
+    } finally {
+      request.abort(); mutations.delete(request);
+      if (!disposed && epoch === generation) {
+        attentionRevision++; setBulkAction(undefined);
+        await refresh();
+      }
+    }
+  }
   function changePage(change: () => void) { stopRead(); change(); void refresh(); }
-  return { unread, notifications, work, notificationError, workError, attentionError, loading, busy, includeDismissed, before, cursor, refresh, changeAttention,
-    showDismissed(value: boolean) { changePage(() => { setIncludeDismissed(value); setBefore(undefined); setNotifications(undefined); }); },
+  return { unread, notifications, work, notificationError, workError, attentionError, attentionMessage, bulkAction, bulkCount,
+    loading, busy, filter, before, cursor, refresh, changeAttention, changeAllAttention,
+    filterNotifications(value: "all" | "unread" | "dismissed") { changePage(() => { setFilter(value); setBefore(undefined); setNotifications(undefined); }); },
     notificationPage(value?: string) { changePage(() => setBefore(value)); },
     workPage(value?: string) { changePage(() => setCursor(value)); },
   };

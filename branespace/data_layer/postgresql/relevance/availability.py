@@ -4,6 +4,12 @@ from dataclasses import dataclass
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.postgresql.transactions.observations import (
+    dml_observation as _observation,
+)
+from branespace.data_layer.postgresql.transactions.observations import (
+    pristine_dml as _eligible,
+)
 from branespace.kernel.ports.relevance.relevance_queries import RelevanceQueryOperationConflict
 
 
@@ -12,34 +18,6 @@ class _Revision:
     owner: object
     snapshot: str
     eligible: bool
-
-
-def _observation(connection):
-    return connection.execute(
-        """
-        SELECT pg_current_snapshot()::text AS snapshot,
-               current_setting('track_counts') = 'on' AS tracking,
-               (SELECT COALESCE(SUM(n_tup_ins+n_tup_upd+n_tup_del), 0)::bigint
-                FROM pg_stat_xact_all_tables) AS writes,
-               NOT has_schema_privilege(current_schema(), 'CREATE')
-               AND NOT EXISTS (
-                   SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                   WHERE n.nspname=current_schema() AND c.relkind='r'
-                     AND has_table_privilege(c.oid, 'TRUNCATE')
-               ) AS dml_only
-        """
-    ).fetchone()
-
-
-def _eligible(row):
-    return (
-        row is not None
-        and type(row["snapshot"]) is str
-        and row["tracking"] is True
-        and row["dml_only"] is True
-        and type(row["writes"]) is int
-        and row["writes"] == 0
-    )
 
 
 def capture(owner):

@@ -20,6 +20,10 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
+from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+    capture_validated_metadata,
+    matches_validated_metadata,
+)
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_AVAILABLE,
     MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
@@ -267,69 +271,28 @@ class _ModelEmbeddingStaticEvidence:
 class _PreparedModelEmbeddingDefinition:
     source_identities: tuple[tuple[str, str, str, str], ...]
     values: tuple[Any, ...]
-    snapshots: tuple[tuple[tuple[str, type, Any], ...], ...]
+    source_witness: tuple
+    value_witness: tuple
 
     @classmethod
     def capture(cls, static):
         values = (static.package, static.caller_reference, static.provider_reference)
-        snapshots = tuple(
-            tuple(
-                (item.name, type(value := getattr(record, item.name)), value)
-                for item in fields(record)
-                if item.name not in ("request_schema", "response_schema")
-            )
-            for record in values
-        )
-        if any(
-            not any(
-                kind is allowed
-                for allowed in (str, bool, type(None), CapabilityContractReferenceDirection)
-            )
-            and not (kind is tuple and all(type(item) is str for item in value))
-            for snapshot in snapshots
-            for _, kind, value in snapshot
-        ) or any(type(value) is not str for row in static.source_identities for value in row):
-            return None
-        return cls(static.source_identities, values, snapshots)
+        records = {record.manifest.id: record for record in static.source_records}
+        sources = tuple(records[plugin_id] for plugin_id, *_ in static.source_identities)
+        return cls(static.source_identities, values,
+                   capture_validated_metadata(sources), capture_validated_metadata(values))
 
     def resolve(self, records, plugin_ids):
-        # Independent primitive witnesses protect retained input/output DTOs.
+        # Initial admission validated complete contracts and their digests. Both
+        # input declarations and retained results must still match that graph.
         try:
-            identities = tuple(
-                (
-                    plugin_id,
-                    record.source_root,
-                    record.manifest_path,
-                    manifest_contract_digest(record.manifest),
-                )
-                for plugin_id in plugin_ids
-                for record in (records[plugin_id],)
-            )
-            if any(type(value) is not str for row in identities for value in row):
-                return None
-            if identities != self.source_identities:
-                return None
-            classes = (
-                DeclaredCapabilityContractPackage,
-                DeclaredCapabilityContractReference,
-                DeclaredCapabilityContractReference,
-            )
-            for record, expected_type, snapshot in zip(
-                self.values, classes, self.snapshots, strict=True
-            ):
-                if type(record) is not expected_type:
-                    return None
-                for name, kind, expected in snapshot:
-                    value = getattr(record, name)
-                    if type(value) is not kind or value != expected:
-                        return None
-            if not _contract_package_integrity_matches(self.values[0]):
-                return None
-            return (*self.values, identities)
+            if not matches_validated_metadata(
+                self.source_witness, tuple(records[plugin_id] for plugin_id in plugin_ids)
+            ) or not matches_validated_metadata(self.value_witness, self.values):
+                raise ValueError
+            return (*self.values, self.source_identities)
         except AttributeError, KeyError, TypeError, ValueError:
-            # Unsupported/drifted evidence follows the original validator and
-            # error ordering; it never refreshes the prepared definition.
-            return None
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
 
 
 def _resolve_model_embedding_static_evidence(
@@ -347,10 +310,9 @@ def _resolve_model_embedding_static_evidence(
     if (
         type(runtime_snapshot) is not PluginRuntimeLoadingResult
         or type(profile_scoped) is not bool
-        or (
-            _source_records is not None
-            and (not profile_scoped or type(_source_records) is not tuple)
-        )
+        or (_source_records is not None and type(_source_records) is not tuple)
+        or (_prepared_definition is not None
+            and type(_prepared_definition) is not _PreparedModelEmbeddingDefinition)
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     if profile_scoped:
@@ -535,22 +497,25 @@ def _resolve_model_embedding_static_evidence(
         else _exact_source_records(
             plugin_source_roots=plugin_source_roots,
             plugin_ids=plugin_ids,
+            _source_records=_source_records,
         )
     )
-    caller_record = source_records_by_id[caller_plugin_id]
-    provider_record = source_records_by_id[provider_plugin_id]
-    if (
-        manifest_contract_digest(caller_record.manifest) != caller_activation.manifest_digest
-        or manifest_contract_digest(provider_record.manifest) != provider_activation.manifest_digest
-    ):
-        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
-
     source_records = tuple(source_records_by_id.values())
     definition = (
         _prepared_definition.resolve(source_records_by_id, plugin_ids)
         if type(_prepared_definition) is _PreparedModelEmbeddingDefinition
         else None
     )
+    source_digests = (
+        {plugin_id: digest for plugin_id, _, _, digest in definition[3]}
+        if definition is not None else {
+            plugin_id: manifest_contract_digest(source_records_by_id[plugin_id].manifest)
+            for plugin_id in (caller_plugin_id, provider_plugin_id)
+        }
+    )
+    if (source_digests[caller_plugin_id] != caller_activation.manifest_digest
+            or source_digests[provider_plugin_id] != provider_activation.manifest_digest):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     if definition is None:
         catalog = declared_contract_catalog(source_records)
         if not catalog.structurally_valid():
@@ -855,14 +820,23 @@ def _exact_source_records(
     *,
     plugin_source_roots: tuple[Path, ...],
     plugin_ids: tuple[str, ...],
+    _source_records: tuple[SourcePluginRecord, ...] | None = None,
 ) -> dict[str, SourcePluginRecord]:
-    discovery = discover_source_plugins(plugin_source_roots)
+    candidates = (
+        discover_source_plugins(plugin_source_roots).records
+        if _source_records is None
+        else _source_records
+    )
     records: dict[str, SourcePluginRecord] = {}
     for plugin_id in dict.fromkeys(plugin_ids):
         record = _exact_one(
-            candidate for candidate in discovery.records if candidate.manifest.id == plugin_id
+            candidate for candidate in candidates if candidate.manifest.id == plugin_id
         )
-        if type(record) is not SourcePluginRecord:
+        if type(record) is not SourcePluginRecord or (
+            _source_records is not None
+            and record.source_root
+            not in tuple(str(Path(root).expanduser().resolve()) for root in plugin_source_roots)
+        ):
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         records[plugin_id] = record
     return records

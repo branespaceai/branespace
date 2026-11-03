@@ -73,7 +73,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
-from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.events import CanonicalEventAppend, EventAppender
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 _TERMINAL_EVENT_TYPES = {
@@ -258,17 +258,23 @@ def record_model_invocation_started_event(
     return _record_model_event(
         app_home=app_home,
         runtime_snapshot=runtime_snapshot,
-        record=record_model_invocation_started_event_in_current_transaction,
-        context=context,
+        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE, actor_id=context.caller_plugin_id,
+        payload=_started_event_payload(context),
         readback_error="model-inference started fact readback is uncertain.",
     )
 
 
 def record_model_invocation_started_event_in_current_transaction(
-    *,
-    events: EventAppender,
-    context: ModelInvocationEventContext,
+    *, events: EventAppender, context: ModelInvocationEventContext, scope=None,
 ) -> Event:
+    return _append_model_event(
+        events=events, scope=scope, event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        actor_id=context.caller_plugin_id, source=MODEL_INVOCATION_EVENT_SOURCE,
+        payload=_started_event_payload(context),
+    )
+
+
+def _started_event_payload(context):
     payload = model_invocation_started_payload(
         invocation_id=context.invocation_id,
         command_name=context.command_name,
@@ -288,12 +294,7 @@ def record_model_invocation_started_event_in_current_transaction(
         payload_persisted=False,
         response_data_persisted=False,
     )
-    return events.append(
-        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
-        actor_id=context.caller_plugin_id,
-        source=MODEL_INVOCATION_EVENT_SOURCE,
-        payload=payload,
-    )
+    return payload
 
 
 def record_model_invocation_terminal_event(
@@ -307,22 +308,23 @@ def record_model_invocation_terminal_event(
     response_error: str | None,
     runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event:
+    payload = _terminal_event_payload(
+        context=context, terminal_state=terminal_state, terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type, provider_error_reason=provider_error_reason,
+        response_error=response_error,
+    )
     return _record_model_event(
         app_home=app_home,
         runtime_snapshot=runtime_snapshot,
-        record=record_model_invocation_terminal_event_in_current_transaction,
-        context=context,
-        terminal_state=terminal_state,
-        terminal_reason=terminal_reason,
-        provider_error_type=provider_error_type,
-        provider_error_reason=provider_error_reason,
-        response_error=response_error,
+        event_type=_TERMINAL_EVENT_TYPES[terminal_state], actor_id=context.caller_plugin_id,
+        payload=payload,
         readback_error="model-inference terminal fact readback is uncertain.",
     )
 
 
 def _record_model_event(
-    *, app_home, runtime_snapshot, record, readback_error, wait_for_locks=True, **values
+    *, app_home, runtime_snapshot, event_type, actor_id, payload, readback_error,
+    source=MODEL_INVOCATION_EVENT_SOURCE, wait_for_locks=True,
 ):
     if not isinstance(runtime_snapshot, PluginRuntimeLoadingResult):
         raise ValueError("Model invocation runtime is unavailable.")
@@ -333,27 +335,18 @@ def _record_model_event(
         or type(publication.history) is not CoreHistoryAdmission
     ):
         raise ValueError("Model invocation storage identity is unavailable.")
-    history = publication.history
-    committed = False
+    command = CanonicalEventAppend(publication.history, event_type, actor_id, source, payload)
     try:
-        with publication.storage_provider.session(wait_for_locks=wait_for_locks) as session:
-            with session.transaction() as scope:
-                session.require_participants(scope)
-                session.history.require_current(history, scope=scope)
-                written = record(events=session.events, **values)
-                session.history.require_current(history, scope=scope)
-            committed = True
-            with session.read_snapshot():
-                session.history.require_current(history)
-                return _confirm_event(
-                    events=session.events, written=written, readback_error=readback_error
-                )
-    except TransactionOutcomeUnknownError:
-        raise
-    except Exception as exc:
-        if committed:
-            raise TransactionOutcomeUnknownError(readback_error) from exc
-        raise
+        event = publication.storage_provider.append_canonical_event(
+            command, wait_for_locks=wait_for_locks
+        )
+        if type(event) is not Event or (
+            event.event_type, event.actor_id, event.source, event.payload
+        ) != (command.event_type, command.actor_id, command.source, command.payload):
+            raise TransactionOutcomeUnknownError("Model event command returned no exact result.")
+        return event
+    except TransactionOutcomeUnknownError as error:
+        raise TransactionOutcomeUnknownError(readback_error) from error
 
 
 def record_bound_inference_trace(prepared, result):
@@ -372,41 +365,40 @@ def record_bound_inference_trace(prepared, result):
         app_home=result.app_home,
         runtime_snapshot=prepared.runtime_loading_result,
         wait_for_locks=False,
-        record=lambda *, events: events.append(
-            event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-            actor_id=result.caller_plugin_id,
-            source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-            payload=trace_payload_from_result(result),
-        ),
+        event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+        actor_id=result.caller_plugin_id,
+        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+        payload=trace_payload_from_result(result),
         readback_error="model-inference trace readback is uncertain.",
     )
 
 
-def _confirm_event(
-    *,
-    events: EventAppender,
-    written: Event,
-    readback_error: str,
-) -> Event:
-    try:
-        readback = events.get_event(written.id)
-    except Exception as exc:
-        raise TransactionOutcomeUnknownError(readback_error) from exc
-    if readback != written:
-        raise TransactionOutcomeUnknownError(readback_error)
-    return readback
+def _append_model_event(*, events, scope, **fields):
+    if scope is None:
+        return events.append(**fields)
+    return events.append_in_current_transaction(scope=scope, **fields)
 
 
 def record_model_invocation_terminal_event_in_current_transaction(
-    *,
-    events: EventAppender,
-    context: ModelInvocationEventContext,
-    terminal_state: str,
-    terminal_reason: str,
-    provider_error_type: str | None,
-    provider_error_reason: str | None,
-    response_error: str | None,
+    *, events: EventAppender, context: ModelInvocationEventContext,
+    terminal_state: str, terminal_reason: str, provider_error_type: str | None,
+    provider_error_reason: str | None, response_error: str | None, scope=None,
 ) -> Event:
+    payload = _terminal_event_payload(
+        context=context, terminal_state=terminal_state, terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type, provider_error_reason=provider_error_reason,
+        response_error=response_error,
+    )
+    return _append_model_event(
+        events=events, scope=scope, event_type=_TERMINAL_EVENT_TYPES[terminal_state],
+        actor_id=context.caller_plugin_id, source=MODEL_INVOCATION_EVENT_SOURCE, payload=payload,
+    )
+
+
+def _terminal_event_payload(
+    *, context, terminal_state, terminal_reason, provider_error_type,
+    provider_error_reason, response_error,
+):
     _validate_terminal_metadata(
         terminal_reason=terminal_reason,
         provider_error_type=provider_error_type,
@@ -437,12 +429,7 @@ def record_model_invocation_terminal_event_in_current_transaction(
         payload_persisted=False,
         response_data_persisted=False,
     )
-    return events.append(
-        event_type=_TERMINAL_EVENT_TYPES[terminal_state],
-        actor_id=context.caller_plugin_id,
-        source=MODEL_INVOCATION_EVENT_SOURCE,
-        payload=payload,
-    )
+    return payload
 
 
 def _response_schema_id(request_schema_id: str) -> str:

@@ -34,8 +34,8 @@ def refresh_approval(owner):
     if expiry := owner._pending_expiry(pending):
         return owner._terminate(expiry, "approval_expired")
     try:
-        with owner._journal._transaction() as scope:
-            owner._require_pending(pending, scope=scope)
+        with owner._journal._transaction() as phase:
+            owner._require_pending(pending, phase=phase, scope=phase.scope)
     except FunctionToolAdmissionError:
         # Revalidation can cross the original deadline. Keep that distinct
         # from a changed binding; neither outcome permits dispatch.

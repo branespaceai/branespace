@@ -90,7 +90,7 @@ class OAuthMetadataProviderTests(unittest.TestCase):
                 manifest=manifest,
                 runtime_artifact_revision=revision,
             )
-        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+        from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
             SQLiteConversationStorageProvider,
         )
 

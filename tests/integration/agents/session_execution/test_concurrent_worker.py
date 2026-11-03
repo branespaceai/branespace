@@ -28,8 +28,10 @@ from tests.support.agents.runs.session_service import (
 class _ControlledModelCalls:
     """Canonical test Run facts with a separately controlled wait for each call."""
 
-    def __init__(self, home):
+    def __init__(self, home, *, storage_provider=None, before_wait=lambda: None):
         self.home = home
+        self.storage_provider = storage_provider
+        self.before_wait = before_wait
         self.started = [Event() for _ in range(6)]
         self.release = [Event() for _ in range(6)]
         self.lock = Lock()
@@ -39,9 +41,12 @@ class _ControlledModelCalls:
 
     def invoke(self, **arguments):
         index = int(arguments["request_payload"]["goal"][0]["text"])
-        command = _SuccessfulAgentRunCommand(app_home=self.home)
+        command = _SuccessfulAgentRunCommand(
+            app_home=self.home, storage_provider=self.storage_provider
+        )
 
         def controlled_wait():
+            self.before_wait()
             self.started[index].set()
             if not self.release[index].wait(10):
                 raise AssertionError("Controlled model call was not released.")
@@ -69,6 +74,7 @@ class ConcurrentSessionWorkerTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.service, self.preset_id, self.revision = configured_service(Path(self.directory.name))
+        self.addCleanup(self.service.close)
         self.command = _ControlledModelCalls(self.service.app_home)
         self.app = route_app(AppAgentSessionEndpoint(service=self.service, worker=None))
 

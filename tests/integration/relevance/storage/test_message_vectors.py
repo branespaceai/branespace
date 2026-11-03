@@ -13,6 +13,7 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
     record_message_graph_in_current_transaction,
 )
 from branespace.app.services.agents.conversations.messages.storage import registry_for
+from branespace.data_layer.relevance.vectors.artifact_values import artifact_value
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
@@ -42,6 +43,8 @@ from tests.integration.relevance.storage.fixture import (
     PostgreSQLVectorFixture,
     SQLiteVectorFixture,
     SQLServerVectorFixture,
+    native_immutable_guard,
+    reserve_vector_apply,
 )
 from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
@@ -126,7 +129,14 @@ def job_metadata(space, facet_id="message.text", *, index_kind=None):
 
 class MessageVectorContract:
     def fixture(
-        self, count=2, dimensions=3, space=None, facet_id="message.text", *, index_kind=None
+        self,
+        count=2,
+        dimensions=3,
+        space=None,
+        facet_id="message.text",
+        *,
+        index_kind=None,
+        open_apply=True,
     ):
         space = vector_space(dimensions) if space is None else space
         dimensions = space.dimensions
@@ -171,7 +181,7 @@ class MessageVectorContract:
             job = session.runtime.create_job(
                 job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=selected.payload
             )
-            session.relevance_projections.create(
+            parent = session.relevance_projections.create(
                 scope=scope,
                 authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
                     job_id=job.id, metadata=selected
@@ -179,6 +189,8 @@ class MessageVectorContract:
                 target_corpus_revision=count,
                 now=NOW,
             )
+            if open_apply and count:
+                reserve_vector_apply(session, parent, count, NOW)
         self.addCleanup(self.retire_fixture_job, job.id)
         return job.id, space, tuple(sorted(vectors, key=lambda item: item.message_id)), conversation
 
@@ -187,7 +199,26 @@ class MessageVectorContract:
         # previous source build through its owner before the next test starts.
         with self.provider.session() as session, session.transaction():
             record = session.relevance_projections.get(job_id)
-            session.relevance_projections.invalidate(
+            store = session.relevance_projections
+            if record.lifecycle_state.value == "invalidated":
+                return
+            if record.inflight_operation is not None:
+                # This fixture invokes no embedding provider. Its actual outcome
+                # is known, so close that exact operation before invalidation.
+                store.invalidate_after_terminal_provider_outcome(
+                    job_id=job_id,
+                    authorization_digest=record.authorization_digest,
+                    expected_lifecycle_state=record.lifecycle_state,
+                    expected_acquisition_generation=record.acquisition_generation,
+                    expected_checkpoint_revision=record.checkpoint.revision,
+                    expected_target_revision=record.checkpoint.target_revision,
+                    expected_inflight_operation=record.inflight_operation,
+                    terminal_provider_outcome="not_committed",
+                    terminal_provider_outcome_digest="sha256:" + "9" * 64,
+                    now=NOW,
+                )
+                return
+            store.invalidate(
                 job_id=job_id,
                 authorization_digest=record.authorization_digest,
                 expected_lifecycle_state=record.lifecycle_state,
@@ -206,6 +237,10 @@ class MessageVectorContract:
     def read(self, job, **kwargs):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             return session.message_vectors.read_page(job_id=job, **kwargs)
+
+    def artifact(self, job, space, vector):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return artifact_value(session.relevance_projections.get(job), space, vector)
 
     def _native_statement(self, session, statement, values=()):
         # Test-only dialect binding. Bypass the typed writer to challenge native constraints.
@@ -278,15 +313,15 @@ class MessageVectorContract:
         job, space, vectors, _ = self.fixture()
         with self.provider.session() as session, session.transaction() as scope:
             store = session.message_vectors
-            original = store._execute_many
+            artifacts = store._artifacts
+            original = artifacts.stage
 
-            def fail_after_terms(statement, values):
-                original(statement, values)
-                if statement.startswith("INSERT INTO relevance_message_lexical_terms("):
-                    raise OSError("Synthetic failure after lexical publication.")
+            def fail_after_terms(parent, changes):
+                original(parent, changes)
+                raise OSError("Synthetic failure after artifact and lexical publication.")
 
             with (
-                patch.object(store, "_execute_many", side_effect=fail_after_terms),
+                patch.object(artifacts, "stage", side_effect=fail_after_terms),
                 self.assertRaises(OSError),
             ):
                 store.publish(job_id=job, vector_space=space, vectors=vectors, scope=scope)
@@ -299,17 +334,19 @@ class MessageVectorContract:
     def test_native_lexical_keys_tokens_and_counts_are_enforced(self):
         job, space, vectors, _ = self.fixture()
         self.publish(job, space, (vectors[0],))
+        artifact = self.artifact(job, space, vectors[0]).artifact_digest
+        missing = self.artifact(job, space, vectors[1]).artifact_digest
         token = "b:" + "0" * 24
         failures = (
-            (str(uuid4()), vectors[0].message_id, token, 1),
-            (job, vectors[1].message_id, token, 1),
-            (job, vectors[0].message_id, vectors[0].lexical_terms[0].token, 1),
-            (job, vectors[0].message_id, token, 0),
-            (job, vectors[0].message_id, token, 32769),
-            (job, vectors[0].message_id, "x:" + "0" * 24, 1),
-            (job, vectors[0].message_id, "b:" + "G" * 24, 1),
-            (job, vectors[0].message_id, "b:" + "A" * 24, 1),
-            (job, vectors[0].message_id, "b:" + "0" * 23, 1),
+            ("sha256:" + "f" * 64, token, 1),
+            (missing, token, 1),
+            (artifact, vectors[0].lexical_terms[0].token, 1),
+            (artifact, token, 0),
+            (artifact, token, 32769),
+            (artifact, "x:" + "0" * 24, 1),
+            (artifact, "b:" + "G" * 24, 1),
+            (artifact, "b:" + "A" * 24, 1),
+            (artifact, "b:" + "0" * 23, 1),
         )
         for values in failures:
             with (
@@ -320,8 +357,8 @@ class MessageVectorContract:
             ):
                 self._native_statement(
                     session,
-                    "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) "
-                    "VALUES (?,?,?,?)",
+                    "INSERT INTO relevance_artifact_terms(artifact_digest,token,term_count) "
+                    "VALUES (?,?,?)",
                     values,
                 )
         self.assertEqual(self.read(job), (vectors[0],))
@@ -342,15 +379,14 @@ class MessageVectorContract:
         job, space, vectors, _ = self.fixture()
         with self.provider.session() as session, session.transaction() as scope:
             store = session.message_vectors
-            original = store._execute_many
-
-            def fail_vector_insert(statement, values):
-                if statement.startswith("INSERT INTO relevance_message_vectors("):
-                    raise OSError("Synthetic vector write failure.")
-                original(statement, values)
-
             with (
-                patch.object(store, "_execute_many", side_effect=fail_vector_insert),
+                patch.object(
+                    store._artifacts,
+                    "stage",
+                    side_effect=OSError(
+                        "Synthetic failure after payload custody before membership."
+                    ),
+                ),
                 self.assertRaises(OSError),
             ):
                 store.publish(job_id=job, vector_space=space, vectors=vectors, scope=scope)
@@ -410,22 +446,32 @@ class MessageVectorContract:
                 session.message_vectors._atomic(),
             ):
                 self._native_statement(session, sql, args)
+        artifact = self.artifact(job, space, vectors[1])
         with self.provider.session() as session, session.transaction():
             self._native_statement(
                 session,
                 "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (?,?)",
                 (vectors[1].message_id, vectors[1].content_object_id.value),
             )
-            # Both foreign keys are now satisfied: only the native dimension
-            # constraint can reject this otherwise valid vector insert.
+            self._native_statement(
+                session,
+                "INSERT INTO relevance_vector_artifacts(artifact_digest,scope_digest,source_kind,"
+                "source_id,version_id,facet_digest,content_object_id,space_digest) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                artifact.metadata,
+            )
+            # Valid artifact/source/space foreign keys isolate the native byte
+            # dimension constraint; no read-only view rejection can satisfy it.
             with self.assertRaises(self.native_error), session.message_vectors._atomic():
                 self._native_statement(
                     session,
-                    "INSERT INTO relevance_message_vectors(job_id,message_id,vector_data) VALUES (?,?,?)",
+                    "INSERT INTO relevance_vector_payloads(artifact_digest,version_id,content_object_id,vector_data) "
+                    "VALUES (?,?,?,?)",
                     (
-                        job,
-                        vectors[1].message_id,
-                        array("f", [1, 0]) if self.engine == "oracle" else struct.pack("<2f", 1, 0),
+                        artifact.artifact_digest,
+                        artifact.version_id,
+                        artifact.content_object_id,
+                        struct.pack("<2f", 1, 0),
                     ),
                 )
         self.assertEqual(self.read(job), (vectors[0],))
@@ -433,6 +479,7 @@ class MessageVectorContract:
     def test_native_immutable_facts_cannot_be_updated(self):
         job, space, vectors, _ = self.fixture()
         self.publish(job, space, vectors)
+        artifact = self.artifact(job, space, vectors[0]).artifact_digest
         for sql, args in (
             (
                 "UPDATE relevance_vector_spaces SET dimensions=dimensions WHERE space_digest=?",
@@ -447,22 +494,20 @@ class MessageVectorContract:
                 (vectors[0].message_id,),
             ),
             (
-                "UPDATE relevance_message_vectors SET vector_data=vector_data WHERE job_id=? AND message_id=?",
-                (job, vectors[0].message_id),
+                "UPDATE relevance_vector_payloads SET vector_data=vector_data WHERE artifact_digest=?",
+                (artifact,),
             ),
             (
-                "UPDATE relevance_message_lexical_terms SET term_count=term_count WHERE job_id=? AND message_id=?",
-                (job, vectors[0].message_id),
+                "UPDATE relevance_artifact_terms SET term_count=term_count WHERE artifact_digest=?",
+                (artifact,),
             ),
         ):
             with (
-                self.provider.session() as session,
-                session.transaction(),
-                self.assertRaises(self.native_error),
+                native_immutable_guard(self, sqlserver_code=50024) as session,
                 session.message_vectors._atomic(),
             ):
                 self._native_statement(session, sql, args)
-        self.assertEqual(self.read(job), vectors)
+            self.assertEqual(self.read(job), vectors)
 
     def test_lexical_pages_preserve_exact_sources_without_reading_vectors(self):
         job, space, vectors, conversation = self.fixture(count=3)
@@ -633,11 +678,12 @@ class SQLiteMessageVectorTests(MessageVectorContract, SQLiteVectorFixture, unitt
         job, space, vectors, _ = self.fixture(count=1)
         vector = replace(vectors[0], lexical_terms=())
         self.publish(job, space, (vector,))
+        artifact = self.artifact(job, space, vector).artifact_digest
         with self.provider.session() as session, session.transaction():
             session.message_vectors._execute_many(
-                "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) "
-                "VALUES (?,?,?,?)",
-                [(job, vector.message_id, "b:" + format(i, "024x"), 1) for i in range(2049)],
+                "INSERT INTO relevance_artifact_terms(artifact_digest,token,term_count) "
+                "VALUES (?,?,?)",
+                [(artifact, "b:" + format(i, "024x"), 1) for i in range(2049)],
             )
         with self.assertRaises(MessageVectorStorageError):
             self.read(job)
@@ -675,16 +721,53 @@ class OracleMessageVectorTests(MessageVectorContract, OracleVectorFixture, unitt
         self.assertEqual(self.read(job), (vector,))
 
     def test_native_vector_dimensions_and_cosine_sql(self):
-        job, space, vectors, _ = self.fixture()
+        from branespace.data_layer.oracle.models.native_vector_layout import (
+            INDEX_DIGEST,
+            INDEX_KIND,
+            layout_name,
+        )
+        from branespace.data_layer.oracle.models.native_vector_provisioning import (
+            OracleNativeVectorLayoutProvisioner,
+        )
+        from branespace.data_layer.oracle.models.native_vector_publication import binding
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+        from branespace.kernel.ports.relevance.native_vector_layouts import (
+            NativeVectorLayoutRequest,
+        )
+
+        job, space, vectors, _ = self.fixture(
+            index_kind=(INDEX_KIND, INDEX_DIGEST), open_apply=False
+        )
+        with self.provider.session() as session, session.transaction():
+            parent = session.relevance_projections.get(job)
+            parent = session.relevance_projections.acquire(
+                job_id=job,
+                authorization_digest=parent.authorization_digest,
+                expected_lifecycle_state=parent.lifecycle_state,
+                expected_acquisition_generation=parent.acquisition_generation,
+                now=NOW,
+            )
+        request = NativeVectorLayoutRequest(
+            job, parent.authorization_digest, parent.acquisition_generation, space
+        )
+        revision = CoreStorageRevision(
+            self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
+        )
+        provisioner = OracleNativeVectorLayoutProvisioner(self.owner, self.runtime, revision)
+        provisioner.prepare_message_layout(request)
+        with self.provider.session() as session, session.transaction():
+            reserve_vector_apply(session, session.relevance_projections.get(job), len(vectors), NOW)
         self.publish(job, space, vectors)
         query = array("f", struct.unpack("<3f", vectors[0].vector_f32le))
         with self.provider.session(readonly=True) as session, session.read_snapshot():
+            selected = binding(session._connection, job)
+            table = layout_name(selected["origin_job_id"])
             rows = session.message_vectors._rows(
                 "SELECT message_id,VECTOR_DIMENSION_COUNT(vector_data) AS dimensions,"
                 "VECTOR_DIMENSION_FORMAT(vector_data) AS format,"
                 "VECTOR_DISTANCE(vector_data,:1,COSINE) AS distance "
-                "FROM relevance_message_vectors WHERE job_id=:2 ORDER BY distance,message_id",
-                (query, job),
+                f'FROM "{table}" WHERE scope_digest=:2 ORDER BY distance,message_id',
+                (query, selected["scope_digest"]),
             )
         self.assertEqual([row["message_id"] for row in rows], [item.message_id for item in vectors])
         self.assertEqual([row["dimensions"] for row in rows], [3, 3])

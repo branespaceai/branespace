@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -139,7 +138,7 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
             _ = self.retained_context.authority_coordinate
 
     def test_exact_active_same_plugin_grant_is_required(self) -> None:
-        self._grant_patch.side_effect = lambda *_args, **_kwargs: (None,)
+        self._set_grant(active=False)
 
         result = self._invoke(_request("read"))
 
@@ -204,8 +203,12 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
                 "resolve_domain_record_authority",
                 return_value=selected,
             ),
-            patch.object(admission, "resolve_activated_connection_type") as resolve_connection,
-            patch.object(admission, "resolve_global_default_connection") as resolve_default,
+            patch.object(
+                admission, "resolve_activated_connection_type_in_session"
+            ) as resolve_connection,
+            patch.object(
+                admission, "resolve_global_default_connection_in_session"
+            ) as resolve_default,
         ):
             result = self._invoke(_request("query"))
 
@@ -234,6 +237,7 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
             ),
         ):
             self.scope = switched_scope
+            self._set_grant(active=True)
             stale = self._invoke(
                 _request("inspect_action"),
                 expected_authority_scope_digest=original_scope.digest,
@@ -524,24 +528,15 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
         )
 
     def test_tombstone_revalidates_after_pre_read_and_tracks_mutation_dispatch(self) -> None:
-        drifted = False
-
-        def grant_snapshot(_database_path: Path, *, grants: Any):
-            if drifted:
-                return (None,)
-            return self._grant_snapshot(_database_path, grants=grants)
-
         def drift_after_read(
             request: DomainRecordExternalAuthorityRequest,
             context: Any,
         ) -> Any:
-            nonlocal drifted
             payload = self._valid_response(request, context)
             if request.operation == "read":
-                drifted = True
+                self._set_grant(active=False)
             return payload
 
-        self._grant_patch.side_effect = grant_snapshot
         self.behavior = drift_after_read
         denied = self._invoke(_request("tombstone"))
 
@@ -550,8 +545,7 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
         self.assertEqual(tuple(call.operation for call in self.handler_calls), ("read",))
 
         self.handler_calls.clear()
-        drifted = False
-        self._grant_patch.side_effect = self._grant_snapshot
+        self._set_grant(active=True)
 
         def fail_mutation(
             request: DomainRecordExternalAuthorityRequest,
@@ -572,20 +566,12 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
 
     def test_final_authority_revalidation_blocks_drift_before_handler_entry(self) -> None:
         exact_sealer = external.seal_domain_record_external_authority_provider_context
-        drifted = False
 
         def seal_then_revoke(**kwargs: Any):
-            nonlocal drifted
             control = exact_sealer(**kwargs)
-            drifted = True
+            self._set_grant(active=False)
             return control
 
-        def grant_snapshot(_database_path: Path, *, grants: Any):
-            if drifted:
-                return (None,)
-            return self._grant_snapshot(_database_path, grants=grants)
-
-        self._grant_patch.side_effect = grant_snapshot
         with patch.object(
             external,
             "seal_domain_record_external_authority_provider_context",

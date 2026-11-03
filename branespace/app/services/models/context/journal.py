@@ -5,40 +5,71 @@ transactional structured-content store. This module never opens a database by
 path, issues SQL, or changes a source message.
 """
 
-from dataclasses import asdict, replace
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-from branespace.kernel.domain.model_context.compaction import CompactionPhase, CompactionProgress
-from branespace.kernel.domain.model_context.native_request import native_request_bytes
+from branespace.kernel.domain.model_context.compaction import (
+    CompactionProgress,
+    ContextUnit,
+    SummaryDerivation,
+)
 from branespace.kernel.domain.model_context.persistence import (
-    CONTEXT_COVERAGE_RECORDED,
     CONTEXT_EVENT_SOURCE,
-    CONTEXT_GENERATION_BRANE,
     CONTEXT_GENERATION_PUBLISHED,
-    CONTEXT_INPUT_RECORDED,
     CONTEXT_OPERATION_BRANE,
-    CONTEXT_OPERATION_STARTED,
     CONTEXT_OPERATION_STATUS,
-    CONTEXT_SUMMARY_BRANE,
-    CONTEXT_UNIT_RECORDED,
+    CONTEXT_TERMINAL_PHASES,
     CONVERSATION_CONTEXT_OPERATION,
-    GENERATION_UNIT,
-    OPERATION_CONTEXT_GENERATION,
-    SUMMARY_CONTENT,
-    SUMMARY_CONTENT_SCHEMA,
-    SUMMARY_COVERAGE,
-    SUMMARY_INPUT,
+    context_operation_status,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.services.branes.identity_facts import (
-    require_brane_fact,
-    require_relation_fact,
+from branespace.kernel.ports.models.context_journal import (
+    ContextBeginCommand,
+    ContextProgressCommand,
+    ContextPublicationCommand,
+    ContextPublicationRequest,
+    ContextPublicationSummary,
+    ContextPublicationUnit,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
 
-_TERMINAL = {"completed", "failed", "cancelled", "interrupted", "outcome_unknown"}
+_TERMINAL = CONTEXT_TERMINAL_PHASES
+
+
+@dataclass(frozen=True, slots=True)
+class ContextPublication:
+    """Returned after commit and cleanup; terminal progress is a past receipt."""
+
+    generation_id: str
+    summaries: dict[str, str]
+    completion: CompactionProgress
+
+
+@contextmanager
+def _journal_transaction(provider, *, admitted=False):
+    """Keep a completed commit distinct from a subsequent cleanup failure."""
+    committed = False
+    try:
+        with provider.phase_session() as owner:
+            boundary = owner.admitted_transaction() if admitted else owner.transaction()
+            with boundary as entry:
+                session, scope = entry[:2]
+                yield session, scope
+            committed = True
+        receipt = getattr(session, "_fact_cleanup_receipt", None)
+        if receipt is not None and receipt.confirmed is not True:
+            raise TransactionOutcomeUnknownError("Context writer cleanup is unconfirmed.")
+    except TransactionOutcomeUnknownError:
+        raise
+    except BaseException as error:
+        if committed:
+            raise TransactionOutcomeUnknownError("Committed Context writer cleanup is unconfirmed.") from error
+        raise
 
 
 def _registry(session):
@@ -51,18 +82,14 @@ def _registry(session):
 
 
 def _require_owned(session, resource_id, principal, brane_type=None):
+    return _require_owned_typed(session, resource_id, principal, brane_type)
+
+
+def _require_owned_typed(session, resource_id, principal, brane_type=None):
+    """The ownership graph proves its resource type and canonical creation."""
     session.ownership.require_private_scope(principal)
-    if session.ownership.get_owned(resource_id, principal) is None:
+    if session.ownership.get_owned(resource_id, principal, brane_type=brane_type) is None:
         raise ResourceAuthorityError("Context resource is unavailable.")
-    brane = session.branes.get_brane(resource_id)
-    if brane is None:
-        raise ResourceAuthorityError("Context resource is unavailable.")
-    require_brane_fact(
-        brane,
-        session.events.get_event(brane.source_event_id),
-        brane_type=brane_type or brane.brane_type,
-    )
-    return brane
 
 
 def _append(session, kind, actor, payload):
@@ -108,17 +135,37 @@ def _status(session, operation_id):
     events = session.events.list_events_by_type(
         event_types=(CONTEXT_OPERATION_STATUS,), operation_id=operation_id
     )
-    if not events:
-        return None
-    previous = None
-    for event in events:
-        if event.source != CONTEXT_EVENT_SOURCE or event.payload["operation_id"] != operation_id:
-            raise ContextBudgetError("context operation status evidence invalid")
-        progress = CompactionProgress(**dict(event.payload))
-        if previous is not None and previous.phase.value in _TERMINAL:
-            raise ContextBudgetError("context operation has competing terminal facts")
-        previous = replace(progress, revision=event.sequence)
-    return previous
+    return context_operation_status(events, operation_id)
+
+
+def _validate_sources(journal, session, scope, sources, validator):
+    """Validate one original source boundary under its exact writer observation."""
+    return _validate_sources_observed(journal, session, scope, sources, validator)
+
+
+def _validate_sources_observed(journal, session, scope, sources, validator):
+    from .sources import try_validate_message_sources
+
+    if not try_validate_message_sources(journal, session, scope, sources, validator):
+        for source in sources:
+            validator(session, scope, source)
+
+
+def _publication_unit(unit):
+    if type(unit) is not ContextUnit:
+        raise ContextBudgetError("context publication unit is invalid")
+    unit.__post_init__()
+    return ContextPublicationUnit(unit.handle, unit.role, tuple(replace(source) for source in unit.sources),
+                                  unit.compactable, unit.splittable, unit.content_digest)
+
+
+def _publication_sources(journal, session, scope, sources, validator):
+    borrowed = tuple(replace(source) for source in sources)
+    _validate_sources(journal, session, scope, borrowed, validator)
+    for source in borrowed:
+        source.__post_init__()
+    if borrowed != sources:
+        raise ContextBudgetError("context source validator changed its supplied coverage")
 
 
 class ContextJournal:
@@ -157,37 +204,13 @@ class ContextJournal:
         routing_attempt_id=None,
     ):
         require_current()
-        if (turn_id is None) == (routing_attempt_id is None):
-            raise ContextBudgetError("exact context parent required")
-        with storage_provider.session() as session, session.transactions.transaction() as scope:
-            session.require_participants(scope)
-            _require_owned(session, conversation_id, principal, "core.conversation")
-            operation_id = _brane(session, scope, principal, CONTEXT_OPERATION_BRANE, actor_id)
-            _link(
-                session,
-                scope,
-                CONVERSATION_CONTEXT_OPERATION,
-                actor_id,
-                ("conversation", "brane", conversation_id),
-                ("operation", "brane", operation_id),
-            )
-            _append(
-                session,
-                CONTEXT_OPERATION_STARTED,
-                actor_id,
-                {
-                    "operation_id": operation_id,
-                    "conversation_id": conversation_id,
-                    "turn_id": turn_id,
-                    "parent_operation_id": turn_id or routing_attempt_id,
-                    "routing_attempt_id": routing_attempt_id,
-                    "model_target": asdict(model_target),
-                    "compaction_provider_id": compaction_provider_id,
-                    "profile_revision": profile_revision,
-                    "process_generation": process_generation,
-                    "compaction_revision": compaction_revision,
-                },
-            )
+        operation_id = storage_provider.begin_context_operation(ContextBeginCommand(
+            principal=principal, conversation_id=conversation_id, actor_id=actor_id,
+            model_target=model_target, compaction_provider_id=compaction_provider_id,
+            profile_revision=profile_revision, process_generation=process_generation,
+            turn_id=turn_id, routing_attempt_id=routing_attempt_id,
+            compaction_revision=compaction_revision,
+        ))
         return cls(
             storage_provider=storage_provider,
             principal=principal,
@@ -200,24 +223,9 @@ class ContextJournal:
     def record_progress(self, progress):
         if type(progress) is not CompactionProgress or progress.operation_id != self.operation_id:
             raise ContextBudgetError("context progress identity mismatch")
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            session.require_participants(scope)
-            self._require_owned(session)
-            previous = _status(session, self.operation_id)
-            if previous is not None and previous.phase.value in _TERMINAL:
-                if replace(previous, revision=None) == replace(progress, revision=None):
-                    return previous
-                raise ContextBudgetError("context operation is already terminal")
-            if progress.phase is CompactionPhase.COMPLETED:
-                raise ContextBudgetError("completion requires atomic generation publication")
-            if (
-                previous is not None
-                and previous.phase is CompactionPhase.COMPACTING
-                and progress.phase is CompactionPhase.MEASURING
-            ):
-                raise ContextBudgetError("context operation cannot move backwards")
-            event = _append(session, CONTEXT_OPERATION_STATUS, self.actor_id, asdict(progress))
-        return replace(progress, revision=event.sequence)
+        return self.provider.record_context_progress(
+            ContextProgressCommand(self.principal, self.conversation_id, self.actor_id, progress)
+        )
 
     def read_status(self):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
@@ -227,7 +235,17 @@ class ContextJournal:
     def _require_owned(self, session):
         _require_owned(session, self.conversation_id, self.principal, "core.conversation")
         _require_owned(session, self.operation_id, self.principal, CONTEXT_OPERATION_BRANE)
-        relation = session.relations.find_relation_by_type_and_participants(
+        entries = session.relations.read_adjacency_window(
+            anchor_target_type="brane", anchor_target_id=self.operation_id,
+            relation_type=CONVERSATION_CONTEXT_OPERATION, limit=2,
+        )
+        relation_ids = {entry.relation_id for entry in entries}
+        if len(relation_ids) != 1:
+            raise ResourceAuthorityError("Context operation is unavailable.")
+        relation = session.relations.get_relation(next(iter(relation_ids)))
+        require_relation_fact(
+            relation,
+            None if relation is None else session.events.get_event(relation.source_event_id),
             relation_type=CONVERSATION_CONTEXT_OPERATION,
             participants=(
                 RelationParticipant(
@@ -235,14 +253,6 @@ class ContextJournal:
                 ),
                 RelationParticipant("operation", RelationTargetType.BRANE, self.operation_id, 2),
             ),
-        )
-        if relation is None:
-            raise ResourceAuthorityError("Context operation is unavailable.")
-        require_relation_fact(
-            relation,
-            session.events.get_event(relation.source_event_id),
-            relation_type=CONVERSATION_CONTEXT_OPERATION,
-            participants=relation.participants,
         )
 
     def publish(
@@ -266,187 +276,77 @@ class ContextJournal:
         self._current()
         from .readback import require_summary_unit
 
+        units, derivations, omitted_sources = tuple(units), tuple(derivations), tuple(omitted_sources)
         summaries = dict(summary_sources or {})
-        with self.provider.session() as session, session.transactions.transaction() as scope:
+        if any(type(k) is not str or not k or type(v) is not str or not v for k, v in summaries.items()):
+            raise ContextBudgetError("context summary selectors are invalid")
+        captured_units = tuple(_publication_unit(item) for item in units)
+        captured_derivations = []
+        for derived in derivations:
+            if type(derived) is not SummaryDerivation:
+                raise ContextBudgetError("context derivation is invalid")
+            captured_derivations.append((_publication_unit(derived.summary),
+                                        tuple(_publication_unit(item) for item in derived.inputs)))
+            derived.__post_init__()
+        omitted = tuple(replace(source) for source in omitted_sources)
+        request = ContextPublicationRequest(self.principal, self.conversation_id, self.operation_id, self.actor_id)
+        captured = ContextPublicationCommand(request, captured_units, (), tuple(summaries.items()),
+            omitted, replace(measurement), budget.commitment)
+        original_provider, original_current = self.provider, self._current
+
+        def require_binding():
+            if (self.provider is not original_provider or self._current is not original_current
+                    or ContextPublicationRequest(self.principal, self.conversation_id,
+                        self.operation_id, self.actor_id) != request):
+                raise ContextBudgetError("context publication owner changed")
+
+        with _journal_transaction(original_provider, admitted=True) as (session, scope):
             session.require_participants(scope)
             require_authority(session, scope=scope)
-            self._require_owned(session)
-            previous = _status(session, self.operation_id)
-            if previous is None or previous.phase.value in _TERMINAL:
-                raise ContextBudgetError("context operation cannot publish")
-            for derived in derivations:
-                summary = derived.summary
-                for source in summary.sources:
-                    validate_source(session, scope, source)
-                summary_id = _brane(
-                    session, scope, self.principal, CONTEXT_SUMMARY_BRANE, self.actor_id
-                )
-                stored = session.structured_content.publish(
-                    brane_id=summary_id,
-                    schema_id=SUMMARY_CONTENT_SCHEMA,
-                    content=native_request_bytes({"text": summary.materialized_text}),
-                    scope=scope,
-                )
-                _link(
-                    session,
-                    scope,
-                    SUMMARY_CONTENT,
-                    self.actor_id,
-                    ("summary", "brane", summary_id),
-                    ("content", "object", str(stored.object_id)),
-                )
-                for index, item in enumerate(derived.inputs):
-                    if item.role == "summary":
-                        parent = summaries.get(item.handle)
-                        if parent is None:
-                            raise ContextBudgetError("summary parent unavailable")
-                        require_summary_unit(session, self, parent, item)
-                        self._input(session, scope, summary_id, item, index, parent)
-                    else:
-                        self._input(session, scope, summary_id, item, index, None)
-                for index, source in enumerate(summary.sources):
-                    evidence = _append(
-                        session,
-                        CONTEXT_COVERAGE_RECORDED,
-                        self.actor_id,
-                        {
-                            "operation_id": self.operation_id,
-                            "summary_id": summary_id,
-                            "position": index,
-                            **asdict(source),
-                        },
-                    )
-                    _link(
-                        session,
-                        scope,
-                        SUMMARY_COVERAGE,
-                        self.actor_id,
-                        ("summary", "brane", summary_id),
-                        ("source", "brane", source.source_id),
-                        ("coverage", "event", evidence.id),
-                    )
-                summaries[summary.handle] = summary_id
-            generation_id = _brane(
-                session, scope, self.principal, CONTEXT_GENERATION_BRANE, self.actor_id
-            )
-            for position, source in enumerate(omitted_sources):
-                _append(
-                    session,
-                    "kernel.context.source.omitted",
-                    self.actor_id,
-                    {
-                        "operation_id": self.operation_id,
-                        "generation_id": generation_id,
-                        "position": position,
-                        "reason": "recent_history_strategy",
-                        **asdict(source),
-                    },
-                )
-            for index, item in enumerate(units):
-                for source in item.sources:
-                    validate_source(session, scope, source)
-                parent = summaries.get(item.handle) if item.role == "summary" else None
-                if item.role == "summary" and parent is None:
-                    raise ContextBudgetError("generation summary unavailable")
-                if parent is not None:
-                    require_summary_unit(session, self, parent, item)
-                for source_index, source in enumerate(item.sources):
-                    evidence = _append(
-                        session,
-                        CONTEXT_UNIT_RECORDED,
-                        self.actor_id,
-                        {
-                            "operation_id": self.operation_id,
-                            "generation_id": generation_id,
-                            "position": index,
-                            "source_position": source_index,
-                            "handle": item.handle,
-                            "role": item.role,
-                            "compactable": item.compactable,
-                            "splittable": item.splittable,
-                            "content_digest": item.content_digest,
-                            "summary_id": parent,
-                            **asdict(source),
-                        },
-                    )
-                    _link(
-                        session,
-                        scope,
-                        GENERATION_UNIT,
-                        self.actor_id,
-                        ("generation", "brane", generation_id),
-                        ("unit", "brane", parent or source.source_id),
-                        ("position", "event", evidence.id),
-                    )
-            _link(
-                session,
-                scope,
-                OPERATION_CONTEXT_GENERATION,
-                self.actor_id,
-                ("operation", "brane", self.operation_id),
-                ("generation", "brane", generation_id),
-            )
-            _append(
-                session,
-                CONTEXT_GENERATION_PUBLISHED,
-                self.actor_id,
-                {
-                    "operation_id": self.operation_id,
-                    "generation_id": generation_id,
-                    "request_digest": measurement.request_digest,
-                    "input_tokens": measurement.input_tokens,
-                    "count_kind": measurement.kind.value,
-                    "budget_commitment": budget.commitment,
-                    "unit_count": len(units),
-                    "summary_count": len(derivations),
-                },
-            )
-            _append(
-                session,
-                CONTEXT_OPERATION_STATUS,
-                self.actor_id,
-                asdict(
-                    CompactionProgress(
-                        self.operation_id,
-                        CompactionPhase.COMPLETED,
-                        input_tokens=previous.input_tokens,
-                        prepared_tokens=measurement.input_tokens,
-                        count_kind=measurement.kind,
-                    )
-                ),
-            )
-            require_authority(session, scope=scope)
-        return generation_id, summaries
+            require_binding()
+            session.prepare_context_publication(request, scope=scope)
+            built, prepared = {}, []
 
-    def _input(self, session, scope, summary_id, unit, position, parent):
-        # Parent summaries are actual input. Their original message coverage is
-        # deliberately recorded separately, never mislabeled as model input.
-        sources = (None,) if parent is not None else unit.sources
-        for source_position, source in enumerate(sources):
-            evidence = _append(
-                session,
-                CONTEXT_INPUT_RECORDED,
-                self.actor_id,
-                {
-                    "operation_id": self.operation_id,
-                    "summary_id": summary_id,
-                    "position": position,
-                    "source_position": source_position,
-                    "role": unit.role,
-                    "content_digest": unit.content_digest,
-                    "parent_summary_id": parent,
-                    "source": None if source is None else asdict(source),
-                },
-            )
-            _link(
-                session,
-                scope,
-                SUMMARY_INPUT,
-                self.actor_id,
-                ("summary", "brane", summary_id),
-                ("input", "brane", parent or source.source_id),
-                ("position", "event", evidence.id),
-            )
+            def validate_summary(item, captured):
+                if captured.handle in built:
+                    previous = built[captured.handle]
+                    if previous.unit.sources != captured.sources or previous.text != item.materialized_text:
+                        raise ContextBudgetError("summary does not match prepared content and coverage")
+                else:
+                    parent = summaries.get(captured.handle)
+                    if parent is None:
+                        raise ContextBudgetError("summary parent unavailable")
+                    require_summary_unit(session, self, parent, item)
+
+            for derived, (saved, inputs) in zip(derivations, captured_derivations, strict=True):
+                _publication_sources(self, session, scope, saved.sources, validate_source)
+                text = derived.summary.materialized_text
+                for item, input_saved in zip(derived.inputs, inputs, strict=True):
+                    if input_saved.role == "summary":
+                        validate_summary(item, input_saved)
+                value = ContextPublicationSummary(saved, inputs, text)
+                prepared.append(value)
+                built[saved.handle] = value
+            for item, saved in zip(units, captured_units, strict=True):
+                _publication_sources(self, session, scope, saved.sources, validate_source)
+                if saved.role == "summary":
+                    validate_summary(item, saved)
+            # Caller readers/validators ran before the closed command. Their
+            # mutation witness is checked by apply; no altered input is adopted.
+            originals = list(zip(units, captured_units, strict=True))
+            for derived, (saved, inputs) in zip(derivations, captured_derivations, strict=True):
+                originals.append((derived.summary, saved))
+                originals.extend(zip(derived.inputs, inputs, strict=True))
+            if any(_publication_unit(item) != captured for item, captured in originals) or omitted != omitted_sources:
+                raise ContextBudgetError("context publication inputs changed")
+            require_binding()
+            if replace(captured, measurement=measurement, budget_commitment=budget.commitment) != captured:
+                raise ContextBudgetError("context publication measurement changed")
+            command = replace(captured, summaries=tuple(prepared))
+            result = session.apply_context_publication(command, scope=scope)
+            require_authority(session, scope=scope)
+            require_binding()
+        return ContextPublication(*result)
 
     def record_model_use(self, prepared, terminal):
         """Record actual derived input after the exact model terminal is durable.
@@ -466,7 +366,7 @@ class ContextJournal:
             parse_model_invocation_terminal_payload,
         )
 
-        with self.provider.session() as session, session.transactions.transaction() as scope:
+        with _journal_transaction(self.provider) as (session, scope):
             session.require_participants(scope)
             self._require_owned(session)
             if session.events.get_event(terminal.id) != terminal or (

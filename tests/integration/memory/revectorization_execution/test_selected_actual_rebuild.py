@@ -446,6 +446,135 @@ class SelectedActualRebuildTests(unittest.TestCase):
         self.assertEqual(snapshot.generation, state.target)
 
 
+    def _probe_checkpoint_readback(self, work):
+        from branespace.app.services.memory.revectorizations.execution import runner
+        from branespace.app.services.memory.revectorizations.provider import checkpoints
+
+        class ProbeComplete(BaseException):
+            pass
+
+        self.queue_http()
+        driver = self.remount()
+        original = checkpoints._checkpoint_memory_revectorization_provider_attempt
+        invoked = []
+
+        def exercise(**kwargs):
+            invoked.append(True)
+            work(original, kwargs)
+            raise ProbeComplete()
+
+        with (
+            self.target(),
+            patch.object(runner, "_checkpoint_memory_revectorization_provider_attempt", exercise),
+            self.assertRaises(ProbeComplete),
+        ):
+            driver.recover_startup()
+        self.assertEqual(invoked, [True])
+        self.assertEqual(self.model_calls(), 0)
+
+
+    def test_checkpoint_rejects_raw_acknowledged_and_rolled_back_mutations(self):
+        from importlib import import_module
+
+        from branespace.app.services.memory.revectorizations.provider import checkpoints
+        from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+        def work(original, kwargs):
+            expected = original(**kwargs)
+            readback = DeferredStorageSession.admitted_readback_transaction
+            for kind in ("raw", "acknowledged", "savepoint_rollback"):
+                with self.subTest(kind=kind):
+                    touched = []
+
+                    @contextmanager
+                    def injected(owner, *, kind=kind, touched=touched):
+                        with readback(owner) as value:
+                            yield value
+                            session, scope, _ = value
+                            adapter = type(session).__module__.split(".")[2]
+
+                            def execute(statement):
+                                if adapter in {"sqlite", "postgresql"}:
+                                    session._connection.execute(statement).close()
+                                else:
+                                    import_module(
+                                        f"branespace.data_layer.{adapter}.database.statements"
+                                    ).execute(session._connection, statement)
+
+                            if kind == "savepoint_rollback":
+                                execute("SAVE TRANSACTION checkpoint_test" if adapter == "sqlserver"
+                                        else "SAVEPOINT checkpoint_test")
+                            session.events.append(
+                                event_type="fixture.memory.checkpoint.mutation",
+                                source="fixture.test", actor_id=None, payload={"schema_version": 1},
+                            )
+                            touched.append(True)
+                            if kind == "acknowledged":
+                                session.transactions.accept_phase_owned_writes(scope)
+                            if kind == "savepoint_rollback":
+                                execute("ROLLBACK TRANSACTION checkpoint_test" if adapter == "sqlserver"
+                                        else "ROLLBACK TO checkpoint_test")
+                                if adapter not in {"oracle", "sqlserver"}:
+                                    execute("RELEASE SAVEPOINT checkpoint_test")
+
+                    with (
+                        patch.object(DeferredStorageSession, "admitted_readback_transaction", injected),
+                        self.assertRaises(checkpoints._MemoryRevectorizationCheckpointUnavailable),
+                    ):
+                        original(**kwargs)
+                    self.assertEqual(touched, [True])
+                    with self.reopen().session(readonly=True) as session, session.read_snapshot():
+                        self.assertEqual(session.events.list_events_by_type(
+                            event_types=("fixture.memory.checkpoint.mutation",),
+                        ), ())
+                    self.assertEqual(original(**kwargs), expected)
+
+        self._probe_checkpoint_readback(work)
+
+
+    def test_checkpoint_withholds_false_cleanup_and_preserves_body_interrupt(self):
+        from types import SimpleNamespace
+
+        from branespace.app.services.memory.revectorizations.provider import checkpoints
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+        def work(original, kwargs):
+            expected = original(**kwargs)
+            provider = self.reopen()
+            factory = type(provider).phase_session
+            closed = []
+
+            @contextmanager
+            def unconfirmed(candidate, *args, **options):
+                with factory(candidate, *args, **options) as owner:
+                    yield owner
+                    session = owner._session
+                receipt = getattr(session, "_fact_cleanup_receipt", None)
+                self.assertTrue(receipt is None or receipt.confirmed is True)
+                session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+                closed.append(True)
+
+            with (
+                patch.object(type(provider), "phase_session", unconfirmed),
+                self.assertRaises(TransactionOutcomeUnknownError),
+            ):
+                original(**kwargs)
+            self.assertEqual(closed, [True])
+            self.assertEqual(original(**kwargs), expected)
+            primary = KeyboardInterrupt("checkpoint fixture interrupt")
+            with (
+                patch.object(checkpoints, "_checkpoint_from_current_record", side_effect=primary),
+                self.assertRaises(KeyboardInterrupt) as raised,
+            ):
+                original(**kwargs)
+            self.assertIs(raised.exception, primary)
+
+        self._probe_checkpoint_readback(work)
+
+
+
+
+
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "PostgreSQL fixture not configured"
 )

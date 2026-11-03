@@ -3,7 +3,8 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.runs.sequential.preparation.initial import authority_selection
 from branespace.app.services.agents.runs.sequential.preparation.initial.authority_selection import (
@@ -110,6 +111,67 @@ class SequentialAuthoritySelectionPreparationTests(unittest.TestCase):
                 roots=(),
                 mounted_runtime=object.__new__(MountedPluginRuntime),
             )
+
+
+class ScopedGrantSetCompositionTests(unittest.TestCase):
+    def setUp(self):
+        from branespace.kernel.domain.governance.scoped_permissions import (
+            ScopedPermissionGrantRecord,
+            scoped_authority_scope_digest,
+        )
+
+        scope = {"provider_id": "fixture.model"}
+        self.records = tuple(ScopedPermissionGrantRecord(
+            caller_plugin_id="fixture.agent", capability_name=capability, risk_class="high",
+            authority_scope_schema_id="fixture.scope.v1", authority_scope=scope,
+            authority_scope_digest=scoped_authority_scope_digest(scope), granted_by="fixture.operator",
+            granted_at="2026-01-01T00:00:00.000Z",
+        ) for capability in ("model.infer", "fixture.invoke"))
+        self.grants = tuple(record.to_grant() for record in self.records)
+        self.values = tuple((record, index + 1) for index, record in enumerate(self.records))
+
+    def test_provider_without_set_reader_keeps_exact_single_key_dispatch(self):
+        from dataclasses import asdict
+
+        from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
+
+        reader = Mock(side_effect=self.values)
+        provider = SimpleNamespace(get_current_with_event_revision=reader)
+        self.assertEqual(read_current_grant_set(provider, self.grants), self.values)
+        self.assertEqual([call.kwargs for call in reader.call_args_list], [asdict(key) for key in self.grants])
+
+    def test_optional_set_reader_cannot_omit_reorder_or_invent_revisions(self):
+        from dataclasses import replace
+
+        from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
+        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+
+        provider = SimpleNamespace(get_current_set_with_event_revisions=Mock(return_value=self.values))
+        self.assertEqual(read_current_grant_set(provider, self.grants), self.values)
+        provider.get_current_set_with_event_revisions.assert_called_once_with(grants=self.grants)
+        # Revocation is a valid raw fact. The authority owner decides denial.
+        revoked = replace(self.records[0], status="revoked", revoked_by="fixture.operator",
+                          revoked_at="2026-01-01T00:01:00.000Z")
+        current = ((revoked, 3), (None, None))
+        provider.get_current_set_with_event_revisions.return_value = current
+        self.assertEqual(read_current_grant_set(provider, self.grants), current)
+        for invalid in (
+            self.values[:1], self.values[::-1], list(self.values),
+            ((None, 1), self.values[1]), ((self.records[0], True), self.values[1]),
+        ):
+            provider.get_current_set_with_event_revisions.return_value = invalid
+            with self.subTest(result=type(invalid).__name__), self.assertRaises(ScopedPermissionGrantReadError):
+                read_current_grant_set(provider, self.grants)
+
+    def test_substituted_policy_checker_is_called_at_the_original_points(self):
+        from branespace.app.services.agents.tools.authority.grants import require_grant_set
+
+        checker = Mock()
+        owner = SimpleNamespace(_require_grant_facts=checker)
+        phase, facts = object(), object()
+        requirements = (("model.infer", "high", facts), ("fixture.invoke", "high", facts))
+        require_grant_set(owner, phase, requirements)
+        self.assertEqual([call.args for call in checker.call_args_list], [(phase, *row) for row in requirements])
 
 
 if __name__ == "__main__":

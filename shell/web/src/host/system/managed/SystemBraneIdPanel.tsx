@@ -46,14 +46,6 @@ export function SystemBraneIdPanel(props: {
       </div>
       <p class="br-caption">Public plugin publishing and future communication between people and agents will use braneID. These account-linking features are not available in this Shell yet.</p>
     </section>
-    <Show when={import.meta.env.DEV}>
-      <section class="managed-hosts__group" aria-label="Local ID development">
-        <h4>Local development</h4>
-        <p>Run the ID application and its backend from the public-web project to use the local account page.</p>
-        <a class="br-button" data-variant="secondary" href="http://127.0.0.1:5181/sign-in" target="_blank" rel="noopener noreferrer">Open local braneID</a>
-        <p class="br-caption">Requires the local ID servers to be running. Signing in here does not create a managed-host connection.</p>
-      </section>
-    </Show>
   </section>;
 }
 

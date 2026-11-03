@@ -1,4 +1,5 @@
 import { chooseConnectionOption, openConnectionDisclosure } from "./connectionTestControls";
+import { createRemoteCatalogLoading } from "../../../bridge/connections/remoteCatalogLoading";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -255,6 +256,62 @@ describe("MCP Settings interactions", () => {
     expect(recover).toHaveBeenCalledTimes(1);
   });
 
+  test.each([false, true])("an uncertain refresh returns to OAuth recovery without trapping an undispatched catalog request (prior unknown: %s)", async (priorUnknown) => {
+    let current = oauthStatus("ready");
+    const operations = remoteOperations(true);
+    if (priorUnknown) operations.discoverRemoteCatalog.mockRejectedValueOnce(new RemoteToolMutationError("outcome_unknown"));
+    operations.discoverRemoteCatalog.mockImplementationOnce(async () => {
+      current = oauthStatus("outcome_unknown");
+      throw new RemoteToolMutationError("outcome_unknown", "oauth_recovery_required");
+    });
+    const inspect = vi.fn().mockImplementation(async () => current);
+    const recover = vi.fn().mockImplementation(async () => current);
+    const prepare = vi.fn(), decide = vi.fn();
+    const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
+      connections={[connection()]} operations={operations} refreshRevision={0} preferToolsStep
+      oauthOperations={{ inspectOAuthAuthorization: inspect, reconcileOAuth: recover,
+        prepareOAuthSetup: prepare, decideOAuthSetup: decide }} />);
+    await vi.waitFor(() => expect(button(host, "Discover tools").disabled).toBe(false));
+    button(host, "Discover tools").click();
+    if (priorUnknown) {
+      await vi.waitFor(() => expect(host.textContent).toContain("Request result unknown"));
+      const signIn = Array.from(host.querySelectorAll(".remote-tools__steps button"))
+        .find(element => element.textContent?.includes("Sign in")) as HTMLButtonElement;
+      signIn.click();
+      expect(isStepVisible(host, "Sign-in")).toBe(true);
+      button(host, "Inspect saved state").click();
+      await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2));
+      expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(button(host, "Retry same request").disabled).toBe(false));
+      button(host, "Retry same request").click();
+    }
+    await vi.waitFor(() => expect(host.textContent).toContain("Tool discovery did not start"));
+    await vi.waitFor(() => expect(button(host, "Check sign-in result").disabled).toBe(false));
+    expect(isStepVisible(host, "Sign-in")).toBe(true);
+    expect(host.textContent).not.toContain("Request result unknown");
+    expect(host.textContent).not.toContain("Retry same request");
+    expect(inspect.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(recover).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled(); expect(decide).not.toHaveBeenCalled();
+    const attempts = priorUnknown ? 2 : 1;
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(attempts);
+    if (priorUnknown) expect(operations.discoverRemoteCatalog.mock.calls[0]![0].idempotencyKey)
+      .toBe(operations.discoverRemoteCatalog.mock.calls[1]![0].idempotencyKey);
+    button(host, "Check sign-in result").click();
+    await vi.waitFor(() => expect(button(host, "Sign in again").disabled).toBe(false));
+    expect(host.textContent).toContain("No completed sign-in was recovered");
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(attempts);
+    current = { ...oauthStatus("ready"), generation: 2 };
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(button(host, "Discover tools").disabled).toBe(false));
+    expect(host.textContent).not.toContain("Tool discovery did not start");
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(attempts);
+    button(host, "Discover tools").click();
+    await vi.waitFor(() => expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(attempts + 1));
+    expect(operations.discoverRemoteCatalog.mock.calls[0]![0].idempotencyKey)
+      .not.toBe(operations.discoverRemoteCatalog.mock.calls[attempts]![0].idempotencyKey);
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("expired sign-in without approved refresh stays on the sign-in step", async () => {
     const operations = remoteOperations();
     const expired = { ...oauthStatus("ready"), expiresAtEpochMs: Date.now() - 1_000, refreshAvailable: false };
@@ -358,6 +415,27 @@ describe("MCP Settings interactions", () => {
     expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(2);
   });
 
+  test("a refusal after an unknown request does not settle its earlier outcome", async () => {
+    const operations = remoteOperations(true);
+    operations.discoverRemoteCatalog.mockRejectedValueOnce(new RemoteToolMutationError("outcome_unknown"))
+      .mockRejectedValueOnce(new RemoteToolMutationError("conflict"));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    button(host, "Discover tools").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Request result unknown"));
+    button(host, "Inspect saved state").click();
+    await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2));
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(button(host, "Retry same request").disabled).toBe(false));
+    button(host, "Retry same request").click();
+    await vi.waitFor(() => expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(button(host, "Retry same request").disabled).toBe(false));
+    expect(host.textContent).toContain("Request result unknown");
+    expect(button(host, "Review catalog access").disabled).toBe(true);
+    expect(operations.discoverRemoteCatalog.mock.calls[1]![0].idempotencyKey)
+      .toBe(operations.discoverRemoteCatalog.mock.calls[0]![0].idempotencyKey);
+  });
+
   test("page recovery shows durable completion without claiming live catalog availability", async () => {
     const operations = remoteOperations(true);
     operations.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION,
@@ -413,7 +491,7 @@ describe("MCP Settings interactions", () => {
     expect(otherHost.textContent).not.toContain("Old gateway");
   });
 
-  test("expired reviews disable authority actions without refreshing or dispatching", async () => {
+  test("expired allowed reviews renew only on the next explicit discovery click", async () => {
     vi.useFakeTimers();
     const operations = remoteOperations(true);
     const host = mountSetup(operations);
@@ -422,10 +500,15 @@ describe("MCP Settings interactions", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(button(host, "Discover tools").disabled).toBe(false);
     await vi.advanceTimersByTimeAsync(61_000);
-    expect(button(host, "Discover tools").disabled).toBe(true);
-    expect(host.textContent).toContain("This review expired");
+    expect(button(host, "Discover tools").disabled).toBe(false);
+    expect(host.textContent).not.toContain("This review expired");
     expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledTimes(1);
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+    button(host, "Discover tools").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledTimes(2);
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledOnce();
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
   });
 
 });
@@ -494,7 +577,7 @@ function remoteOperations(initiallySelected = false) {
   let selected = initiallySelected;
   let grant = initiallySelected;
   let latest: RemoteCatalogOperation | null = null;
-  return {
+  const operations = {
     listRemoteSources: vi.fn<RemoteToolOperations["listRemoteSources"]>().mockResolvedValue({ sources: [customSource()], limit: 50, returnedCount: 1, nextAfterSourceId: null }),
     inspectRemoteSource: vi.fn<RemoteToolOperations["inspectRemoteSource"]>().mockResolvedValue(customSource()),
     createRemoteSource: vi.fn<RemoteToolOperations["createRemoteSource"]>().mockResolvedValue({ source: customSource(), duplicate: false }),
@@ -517,4 +600,5 @@ function remoteOperations(initiallySelected = false) {
     inspectLatestRemoteCatalog: vi.fn<RemoteToolOperations["inspectLatestRemoteCatalog"]>().mockImplementation(async (scope) => ({ ...scope, operation: latest })),
     inspectRemoteCatalogOperation: vi.fn<RemoteToolOperations["inspectRemoteCatalogOperation"]>(),
   };
+  return { ...operations, ...createRemoteCatalogLoading(operations) };
 }

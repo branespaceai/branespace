@@ -51,7 +51,7 @@ class RoutingProfileReviews:
             if self._profiles.get(profile_id, session=session) != record:
                 raise RoutingProfileConflict("routing_profile_revision_changed")
             binding.require_session_current(session)
-            requests, configurations, destinations, request_profiles = _requirements(
+            requests, configurations, destinations, request_profiles = routing_review_requirements(
                 record, binding, session
             )
             states = routing_grant_states(session.scoped_permissions, requests)
@@ -80,7 +80,17 @@ class RoutingProfileReviews:
             self._reviews[review.review_id] = review
             return review
 
-    def authorize(self, *, profile_id, expected_revision, review_id, idempotency_key, **surface):
+    def authorize(
+        self,
+        *,
+        profile_id,
+        expected_revision,
+        review_id,
+        idempotency_key,
+        return_grant_states=False,
+        require_review_current=None,
+        **surface,
+    ):
         self._presenter(mutation=True, **surface)
         command = RoutingCommand(
             "authorize",
@@ -94,6 +104,8 @@ class RoutingProfileReviews:
         )
         with self._profiles.read() as session:
             if command.completed(session.idempotency) is not None:
+                if return_grant_states:
+                    raise RoutingProfileConflict("routing_permission_receipt_unavailable")
                 return True
         with self._lock:
             self._expire()
@@ -104,16 +116,20 @@ class RoutingProfileReviews:
         with self._profiles.transaction() as (session, scope):
             reservation = command.reserve(session.idempotency)
             if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
+                if return_grant_states:
+                    raise RoutingProfileConflict("routing_permission_receipt_unavailable")
                 duplicate = True
             else:
                 self._presenter(mutation=True, **surface)
+                if require_review_current is not None:
+                    require_review_current()
                 with self._lock:
                     self._require_review(review, profile_id, expected_revision, surface)
                 if self._profiles.get(profile_id, session=session) != review.record:
                     raise RoutingProfileConflict("routing_profile_revision_changed")
                 binding.require_current(session, scope=scope)
-                requests, configurations, destinations, request_profiles = _requirements(
-                    review.record, binding, session
+                requests, configurations, destinations, request_profiles = (
+                    routing_review_requirements(review.record, binding, session)
                 )
                 if (requests, configurations, destinations, request_profiles) != (
                     review.requests,
@@ -135,28 +151,35 @@ class RoutingProfileReviews:
                     actor_id="local.node.operator",
                 )
                 binding.require_current(session, scope=scope)
-                if _requirements(review.record, binding, session) != (
+                if routing_review_requirements(review.record, binding, session) != (
                     requests,
                     configurations,
                     destinations,
                     request_profiles,
                 ):
                     raise RoutingProfileConflict("routing_review_changed")
-                if any(
-                    row is None or row.status.value != "active"
-                    for row, _ in routing_grant_states(session.scoped_permissions, requests)
-                ):
+                committed_states = routing_grant_states(session.scoped_permissions, requests)
+                if any(row is None or row.status.value != "active" for row, _ in committed_states):
                     raise RoutingProfileUnavailable("routing_permission_unconfirmed")
                 self._presenter(mutation=True, **surface)
                 with self._lock:
                     self._require_review(review, profile_id, expected_revision, surface)
                 command.complete(session.idempotency, reservation)
+                if require_review_current is not None:
+                    require_review_current()
         try:
             with self._profiles.read() as session:
                 if command.completed(session.idempotency) is None:
                     raise ValueError
         except Exception:
             raise RoutingProfileOutcomeUnknown("routing_permission_command_unconfirmed") from None
+        if return_grant_states:
+            return tuple(
+                (request.grant, row, revision)
+                for (_, request, _, _), (row, revision) in zip(
+                    requests, committed_states, strict=True
+                )
+            )
         return duplicate
 
     def _require_review(self, review, profile_id, revision, surface):
@@ -183,7 +206,8 @@ class RoutingProfileReviews:
             self._reviews.clear()
 
 
-def _requirements(record, binding, session):
+def routing_review_requirements(record, binding, session):
+    """Derive all current review scopes without retaining consent or calling providers."""
     requests = list(routing_profile_grant_requests(record=record, binding=binding))
     configurations, destinations = [], []
     profile = (record.profile_id, record.document.display_name)

@@ -398,7 +398,7 @@ class DesktopWindow:
         pending = self.busy or self.closing
         initializing = self.state in {"loading", "starting", "setting_up", "reviewing_storage"}
         ready = self.state in {"foreground", "prepared"}
-        interrupted = self.reason in {"update_incomplete", "invalid_update_registration"}
+        interrupted = self.reason in {"update_incomplete", "invalid_update_registration", "homebrew_repair_required"}
         allowed = {
             "open": not initializing
             and not interrupted

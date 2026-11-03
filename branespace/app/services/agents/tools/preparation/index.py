@@ -9,7 +9,11 @@ from threading import Condition, RLock, get_ident
 from typing import Protocol
 from weakref import WeakSet
 
-from .changes import ProfilePreparationChangeTracker
+from .changes import (
+    ProfilePreparationChangeCursor,
+    ProfilePreparationChanges,
+    ProfilePreparationChangeTracker,
+)
 
 
 class ProfilePreparationStale(RuntimeError):
@@ -20,6 +24,29 @@ class _Configuration(Protocol):
     dependency_keys: frozenset[tuple[str, str]]
 
     def require_integrity(self) -> None: ...
+
+
+class _ProfilePreparationObservation:
+    """One host observation request; no permission or currentness outcome.
+
+    Only cursor/dependency values cross the storage boundary. The lease and
+    configuration references remain with the host until post-cleanup settlement.
+    """
+
+    __slots__ = ("_lease", "_configuration", "_cursor", "_dependencies", "_consumed")
+
+    def __init__(self, lease, configuration, cursor):
+        self._lease, self._configuration = lease, configuration
+        self._cursor, self._dependencies = cursor, lease._dependencies
+        self._consumed = False
+
+    @property
+    def cursor(self):
+        return self._cursor
+
+    @property
+    def dependency_keys(self):
+        return self._dependencies
 
 
 class ProfilePreparationLease:
@@ -46,6 +73,24 @@ class ProfilePreparationLease:
 
     def require_configuration(self, configuration: object) -> None:
         self._owner._require_lease(self, configuration=configuration)
+
+    def capture_observation(self, configuration: object):
+        """Capture before native acquisition, without observing the database."""
+        return self._owner._capture_observation(self, configuration)
+
+    def reconcile_observation(self, observation, changes, *, publish=True):
+        """Publish completed reads; validate provisional facts without retaining them."""
+        self._owner._reconcile_observation(self, observation, changes, publish=publish)
+
+    def require_local_configuration(self, configuration):
+        """Recheck the local generation/lease after pure operation participants."""
+        with self._owner._condition:
+            self._owner._require_observation_generation()
+            self._owner._require_lease_identity(self, configuration)
+
+    def fail_observation(self, observation):
+        """A failed acquisition cannot leave the old configuration reusable."""
+        self._owner._fail_observation(self, observation)
 
     def invalidate(self) -> None:
         with self._owner._condition:
@@ -167,16 +212,85 @@ class ProfilePreparationIndex:
     ) -> None:
         with self._condition:
             self._observe()
-            if (
-                type(lease) is not ProfilePreparationLease
-                or lease._owner is not self
-                or lease not in self._leases
-                or not lease._published
-                or lease._invalid
-                or configuration is not None
-                and lease._configuration is not configuration
-            ):
+            self._require_lease_identity(lease, configuration)
+
+    def _require_lease_identity(self, lease, configuration):
+        if (
+            type(lease) is not ProfilePreparationLease
+            or lease._owner is not self
+            or lease not in self._leases
+            or not lease._published
+            or lease._invalid
+            or configuration is not None and lease._configuration is not configuration
+        ):
+            raise ProfilePreparationStale("profile_preparation_stale")
+
+    def _require_observation_generation(self):
+        try:
+            if self._closed or self._is_current() is not True:
+                self.close()
+                raise ProfilePreparationStale("profile_preparation_owner_closed")
+        except Exception:
+            self._invalidate_all()
+            raise ProfilePreparationStale("profile_preparation_changes_unavailable") from None
+
+    def _capture_observation(self, lease, configuration):
+        with self._condition:
+            self._require_observation_generation()
+            self._require_lease_identity(lease, configuration)
+            if type(self._cursor) is not ProfilePreparationChangeCursor:
+                raise ProfilePreparationStale("profile_preparation_changes_unavailable")
+            return _ProfilePreparationObservation(lease, configuration, self._cursor)
+
+    def _consume_observation(self, lease, observation):
+        if (
+            type(observation) is not _ProfilePreparationObservation
+            or observation._lease is not lease
+            or lease._owner is not self
+            or observation._consumed
+        ):
+            raise ProfilePreparationStale("profile_preparation_observation_invalid")
+        observation._consumed = True
+        self._require_observation_generation()
+        self._require_lease_identity(lease, observation._configuration)
+
+    def _reconcile_observation(self, lease, observation, changes, *, publish=True):
+        with self._condition:
+            self._consume_observation(lease, observation)
+            try:
+                if type(changes) is not ProfilePreparationChanges or type(publish) is not bool:
+                    raise ValueError
+                prior, current, shared = observation.cursor, changes.cursor, self._cursor
+                if (
+                    type(current) is not ProfilePreparationChangeCursor
+                    or (current.store_id, current.history_id)
+                    != (prior.store_id, prior.history_id)
+                    or (shared.store_id, shared.history_id)
+                    != (prior.store_id, prior.history_id)
+                    or current.sequence < prior.sequence
+                    or current.sequence == prior.sequence and current != prior
+                    or current.sequence == shared.sequence and current != shared
+                ):
+                    raise ValueError
+                affected = changes.affects(observation.dependency_keys)
+                if publish:
+                    self._apply_invalidations(changes)
+                # A newer observation may have reconciled while this acquisition
+                # was running. Its frontier and sticky invalidations survive.
+                if publish and current.sequence > shared.sequence:
+                    self._cursor = current
+            except Exception:
+                if publish:
+                    self._invalidate_all()
+                raise ProfilePreparationStale("profile_preparation_changes_unavailable") from None
+            if not publish and affected:
                 raise ProfilePreparationStale("profile_preparation_stale")
+            self._require_lease_identity(lease, observation._configuration)
+
+    def _fail_observation(self, lease, observation):
+        with self._condition:
+            self._consume_observation(lease, observation)
+            self._invalidate_all()
 
     def _observe(self) -> None:
         try:
@@ -198,13 +312,16 @@ class ProfilePreparationIndex:
         self._entries.clear()
 
     def _apply(self, changes) -> None:
+        self._apply_invalidations(changes)
+        self._cursor = changes.cursor
+
+    def _apply_invalidations(self, changes) -> None:
         if changes.invalidate_all:
             self._invalidate_all()
         else:
             for dependency in changes.changed_keys:
                 for lease in self._dependents.get(dependency, ()):
                     lease._invalid = True
-        self._cursor = changes.cursor
         # Discard empty reverse-index buckets after bounded entry churn.
         self._dependents = {key: value for key, value in self._dependents.items() if value}
 

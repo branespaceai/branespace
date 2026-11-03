@@ -2,6 +2,14 @@ version = 1
 
 [[exceptions]]
 rule = "directory_entries"
+path = "branespace/app/runtime/custody"
+ceiling = 16
+owner = "Ivan Sivak (explicit Homebrew exception approval, 2026-10-26)"
+reason = "The approved Homebrew subpackage changes the existing 15-entry custody directory to 16; the exact bounded mixed-layout allowance is recorded in structure-policy.json and layout_conventions.py. No other growth is approved."
+review_by = 2026-11-01
+
+[[exceptions]]
+rule = "directory_entries"
 path = "branespace/kernel/domain"
 ceiling = 16
 owner = "Ivan Sivak (explicit approval, 2026-10-25)"

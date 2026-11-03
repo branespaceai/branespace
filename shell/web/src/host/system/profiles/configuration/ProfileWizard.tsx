@@ -27,7 +27,7 @@ export function ProfileWizard(props: {
   readonly editing?: boolean;
   readonly busy?: boolean;
   readonly canFinish: boolean;
-  readonly finishIssue?: string;
+  readonly finishIssue?: string | null;
   readonly onFinish: () => void;
   readonly onCancel: () => void;
   readonly class?: string;
@@ -122,7 +122,7 @@ export function ProfileWizard(props: {
         <Show when={issue()}>
           <UiAlert severity="warning" role="alert">{issue()}</UiAlert>
         </Show>
-        <Show when={last() && !props.canFinish && !props.busy}>
+        <Show when={last() && !props.canFinish && !props.busy && props.finishIssue !== null}>
           <UiAlert severity="warning" role="status">
             {props.steps.find((item) => item.issue)?.issue ??
               props.finishIssue ??

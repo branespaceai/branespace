@@ -30,6 +30,14 @@ def read_abandonment(
     if row is None:
         return None
     event = SQLiteEventStore(connection).get_event(row[0])
+    return abandonment_from_rows(row, event, record)
+
+
+def abandonment_from_rows(row, event, record):
+    if row is None:
+        if event is not None:
+            raise ValueError("index retirement projection is unavailable")
+        return None
     if (
         event is None
         or event.event_type != ABANDONED
@@ -47,7 +55,9 @@ def read_abandonment(
                 "provider_runtime_artifact_digest",
             )
         )
-        != tuple(row[1:])
+        != tuple(row[key] for key in (
+            "request_digest", "provider_receipt_digest", "provider_runtime_artifact_digest",
+        ))
     ):
         raise ValueError("index retirement proof is unavailable")
     return event

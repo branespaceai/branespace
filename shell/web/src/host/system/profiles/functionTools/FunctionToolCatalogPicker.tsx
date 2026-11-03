@@ -1,20 +1,9 @@
-import { ProfileIconAction, ProfileSelect } from "../configuration/ProfileControls";
-import { Button } from "@brane-uikit";
-import {
-  For,
-  Show,
-  batch,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  untrack,
-} from "solid-js";
+import { ProfileCheckbox, ProfileIconAction, ProfileTextField } from "../configuration/ProfileControls";
+import { Button, DialogWindow } from "@brane-uikit";
+import { For, Show, batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { ConnectionRecord } from "../../../../contracts/connections/connections";
-import type {
-  RemoteCatalogOperation,
-  RemoteSource,
-} from "../../../../contracts/connections/remoteTools";
+import type { OAuthAuthorizationStatus } from "../../../../contracts/connections/oauthConnections";
+import { RemoteCatalogLoadError, type RemoteCatalogOperation, type RemoteSource } from "../../../../contracts/connections/remoteTools";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 import { RemoteToolSetup } from "../../connections/RemoteToolSetup";
 import { UiAlert, UiAsyncButton } from "../../../ui/UiPrimitives";
@@ -25,15 +14,25 @@ export interface FunctionToolConnectionLabel {
   readonly connectionId: string;
   readonly label: string;
 }
-
-export interface SelectedFunctionCatalog extends FunctionToolConnectionLabel {
-  readonly operationId: string;
+export interface SelectedFunctionCatalog extends FunctionToolConnectionLabel { readonly operationId: string }
+interface ConnectionRow extends FunctionToolConnectionLabel {
+  readonly key: string;
+  readonly source: RemoteSource;
+  readonly connection: ConnectionRecord;
+}
+interface Observation {
+  readonly operation?: RemoteCatalogOperation | null;
+  readonly oauth?: OAuthAuthorizationStatus;
+  readonly error?: RemoteCatalogLoadError;
+  readonly reading?: boolean;
+  readonly loading?: boolean;
 }
 
 export function FunctionToolCatalogPicker(props: {
   readonly services: FunctionToolProfileServices | undefined;
   readonly selected: readonly SelectedFunctionCatalog[];
-  readonly savedSourceIds?: readonly string[];
+  readonly savedConnections?: readonly { sourceId: string; connectionId: string | null }[];
+  readonly selectedTools?: readonly { sourceId: string; connectionId: string | null }[];
   readonly disabled: boolean;
   readonly onChange: (selected: readonly SelectedFunctionCatalog[]) => void;
   readonly onBusyChange?: (busy: boolean) => void;
@@ -41,328 +40,307 @@ export function FunctionToolCatalogPicker(props: {
   readonly onConnectionLabelsChange?: (labels: readonly FunctionToolConnectionLabel[]) => void;
 }) {
   const [sources, setSources] = createSignal<readonly RemoteSource[]>([]);
-  const [connections, setConnections] = createSignal<
-    readonly ConnectionRecord[]
-  >([]);
+  const [connections, setConnections] = createSignal<readonly ConnectionRecord[]>([]);
   const [after, setAfter] = createSignal<string | null>(null);
-  const [sourceId, setSourceId] = createSignal("");
-  const [connectionId, setConnectionId] = createSignal("");
-  const [operation, setOperation] =
-    createSignal<RemoteCatalogOperation | null>();
+  const [chosen, setChosen] = createSignal<readonly string[]>([]);
+  const [observations, setObservations] = createSignal<Record<string, Observation>>({});
+  const [search, setSearch] = createSignal("");
+  const [reading, setReading] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
-  const [setupOpen, setSetupOpen] = createSignal(false);
+  const [setup, setSetup] = createSignal<ConnectionRow>();
   const [setupBusy, setSetupBusy] = createSignal(false);
+  const [setupCatalog, setSetupCatalog] = createSignal<RemoteCatalogOperation | null>();
   const [error, setError] = createSignal<string>();
   const [now, setNow] = createSignal(Date.now());
-  let read: AbortController | undefined;
   let generation = 0;
+  let request: AbortController | undefined;
+  let setupTrigger: HTMLElement | undefined;
+  let disposed = false;
+  const seenRows = new Set<string>();
   const clock = window.setInterval(() => setNow(Date.now()), 1_000);
-  const connectionsFor = (source: RemoteSource) =>
-    connections().filter(
-      (item) =>
-        item.status === "active" &&
-        item.connectionTypeId === source.connectionTypeId &&
-        (source.connectionId === null ||
-          item.connectionId === source.connectionId),
-    );
-  const selectableSources = createMemo(() =>
-    sources().filter(
-      (item) =>
-        (item.state === "active" || item.state === "declared") &&
-        connectionsFor(item).length > 0,
-    ),
-  );
-  createEffect(() => props.onConnectionLabelsChange?.(selectableSources().flatMap((source) =>
-    connectionsFor(source).map((connection) => ({ sourceId: source.sourceId, connectionId: connection.connectionId,
-      label: source.publicName === connection.displayName ? source.publicName : `${source.publicName} · ${connection.displayName}` })))));
-  const source = createMemo(() =>
-    selectableSources().find((item) => item.sourceId === sourceId()),
-  );
-  const candidates = createMemo(() => {
-    const current = source();
-    return current ? connectionsFor(current) : [];
-  });
-  const connection = createMemo(() =>
-    candidates().find(
-      (item) =>
-        item.connectionId === (source()?.connectionId ?? connectionId()),
-    ),
-  );
-  const selectedPair = createMemo(() =>
-    props.selected.find(
-      (item) =>
-        item.sourceId === sourceId() &&
-        item.connectionId === connection()?.connectionId,
-    ),
-  );
-  const locked = createMemo(() => props.disabled || setupBusy());
-  createEffect(() => props.onBusyChange?.(setupBusy() || loading()));
-  const available = createMemo(
-    () =>
-      operation()?.catalogAvailable === true &&
-      (operation()?.expiresAtEpochMs ?? 0) > now(),
-  );
-
+  const locked = () => props.disabled || reading() || loading() || setupBusy();
+  const rows = createMemo(() => sources().filter(item => item.state === "active" || item.state === "declared")
+    .flatMap(source => connections().filter(connection => connection.status === "active" &&
+      connection.connectionTypeId === source.connectionTypeId && (source.connectionId === null || source.connectionId === connection.connectionId))
+      .map(connection => ({ source, connection, sourceId: source.sourceId, connectionId: connection.connectionId,
+        key: pairKey(source.sourceId, connection.connectionId),
+        label: source.publicName === connection.displayName ? source.publicName : `${source.publicName} · ${connection.displayName}` }))));
+  const visible = createMemo(() => rows().filter(row => row.label.toLocaleLowerCase().includes(search().trim().toLocaleLowerCase())));
+  const selectedRows = createMemo(() => rows().filter(row => chosen().includes(row.key)));
+  const state = (row: ConnectionRow) => observations()[row.key];
+  const current = (value: RemoteCatalogOperation | null | undefined) => value?.status === "observed" &&
+    value.dispatchStatus !== "unknown" && value.catalogAvailable && (value.expiresAtEpochMs ?? 0) > Math.max(now(), Date.now());
+  createEffect(() => props.onBusyChange?.(reading() || loading() || setupBusy()));
+  createEffect(() => props.onConnectionLabelsChange?.(rows().map(({ sourceId, connectionId, label }) => ({ sourceId, connectionId, label }))));
   createEffect(() => {
     props.services?.remoteTools;
     props.services?.connections;
     generation += 1;
-    read?.abort();
-    read = undefined;
-    setSources([]);
-    setConnections([]);
-    setAfter(null);
-    setSourceId("");
-    setSetupOpen(false);
-    setConnectionId("");
-    setOperation(undefined);
-    setLoading(false);
-    setError(undefined);
-    untrack(() => void refreshSources());
+    request?.abort();
+    seenRows.clear();
+    batch(() => {
+      setSources([]); setConnections([]); setAfter(null); setChosen([]); setObservations({});
+      setSetup(undefined); setReading(false); setLoading(false); setError(undefined);
+    });
+    untrack(() => void refreshConnections());
   });
   onCleanup(() => {
+    disposed = true;
     generation += 1;
-    read?.abort();
+    request?.abort();
     window.clearInterval(clock);
     props.onBusyChange?.(false);
   });
 
-  async function refreshSources(append = false) {
-    const remote = props.services?.remoteTools,
-      local = props.services?.connections;
+  function observe(row: ConnectionRow, value: Observation) {
+    setObservations(previous => ({ ...previous, [row.key]: value }));
+  }
+
+  async function readRow(row: ConnectionRow, signal: AbortSignal, expected: number) {
+    const remote = props.services?.remoteTools, local = props.services?.connections;
+    if (!remote || !local) return;
+    observe(row, { ...state(row), reading: true });
+    const [catalog, oauth] = await Promise.allSettled([
+      remote.inspectLatestRemoteCatalog({ sourceId: row.sourceId, connectionId: row.connectionId, signal }),
+      row.source.authenticationClass === "oauth_bearer"
+        ? local.inspectOAuthAuthorization?.({ connectionId: row.connectionId, signal }) ?? Promise.reject(new Error()) : Promise.resolve(undefined),
+    ]);
+    if (expected !== generation) return;
+    if (signal.aborted) {
+      observe(row, { ...state(row), reading: false, error: new RemoteCatalogLoadError("unavailable") });
+      return;
+    }
+    const operation = catalog.status === "fulfilled" ? catalog.value.operation : undefined;
+    observe(row, { operation, oauth: oauth.status === "fulfilled" ? oauth.value : undefined,
+      error: catalog.status === "rejected" || oauth.status === "rejected" ? new RemoteCatalogLoadError("unavailable") : undefined });
+  }
+
+  async function refreshConnections(append = false) {
+    const remote = props.services?.remoteTools, local = props.services?.connections;
     if (!remote || !local || locked()) return;
     const expected = ++generation;
-    read?.abort();
-    const active = (read = new AbortController());
+    const active = (request = new AbortController());
     const timer = window.setTimeout(() => active.abort(), 8_000);
-    setLoading(true);
-    setError(undefined);
-    setOperation(undefined);
+    setReading(true); setError(undefined);
     try {
-      const results = await Promise.allSettled([
-        remote.listRemoteSources({
-          limit: 50,
-          afterSourceId: append ? (after() ?? undefined) : undefined,
-          signal: active.signal,
-        }),
+      const [page, accounts] = await Promise.all([
+        remote.listRemoteSources({ limit: 50, afterSourceId: append ? after() ?? undefined : undefined, signal: active.signal }),
         local.listConnections({ signal: active.signal }),
       ]);
-      if (expected !== generation || active.signal.aborted) return;
-      const [sourcePage, connectionPage] = results;
-      if (
-        sourcePage.status !== "fulfilled" ||
-        connectionPage.status !== "fulfilled"
-      )
-        throw new Error();
+      if (expected !== generation) return;
+      if (active.signal.aborted) throw new Error();
       batch(() => {
-        setSources((previous) =>
-          append
-            ? [...previous, ...sourcePage.value.sources]
-            : sourcePage.value.sources,
-        );
-        setAfter(sourcePage.value.nextAfterSourceId);
-        setConnections(connectionPage.value.connections);
-        if (!source()) {
-          setSourceId("");
-          setConnectionId("");
-          setSetupOpen(false);
-        } else if (!connection()) {
-          setConnectionId("");
-          setSetupOpen(false);
-        }
+        setSources(previous => append ? [...previous, ...page.sources] : page.sources);
+        setConnections(accounts.connections); setAfter(page.nextAfterSourceId);
       });
-      if (!append && props.selected.length === 0 && props.savedSourceIds?.length) {
-        // Restore only locally admitted catalogs for sources already selected in
-        // this profile. No discovery, sign-in, grant, or tool selection occurs.
-        const savedPairs = selectableSources().filter((item) => props.savedSourceIds!.includes(item.sourceId))
-          .flatMap((item) => connectionsFor(item).map((account) => ({ source: item, connection: account })));
-        if (savedPairs.length <= 16) {
-          const catalogs = await Promise.allSettled(savedPairs.map((pair) => remote.inspectLatestRemoteCatalog({
-            sourceId: pair.source.sourceId, connectionId: pair.connection.connectionId, signal: active.signal,
-          })));
-          if (expected !== generation || active.signal.aborted) return;
-          const restored: SelectedFunctionCatalog[] = [];
-          catalogs.forEach((result, index) => {
-            const pair = savedPairs[index]!;
-            if (result.status !== "fulfilled") return;
-            const value = result.value.operation;
-            if (!value?.catalogAvailable || (value.expiresAtEpochMs ?? 0) <= Date.now() ||
-                value.sourceId !== pair.source.sourceId || value.connectionId !== pair.connection.connectionId) return;
-            restored.push({ operationId: value.operationId, sourceId: value.sourceId, connectionId: value.connectionId,
-              label: pair.source.publicName === pair.connection.displayName ? pair.source.publicName : `${pair.source.publicName} · ${pair.connection.displayName}` });
-          });
-          if (savedPairs.length === 1) {
-            setSourceId(savedPairs[0]!.source.sourceId);
-            setConnectionId(savedPairs[0]!.connection.connectionId);
-          }
-          if (restored.length) props.onChange(restored);
-          if (props.savedSourceIds.some((id) => !restored.some((item) => item.sourceId === id)))
-            setError("A saved connection needs a current tool list. Choose the connection and load its tools.");
-        } else setError("Choose the saved connection accounts to load their tools.");
-      }
+      // Restore exact saved accounts. A legacy source without an account is
+      // usable only when there is one unambiguous saved connection.
+      setChosen(previous => rows().filter(row => previous.includes(row.key) || props.selected.some(item => samePair(item, row)) ||
+        !seenRows.has(row.key) && props.savedConnections?.some(saved => saved.sourceId === row.sourceId &&
+          (saved.connectionId === row.connectionId || saved.connectionId === null && rows().filter(other => other.sourceId === row.sourceId).length === 1)))
+        .slice(0, 16).map(row => row.key));
+      rows().forEach(row => seenRows.add(row.key));
+      const inspect = [...rows()];
+      // Bound concurrent local reads without truncating the connection list.
+      await Promise.all(Array.from({ length: Math.min(4, inspect.length) }, async () => {
+        for (let row = inspect.shift(); row && !active.signal.aborted; row = inspect.shift()) await readRow(row, active.signal, expected);
+      }));
+      if (expected !== generation) return;
+      if (active.signal.aborted) throw new Error();
+      const restored = selectedRows().flatMap(row => {
+        const operation = state(row)?.operation;
+        return current(operation) ? [included(row, operation!)] : [];
+      });
+      // Page loads only read local metadata: no discovery, tool selection,
+      // permission approval, or sign-in workflow.
+      props.onChange(restored);
     } catch {
-      if (expected === generation)
-        setError(
-          "Saved MCP sources could not be read. Manage sources and discovery in Connections.",
-        );
+      if (expected === generation) setError(active.signal.aborted
+        ? "Branespace took too long to load your connections and saved tool lists. Refresh connections to try again."
+        : "Branespace couldn’t load your connections and saved tool lists. Refresh connections to try again.");
     } finally {
       window.clearTimeout(timer);
-      if (expected === generation) {
-        read = undefined;
-        setLoading(false);
-        props.onReady?.();
-      }
+      if (expected === generation) { request = undefined; setReading(false); props.onReady?.(); }
     }
   }
 
-  async function inspectCatalog() {
-    const remote = props.services?.remoteTools,
-      selectedSource = source(),
-      selectedConnection = connection();
-    if (
-      !remote ||
-      !selectedSource ||
-      !selectedConnection ||
-      locked() ||
-      loading()
-    )
-      return;
+  function choose(row: ConnectionRow, checked: boolean) {
+    if (locked() || checked && chosen().length >= 16) return;
+    setChosen(previous => checked ? [...previous, row.key] : previous.filter(key => key !== row.key));
+    if (!checked) {
+      props.onChange(props.selected.filter(item => !samePair(item, row)));
+      props.onReady?.();
+    }
+  }
+
+  async function loadRows(targets: readonly ConnectionRow[], refresh = false) {
+    const remote = props.services?.remoteTools;
+    if (!remote || locked() || targets.length === 0) return;
     const expected = ++generation;
-    const active = (read = new AbortController());
-    const timer = window.setTimeout(() => active.abort(), 8_000);
-    setLoading(true);
-    setError(undefined);
-    setOperation(undefined);
+    const active = (request = new AbortController());
+    setLoading(true); setError(undefined);
+    const load = async (row: ConnectionRow) => {
+      if (expected !== generation || active.signal.aborted) return;
+      observe(row, { ...state(row), loading: true, error: undefined });
+      try {
+        const operation = await remote.loadRemoteCatalog({ sourceId: row.sourceId, connectionId: row.connectionId,
+          refresh, signal: active.signal });
+        if (expected !== generation || active.signal.aborted) return;
+        if (!samePair(operation, row) || !current(operation)) throw new RemoteCatalogLoadError("unavailable");
+        observe(row, { ...state(row), loading: false, operation, error: undefined });
+        props.onChange([...props.selected.filter(item => !samePair(item, row)), included(row, operation)]);
+      } catch (caught) {
+        if (expected !== generation || active.signal.aborted) return;
+        observe(row, { ...state(row), loading: false, error: caught instanceof RemoteCatalogLoadError
+          ? caught : new RemoteCatalogLoadError("unavailable") });
+        // Keep the tool choices in the editor, but do not keep an old catalog
+        // handle eligible after this connection could no longer be checked.
+        props.onChange(props.selected.filter(item => !samePair(item, row)));
+        // Other connections remain usable; this connection's unknown effect
+        // stays visible and is never retried by this batch.
+      }
+    };
+    // Different accounts can progress together; sources sharing one account
+    // stay sequential so they cannot race the same credential refresh.
+    const groups = new Map<string, ConnectionRow[]>();
+    for (const row of targets) groups.set(row.connectionId, [...groups.get(row.connectionId) ?? [], row]);
+    const queued = [...groups.values()];
     try {
-      const result = await remote.inspectLatestRemoteCatalog({
-        sourceId: selectedSource.sourceId,
-        connectionId: selectedConnection.connectionId,
-        signal: active.signal,
-      });
-      if (expected === generation && !active.signal.aborted) {
-        showCatalog(result.operation);
-        if (available()) include();
-        else setSetupOpen(true);
-      }
-    } catch {
-      if (expected === generation)
-        setError(
-          "The saved catalog is unavailable. Open Connections to review access and run discovery.",
-        );
+      await Promise.all(Array.from({ length: Math.min(2, queued.length) }, async () => {
+        for (let group = queued.shift(); group && !active.signal.aborted; group = queued.shift())
+          for (const row of group) await load(row);
+      }));
     } finally {
-      window.clearTimeout(timer);
-      if (expected === generation) {
-        read = undefined;
-        setLoading(false);
-      }
+      if (expected === generation) { request = undefined; setLoading(false); props.onReady?.(); }
     }
   }
 
-  function changeSource(value: string) {
+  function openSetup(row: ConnectionRow, trigger: HTMLElement) {
     if (locked()) return;
-    generation += 1;
-    read?.abort();
-    read = undefined;
-    setLoading(false);
-    setSourceId(value);
-    setSetupOpen(false);
-    setConnectionId("");
-    setOperation(undefined);
-    setError(undefined);
+    setupTrigger = trigger;
+    setSetupCatalog(undefined);
+    setSetup(row);
   }
-  function include() {
-    const result = operation(),
-      current = source(),
-      selectedConnection = connection();
-    if (
-      !available() ||
-      !result ||
-      !current ||
-      !selectedConnection ||
-      locked() ||
-      (!selectedPair() && props.selected.length >= 16)
-    )
-      return;
-    const included = {
-      operationId: result.operationId,
-      sourceId: current.sourceId,
-      connectionId: selectedConnection.connectionId,
-      label: current.publicName === selectedConnection.displayName
-        ? current.publicName : `${current.publicName} · ${selectedConnection.displayName}`,
-    };
-    props.onChange(
-      selectedPair()
-        ? props.selected.map((item) =>
-            item === selectedPair() ? included : item,
-          )
-        : [...props.selected, included],
-    );
-    setSetupOpen(false);
-    props.onReady?.();
+  function closeSetup(useCatalog = false) {
+    const row = setup(), operation = setupCatalog();
+    if (setupBusy() || !row) return;
+    if (useCatalog && operation && samePair(operation, row) && current(operation)) {
+      if (!chosen().includes(row.key)) {
+        if (chosen().length >= 16) return;
+        setChosen(previous => [...previous, row.key]);
+      }
+      props.onChange([...props.selected.filter(item => !samePair(item, row)), included(row, operation)]);
+    }
+    setSetup(undefined);
+    const expected = generation;
+    const active = new AbortController();
+    const timer = window.setTimeout(() => active.abort(), 8_000);
+    void readRow(row, active.signal, expected).finally(() => {
+      window.clearTimeout(timer);
+      if (!disposed && expected === generation) props.onReady?.();
+    });
   }
 
-  function showCatalog(value: RemoteCatalogOperation | null | undefined) {
-    if (
-      value &&
-      (value.sourceId !== sourceId() ||
-        value.connectionId !== connection()?.connectionId)
-    )
-      return;
-    setOperation(value);
-    const included = selectedPair();
-    if (
-      included &&
-      (included.operationId !== value?.operationId ||
-        !value?.catalogAvailable ||
-        (value.expiresAtEpochMs ?? 0) <= Date.now())
-    )
-      props.onChange([...props.selected]);
+  function signIn(row: ConnectionRow): string {
+    if (row.source.authenticationClass === "none") return "Not required";
+    if (row.source.authenticationClass === "static_bearer") return "Saved credential";
+    if (["oauth_reauthorization_required", "oauth_recovery_required"].includes(state(row)?.error?.state ?? ""))
+      return "Sign-in needs attention";
+    const oauth = state(row)?.oauth;
+    if (!oauth) return state(row)?.reading ? "Checking…" : "Status unavailable";
+    if (oauth.lifecycleState === "ready" && !oauth.disconnectPending &&
+        ((oauth.expiresAtEpochMs ?? 0) > now() || oauth.refreshAvailable)) return "Signed in";
+    if (["authorizing", "refreshing"].includes(oauth.lifecycleState)) return "Sign-in in progress";
+    return "Sign-in needs attention";
+  }
+  function toolStatus(row: ConnectionRow): string {
+    const value = state(row);
+    if (value?.loading) return "Loading tools…";
+    if (value?.reading) return "Checking…";
+    if (value?.error) return {
+      permission_required: "Permission needed", client_selection_required: "Setup needed",
+      oauth_reauthorization_required: "Sign-in required", oauth_recovery_required: "Check sign-in",
+      catalog_caller_unavailable: "Discovery unavailable", outcome_unknown: "Result unknown",
+      unavailable: "Unavailable", conflict: "Review connection", busy: "Already loading",
+    }[value.error.state];
+    const operation = value?.operation;
+    if (operation && (!["observed", "rejected"].includes(operation.status) || operation.dispatchStatus === "unknown")) return "Check saved result";
+    if (current(operation)) return operation?.acceptedCount === undefined || operation.acceptedCount === null
+      ? "Ready" : `${operation.acceptedCount} available`;
+    return operation ? "Refresh needed" : "Not loaded";
   }
 
-  return (
-    <fieldset class="function-tool-catalogs" disabled={props.disabled} aria-busy={loading()}>
-      <legend><ProfileFieldLabel label="Connections" help="Load tools from a saved MCP connection. Loading a list does not select tools or grant permission to run them." /></legend>
-      <Show when={error()}>{(message) => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
-      <div class="function-tool-connection-bar">
-        <ProfileSelect label="MCP connection" value={sourceId()} disabled={props.disabled || loading() || locked()}
-          placeholder="Choose a connection…" options={selectableSources().map(item => ({ value: item.sourceId, label: item.publicName }))}
-          onChange={changeSource} />
-        <Show when={source()?.connectionId === null}>
-          <ProfileSelect label="Connection account" value={connectionId()} disabled={props.disabled || loading() || locked()}
-            placeholder="Choose an account…" options={candidates().map(item => ({ value: item.connectionId, label: item.displayName }))}
-            onChange={value => { setConnectionId(value); setSetupOpen(false); setOperation(undefined); }} />
-        </Show>
-        <UiAsyncButton type="button" class="system-action" disabled={loading() || locked() || !connection()}
-          onClick={() => inspectCatalog()}>Load connection tools</UiAsyncButton>
-        <ProfileIconAction icon="reset" label="Refresh connections" busy={loading()} disabled={props.disabled || loading() || locked() || !props.services?.remoteTools}
-          onClick={() => void refreshSources()} />
-        <Show when={after()}><Button variant="quiet" type="button" class="system-action system-action--quiet"
-          disabled={loading() || locked()} onClick={() => void refreshSources(true)}>More connections</Button></Show>
+  return <>
+    <fieldset class="function-tool-catalogs" disabled={props.disabled} aria-busy={reading() || loading()}>
+      <legend><ProfileFieldLabel label="Connections" help="Reuse your saved MCP connections and sign-ins. Loading tools uses existing access; choosing which tools this profile may use is a separate step." /></legend>
+      <Show when={error()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
+      <div class="function-tool-connection-toolbar">
+        <ProfileTextField label="Search connections" search value={search()} onChange={setSearch} placeholder="Search connections…" />
+        <div>
+          <UiAsyncButton variant="secondary" type="button" disabled={locked() || !selectedRows().length || !props.services?.remoteTools}
+            onClick={() => loadRows(selectedRows())}>Load tools</UiAsyncButton>
+          <ProfileIconAction icon="reset" label="Refresh connections" busy={reading()} disabled={locked() || !props.services?.remoteTools}
+            onClick={() => void refreshConnections()} />
+        </div>
       </div>
-      <Show when={!loading() && selectableSources().length === 0}>
+      <Show when={rows().length > 0}>
+        <div class="function-tool-connections-scroll">
+          <table class="function-tool-connections" aria-label="MCP connections">
+            <thead><tr><th><ProfileCheckbox label="Select all shown connections" hideLabel
+              checked={visible().length > 0 && visible().every(row => chosen().includes(row.key))}
+              indeterminate={visible().some(row => chosen().includes(row.key)) && visible().some(row => !chosen().includes(row.key))}
+              disabled={locked() || !visible().length} onChange={checked => {
+                for (const row of visible()) if (chosen().includes(row.key) !== checked) choose(row, checked);
+              }} /></th><th>Connection</th><th>Sign-in</th><th>Tools</th><th>Actions</th></tr></thead>
+            <tbody><For each={visible()}>{row => <tr data-source-id={row.sourceId} data-connection-id={row.connectionId}>
+              <td><ProfileCheckbox label={`Load tools from ${row.label}`} hideLabel checked={chosen().includes(row.key)}
+                disabled={locked() || !chosen().includes(row.key) && chosen().length >= 16} onChange={value => choose(row, value)} /></td>
+              <td><strong>{row.label}</strong><small>{props.selectedTools?.filter(item => samePair(item, row)).length ?? 0} selected tools</small></td>
+              <td>{signIn(row)}</td>
+              <td><span role={state(row)?.loading ? "status" : undefined}>{toolStatus(row)}</span>
+                <Show when={state(row)?.error}>{failure => <small class="function-tool-connection-error">{failure().message}</small>}</Show></td>
+              <td><div class="function-tool-connection-actions">
+                <UiAsyncButton variant="secondary" type="button" aria-label={`Load tools for ${row.label}`}
+                  disabled={locked() || !chosen().includes(row.key)} onClick={() => loadRows([row])}>Load</UiAsyncButton>
+                <Button variant="secondary" type="button" disabled={locked()} aria-label={`Set up ${row.label}`}
+                  onClick={event => openSetup(row, event.currentTarget)}>{state(row)?.error ? "Review" : "Set up"}</Button>
+                <Show when={current(state(row)?.operation)}><ProfileIconAction icon="reset" label={`Refresh tools for ${row.label}`}
+                  disabled={locked() || !chosen().includes(row.key)} onClick={() => void loadRows([row], true)} /></Show>
+              </div></td>
+            </tr>}</For></tbody>
+          </table>
+        </div>
+        <Show when={visible().length === 0}><p class="system-muted">No connections match your search.</p></Show>
+        <p class="system-muted">{chosen().length} selected connections · Load tools reuses existing sign-ins and permissions. Select individual tools below.</p>
+      </Show>
+      <Show when={!reading() && !error() && rows().length === 0}>
         <p class="system-muted">No active MCP connections. Add one in Settings → Connections, or browse installed tools below.</p>
       </Show>
-      <Show when={setupOpen() && source() && connection()}>
-        <div class="function-tool-connection-setup">
-          <div class="function-tool-toolbar"><strong>Prepare {connection()!.displayName}</strong>
-            <Button variant="quiet" type="button" class="system-action system-action--quiet" disabled={locked()}
-              onClick={() => setSetupOpen(false)}>Close setup</Button></div>
-          <p class="system-muted">This connection needs a current tool list. Complete setup, then choose “Use these tools”.</p>
-          <RemoteToolSetup oauthOperations={props.services?.connections} source={source()!}
-            connections={connections()} fixedConnectionId={connection()!.connectionId}
-            operations={props.services?.remoteTools} refreshRevision={0} disabled={props.disabled}
-            onBusyChange={setSetupBusy} onCatalogChange={showCatalog} onDone={include} preferToolsStep doneLabel="Use these tools" />
-        </div>
-      </Show>
-      <Show when={props.selected.length > 0}>
-        <div class="function-tool-loaded" aria-label="Loaded connections">
-          <For each={props.selected}>{(item) => <span class="function-tool-loaded-chip">
-            {item.label}
-            <Button variant="secondary" type="button" aria-label={`Remove connection ${item.label}`} title={`Remove ${item.label}`}
-              disabled={locked()} onClick={() => props.onChange(props.selected.filter((other) => other.operationId !== item.operationId))}>×</Button>
-          </span>}</For>
-        </div>
-      </Show>
+      <Show when={after()}><Button variant="secondary" type="button" disabled={locked()} onClick={() => void refreshConnections(true)}>More connections</Button></Show>
     </fieldset>
-  );
+    <Show when={setup()} keyed>{row => <DialogWindow title={`Set up ${row.connection.displayName}`} size="wide"
+      description="This connection and its sign-in are shared by your profiles. Your profile draft stays open."
+      closeLabel="Close connection setup" closeDisabled={setupBusy()} dismissOnOutside={false}
+      onClose={() => closeSetup()} onCloseAutoFocus={() => { if (setupTrigger?.isConnected) setupTrigger.focus({ preventScroll: true }); }}
+      footer={<div class="br-dialog__actions">
+        <Button variant="secondary" type="button" disabled={setupBusy()} onClick={() => closeSetup()}>Back to profile</Button>
+        <Button variant="primary" type="button" disabled={setupBusy() || !current(setupCatalog()) || !chosen().includes(row.key) && chosen().length >= 16}
+          onClick={() => closeSetup(true)}>Use these tools</Button>
+      </div>}>
+      <RemoteToolSetup oauthOperations={props.services?.connections} source={row.source} connections={connections()}
+        fixedConnectionId={row.connectionId} operations={props.services?.remoteTools} refreshRevision={0} disabled={props.disabled}
+        onBusyChange={setSetupBusy} onCatalogChange={value => {
+          if (value && !samePair(value, row)) return;
+          setSetupCatalog(value);
+        }} preferToolsStep />
+    </DialogWindow>}</Show>
+  </>;
+}
+
+function pairKey(sourceId: string, connectionId: string): string { return JSON.stringify([sourceId, connectionId]); }
+function samePair(left: { sourceId: string; connectionId: string | null }, right: FunctionToolConnectionLabel): boolean {
+  return left.sourceId === right.sourceId && left.connectionId === right.connectionId;
+}
+function included(row: ConnectionRow, operation: RemoteCatalogOperation): SelectedFunctionCatalog {
+  return { sourceId: row.sourceId, connectionId: row.connectionId, label: row.label, operationId: operation.operationId };
 }

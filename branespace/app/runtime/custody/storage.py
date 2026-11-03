@@ -23,7 +23,9 @@ from branespace.app.runtime.storage.providers import CoreStorageOperationResult
 from branespace.app.runtime.storage.selection import (
     _binding_descriptor,
     _selected_provider,
+    owned_storage_services,
     select_core_storage,
+    selected_core_binding,
 )
 from branespace.app.services.backups.personal import _create_selected_backup_under_maintenance
 from branespace.bootstrap.storage.binding import CoreStorageBinding
@@ -120,19 +122,23 @@ def capture_selected_core_update_backup(
         raise CoreStorageUnavailable("Update backup requires pending reviewed schema work.")
     if _inspect(home, before, after, vault) != expected:
         raise CoreStorageUnavailable("Storage update scope changed before backup.")
-    services = _selected_provider(after, home, fresh=True).compose(home, after, vault)
-    if services.backup_for_update is None or services.restoration is None:
-        raise CoreStorageUnavailable("Selected adapter has no pre-update backup/recovery route.")
-    backup = services.backup_for_update(expected.storage)
-    manifest = _create_selected_backup_under_maintenance(
-        home=home,
-        custody=custody,
-        selected=before,
-        backup=backup,
-        directory=directory,
-        admission_directory=admission_directory,
-        native_tool_directory=native_tool_directory,
-    )
+    with owned_storage_services(
+        _selected_provider(after, home, fresh=True).compose(home, after, vault)
+    ) as services:
+        if services.backup_for_update is None or services.restoration is None:
+            raise CoreStorageUnavailable(
+                "Selected adapter has no pre-update backup/recovery route."
+            )
+        backup = services.backup_for_update(expected.storage)
+        manifest = _create_selected_backup_under_maintenance(
+            home=home,
+            custody=custody,
+            selected=before,
+            backup=backup,
+            directory=directory,
+            admission_directory=admission_directory,
+            native_tool_directory=native_tool_directory,
+        )
     verify_selected_core_update_backup(
         home,
         custody=custody,
@@ -156,14 +162,16 @@ def inspect_selected_core_update_backup(home, *, expected, vault=None):
     with personal_storage_runtime(home, require_existing=True):
         if _inspect(home, expected.intent.before, expected.intent.after, vault) != expected:
             raise CoreStorageUnavailable("Storage update scope changed before backup inspection.")
-        services = _selected_provider(expected.intent.after, home, fresh=True).compose(
-            home, expected.intent.after, vault
-        )
-        if services.backup_for_update is None or services.restoration is None:
-            raise CoreStorageUnavailable(
-                "Selected adapter has no pre-update backup/recovery route."
+        with owned_storage_services(
+            _selected_provider(expected.intent.after, home, fresh=True).compose(
+                home, expected.intent.after, vault
             )
-        services.backup_for_update(expected.storage)
+        ) as services:
+            if services.backup_for_update is None or services.restoration is None:
+                raise CoreStorageUnavailable(
+                    "Selected adapter has no pre-update backup/recovery route."
+                )
+            services.backup_for_update(expected.storage)
 
 
 def verify_selected_core_update_backup(
@@ -192,55 +200,69 @@ def verify_selected_core_update_backup(
         and pending.after != current
     ):
         raise CoreStorageUnavailable("Storage update backup belongs to another maintenance intent.")
-    services = _selected_provider(after, home, fresh=True).compose(home, after, vault)
-    if services.restoration is None or services.migration_digest() != expected.migration_digest:
-        raise CoreStorageUnavailable("Storage update backup has no matching recovery route.")
-    binding = read_history_binding(home, before.identity)
-    if binding is None:
-        raise CoreStorageUnavailable("Storage update backup has no independent recovery custody.")
-    with exclusive_history(home, custody=custody, binding=binding) as anchor:
-        anchor_state = anchor.inspect()
-        if anchor_state.phase != "ready" or anchor_state.admission != binding.admission:
-            raise CoreStorageUnavailable("Storage update backup has unresolved recovery custody.")
-        manifest = read_retained_manifest(directory, anchor)
-        if (
-            manifest.receipt().manifest_digest != manifest_digest
-            or manifest.revision != before.admitted_revision
-            or manifest.fingerprint.history != binding.admission
-        ):
-            raise CoreStorageUnavailable("Storage update backup differs from its retained receipt.")
-        configuration = verify_configuration(directory, manifest.configuration, manifest.revision)
-        if configuration.binding != before:
-            raise CoreStorageUnavailable("Storage update backup configuration changed.")
-        recovery = services.restoration.recovery_plan(
-            source_revision=manifest.revision, fingerprint=manifest.fingerprint
-        )
-        if (
-            type(recovery) is not CoreStorageRecovery
-            or recovery.source != before.admitted_revision
-            or recovery.target != after.admitted_revision
-            or recovery.fingerprint_digest != manifest.fingerprint.digest
-            or recovery.migration_digest != expected.migration_digest
-        ):
-            raise CoreStorageUnavailable("Update backup differs from its declared recovery route.")
-        if (
-            services.restoration.verify_backup(
-                native_tool_directory=native_tool_directory,
-                archive_path=directory / "core.dump",
-                archive_digest=manifest.archive_digest,
-                fingerprint=manifest.fingerprint,
-                tool_version=manifest.tool_version,
-                recovery=recovery,
+    with owned_storage_services(
+        _selected_provider(after, home, fresh=True).compose(home, after, vault)
+    ) as services:
+        if services.restoration is None or services.migration_digest() != expected.migration_digest:
+            raise CoreStorageUnavailable("Storage update backup has no matching recovery route.")
+        binding = read_history_binding(home, before.identity)
+        if binding is None:
+            raise CoreStorageUnavailable(
+                "Storage update backup has no independent recovery custody."
             )
-            != manifest.fingerprint
-        ):
-            raise CoreStorageUnavailable("Update backup verification differs from its manifest.")
-        read_retention(directory, manifest.retention)
-        verify_objects(directory, manifest.objects)
-        require_storage_maintenance(custody, home)
-        if capture_maintenance_state(home) != state:
-            raise CoreStorageUnavailable("Storage update changed during backup verification.")
-    return manifest
+        with exclusive_history(home, custody=custody, binding=binding) as anchor:
+            anchor_state = anchor.inspect()
+            if anchor_state.phase != "ready" or anchor_state.admission != binding.admission:
+                raise CoreStorageUnavailable(
+                    "Storage update backup has unresolved recovery custody."
+                )
+            manifest = read_retained_manifest(directory, anchor)
+            if (
+                manifest.receipt().manifest_digest != manifest_digest
+                or manifest.revision != before.admitted_revision
+                or manifest.fingerprint.history != binding.admission
+            ):
+                raise CoreStorageUnavailable(
+                    "Storage update backup differs from its retained receipt."
+                )
+            configuration = verify_configuration(
+                directory, manifest.configuration, manifest.revision
+            )
+            if configuration.binding != before:
+                raise CoreStorageUnavailable("Storage update backup configuration changed.")
+            recovery = services.restoration.recovery_plan(
+                source_revision=manifest.revision, fingerprint=manifest.fingerprint
+            )
+            if (
+                type(recovery) is not CoreStorageRecovery
+                or recovery.source != before.admitted_revision
+                or recovery.target != after.admitted_revision
+                or recovery.fingerprint_digest != manifest.fingerprint.digest
+                or recovery.migration_digest != expected.migration_digest
+            ):
+                raise CoreStorageUnavailable(
+                    "Update backup differs from its declared recovery route."
+                )
+            if (
+                services.restoration.verify_backup(
+                    native_tool_directory=native_tool_directory,
+                    archive_path=directory / "core.dump",
+                    archive_digest=manifest.archive_digest,
+                    fingerprint=manifest.fingerprint,
+                    tool_version=manifest.tool_version,
+                    recovery=recovery,
+                )
+                != manifest.fingerprint
+            ):
+                raise CoreStorageUnavailable(
+                    "Update backup verification differs from its manifest."
+                )
+            read_retention(directory, manifest.retention)
+            verify_objects(directory, manifest.objects)
+            require_storage_maintenance(custody, home)
+            if capture_maintenance_state(home) != state:
+                raise CoreStorageUnavailable("Storage update changed during backup verification.")
+        return manifest
 
 
 def _require_update_backup(home, custody, scope, directory, digest, vault):
@@ -260,12 +282,14 @@ def _require_update_backup(home, custody, scope, directory, digest, vault):
         raise CoreStorageUnavailable(
             "Partial schema work cannot reuse the pre-update backup as readiness."
         )
-    services = _selected_provider(scope.intent.after, home, fresh=True).compose(
-        home, scope.intent.after, vault
-    )
-    if services.backup_for_update is None:
-        raise CoreStorageUnavailable("Selected adapter cannot validate the pre-update schema.")
-    services.backup_for_update(scope.storage)
+    with owned_storage_services(
+        _selected_provider(scope.intent.after, home, fresh=True).compose(
+            home, scope.intent.after, vault
+        )
+    ) as services:
+        if services.backup_for_update is None:
+            raise CoreStorageUnavailable("Selected adapter cannot validate the pre-update schema.")
+        services.backup_for_update(scope.storage)
 
 
 def admit_selected_core_update(
@@ -312,8 +336,8 @@ def admit_selected_core_update(
             )
             if manifest.fingerprint.migration_digest != expected.storage.applied_migration_digest:
                 raise CoreStorageUnavailable("Storage update backup has another source schema.")
-        selected = select_core_storage(home, vault=vault)
-        return CoreStorageOperationResult(selected.engine, selected._services.location, 0)
+        with select_core_storage(home, vault=vault) as selected:
+            return CoreStorageOperationResult(selected.engine, selected._services.location, 0)
     inspected = _inspect(home, before, after, vault)
     if inspected != expected:
         raise CoreStorageUnavailable("Storage update scope changed before admission.")
@@ -326,7 +350,7 @@ def admit_selected_core_update(
     if (
         result.applied_count != len(expected.storage.pending)
         or capture_settled_binding(home) != after
-        or select_core_storage(home, vault=vault).binding != after
+        or selected_core_binding(home, vault=vault) != after
     ):
         raise CoreStorageUnavailable("Exact storage update admission was not confirmed.")
     return result
@@ -402,7 +426,7 @@ def resume_selected_core_update(
     if (
         result.applied_count != len(inspected.storage.pending)
         or capture_settled_binding(home) != after
-        or select_core_storage(home, vault=vault).binding != after
+        or selected_core_binding(home, vault=vault) != after
     ):
         raise CoreStorageUnavailable("Exact resumed storage admission was not confirmed.")
     return result
@@ -430,21 +454,24 @@ def finish_selected_core_update_publication(
     descriptor = _binding_descriptor(after, home, fresh=True)
     if descriptor.artifact_digest != after.artifact_digest:
         raise CoreStorageUnavailable("Storage publication candidate changed.")
-    services = _selected_provider(after, home, fresh=True).compose(home, after, vault)
-    if services.migration_digest() != expected.migration_digest:
-        raise CoreStorageUnavailable("Storage publication migration resources changed.")
-    services.bootstrap.require_ready(after.identity)
-    services.require_revision()  # Canonical identity, history, schema and admission receipts.
+    provider = _selected_provider(after, home, fresh=True)
+    with owned_storage_services(provider.compose(home, after, vault)) as services:
+        if services.migration_digest() != expected.migration_digest:
+            raise CoreStorageUnavailable("Storage publication migration resources changed.")
+        services.bootstrap.require_ready(after.identity)
+        services.require_revision()  # Canonical identity, history, schema and admission receipts.
+        result = CoreStorageOperationResult(provider.eligibility.engine, services.location, 0)
+    # Full readiness and owner closure must precede publication. The caller's
+    # maintenance exclusion still protects these exact proof and binding facts.
     require_storage_maintenance(custody, home)
     if _binding_descriptor(after, home, fresh=True) != descriptor or capture_maintenance_state(
         home
     ) != (expected.before, expected):
         raise CoreStorageUnavailable("Storage publication changed during receipt inspection.")
     publish_maintained_binding(home, expected)
-    selected = select_core_storage(home, vault=vault)
-    if selected.binding != after:
+    if capture_settled_binding(home) != after:
         raise CoreStorageUnavailable("Storage publication did not settle its exact revision.")
-    return CoreStorageOperationResult(selected.engine, selected._services.location, 0)
+    return result
 
 
 def _require_update_boundary(home, before, after):
@@ -488,20 +515,22 @@ def _inspect(home, before, after, vault, *, maintenance=None):
     descriptor = _binding_descriptor(after, home, fresh=True)
     if descriptor.artifact_digest != after.artifact_digest:
         raise CoreStorageUnavailable("Storage candidate differs from the reviewed artifact.")
-    services = _selected_provider(after, home, fresh=True).compose(home, after, vault)
-    if services.inspect_maintenance is None:
-        raise CoreStorageUnavailable("Selected adapter cannot inspect normal update scope.")
-    scope = services.inspect_maintenance(before.admitted_revision, after.admitted_revision)
-    if (
-        type(scope) is not CoreStorageMaintenanceScope
-        or scope.before != before.admitted_revision
-        or scope.after != after.admitted_revision
-        or scope.migration_digest != services.migration_digest()
-        or _binding_descriptor(after, home, fresh=True) != descriptor
-        or _inspection_binding(home, maintenance) != before
-    ):
-        raise CoreStorageUnavailable("Storage update scope changed during inspection.")
-    return SelectedStorageUpdateScope(
-        CoreStorageMaintenance(before, after, scope.migration_digest),
-        scope,
-    )
+    with owned_storage_services(
+        _selected_provider(after, home, fresh=True).compose(home, after, vault)
+    ) as services:
+        if services.inspect_maintenance is None:
+            raise CoreStorageUnavailable("Selected adapter cannot inspect normal update scope.")
+        scope = services.inspect_maintenance(before.admitted_revision, after.admitted_revision)
+        if (
+            type(scope) is not CoreStorageMaintenanceScope
+            or scope.before != before.admitted_revision
+            or scope.after != after.admitted_revision
+            or scope.migration_digest != services.migration_digest()
+            or _binding_descriptor(after, home, fresh=True) != descriptor
+            or _inspection_binding(home, maintenance) != before
+        ):
+            raise CoreStorageUnavailable("Storage update scope changed during inspection.")
+        return SelectedStorageUpdateScope(
+            CoreStorageMaintenance(before, after, scope.migration_digest),
+            scope,
+        )

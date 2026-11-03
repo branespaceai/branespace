@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from unittest.mock import patch
 from uuid import uuid4
@@ -75,6 +76,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         mcp_fixture.PluginMcpOAuthTests.setUpClass.__func__(cls)
+        cls.runtime.close()
         root = cls.roots[0]
         steward = root / "typed-oauth-steward"
         steward.mkdir()
@@ -189,6 +191,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             if not activate_plugin(**args).activated:
                 raise AssertionError("typed OAuth fixture activation failed")
         cls.runtime = load_plugin_runtime_providers(home=cls.home, plugin_source_roots=cls.roots)
+        cls.addClassCleanup(cls.runtime.close)
         if len(cls.runtime.authorization_resources) != 1:
             raise AssertionError(cls.runtime.plugin_results)
         cls.source_id, cls.family = provider_id, family
@@ -217,7 +220,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             command_origin="local.cli",
         )
         set_global_default_connection(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.runtime._publication_metadata.storage_provider,
             home=self.home,
             connection_type_id=self.connection.connection_type_id,
             connection_id=self.connection.connection_id,
@@ -229,18 +232,22 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
     def test_direct_invocation_refreshes_before_resource_dispatch_without_changing_authority(self):
         vault = self.prepare_resource_call(expires_in=90, allow_refresh=True)
         before = self.inspect()
-        with self.network(
-            (
-                {
-                    "access_token": "typed.synthetic.renewed",
-                    "refresh_token": "typed.synthetic.rotated",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                },
-            )
+        with (
+            self.observe_effect_leases(vault) as effects,
+            self.network(
+                (
+                    {
+                        "access_token": "typed.synthetic.renewed",
+                        "refresh_token": "typed.synthetic.rotated",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    },
+                )
+            ),
         ):
             invoked, socket, _ = self.invoke_resource(vault)
         self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
+        self.assert_effects_released(effects)
         self.assertEqual(len(self.sockets), 1)
         self.assertEqual(len(socket.sent), 1)
         self.assertIn(b"Bearer typed.synthetic.renewed", socket.sent[0])
@@ -254,6 +261,48 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             ],
             after.pointer["bundle_revision"],
         )
+
+    @contextmanager
+    def observe_effect_leases(self, vault):
+        from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket
+
+        provider = self.runtime._publication_metadata.storage_provider
+        handler = next(
+            item for item in self.runtime.provider_handlers if item.provider_id == self.source_id
+        )
+        codes = {handler.handler.__code__: "handler", FakeTlsSocket.sendall.__code__: "send"}
+        codes.update(
+            (getattr(type(vault), name).__code__, name)
+            for name in ("has_secret", "read_secret", "store_secret", "delete_secret")
+        )
+        effects = []
+
+        def observe(code, _offset):
+            effects.append((codes[code], provider.connection_owner.state().active))
+
+        monitoring, event = sys.monitoring, sys.monitoring.events.PY_START
+        for tool_id in range(6):
+            try:
+                monitoring.use_tool_id(tool_id, "branespace.oauth_effect_leases")
+            except ValueError:
+                continue
+            break
+        else:
+            self.fail("No monitoring tool slot is available for effect lease observation")
+        try:
+            monitoring.register_callback(tool_id, event, observe)
+            for code in codes:
+                monitoring.set_local_events(tool_id, code, event)
+            yield effects
+        finally:
+            for code in codes:
+                monitoring.set_local_events(tool_id, code, 0)
+            monitoring.register_callback(tool_id, event, None)
+            monitoring.free_tool_id(tool_id)
+
+    def assert_effects_released(self, effects):
+        self.assertTrue({"handler", "send", "read_secret"} <= {name for name, _ in effects})
+        self.assertTrue(all(active == 0 for _, active in effects), effects)
 
     def invoke_resource(
         self, vault, *, text="Authorized document", document_id="doc-1", replay=False
@@ -272,8 +321,12 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=public_dns),
             patch.object(oauth_resource_http, "open_oauth_pinned_connection", return_value=socket),
         ):
+            publication = self.commands._mounted.loading_result_for_host(
+                app_home=self.home,
+                source_roots=self.roots,
+            )._publication_metadata
             prepared = prepare_capability_provider_invocation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=publication.storage_provider,
                 home=self.home,
                 caller_plugin_id=self.source_id.rsplit(".", 1)[0],
                 capability_name="document.read",
@@ -306,7 +359,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
 
         result = list_capability_invocation_traces(
-            storage_provider=sqlite_storage_provider(self.home), home=self.home
+            storage_provider=self.runtime._publication_metadata.storage_provider, home=self.home
         )
         self.assertEqual(result.invalid_trace_count, 0)
         return tuple(item for item in result.traces if item.schema_version == 3)
@@ -322,8 +375,11 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             capability_invocation_trace_response_from_projection,
         )
 
-        invoked, socket, expected = self.invoke_resource(self.prepare_resource_call(), replay=True)
+        vault = self.prepare_resource_call()
+        with self.observe_effect_leases(vault) as effects:
+            invoked, socket, expected = self.invoke_resource(vault, replay=True)
         self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
+        self.assert_effects_released(effects)
         self.assertEqual(dict(invoked.response_envelope.data), expected)
         self.assertEqual(len(socket.sent), 1)
         traces = self.resource_traces()
@@ -341,6 +397,99 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(shown.schema_version, 3)
         self.assertNotIn("typed.synthetic.access", shown.model_dump_json())
         self.assertNotIn("Authorized document", shown.model_dump_json())
+
+    def test_supplied_permissions_belong_to_the_exact_live_read_phase(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from dataclasses import replace
+
+        from branespace.app.services.governance.capabilities.admissions.observations import (
+            PermissionAdmissionObservation,
+        )
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+        from branespace.kernel.services.permissions.broker import PermissionBroker
+
+        vault = self.prepare_resource_call()
+        captured, decisions = [], []
+        original = PermissionAdmissionObservation.from_current_facts
+        decide = PermissionBroker.decide_for_provider
+
+        def capture(**values):
+            observation = original(**values)
+            use = {key: value for key, value in values.items() if key not in ("facts", "phase")}
+            if not captured:
+                self.assertIs(observation.require_grants(**use), values["facts"].permissions)
+                for changed in (
+                    dict(provider=object()),
+                    dict(home=use["home"] / "foreign"),
+                    dict(runtime=replace(use["runtime"])),
+                    dict(caller_plugin_id="example.foreign"),
+                    dict(capability_name="example.foreign"),
+                ):
+                    with (
+                        self.subTest(fields=tuple(changed)),
+                        self.assertRaises(PermissionGrantReadError),
+                    ):
+                        observation.require_grants(**(use | changed))
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(observation.require_grants, **use)
+                    with self.assertRaises(PermissionGrantReadError):
+                        future.result(timeout=1)
+            captured.append((observation, use))
+            return observation
+
+        def current_policy(broker, request, provider):
+            result = decide(broker, request, provider)
+            if captured and request.capability_name == "document.read":
+                decisions.append(result)
+            return result
+
+        with (
+            patch.object(PermissionAdmissionObservation, "from_current_facts", side_effect=capture),
+            patch.object(PermissionBroker, "decide_for_provider", current_policy),
+            self.observe_effect_leases(vault) as effects,
+        ):
+            invoked, socket, _ = self.invoke_resource(vault)
+        self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
+        self.assertTrue(captured)
+        self.assertTrue(decisions)
+        self.assertTrue(all(item.allowed for item in decisions))
+        self.assertEqual(len(socket.sent), 1)
+        self.assert_effects_released(effects)
+        for observation, use in captured:
+            with self.assertRaises(PermissionGrantReadError):
+                observation.require_grants(**use)
+
+    def test_permission_wrapper_cannot_reset_witness_after_a_denied_mutation_attempt(self):
+        import sqlite3
+
+        from branespace.app.services.governance.capabilities.admissions.observations import (
+            PermissionAdmissionObservation,
+        )
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        vault = self.prepare_resource_call()
+        attempted = []
+        original = PermissionAdmissionObservation.from_current_facts
+
+        def mutate_before_capture(**values):
+            connection = values["phase"].session._connection
+            # The real native guard rejects this before any write. Catching
+            # that error must not let a newly built wrapper reset the witness.
+            with self.assertRaises(sqlite3.DatabaseError):
+                connection.execute("PRAGMA query_only=OFF").close()
+            attempted.append(True)
+            with self.assertRaises(PermissionGrantReadError):
+                original(**values)
+            raise PermissionGrantReadError("Current permission facts are unavailable.")
+
+        with patch.object(
+            PermissionAdmissionObservation, "from_current_facts", side_effect=mutate_before_capture
+        ):
+            invoked, socket, _ = self.invoke_resource(vault)
+        self.assertEqual(attempted, [True])
+        self.assertEqual(invoked.invocation_state, "provider_failed")
+        self.assertIsNone(invoked.response_envelope)
+        self.assertEqual(socket.sent, [])
 
     def assert_reflection_blocked(self, *, normalized):
         vault = self.prepare_resource_call()
@@ -371,6 +520,60 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
     def test_direct_raw_reflection_invalidates_the_recipient_without_disclosure(self):
         self.assert_reflection_blocked(normalized=False)
 
+    def test_warm_ceremony_decode_still_rejects_changed_raw_graph_without_new_event(self):
+        from branespace.app.services.governance.capabilities.invocations.oauth import (
+            _DirectInvocation,
+        )
+        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+
+        vault = self.prepare_resource_call()
+        provider = self.runtime._publication_metadata.storage_provider
+        authorization_id = self.inspect().authorization_id
+        original_current = _DirectInvocation.require_current
+        original_decode = RefreshPhaseReader._ceremony
+        changed, decode_counts = False, []
+
+        def current(owner, **kwargs):
+            nonlocal changed
+            result = original_current(owner, **kwargs)
+            if not changed:
+                changed = True
+                decode_counts.append(decode.call_count)
+                # Deliberately corrupt a mutable graph projection through a
+                # separate real writer. The canonical head stays unchanged.
+                with (
+                    provider.session(readonly=False) as storage,
+                    storage.transactions.transaction(),
+                ):
+                    before = storage._connection.execute(
+                        "SELECT MAX(sequence) FROM events"
+                    ).fetchone()[0]
+                    cursor = storage._connection.execute(
+                        "UPDATE branes SET brane_type=? WHERE id=?",
+                        ("fixture.invalid.authorization", authorization_id),
+                    )
+                    self.assertEqual(cursor.rowcount, 1)
+                    cursor.close()
+                    after = storage._connection.execute(
+                        "SELECT MAX(sequence) FROM events"
+                    ).fetchone()[0]
+                    self.assertEqual(after, before)
+            return result
+
+        with (
+            patch.object(
+                RefreshPhaseReader, "_ceremony", autospec=True, side_effect=original_decode
+            ) as decode,
+            patch.object(_DirectInvocation, "require_current", current),
+        ):
+            invoked, socket, _ = self.invoke_resource(vault)
+        self.assertTrue(changed)
+        self.assertEqual(decode_counts, [1])
+        self.assertEqual(decode.call_count, 2)
+        self.assertEqual(invoked.invocation_state, "provider_failed")
+        self.assertIsNone(invoked.response_envelope)
+        self.assertEqual(len(socket.sent), 0)
+
     def test_direct_normalized_reflection_invalidates_the_recipient_without_disclosure(self):
         self.assert_reflection_blocked(normalized=True)
 
@@ -394,30 +597,149 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
                         replacement=replacement,
                     )
 
-    def test_direct_lost_dispatch_acknowledgement_releases_no_credential_or_request(self):
+    @contextmanager
+    def fail_direct_dispatch_writer(self, error, *, before_commit=False):
         from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
             SQLiteDirectResourceInvocationStore,
         )
+        from branespace.data_layer.sqlite.transactions.fixed_refresh import _FixedRefreshUnitOfWork
+        from branespace.data_layer.transactions.phase import DeferredStorageSession
 
-        vault = self.prepare_resource_call()
-        mark = SQLiteDirectResourceInvocationStore.mark_dispatch
+        append = SQLiteDirectResourceInvocationStore._append
+        transaction = DeferredStorageSession.admitted_transaction
+        fixed_transaction = _FixedRefreshUnitOfWork.transaction
+        pending, injected = [], []
 
-        def lost(store, **kwargs):
-            mark(store, **kwargs)
-            raise OSError("synthetic acknowledgement loss")
+        def appended(store, trace):
+            result = append(store, trace)
+            direct = trace["protected_resource_invocation"]
+            if direct["dispatch"] is not None and direct["settlement"] is None:
+                pending.append((store, trace["invocation_id"]))
+            return result
+
+        @contextmanager
+        def fail_writer(owner, **kwargs):
+            failed = False
+            with transaction(owner, **kwargs) as result:
+                yield result
+                storage, _, _ = result
+                if pending and pending[0][0] is storage.direct_resource_invocations:
+                    store, invocation_id = pending.pop()
+                    current = store.get(invocation_id)
+                    self.assertIsNotNone(current.dispatch)
+                    self.assertIsNone(current.settlement)
+                    injected.append(invocation_id)
+                    failed = True
+                    if before_commit:
+                        raise error
+            # The marker is durable before acknowledgement is lost. Raising in
+            # mark_dispatch would instead roll back the owning transaction.
+            if failed:
+                raise error
+
+        @contextmanager
+        def fail_fixed_writer(transactions):
+            failed = False
+            with fixed_transaction(transactions) as scope:
+                yield scope
+                if pending and pending[0][0].transactions is transactions:
+                    store, invocation_id = pending.pop()
+                    current = store.get(invocation_id)
+                    self.assertIsNotNone(current.dispatch)
+                    self.assertIsNone(current.settlement)
+                    injected.append(invocation_id)
+                    failed = True
+                    if before_commit:
+                        raise error
+            if failed:
+                raise error
 
         with (
-            patch.object(SQLiteDirectResourceInvocationStore, "mark_dispatch", lost),
+            patch.object(SQLiteDirectResourceInvocationStore, "_append", appended),
+            patch.object(DeferredStorageSession, "admitted_transaction", fail_writer),
+            patch.object(_FixedRefreshUnitOfWork, "transaction", fail_fixed_writer),
+        ):
+            yield injected
+
+    def test_direct_lost_dispatch_acknowledgement_releases_no_credential_or_request(self):
+        vault = self.prepare_resource_call()
+        for before_commit in (True, False):
+            with self.subTest(before_commit=before_commit):
+                before = len(self.resource_traces())
+                with (
+                    self.fail_direct_dispatch_writer(
+                        OSError("synthetic acknowledgement loss"), before_commit=before_commit
+                    ) as injected,
+                    patch.object(
+                        vault,
+                        "read_secret",
+                        side_effect=AssertionError("credential read before acknowledged marker"),
+                    ),
+                ):
+                    invoked, socket, _ = self.invoke_resource(vault)
+                self.assertEqual(len(injected), 1)
+                state = "provider_failed" if before_commit else "outcome_unknown"
+                self.assertEqual(invoked.invocation_state, state)
+                self.assertIsNone(invoked.response_envelope)
+                self.assertEqual(socket.sent, [])
+                self.assertEqual(
+                    [trace.invocation_state for trace in self.resource_traces()[before:]],
+                    ["reserved", state]
+                    if before_commit
+                    else ["reserved", "dispatch_started", state],
+                )
+
+    def test_direct_unknown_writer_is_retired_without_settlement_or_dispatch(self):
+        from branespace.app.services.governance.capabilities.invocations import oauth
+        from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
+            SQLiteDirectResourceInvocationStore,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+        vault = self.prepare_resource_call()
+        original = oauth._DirectInvocation
+        owners = []
+
+        def create(*args, **kwargs):
+            owner = original(*args, **kwargs)
+            owners.append(owner)
+            return owner
+
+        with (
+            patch.object(oauth, "_DirectInvocation", side_effect=create),
+            self.fail_direct_dispatch_writer(
+                TransactionOutcomeUnknownError("synthetic writer acknowledgement loss")
+            ) as injected,
             patch.object(
-                vault,
-                "read_secret",
-                side_effect=AssertionError("credential read before acknowledged marker"),
+                SQLiteDirectResourceInvocationStore,
+                "settle",
+                side_effect=AssertionError("uncertain writer must not settle"),
+            ),
+            patch.object(
+                vault, "read_secret", side_effect=AssertionError("unacknowledged dispatch")
             ),
         ):
             invoked, socket, _ = self.invoke_resource(vault)
+        self.assertEqual(len(injected), 1)
         self.assertEqual(invoked.invocation_state, "outcome_unknown")
+        self.assertIsNone(invoked.response_envelope)
         self.assertEqual(socket.sent, [])
-        self.assertEqual(self.resource_traces()[-1].invocation_state, "outcome_unknown")
+        self.assertEqual(len(owners), 1)
+        owner = owners[0]
+        self.assertTrue(owner._writer_unknown)
+        self.assertFalse(owner._open)
+        self.assertFalse(owner._busy)
+        self.assertEqual(owner.provider.connection_owner.state().active, 0)
+        with patch.object(
+            type(owner.provider), "session", side_effect=AssertionError("retired owner checkout")
+        ):
+            for operation in (owner.inspect, owner.require_current, lambda: owner.write("settle")):
+                with self.subTest(operation=operation), self.assertRaises(ValueError):
+                    operation()
+        self.assertEqual(
+            [trace.invocation_state for trace in self.resource_traces()],
+            ["reserved", "dispatch_started"],
+        )
 
     def test_typed_choice_is_explicit_and_bound_to_the_current_contract_and_connection(self):
         with patch("socket.getaddrinfo", side_effect=AssertionError("selection did DNS")):

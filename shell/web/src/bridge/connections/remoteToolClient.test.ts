@@ -17,6 +17,28 @@ const GRANT = { ...TARGET, requirementId: REQUIREMENT, expectedSelectionRevision
   expectedGrantRevision: null, idempotencyKey: KEY };
 
 describe("remote tool trusted routes", () => {
+  test("uncertain sign-in renewal is distinguished only when Core proves catalog discovery never started", async () => {
+    const { client, operations } = bridge();
+    const failure = new ApiClientError("private detail", "http", 503, "remote_catalog_oauth_recovery_required");
+    client.post.mockRejectedValueOnce(failure);
+    await expect(operations.discoverRemoteCatalog({ ...GRANT, expectedGrantRevision: 1 })).rejects.toMatchObject({
+      outcome: "outcome_unknown", reason: "oauth_recovery_required",
+      message: expect.stringContaining("Tool discovery did not start"),
+    });
+    expect(client.post.mock.calls[0]![1]).toMatchObject({ errorDetails: {
+      503: ["remote_catalog_oauth_recovery_required"],
+    } });
+    for (const other of [new ApiClientError("private detail", "http", 503),
+      new ApiClientError("private detail", "network")]) {
+      client.post.mockRejectedValueOnce(other);
+      await expect(operations.discoverRemoteCatalog({ ...GRANT, expectedGrantRevision: 1 })).rejects.toMatchObject({
+        outcome: "outcome_unknown", reason: undefined,
+      });
+    }
+    client.put.mockRejectedValueOnce(failure);
+    await expect(operations.authorizeRemoteCatalog(GRANT)).rejects.toMatchObject({ outcome: "outcome_unknown", reason: undefined });
+  });
+
   test("the settled-refresh conflict is recognized only for catalog discovery", async () => {
     const { client, operations } = bridge();
     const failure = new ApiClientError("private detail", "http", 409, "remote_catalog_review_expired_after_refresh");
@@ -203,7 +225,8 @@ describe("remote tool trusted routes", () => {
     const error = await operations.createRemoteSource({ connectionId: CONNECTION, publicName: "OAuth server",
       endpointSettingField: "endpoint", authenticationClass: "oauth_bearer", idempotencyKey: KEY }).catch((error: unknown) => error);
     expect(error).toMatchObject({ outcome: "refused", reason: "oauth_runtime_unavailable" });
-    expect(String(error)).toContain("OAuth sign-in support is not loaded or current");
+    expect(String(error)).toContain("OAuth sign-in support is unavailable");
+    expect(String(error)).toContain("installed, enabled and activated");
     expect(String(error)).not.toContain("sensitive-fixture");
     expect(client.post).toHaveBeenCalledTimes(1);
     expect(client.get).not.toHaveBeenCalled();

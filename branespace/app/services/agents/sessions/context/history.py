@@ -51,7 +51,11 @@ from branespace.kernel.domain.substrate.objects import (
 )
 from branespace.kernel.ports.substrate.branes import BraneStore
 from branespace.kernel.ports.substrate.objects import StructuredContentStore
-from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.relations import (
+    RelationMatch,
+    RelationStore,
+    RelationTargetWindow,
+)
 
 __all__: tuple[str, ...] = ()
 
@@ -260,13 +264,10 @@ def _require_turn_content_graph(*, branes, relations, conversation_id, candidate
                 CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
             )
         )
-    elif relations.list_relations_for_target_by_types(
-        target_type=RelationTargetType.BRANE.value,
-        target_id=candidate.turn_id,
-        relation_types=(CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,),
-        limit=1,
-    ):
-        raise AgentSessionUnavailable("unfinished conversation history has generated output.")
+    windows = []
+    if not completed:
+        windows.append((RelationTargetWindow("brane", candidate.turn_id,
+            (CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,), 1), 0))
     for message_id, object_id, role_relation in messages:
         message = branes.get_brane(message_id)
         if message is None or message.brane_type != CORE_MESSAGE_BRANE_TYPE:
@@ -301,51 +302,38 @@ def _require_turn_content_graph(*, branes, relations, conversation_id, candidate
                 ),
             )
         )
-        _require_single_history_relation_for_targets(
-            relations,
-            relation_type=role_relation,
-            targets=(
-                (RelationTargetType.BRANE, candidate.turn_id),
-                (RelationTargetType.BRANE, message_id),
-            ),
-        )
-        _require_single_history_relation_for_targets(
-            relations,
-            relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-            targets=((RelationTargetType.BRANE, message_id),),
-        )
-    if any(
-        relations.find_relation_by_type_and_participants(
-            relation_type=relation_type,
-            participants=participants,
-        )
-        is None
-        for relation_type, participants in required_relations
-    ):
-        raise AgentSessionUnavailable("a conversation history graph is incomplete.")
+        windows.extend((RelationTargetWindow(target.value, identity, (kind,), 2), 1)
+            for kind, targets in (
+                (role_relation, ((RelationTargetType.BRANE, candidate.turn_id),
+                    (RelationTargetType.BRANE, message_id))),
+                (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                    ((RelationTargetType.BRANE, message_id),)),
+            ) for target, identity in targets)
+    matches = tuple(RelationMatch(kind, participants) for kind, participants in required_relations)
+    selectors = tuple(window for window, _ in windows) + matches
+    facts = _history_relation_sets(relations, selectors)
+    if len(facts) != len(selectors):
+        raise AgentSessionUnavailable("conversation history graph evidence is incomplete.")
+    for index, (_, expected) in enumerate(windows):
+        matching = facts[index]
+        if len(matching) != expected:
+            raise AgentSessionUnavailable(
+                "unfinished conversation history has generated output." if expected == 0 else
+                "a conversation history graph has competing relations.")
+    for matching in facts[len(windows):]:
+        if len(matching) != 1:
+            raise AgentSessionUnavailable("a conversation history graph is incomplete.")
+
+
+def _history_relation_sets(relations, selectors):
+    """One graph's raw relations, consumed before any content-store callback."""
+    return relations.read_matches(selectors)
 
 
 def _participant(role: str, target_id: str, position: int) -> RelationParticipant:
     return RelationParticipant(
         role=role, target_type=RelationTargetType.BRANE, target_id=target_id, position=position
     )
-
-
-def _require_single_history_relation_for_targets(
-    relations: RelationStore,
-    *,
-    relation_type: str,
-    targets: tuple[tuple[RelationTargetType, str], ...],
-) -> None:
-    for target_type, target_id in targets:
-        matching = relations.list_relations_for_target_by_types(
-            target_type=target_type.value,
-            target_id=target_id,
-            relation_types=(relation_type,),
-            limit=2,
-        )
-        if len(matching) != 1:
-            raise AgentSessionUnavailable("a conversation history graph has competing relations.")
 
 
 def materialize_turn_history(storage, turn, principal, *, defer_bodies=False):

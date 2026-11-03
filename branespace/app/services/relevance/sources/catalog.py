@@ -35,7 +35,7 @@ from branespace.app.services.governance.connections.lifecycle.queries import (
 from branespace.app.services.relevance.persistence.operations import (
     matching_query_grants,
     query_grant_revision,
-    query_storage,
+    query_storage_read,
     require_retained_query_selection,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
@@ -139,7 +139,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
         try:
             require_retained_query_selection(self)
             if getattr(self, "_storage_provider", None) is not None:
-                with query_storage(self, readonly=True) as storage, storage.snapshot():
+                with query_storage_read(self) as storage:
                     routes = self._discover_routes_in_snapshot(
                         resolve_grants=resolve_grants, storage=storage
                     )
@@ -440,6 +440,32 @@ def list_activated_relevance_sources(
         activation_candidates=discover_activation_manifest_candidates(discovery),
         activation_statuses=activation_statuses,
     )
+    return relevance_sources_from_activated(activated, activation_statuses)
+
+
+def read_relevance_catalog_configuration(discovery, session, read_configuration=None):
+    """Keep all declaring-plugin dependencies required by global catalog checks."""
+    candidates = discover_activation_manifest_candidates(discovery)
+    plugin_ids = tuple(
+        sorted(
+            {
+                candidate.plugin_id
+                for candidate in candidates
+                if candidate.manifest is not None
+                and (candidate.manifest.semantic_facets or candidate.manifest.domain_record_types)
+            }
+        )
+    )
+    records, statuses = (
+        configuration_facts_for_session(session, plugin_ids=plugin_ids)
+        if read_configuration is None
+        else read_configuration(plugin_ids)
+    )
+    return candidates, records, statuses
+
+
+def relevance_sources_from_activated(activated, activation_statuses):
+    """Project one checked activation observation without reopening its storage."""
 
     sources: list[ActivatedRelevanceSource] = []
     for plugin in activated:

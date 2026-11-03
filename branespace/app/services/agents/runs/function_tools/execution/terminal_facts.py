@@ -37,15 +37,14 @@ class FunctionToolTerminalFacts:
     current model/Root authority is checked independently by the terminal fence.
     """
 
-    def __init__(self, *, currentness, transactions, events, relations):
-        if (
-            type(currentness) is not FunctionToolRunCurrentness
-            or transactions is not currentness._transactions
-        ):
+    def __init__(self, *, currentness, transactions, events, relations, storage_phase):
+        if type(currentness) is not FunctionToolRunCurrentness:
             raise TypeError("function_tool_terminal_facts_affinity_invalid")
         self._currentness = currentness
         self._selected = currentness._selected
-        storage = self._selected.storage
+        self._phase = storage_phase
+        self._selected.storage.require_phase(storage_phase)
+        storage = storage_phase.session
         if (
             transactions is not storage
             or events is not storage.events
@@ -59,8 +58,8 @@ class FunctionToolTerminalFacts:
         )
 
     def _require_storage(self):
-        storage = self._selected.storage
-        self._selected._require_identity()
+        self._selected.storage.require_phase(self._phase)
+        storage = self._phase.session
         if (
             self._currentness._selected is not self._selected
             or self._invocations is not storage.tool_invocations

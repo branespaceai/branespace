@@ -13,7 +13,7 @@ from branespace.data_layer.postgresql.agents.memory.native_publication import (
     extension_matches,
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
-from branespace.data_layer.relevance_vectors.records import space_from_row
+from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_EVENT_SOURCE,
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,

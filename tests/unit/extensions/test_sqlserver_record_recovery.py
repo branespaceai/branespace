@@ -46,7 +46,12 @@ class SQLServerRecordRecoveryTests(unittest.TestCase):
             )
         }
         self.catalog["programs"] = [
-            {"table_name": name, "name": name + "_g", "type": "TR", "definition": "synthetic"}
+            {
+                "table_name": name,
+                "name": name + "_g",
+                "type": "TR",
+                "definition": next(obj.sql for obj in self.objects if obj.name == name + "_g"),
+            }
             for name in self.tables
         ]
         self.manifest = [
@@ -113,6 +118,113 @@ class SQLServerRecordRecoveryTests(unittest.TestCase):
         self.native_row.return_value = {"id": "fixture.layout", "brane_type": LAYOUT_BRANE_TYPE}
         self.native_rows.return_value = self.object_rows
         self.journal.events.get_event.side_effect = self.events.get
+
+    def test_historical_guard_admission_requires_exact_declared_source_and_target(self):
+        from branespace.data_layer.sqlserver.database import migrations
+
+        current = migrations.load_migrations()
+        position = next(
+            index for index, item in enumerate(current) if item.name == self.native.GUARD_REVISION
+        )
+        source, profile = current[:position], {"catalog_digest": "fixture"}
+        route = SimpleNamespace(
+            source=source, target=current, declaration=SimpleNamespace(catalog_profile=profile)
+        )
+        with patch.object(migrations, "forward_recovery_catalog", return_value=route) as declared:
+            self.assertFalse(self.native.historical_guard_admission(None, None))
+            self.assertFalse(self.native.historical_guard_admission(current, None))
+            declared.assert_not_called()
+            self.assertTrue(self.native.historical_guard_admission(source, profile))
+            declared.assert_called_once_with(migrations.manifest_digest(source))
+            for requested, expected in ((source, None), (source, {}), (source[:-1], profile)):
+                with (
+                    self.subTest(source=requested, profile=expected),
+                    self.assertRaises(RecordSchemaUnavailable),
+                ):
+                    self.native.historical_guard_admission(requested, expected)
+            route.target = source
+            with self.assertRaises(RecordSchemaUnavailable):
+                self.native.historical_guard_admission(source, profile)
+        with self.assertRaises(CoreStorageUnavailable):
+            self.native.historical_guard_admission(source, profile)
+
+    def test_guard_revision_proves_exact_successor_without_changing_receipt_facts(self):
+        from branespace.data_layer.sqlserver.extensions.record_schema import (
+            historical_guard_objects,
+        )
+
+        old = historical_guard_objects(self.objects)
+        current, changed = self.native.guard_receipt_catalog(
+            self.catalog, object_facts(self.objects)
+        )
+        self.assertEqual(current, self.catalog)
+        self.assertFalse(changed)
+        historical, changed = self.native.guard_receipt_catalog(self.catalog, object_facts(old))
+        self.assertTrue(changed)
+        self.assertNotEqual(digest(historical), digest(self.catalog))
+        self.assertTrue(
+            all("XACT_ABORT OFF" in row["definition"] for row in historical["programs"])
+        )
+        self.assertTrue(
+            all("XACT_ABORT ON" in row["definition"] for row in self.catalog["programs"])
+        )
+        with self.assertRaises(RecordSchemaUnavailable):
+            self.native.guard_receipt_catalog(historical, object_facts(old))
+        checked, changed = self.native.guard_receipt_catalog(
+            historical, object_facts(old), before_revision=True
+        )
+        self.assertEqual(checked, historical)
+        self.assertFalse(changed)
+        for substitute in ("ALTER TRIGGER", "CREATE OR ALTER TRIGGER", "CREATE TRIGGER "):
+            bad = copy.deepcopy(self.catalog)
+            bad["programs"][0]["definition"] = bad["programs"][0]["definition"].replace(
+                "CREATE TRIGGER", substitute, 1
+            )
+            with self.assertRaises(RecordSchemaUnavailable):
+                self.native.guard_receipt_catalog(bad, object_facts(old))
+        bad = copy.deepcopy(self.catalog)
+        bad["programs"][0]["definition"] += " "
+        with self.assertRaises(RecordSchemaUnavailable):
+            self.native.guard_receipt_catalog(bad, object_facts(old))
+
+    def test_mixed_guard_plans_preserve_each_canonical_layout_revision(self):
+        from branespace.data_layer.sqlserver.extensions.record_schema import (
+            historical_guard_objects,
+            schema_plan,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+
+        request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (record_declaration(), record_declaration("target")),
+        )
+        current = schema_plan(request)
+        old = historical_guard_objects(current.objects[0])
+        self.native_row.side_effect = [{"completion_event_id": "settled"}, None]
+        with (
+            patch.object(
+                self.journal, "retained_layout", return_value=layout_facts(current.layouts[0], old)
+            ),
+            patch.object(self.native, "require_guard_revision") as admitted,
+        ):
+            selected = self.journal.plan(request)
+        self.assertEqual(selected.objects, (old, current.objects[1]))
+        self.assertEqual(selected.layouts, current.layouts)
+        self.assertNotEqual(selected.digest, current.digest)
+        admitted.assert_called_once_with(self.connection)
+        self.native_row.side_effect = [{"completion_event_id": None}, None]
+        with (
+            patch.object(
+                self.journal, "retained_layout", return_value=layout_facts(current.layouts[0], old)
+            ),
+            patch.object(self.native, "require_guard_revision") as admitted,
+            self.assertRaises(RecordSchemaUnavailable),
+        ):
+            self.journal.plan(request)
+        admitted.assert_not_called()
 
     def test_retained_layout_requires_exact_canonical_facts_and_ordered_events(self):
         self.assertEqual(self.journal.retained_layout(self.layout_row), self.facts)
@@ -366,6 +478,8 @@ class SQLServerRecordRecoveryTests(unittest.TestCase):
                 return {"id": parameters[0], "brane_type": kind}
             if "FROM plugin_record_schema_preparations" in sql:
                 return self.preparation_row
+            if "FROM plugin_record_field_layouts" in sql:
+                return self.layout_row
             raise AssertionError(sql)
 
         self.native_rows.side_effect, self.native_row.side_effect = select_rows, select_row
@@ -418,3 +532,187 @@ class SQLServerRecordRecoveryTests(unittest.TestCase):
         self.events["fixture.settled"].id = "different.event"
         with self.assertRaises(RecordSchemaUnavailable):
             self.journal.retained_layout(self.layout_row)
+
+
+@unittest.skipUnless(find_spec("pyodbc"), "requires the optional SQL Server driver")
+class SQLServerPreparedArchiveDestinationTests(unittest.TestCase):
+    def test_workspace_backup_retains_original_operator_and_exact_snapshot_coordinate(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlserver.database.connection import SQLServerDestination
+        from branespace.data_layer.sqlserver.runtime.archive import _backup_destination
+        from branespace.data_layer.sqlserver.runtime.privileges import recovery_database
+
+        operator = SQLServerDestination(
+            "localhost", 1433, "fixture_core", "dbo", "fixture_owner", lambda: "unused"
+        )
+        workspace = recovery_database(operator.database)
+        snapshot = replace(operator, database=workspace)
+        self.assertEqual(_backup_destination(operator, None, None), (operator, operator.database))
+        actual, database = _backup_destination(snapshot, workspace, operator)
+        self.assertIs(actual, operator)
+        self.assertEqual(database, workspace)
+        for altered in (
+            replace(snapshot, database=operator.database),
+            replace(snapshot, host="different"),
+            replace(snapshot, port=1434),
+            replace(snapshot, user="different"),
+            replace(snapshot, password=lambda: "unused"),
+            replace(snapshot, tls_server_name="different"),
+        ):
+            with (
+                self.subTest(destination=altered.database),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
+                _backup_destination(altered, workspace, operator)
+        for database in (None, operator.database, recovery_database(workspace)):
+            with self.subTest(database=database), self.assertRaises(CoreStorageUnavailable):
+                _backup_destination(snapshot, database, operator)
+
+
+class SQLServerGuardRevisionInventoryTests(unittest.TestCase):
+    def test_guard_revision_roster_is_exact_trusted_predecessor_not_current_schema(self):
+        import re
+
+        from branespace.data_layer.sqlserver.database.migrations import load_migrations
+        from branespace.data_layer.sqlserver.extensions.record_schema import (
+            GUARD_REVISION,
+            GUARD_REVISION_TABLES,
+        )
+
+        migrations = load_migrations()
+        index = next(i for i, item in enumerate(migrations) if item.name == GUARD_REVISION)
+        predecessor = migrations[:index]
+        self.assertFalse(any(re.search(r"^DROP TABLE", item.source, re.M) for item in predecessor))
+        expected = {
+            match.group(1)
+            for item in predecessor
+            for match in re.finditer(r"^CREATE TABLE ([a-z][a-z0-9_]*)\s*\(", item.source, re.M)
+        }
+        self.assertEqual(
+            GUARD_REVISION_TABLES,
+            expected | {"core_initialization_intent", "core_schema_migrations"},
+        )
+        self.assertIn("relevance_message_vectors", GUARD_REVISION_TABLES)
+        self.assertNotIn("relevance_vector_artifacts", GUARD_REVISION_TABLES)
+        self.assertNotIn("scheduled_current_events", GUARD_REVISION_TABLES)
+        from branespace.data_layer.sqlserver.database.catalog import migration_functions
+        from branespace.data_layer.sqlserver.extensions.record_schema import (
+            GUARD_REVISION_FUNCTIONS,
+        )
+
+        self.assertEqual(migration_functions(predecessor), GUARD_REVISION_FUNCTIONS)
+        self.assertNotIn("core_context_operation_coordinate", GUARD_REVISION_FUNCTIONS)
+        self.assertEqual(migration_functions(migrations), migration_functions(None))
+
+
+class SQLServerRestorePublicationOrderTests(unittest.TestCase):
+    def exercise(self, *, changed=False, lost_commit=False):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+
+        from branespace.data_layer.sqlserver.runtime import archive, restoration
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+        )
+
+        events = []
+        source, target, old_history, new_history = object(), object(), object(), object()
+        fingerprint, connection, transition, scope = object(), object(), object(), object()
+        revision = SimpleNamespace(identity=SimpleNamespace(store_id="store"))
+        lease = object.__new__(restoration.SQLServerPersonalRestoreLease)
+        lease._connection, lease._source_revision = connection, source
+        lease._transition, lease._confirmed = transition, fingerprint
+        lease._candidate_history, lease._unknown = old_history, False
+        lease._namespace = SimpleNamespace(
+            _revision=revision, _selection=lambda *args: events.append("selection")
+        )
+        lease._require_open = lambda: events.append("lease")
+
+        @contextmanager
+        def snapshot(history, *, revision):
+            self.assertIs(history, old_history)
+            self.assertIs(revision, source)
+            events.append("fingerprint")
+            yield SimpleNamespace(fingerprint=lambda: target if changed else fingerprint)
+
+        lease.snapshot = snapshot
+
+        @contextmanager
+        def transaction():
+            events.append("writer")
+            yield scope
+            events.append("commit")
+            if lost_commit:
+                raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
+
+        transactions = SimpleNamespace(transaction=transaction)
+
+        def publish(value, *, scope):
+            self.assertIs(value, transition)
+            events.append("transition_and_schema")
+            return new_history
+
+        def session(actual, store, **kwargs):
+            self.assertIs(actual, connection)
+            self.assertIs(kwargs["expected_revision"], revision)
+            self.assertIs(kwargs["expected_history"], new_history)
+            self.assertIs(kwargs["transactions"], transactions)
+            self.assertIn("transition_and_schema", events)
+            events.append("ordinary_session")
+            return SimpleNamespace(
+                transactions=transactions,
+                require_participants=lambda scope: events.append("participants"),
+            )
+
+        with (
+            patch.object(
+                archive,
+                "finish_native_restoration",
+                side_effect=lambda c: events.append("connectivity"),
+            ),
+            patch.object(restoration, "SQLServerUnitOfWork", return_value=transactions),
+            patch.object(
+                restoration,
+                "SQLServerHistoryStore",
+                return_value=SimpleNamespace(
+                    current=lambda **kwargs: old_history,
+                    publish=publish,
+                ),
+            ),
+            patch.object(restoration, "SQLServerConversationSession", side_effect=session),
+            patch.object(
+                restoration,
+                "publish_exclusions",
+                side_effect=lambda *a, **k: events.append("exclusions"),
+            ),
+        ):
+            if changed:
+                with self.assertRaises(CoreStorageUnavailable):
+                    lease.publish_history(transition, object())
+                self.assertNotIn("writer", events)
+                self.assertNotIn("transition_and_schema", events)
+            elif lost_commit:
+                with self.assertRaises(TransactionCommitOutcomeUnknownError):
+                    lease.publish_history(transition, object())
+                self.assertTrue(lease._unknown)
+                self.assertIs(lease._candidate_history, old_history)
+                self.assertEqual(events.count("transition_and_schema"), 1)
+            else:
+                self.assertIs(lease.publish_history(transition, object()), new_history)
+                self.assertLess(events.index("fingerprint"), events.index("writer"))
+                self.assertLess(
+                    events.index("transition_and_schema"), events.index("ordinary_session")
+                )
+                self.assertLess(events.index("participants"), events.index("commit"))
+                self.assertIs(lease._candidate_history, new_history)
+
+    def test_operator_transition_settles_schema_before_ordinary_participants(self):
+        self.exercise()
+
+    def test_changed_replacement_cannot_begin_transition(self):
+        self.exercise(changed=True)
+
+    def test_lost_commit_acknowledgement_remains_unknown_without_replay(self):
+        self.exercise(lost_commit=True)

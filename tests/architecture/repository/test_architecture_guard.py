@@ -404,6 +404,49 @@ class ArchitectureGuardTests(unittest.TestCase):
         self.assertEqual([source.path for source in report.sources], [path])
         self.assertEqual({finding.path for finding in report.errors}, {path})
 
+    def test_homebrew_mixed_layout_exception_is_exact_bounded_and_expires(self) -> None:
+        root = "branespace/app/runtime/custody"
+        names = (
+            "adoption",
+            "application",
+            "application_guard",
+            "direct_repair",
+            "direct_update",
+            "handoff",
+            "native_resume",
+            "personal_backup",
+            "receiver",
+            "record_activation",
+            "registration_update",
+            "registrations",
+            "storage",
+            "updates",
+        )
+        paths = tuple(self.write_source(f"{root}/{name}.py") for name in names) + (
+            self.write_source(f"{root}/__init__.py"),
+            self.write_source(f"{root}/homebrew/__init__.py"),
+        )
+        exception = self.exception("directory_entries", root, 16, review_by=date(2026, 11, 1))
+
+        def evaluate(extra=(), today=date(2026, 10, 26), exceptions=(exception,)):
+            return evaluate_architecture(self.root, CONFIG, exceptions, paths + extra, today=today)
+
+        self.assertFalse(evaluate().errors)
+        self.assertEqual(
+            {item.rule for item in evaluate(exceptions=()).errors}, {"directory_entries"}
+        )
+        for extra in ("foreign.py", "other/__init__.py"):
+            with self.subTest(extra=extra):
+                added = (self.write_source(f"{root}/{extra}"),)
+                rules = {item.rule for item in evaluate(added).errors}
+                self.assertTrue({"directory_shape", "package_shape", "directory_entries"} <= rules)
+        for today in (date(2026, 10, 25), date(2026, 11, 2)):
+            with self.subTest(today=today):
+                rules = {item.rule for item in evaluate(today=today).errors}
+                self.assertTrue({"directory_shape", "package_shape"} <= rules)
+        self.write_source(f"{root}/storage.py", 1001)
+        self.assertEqual({item.rule for item in evaluate().errors}, {"source_file_lines"})
+
     def test_git_discovery_includes_tracked_and_untracked_but_not_ignored(self) -> None:
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         (self.root / ".gitignore").write_text("ignored/\n*.generated.py\n", encoding="utf-8")

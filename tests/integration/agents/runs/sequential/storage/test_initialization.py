@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from threading import Barrier
@@ -58,7 +58,9 @@ CONSUMED_AT = "2026-08-01T12:00:03Z"
 
 class SelectedInitializationContract:
     def arrange(self):
-        self.consent = fixture._prepared_fixture(self.home / "unselected-consent")
+        self.consent = fixture._prepared_fixture(
+            self.home / "unselected-consent", resources=self.enterContext(ExitStack())
+        )
         self.challenge = self.consent.prepared.challenge
         self.prepare = self.consent.prepared.token_custody.prepare_result
         self.binding = self.consent.binding
@@ -203,8 +205,9 @@ class SelectedInitializationContract:
 
     def test_selected_production_consumption_returns_fresh_zero_move_custody(self):
         sealed = self.seal()
-        with patch.object(
-            initialization, "select_core_storage", side_effect=AssertionError("reselected")
+        with patch(
+            "branespace.app.runtime.storage.selection.select_core_storage",
+            side_effect=AssertionError("reselected"),
         ):
             result = self.consume(sealed)
         self.assertEqual(result.state, "initialized", result.reason)

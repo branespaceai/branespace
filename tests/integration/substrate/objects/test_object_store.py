@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from branespace.bootstrap.adapters.object_store.local import store as object_store_module
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
@@ -680,7 +680,7 @@ class OracleStructuredContentTests(StructuredContentContract, OracleFixture, uni
     def setUp(self):
         import oracledb
 
-        from branespace.data_layer.oracle.agents.composition.session import (
+        from branespace.data_layer.oracle.agents.composition.provider import (
             OracleConversationProofProvider,
         )
 
@@ -743,7 +743,7 @@ class MySQLStructuredContentTests(StructuredContentContract, unittest.TestCase):
     def setUp(self):
         import pymysql
 
-        from branespace.data_layer.mysql.agents.composition.session import (
+        from branespace.data_layer.mysql.agents.composition.provider import (
             MySQLConversationProofProvider,
         )
         from tests.support.substrate.mysql import initialize_fixture
@@ -793,7 +793,9 @@ class SQLServerStructuredContentTests(StructuredContentContract, unittest.TestCa
         native = initialize_fixture(self)
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.constraint_error = pyodbc.IntegrityError
-        self.provider = SQLServerConversationProofProvider(native.runtime, native.identity.store_id)
+        self.provider = SQLServerConversationProofProvider(
+            native.runtime, native.identity.store_id, connections=native.connections
+        )
 
     def body_count(self, object_id):
         from branespace.data_layer.sqlserver.database.statements import row

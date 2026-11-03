@@ -71,6 +71,7 @@ from branespace.kernel.domain.models.model_invocations import (
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -133,6 +134,8 @@ class SequentialModelMoveFacts:
         "_identity",
         "_layout",
         "_ledger",
+        "_storage",
+        "_ledger_for_phase",
         "_prepared",
         "_request",
         "_session",
@@ -142,6 +145,7 @@ class SequentialModelMoveFacts:
         "_context_journal",
         "_context_connection",
         "_retained_context",
+        "_own_runtime",
     )
 
     def __init__(
@@ -156,11 +160,19 @@ class SequentialModelMoveFacts:
         model_input_capture=None,
         capture_profile=None,
         retained_context=None,
+        _own_runtime,
+        storage=None,
+        ledger_for_phase=None,
     ) -> None:
+        self._own_runtime = _own_runtime
+        self._storage, self._ledger_for_phase = storage, ledger_for_phase
+        if storage is not None and (ledger is not None or not callable(ledger_for_phase)):
+            raise TypeError("model facts require one explicit phase ledger factory.")
         current = _inspect_current_inference_child(
             app_home=custody.app_home,
             plugin_source_roots=custody.plugin_source_roots,
             child=custody.child,
+            _own_runtime=self._own_runtime,
         )
         if current.state is not _CurrentInferenceChildState.READY:
             raise SequentialAgentModelCallbackUnavailable(
@@ -208,14 +220,16 @@ class SequentialModelMoveFacts:
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
+        storage_phase=None,
     ) -> SequentialMoveIntentEvidence:
-        self._ledger.require_active(scope)
+        ledger = self._phase_ledger(storage_phase, scope=scope)
+        ledger.require_active(scope)
         require_running_model_move(
             move,
             identity=self._identity,
             callback_ordinal=callback_ordinal,
         )
-        selection = self._ledger.append(
+        selection = ledger.append(
             event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
             actor_id=self._identity.agent_provider_plugin_id,
             source=AGENT_RUN_EVENT_SOURCE,
@@ -225,7 +239,7 @@ class SequentialModelMoveFacts:
                 layout=self._layout,
             ),
         )
-        intent = self._ledger.append(
+        intent = ledger.append(
             event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
             actor_id=self._identity.agent_provider_plugin_id,
             source=AGENT_RUN_EVENT_SOURCE,
@@ -249,7 +263,9 @@ class SequentialModelMoveFacts:
         *,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
+        storage_phase=None,
     ) -> None:
+        ledger = self._phase_ledger(storage_phase)
         selection = self._captured_selection
         intent = self._captured_intent
         if (
@@ -259,16 +275,16 @@ class SequentialModelMoveFacts:
             or evidence.supporting_event_ids != (selection.id,)
             or evidence.intent_event_id != intent.id
             or not selection.sequence < intent.sequence
-            or self._ledger.get_event(selection.id) != selection
-            or self._ledger.get_event(intent.id) != intent
+            or ledger.get_event(selection.id) != selection
+            or ledger.get_event(intent.id) != intent
             or matching_events(
-                self._ledger,
+                ledger,
                 event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,),
                 move_id=move.id,
             )
             != (selection,)
             or matching_events(
-                self._ledger,
+                ledger,
                 event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,),
                 move_id=move.id,
             )
@@ -294,7 +310,7 @@ class SequentialModelMoveFacts:
                 context=self._event_context,
                 runtime_snapshot=self._prepared.runtime_loading_result,
             )
-        except TransactionOutcomeUnknownError as exc:
+        except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError) as exc:
             raise SequentialMoveOutcomeUnknown(
                 "sequential model started fact is uncertain."
             ) from exc
@@ -310,6 +326,7 @@ class SequentialModelMoveFacts:
             app_home=self._custody.app_home,
             plugin_source_roots=self._custody.plugin_source_roots,
             child=self._custody.child,
+            _own_runtime=self._own_runtime,
         )
         if current.state is not _CurrentInferenceChildState.READY:
             return self._failed_effect(
@@ -322,13 +339,7 @@ class SequentialModelMoveFacts:
                 ),
                 started=started,
             )
-        session_state = self._session.model_effect_currentness(
-            run_id=self._identity.run_id,
-            move_id=move.id,
-            callback_ordinal=move.sequence,
-            binding_digest=self._identity.binding_digest,
-            worker_generation_id=self._identity.worker_generation_id,
-        )
+        session_state = self._session_currentness(move)
         if session_state is not None:
             if session_state not in _SESSION_FAILURE_REASONS:
                 session_state = "unavailable"
@@ -346,6 +357,7 @@ class SequentialModelMoveFacts:
             app_home=self._custody.app_home,
             plugin_source_roots=self._custody.plugin_source_roots,
             child=self._custody.child,
+            _own_runtime=self._own_runtime,
         )
         if current.state is not _CurrentInferenceChildState.READY:
             return self._failed_effect(
@@ -434,13 +446,7 @@ class SequentialModelMoveFacts:
         from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope
 
         def current():
-            state = self._session.model_effect_currentness(
-                run_id=self._identity.run_id,
-                move_id=move.id,
-                callback_ordinal=move.sequence,
-                binding_digest=self._identity.binding_digest,
-                worker_generation_id=self._identity.worker_generation_id,
-            )
+            state = self._session_currentness(move)
             if state == "outcome_unknown":
                 raise CompactionOutcomeUnknown("model session outcome is uncertain")
             if state is not None:
@@ -449,6 +455,7 @@ class SequentialModelMoveFacts:
                 app_home=self._custody.app_home,
                 plugin_source_roots=self._custody.plugin_source_roots,
                 child=self._custody.child,
+                _own_runtime=self._own_runtime,
             )
             if (
                 observed.state is not _CurrentInferenceChildState.READY
@@ -536,8 +543,10 @@ class SequentialModelMoveFacts:
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
+        storage_phase=None,
     ) -> SequentialMoveTerminalEvidence:
-        self._ledger.require_active(scope)
+        ledger = self._phase_ledger(storage_phase, scope=scope)
+        ledger.require_active(scope)
         known = require_known_effect(effect, move=move, intent=intent)
         terminal_events: tuple[Event, ...] = ()
         if known.provider_result is not None:
@@ -546,7 +555,7 @@ class SequentialModelMoveFacts:
                 terminal_reason=known.terminal_reason,
             )
             terminal = record_model_invocation_terminal_event_in_current_transaction(
-                events=self._ledger,
+                events=ledger,
                 context=known.event_context,
                 terminal_state=metadata.terminal_state,
                 terminal_reason=metadata.terminal_reason,
@@ -554,7 +563,7 @@ class SequentialModelMoveFacts:
                 provider_error_reason=metadata.provider_error_reason,
                 response_error=metadata.response_error,
             )
-            trace = self._ledger.append(
+            trace = ledger.append(
                 event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                 actor_id=self._identity.agent_provider_plugin_id,
                 source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
@@ -573,8 +582,8 @@ class SequentialModelMoveFacts:
                 model_invocation_terminal_event_id=terminal_events[0].id,
                 model_inference_trace_event_id=terminal_events[1].id,
             )
-            require_relation_targets_unused(self._ledger, participants)
-            relation = self._ledger.create_relation_in_current_transaction(
+            require_relation_targets_unused(ledger, participants)
+            relation = ledger.create_relation_in_current_transaction(
                 scope=scope,
                 relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
                 participants=participants,
@@ -594,15 +603,17 @@ class SequentialModelMoveFacts:
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
+        storage_phase=None,
     ) -> None:
+        ledger = self._phase_ledger(storage_phase)
         known = require_known_effect(effect, move=move, intent=intent)
         events = self._captured_terminal
         if terminal.terminal_event_ids != tuple(event.id for event in events) or any(
-            self._ledger.get_event(event.id) != event for event in events
+            ledger.get_event(event.id) != event for event in events
         ):
             raise SequentialMoveOutcomeUnknown("sequential model T2 event readback is uncertain.")
         child_terminal = matching_events(
-            self._ledger,
+            ledger,
             event_types=_MODEL_TERMINAL_EVENT_TYPES,
             child_invocation_id=self._event_context.invocation_id,
         )
@@ -611,12 +622,12 @@ class SequentialModelMoveFacts:
                 "sequential model terminal cardinality is uncertain."
             )
         started_matches = matching_events(
-            self._ledger,
+            ledger,
             event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
             child_invocation_id=self._event_context.invocation_id,
         )
         trace_matches = matching_events(
-            self._ledger,
+            ledger,
             event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
             child_invocation_id=self._event_context.invocation_id,
         )
@@ -626,13 +637,13 @@ class SequentialModelMoveFacts:
                 known.started_event is not None
                 and (
                     started_matches != (known.started_event,)
-                    or self._ledger.get_event(known.started_event.id) != known.started_event
+                    or ledger.get_event(known.started_event.id) != known.started_event
                 )
             )
             or trace_matches != events[1:]
         ):
             raise SequentialMoveOutcomeUnknown("sequential model child cardinality is uncertain.")
-        relation_matches = self._ledger.list_relations_for_target_by_types(
+        relation_matches = ledger.list_relations_for_target_by_types(
             target_type="move",
             target_id=move.id,
             relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
@@ -648,7 +659,7 @@ class SequentialModelMoveFacts:
             or terminal.relation_id is None
             or len(relation_matches) != 1
             or relation_matches[0].id != terminal.relation_id
-            or self._ledger.get_relation(terminal.relation_id) != relation_matches[0]
+            or ledger.get_relation(terminal.relation_id) != relation_matches[0]
             or relation_matches[0].participants
             != agent_run_model_inference_relation_participants(
                 move_id=move.id,
@@ -661,7 +672,7 @@ class SequentialModelMoveFacts:
             raise SequentialMoveOutcomeUnknown("sequential model relation readback is uncertain.")
         for participant in relation_matches[0].participants:
             if (
-                self._ledger.list_relations_for_target_by_types(
+                ledger.list_relations_for_target_by_types(
                     target_type=participant.target_type.value,
                     target_id=participant.target_id,
                     relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
@@ -672,6 +683,33 @@ class SequentialModelMoveFacts:
                 raise SequentialMoveOutcomeUnknown(
                     "sequential model relation target readback is uncertain."
                 )
+
+    def _phase_ledger(self, storage_phase, *, scope=None):
+        if self._storage is None:
+            if storage_phase is not None:
+                raise ValueError("legacy model facts cannot borrow another storage phase.")
+            return self._ledger
+        self._storage.require_phase(storage_phase, scope=scope)
+        from .ledger import SequentialAgentModelFactLedgerAdapter
+
+        ledger = self._ledger_for_phase(storage_phase)
+        if type(ledger) is not SequentialAgentModelFactLedgerAdapter:
+            raise TypeError("model fact ledger must bind the exact callback phase.")
+        ledger.require_phase(storage_phase)
+        return ledger
+
+    def _session_currentness(self, move):
+        values = dict(
+            run_id=self._identity.run_id,
+            move_id=move.id,
+            callback_ordinal=move.sequence,
+            binding_digest=self._identity.binding_digest,
+            worker_generation_id=self._identity.worker_generation_id,
+        )
+        if self._storage is None:
+            return self._session.model_effect_currentness(**values)
+        with self._storage.read("sequential_model_effect_current") as storage_phase:
+            return self._session.model_effect_currentness(**values, storage_phase=storage_phase)
 
     def _failed_effect(
         self,

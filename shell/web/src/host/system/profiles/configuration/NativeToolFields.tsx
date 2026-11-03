@@ -1,7 +1,7 @@
 import { For, Show, batch, createEffect, createSignal, onCleanup } from "solid-js";
 import type { NativeToolCompatibilityState, NativeToolOption, OnboardingOperations, SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
 import { providerDisplayName } from "../catalog/SystemProfilePresentation";
-import { ProfileFetchButton, ProfileSelect } from "./ProfileControls";
+import { ProfileFetchButton, ProfileModelCombobox } from "./ProfileControls";
 
 export type NativeToolBindings = Pick<SequentialCompositionPreset,
   "imageGenerationProviderId" | "imageGenerationProviderPluginId" | "imageGenerationModelId" |
@@ -52,6 +52,8 @@ export function NativeToolFields(props: {
   const [options, setOptions] = createSignal<readonly NativeToolOption[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [fetched, setFetched] = createSignal(false);
+  const [catalogDigest, setCatalogDigest] = createSignal<string>();
+  const [nextCursor, setNextCursor] = createSignal<string | null>(null);
   const [optionsOperations, setOptionsOperations] = createSignal<typeof props.operations>();
   const [error, setError] = createSignal<string>();
   const [pending, setPending] = createSignal<Partial<Record<NativeRole["capability"], NativeToolOption>>>({});
@@ -102,33 +104,53 @@ export function NativeToolFields(props: {
       batch(() => {
         select(role, { ...candidate, compatibility: "supported" });
         setOptions(values => values.map(item => optionKey(item) === optionKey(candidate) ? { ...item, compatibility: "supported" } : item));
+        if (nextCursor()) {
+          setNextCursor(null);
+          setError("Compatibility was confirmed. Fetch image and Web tools again to load the remaining choices.");
+        }
       });
     }
   }
-  async function fetchOptions() {
+  async function fetchOptions(loadMore = false) {
     const operations = props.operations;
     const operation = operations?.listNativeToolOptions;
     if (!operation || request || disposed || props.disabled) return;
+    const cursor = loadMore ? nextCursor() : null;
+    const previousDigest = catalogDigest();
+    const previousOptions = options();
+    if (loadMore && (!cursor || !currentCatalog())) return;
     const active = new AbortController();
     request = active;
     const timeout = window.setTimeout(() => active.abort(), 30_000);
     setLoading(true); setError(undefined);
-    if (props.requireCurrentOptions) setFetched(false);
+    if (!loadMore) { setFetched(false); setNextCursor(null); }
     try {
-      const result = await operation({ signal: active.signal });
+      const page = await operation({ signal: active.signal, ...(cursor ? { cursor } : {}) });
       if (request !== active || active.signal.aborted || props.operations !== operations) return;
-      const unverified: Partial<Record<NativeRole["capability"], NativeToolOption>> = {};
+      if (loadMore && page.catalogDigest !== previousDigest) throw new TypeError("Tool choices changed.");
+      const result = loadMore ? [...previousOptions, ...page.options] : page.options;
+      const identities = result.map(item => `${item.capabilityName}:${key(item.providerId, item.providerPluginId, item.modelId)}`);
+      if (new Set(identities).size !== identities.length) throw new TypeError("Tool choices repeat an identity.");
+      const unverified: Partial<Record<NativeRole["capability"], NativeToolOption>> = loadMore ? { ...pending() } : {};
       for (const role of roles) {
         const current = result.find(item => item.capabilityName === role.capability &&
           item.providerId === props.value[role.provider] && item.providerPluginId === props.value[role.plugin] &&
           item.modelId === props.value[role.model]);
-        if (current?.compatibility === "unverified") unverified[role.capability] = current;
+        if (current?.compatibility === "unverified" && !unverified[role.capability]) unverified[role.capability] = current;
       }
       // A saved tuple is not compatibility evidence. Surface a fresh check for
       // that exact selection without requiring an Off/On detour or changing it.
-      batch(() => { setOptions(result); setOptionsOperations(operations); setFetched(true); setPending(unverified); });
+      batch(() => {
+        setOptions(result); setOptionsOperations(operations); setFetched(true); setPending(unverified);
+        setCatalogDigest(page.catalogDigest); setNextCursor(page.nextCursor);
+      });
     } catch {
-      if (request === active) setError("Tool choices could not be fetched. Your selected image and Web providers have been kept.");
+      if (request === active && props.operations === operations) {
+        setNextCursor(null); setFetched(false);
+        setError(loadMore
+          ? "More tool choices could not be loaded. Fetch image and Web tools again to refresh the choices. Your selections have been kept."
+          : "Tool choices could not be fetched. Your selected image and Web providers have been kept.");
+      }
     } finally {
       window.clearTimeout(timeout);
       if (request === active) {
@@ -143,6 +165,9 @@ export function NativeToolFields(props: {
         <p class="profile-wizard__hint">Click “Fetch image and Web tools”, then click “Check compatibility” for each unchecked tool. Turn off any tools you don’t want to check before saving.</p>
       </Show>
       <ProfileFetchButton label="Fetch image and Web tools" busy={loading()} disabled={props.disabled || checking() || !props.operations?.listNativeToolOptions} onClick={() => void fetchOptions()} />
+      <Show when={currentCatalog() && nextCursor()}>
+        <ProfileFetchButton label="Load more image and Web tools" disabled={props.disabled || loading() || checking()} onClick={() => void fetchOptions(true)} />
+      </Show>
     </div>
     <For each={roles}>{role => {
       const currentKey = () => props.value[role.provider] && props.value[role.plugin] && props.value[role.model]
@@ -159,7 +184,8 @@ export function NativeToolFields(props: {
         return entries;
       };
       return <div>
-        <ProfileSelect label={role.label} value={pending()[role.capability] ? key(pending()[role.capability]!.providerId, pending()[role.capability]!.providerPluginId, pending()[role.capability]!.modelId) : currentKey()} options={choices()} disabled={props.disabled || loading() || checking()}
+        <ProfileModelCombobox label={role.label} required={false} disallowEmptySelection placeholder="Search providers or models…"
+          value={pending()[role.capability] ? key(pending()[role.capability]!.providerId, pending()[role.capability]!.providerPluginId, pending()[role.capability]!.modelId) : currentKey()} options={choices()} disabled={props.disabled || loading() || checking()}
           onChange={value => {
             if (checking() || loading() || props.disabled) return;
             const candidate = candidates().find(item => key(item.providerId, item.providerPluginId, item.modelId) === value);
@@ -184,9 +210,11 @@ export function NativeToolFields(props: {
           </Show>
         </div>}</Show>
         <Show when={props.requireCurrentOptions && currentCatalog() && hasSelection(role) && !currentChoice(role)}>
-          <p role="status" class="profile-wizard__hint">The saved selection is not in the current choices. Compatibility cannot be confirmed. Fetch again, choose another model, or turn this tool off before saving.</p>
+          <p role="status" class="profile-wizard__hint">{nextCursor()
+            ? "The saved selection has not been loaded yet. Load more image and Web tools to find it before saving."
+            : "The saved selection is not in the current choices. Compatibility cannot be confirmed. Fetch again, choose another model, or turn this tool off before saving."}</p>
         </Show>
-        <Show when={fetched() && candidates().length === 0 && !(props.requireCurrentOptions && hasSelection(role))}>
+        <Show when={currentCatalog() && !nextCursor() && candidates().length === 0 && !(props.requireCurrentOptions && hasSelection(role))}>
           <p class="profile-wizard__hint">No ready provider is available. Install a plugin that supplies this tool and configure its connection in System settings, then fetch again.</p>
         </Show>
       </div>;

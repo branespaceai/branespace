@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -99,20 +99,36 @@ def handler(request, context):
             install(owner, fixture, handler_source=handler)
 
         worker = WORKER
+        context_install = nullcontext()
         if "worker_failure" in self._testMethodName:
             worker = worker[: worker.index("    return")] + (
                 "    raise RuntimeError('synthetic failure after image')\n"
             )
         elif "model_after_image" in self._testMethodName:
+            from tests.integration.models.context.agent_fixture import (
+                with_context_install,
+                with_context_profile,
+            )
+
+            # The follow-up inference obeys the same history placement,
+            # measurement and selected compaction contract as a real engine.
+            harness = with_context_profile(harness)
+            context_install = patch.object(
+                test_preparation.options_fixture,
+                "_install",
+                with_context_install(test_preparation.options_fixture._install),
+            )
             worker = worker.replace(
                 "    return",
                 "    base = context.seal_base_blocks(tuple(request['goal']))\n"
                 "    context.invoke_bound_tool_model_inference(\n"
-                "        layout=base, generation={}, transcript=None)\n"
+                "        layout=(*context.conversation_history_handles, *base), "
+                "generation={}, transcript=None)\n"
                 "    return",
                 1,
             )
         with (
+            context_install,
             patch.object(existing, "WORKER_SOURCE", worker),
             patch.object(test_preparation.FunctionToolProfilePreparationTests, "harness", source),
             patch.object(
@@ -172,6 +188,14 @@ def handler(request, context):
 
     def test_actual_worker_image_is_published_and_downloaded_from_selected_storage(self):
         self.assert_published(execute_function_tool_cli_turn(self.consume()))
+
+    def test_closed_native_intent_preserves_image_publication_and_private_download(self):
+        from tests.integration.agents.function_tools.native_storage.test_web_search import (
+            closed_native_intent,
+        )
+
+        with closed_native_intent():
+            self.assert_published(execute_function_tool_cli_turn(self.consume()))
 
     def test_model_after_image_retains_both_move_proofs_and_one_published_image(self):
         self.assert_published(execute_function_tool_cli_turn(self.consume()), model=True)

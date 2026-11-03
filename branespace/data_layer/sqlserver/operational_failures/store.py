@@ -22,6 +22,7 @@ from branespace.data_layer.sqlserver.database.statements import (
 )
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.operational_failures import (
@@ -42,16 +43,14 @@ class SQLServerOperationalFailureStore:
         self._transactions = transactions
 
     def require_ready(self) -> None:
-        """Use indexed watermark/existence probes, never scan history on status reads."""
+        self._read_ready_projection()
+
+    def _read_ready_projection(self):
+        """Revalidate raw facts on every use; reuse only inside an owned read phase."""
         try:
-            row = native_row(
-                self._connection,
-                "SELECT p.*, (SELECT COALESCE(MAX(sequence),0) FROM events "
-                "WHERE source='kernel.operational_failures') AS canonical_sequence, "
-                "CASE WHEN EXISTS(SELECT 1 FROM operational_failures f WHERE "
-                "f.event_sequence=p.event_sequence) THEN 1 ELSE 0 END AS latest_present, "
-                "CASE WHEN EXISTS(SELECT 1 FROM operational_failures WHERE active=1) THEN 1 ELSE 0 END AS "
-                "active_present FROM operational_failure_projection p WHERE singleton=1",
+            row = read_observed_record(
+                self, participant="operational_failures", key=("projection_readiness",),
+                read=self._read_projection_row,
             )
             if (
                 row is None
@@ -64,6 +63,20 @@ class SQLServerOperationalFailureStore:
             raise OperationalStatusUnavailable(
                 "operational status projection is unavailable"
             ) from None
+
+        return row
+
+    def _read_projection_row(self):
+        row = native_row(
+            self._connection,
+            "SELECT p.*, (SELECT COALESCE(MAX(sequence),0) FROM events "
+            "WHERE source='kernel.operational_failures') AS canonical_sequence, "
+            "CASE WHEN EXISTS(SELECT 1 FROM operational_failures f WHERE "
+            "f.event_sequence=p.event_sequence) THEN 1 ELSE 0 END AS latest_present, "
+            "CASE WHEN EXISTS(SELECT 1 FROM operational_failures WHERE active=1) THEN 1 ELSE 0 END AS "
+            "active_present FROM operational_failure_projection p WHERE singleton=1",
+        )
+        return None if row is None else dict(row)
 
     def audit(self) -> None:
         with authority_snapshot(self._connection, self._transactions):
@@ -143,11 +156,7 @@ class SQLServerOperationalFailureStore:
 
     def active_count(self) -> int:
         with authority_snapshot(self._connection, self._transactions):
-            self.require_ready()
-            return native_row(
-                self._connection,
-                "SELECT active_count FROM operational_failure_projection WHERE singleton=1",
-            )["active_count"]
+            return self._read_ready_projection()["active_count"]
 
     def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
         if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not str:

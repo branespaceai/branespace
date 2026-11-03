@@ -54,18 +54,30 @@ class CompactionCustodyTests(unittest.TestCase):
         def require_current():
             if not self.current:
                 raise ContextBudgetError("authority changed")
+            return True
 
         def measure(units):
+            # The host measurement port owns disclosure and result authority.
+            if operation._require_current() is not True:
+                raise ContextBudgetError("authority changed")
             data = "|".join(item.text for item in units).encode()
-            return ModelRequestMeasurement(
+            result = ModelRequestMeasurement(
                 sha256(data).hexdigest(), 10 + len(data), "measured", "fixture"
             )
+            if operation._require_current() is not True:
+                raise ContextBudgetError("authority changed")
+            return result
 
         def summarize(units, instructions, maximum):
             self.calls.append((units, maximum))
             return "remembered facts"
 
-        return CompactionOperation(
+        def publish(*values):
+            if operation._require_current() is not True:
+                raise ContextBudgetError("authority changed")
+            self.published.append(values)
+
+        operation = CompactionOperation(
             operation_id="operation",
             units=self.units,
             budget=self.budget,
@@ -75,8 +87,9 @@ class CompactionCustodyTests(unittest.TestCase):
             summarize=kwargs.get("summarize", summarize),
             require_current=require_current,
             progress=self.progress.append,
-            publish=lambda *values: self.published.append(values),
+            publish=publish,
         )
+        return operation
 
     @staticmethod
     def provider(request, context):
@@ -183,6 +196,90 @@ class CompactionCustodyTests(unittest.TestCase):
 
         with self.assertRaises(ContextBudgetError):
             self.operation(summarize=summary).run(self.provider)
+        self.assertFalse(self.published)
+
+    def test_final_validation_reuses_checks_between_callback_boundaries(self):
+        self.units = (unit("goal", "request", True),)
+        operation = self.operation()
+        require_current, measure = operation._require_current, operation._measure
+        calls = []
+
+        def current():
+            calls.append("authority")
+            return require_current()
+
+        def measured(units):
+            calls.append("measure")
+            return measure(units)
+
+        def provider(request, context):
+            calls.clear()
+            return {"units": request["units"]}
+
+        operation._require_current, operation._measure = current, measured
+        operation._publish = lambda *values: calls.append("publish")
+        self.assertEqual(operation.run(provider), self.units)
+        self.assertEqual(calls, ["authority", "measure", "authority", "authority", "publish"])
+
+    def test_summary_admission_is_not_repeated_between_pure_helpers(self):
+        operation = self.operation()
+        require_current = operation._require_current
+        calls = []
+
+        def current():
+            calls.append("authority")
+            return require_current()
+
+        def fits(*args):
+            calls.append("fits")
+            return True
+
+        def summarize(*args):
+            calls.append("summary")
+            return "remembered facts"
+
+        operation._require_current = current
+        operation._summary_fits, operation._summarize = fits, summarize
+        operation._started = True
+        operation.summarize(("old",), instructions="summarize", max_output_tokens=100)
+        self.assertEqual(calls, ["authority", "fits", "authority", "summary", "authority"])
+
+    def test_result_mapping_mutation_denies_before_final_measurement(self):
+        self.units = (unit("goal", "request", True),)
+        operation = self.operation()
+        measure, measured = operation._measure, []
+
+        def observed(units):
+            measured.append(True)
+            return measure(units)
+
+        class ProviderResult(dict):
+            def __getitem__(result, key):
+                self.current = False
+                return super().__getitem__(key)
+
+        operation._measure = observed
+        with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
+            operation.run(lambda request, context: ProviderResult(units=request["units"]))
+        self.assertEqual(measured, [True])
+        self.assertFalse(self.published)
+
+    def test_final_measurement_revocation_denies_publication(self):
+        self.units = (unit("goal", "request", True),)
+        operation = self.operation()
+        measure, measured = operation._measure, []
+
+        def revoke_after_count(units):
+            result = measure(units)
+            measured.append(True)
+            if len(measured) == 2:
+                self.current = False
+            return result
+
+        operation._measure = revoke_after_count
+        with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
+            operation.run(lambda request, context: {"units": request["units"]})
+        self.assertEqual(measured, [True, True])
         self.assertFalse(self.published)
 
     def test_callbacks_expire_and_no_summary_retry_on_failure(self):

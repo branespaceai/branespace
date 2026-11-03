@@ -97,8 +97,7 @@ def native_cleanup_resolution_is_current(action, evidence, *, storage):
             and _evidence(event) == evidence
             and event.source == OWNER
             and event.actor_id == "local.node.operator"
-            and event.event_type == OWNER + ".settled.v1"
-            and event.payload.get("step") == "retire"
+            and event.event_type == "kernel.storage.native_vector_binding.retired.v1"
             and event.payload.get("job_id") == request.job_id
             and event.payload.get("retirement_request_digest") == request.request_digest
             and event.payload.get("abandonment_event_id") == abandonment.id
@@ -156,11 +155,11 @@ def inspect_native_cleanup(owner, failure, action):
     request, state = _inspect(owner, action)
     if state is None:
         return True, _completion(owner, action, None)
-    if state.object_present:
+    if state.binding_present:
         return False, failure.evidence
-    # Only retained intent plus exact absence can settle a lost acknowledgement.
-    # This call is explicitly unable to enter DDL, including on a repeated request.
-    receipt = owner._native_vector_layouts.retire_message_layout(request, reconcile_only=True)
+    # Retained intent plus exact binding absence settles a lost acknowledgement.
+    # Shared physical objects may remain; reconciliation cannot mutate them.
+    receipt = owner._native_vector_layouts.retire_message_binding(request, reconcile_only=True)
     return True, _completion(owner, action, receipt)
 
 
@@ -170,12 +169,12 @@ def execute_native_cleanup(owner, failure, action):
         resolved, evidence = inspect_native_cleanup(owner, failure, action)
         return "succeeded" if resolved else "inconclusive", resolved, evidence
     request = preflight_native_cleanup(owner, action)
-    receipt = owner._native_vector_layouts.retire_message_layout(request)
+    receipt = owner._native_vector_layouts.retire_message_binding(request)
     return "succeeded", True, _completion(owner, action, receipt)
 
 
 def _observe(owner, record, event, state):
-    # Failed inspection never offers effect authority. A retained DDL intent is
+    # Failed inspection never offers effect authority. A retained retirement intent is
     # uncertain even when a new recovery request is made; it permits only a check.
     unknown = state is None or state.intent_event_id is not None
     action = _action(record, event, inspect_only=unknown)
@@ -230,7 +229,7 @@ def cleanup_after_abandonment(owner, record, event):
     try:
         captured = _active(owner, record.job_id)
         request = preflight_native_cleanup(owner, action)
-        receipt = owner._native_vector_layouts.retire_message_layout(request)
+        receipt = owner._native_vector_layouts.retire_message_binding(request)
         _resolve(owner, captured, action, _completion(owner, action, receipt))
     except Exception:
         try:
@@ -256,19 +255,19 @@ def _reconcile_one(owner, request):
     except Exception:
         _observe(owner, record, event, None)
         return
-    if state is not None and state.object_present:
+    if state is not None and state.binding_present:
         _observe(owner, record, event, state)
         return
     receipt = (
         None
         if state is None
-        else owner._native_vector_layouts.retire_message_layout(request, reconcile_only=True)
+        else owner._native_vector_layouts.retire_message_binding(request, reconcile_only=True)
     )
     _resolve(owner, captured, action, _completion(owner, action, receipt))
 
 
 def reconcile_native_cleanup(owner):
-    """Startup-only inventory/receipt reconciliation. Never starts or repeats DDL."""
+    """Startup-only binding/receipt reconciliation; never repeats a mutation."""
     port = owner._native_vector_layouts
     if port is None:
         return True

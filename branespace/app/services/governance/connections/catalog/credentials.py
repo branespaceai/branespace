@@ -22,11 +22,16 @@ from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
 
 
+class RemoteCatalogOAuthRecoveryRequired(RuntimeError):
+    """Credential renewal is uncertain; this catalog request was not dispatched."""
+
+
 def prepare_catalog_credentials(owner, requirement, deadline, command):
     """Return whether this attempt confirmed renewal; never infer success from return alone."""
     if requirement.authority.payload["authorization_binding_digest"] is None:
         return False
     from branespace.app.services.governance.authorizations.lifecycle.refresh import (
+        OAuthRefreshOutcomeUnknown,
         OAuthRefreshUnavailable,
         refresh_oauth_authorization,
     )
@@ -45,16 +50,21 @@ def prepare_catalog_credentials(owner, requirement, deadline, command):
     ):
         return False
     owner._require_command_current(command)
-    result = refresh_oauth_authorization(
-        home=authority._home,
-        plugin_source_roots=authority._roots,
-        mounted_runtime=authority._mounted,
-        connection_id=requirement.selection.connection_id,
-        expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
-        operation_deadline_epoch_ms=deadline,
-        storage_provider=authority._provider,
-        vault=owner._vault,
-    )
+    try:
+        result = refresh_oauth_authorization(
+            home=authority._home,
+            plugin_source_roots=authority._roots,
+            mounted_runtime=authority._mounted,
+            connection_id=requirement.selection.connection_id,
+            expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
+            operation_deadline_epoch_ms=deadline,
+            storage_provider=authority._provider,
+            vault=owner._vault,
+        )
+    except OAuthRefreshOutcomeUnknown:
+        raise RemoteCatalogOAuthRecoveryRequired from None
+    if result.lifecycle.state == "outcome_unknown":
+        raise RemoteCatalogOAuthRecoveryRequired
     if result.lifecycle.state == "action_required":
         raise RemoteCatalogOAuthReauthorizationRequired("remote_oauth_reauthorization_required")
     if (

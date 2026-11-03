@@ -233,10 +233,8 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         with (
             patch.object(
                 registration_update,
-                "select_core_storage",
-                return_value=Mock(
-                    binding=replace(self.plan.storage_after, history_id=str(uuid4()))
-                ),
+                "selected_core_binding",
+                return_value=replace(self.plan.storage_after, history_id=str(uuid4())),
             ),
             self.assertRaises(DesktopServiceError),
         ):

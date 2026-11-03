@@ -87,10 +87,9 @@ def inspect_oauth_operation(*, home, operation_id, storage_provider):
             require_presenter_decision=unavailable,
             require_coordinator_start=unavailable,
         )
-        operation = store.get_operation(operation_id)
-        if operation is None:
+        snapshot = store.get_current_operation(operation_id)
+        if snapshot is None:
             return None
-        snapshot = store.get_authorization(operation.record.payload["authorization_id"])
         return operation_status(snapshot, operation_id)
 
 
@@ -108,7 +107,7 @@ def inspect_oauth_authorization(*, home, connection_id, storage_provider):
             require_presenter_decision=unavailable,
             require_coordinator_start=unavailable,
         )
-        snapshot = store.get_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
+        snapshot = store.get_current_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
         refresh_authorized = False
         if snapshot is not None and snapshot.binding is not None:
             try:
@@ -128,9 +127,20 @@ def inspect_oauth_authorization(*, home, connection_id, storage_provider):
 
 
 def authorization_status(snapshot, connection_id, *, refresh_authorized=False):
-    operation = None if snapshot is None or not snapshot.operations else snapshot.operations[-1]
+    operation = None
+    if snapshot is not None and snapshot.operations:
+        latest_id = getattr(snapshot, "latest_operation_id", None)
+        operation = (
+            snapshot.operations[-1]
+            if latest_id is None
+            else next(
+                o for o in snapshot.operations if o.record.payload["operation_id"] == latest_id
+            )
+        )
     pending = (
-        None if snapshot is None or not snapshot.disconnect_requested else snapshot.disconnects[-1]
+        None
+        if snapshot is None or not snapshot.disconnect_requested
+        else next(item for item in snapshot.disconnects if item.proof is None)
     )
     metadata = (
         None

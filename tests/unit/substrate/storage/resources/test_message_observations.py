@@ -1,0 +1,178 @@
+"""One combined facts acquisition per immutable phase; no cross-phase retention.
+
+The SQLite checks execute the actual source SQL. Other adapters exercise their
+identical observation/ownership interface with fixed readers, not native SQL.
+"""
+
+import sqlite3
+import unittest
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from importlib import import_module
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
+    SQLiteMessageRelevanceSource,
+)
+from branespace.data_layer.transactions.message_source_facts import MessageSourceFacts
+from branespace.data_layer.transactions.phase import StorageObservationPhase
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+_SOURCES = (
+    ("sqlite.relevance.projections.message_source", "SQLiteMessageRelevanceSource"),
+    ("postgresql.relevance.messages", "PostgreSQLMessageRelevanceSource"),
+    ("mysql.relevance.messages", "MySQLMessageRelevanceSource"),
+    ("oracle.relevance.messages", "OracleMessageRelevanceSource"),
+    ("sqlserver.relevance.messages", "SQLServerMessageRelevanceSource"),
+)
+
+
+@contextmanager
+def observation(source, *, writer=False):
+    transactions = source._transactions
+    session = SimpleNamespace(
+        _connection=source._connection,
+        transactions=transactions,
+        relevance_messages=source,
+    )
+    witness = object()
+    phase = StorageObservationPhase(
+        session=session,
+        scope=object() if writer else None,
+        observation=None,
+        observe=lambda: witness,
+        active=lambda: True,
+        _acquired_witness=witness,
+    )
+    transactions._storage_phase = phase
+    try:
+        yield phase
+    finally:
+        phase.close()
+        transactions._storage_phase = None
+
+
+class MessageSourceObservationTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.addCleanup(self.db.close)
+        self.db.executescript(
+            "CREATE TABLE conversation_relevance_changes(corpus_revision INTEGER,source_event_sequence INTEGER);"
+            "CREATE TABLE conversation_relevance_messages(eligible INTEGER);"
+            "INSERT INTO conversation_relevance_changes VALUES(1,2);"
+            "INSERT INTO conversation_relevance_messages VALUES(1);"
+        )
+        migration = Path(
+            "branespace/data_layer/sqlite/migrations/relevance/0025_message_source_state.sql"
+        )
+        self.db.executescript(migration.read_text())
+        self.counts = Counter()
+        self.db.set_trace_callback(self.record)
+        self.transactions = SimpleNamespace(_connection=self.db, _storage_phase=None)
+        self.source = SQLiteMessageRelevanceSource(self.db, transactions=self.transactions)
+
+    def record(self, statement):
+        if statement.startswith("SELECT"):
+            self.counts["facts"] += 1
+
+    def test_real_sqlite_executes_one_facts_query_per_immutable_phase(self):
+        self.db.execute("BEGIN")
+        try:
+            with observation(self.source):
+                for _ in range(3):
+                    self.assertEqual(self.source.current_revision(), (1, 2))
+                    self.assertEqual(self.source.count(), 1)
+            self.assertEqual(self.counts, {"facts": 1})
+        finally:
+            self.db.execute("ROLLBACK")
+
+    def test_next_phase_reacquires_changed_data_instead_of_using_prior_observation(self):
+        with observation(self.source):
+            self.assertEqual(self.source.count(), 1)
+            self.assertEqual(self.source.current_revision(), (1, 2))
+        self.db.execute("INSERT INTO conversation_relevance_messages VALUES(1)")
+        self.db.execute("INSERT INTO conversation_relevance_changes VALUES(2,3)")
+        with observation(self.source):
+            self.assertEqual(self.source.count(), 2)
+            self.assertEqual(self.source.count(), 2)
+            self.assertEqual(self.source.current_revision(), (2, 3))
+        self.assertEqual(self.counts, {"facts": 2})
+
+    def test_writers_observe_own_changes_and_savepoint_rollback_without_reuse(self):
+        self.db.execute("BEGIN")
+        try:
+            with observation(self.source, writer=True):
+                self.assertEqual(self.source.count(), 1)
+                self.db.execute("SAVEPOINT sample")
+                self.db.execute("INSERT INTO conversation_relevance_messages VALUES(1)")
+                self.assertEqual(self.source.count(), 2)
+                self.db.execute("ROLLBACK TO sample")
+                self.assertEqual(self.source.count(), 1)
+            self.assertEqual(self.counts["facts"], 3)
+        finally:
+            self.db.execute("ROLLBACK")
+
+    def test_standalone_and_ordinary_sessions_keep_uncached_behavior(self):
+        for source in (self.source, SQLiteMessageRelevanceSource(self.db)):
+            self.assertEqual(source.count(), source.count())
+            self.assertEqual(source.current_revision(), source.current_revision())
+        self.assertEqual(self.counts, {"facts": 8})
+
+    def test_failure_disables_reuse_for_that_phase(self):
+        with (
+            observation(self.source),
+            patch.object(
+                self.source,
+                "_read_facts",
+                side_effect=[
+                    RuntimeError("failed read"),
+                    MessageSourceFacts(1, 2, 2, 3),
+                    MessageSourceFacts(1, 2, 3, 4),
+                ],
+            ) as reader,
+        ):
+            with self.assertRaises(RuntimeError):
+                self.source.count()
+            self.assertEqual(self.source.count(), 2)
+            self.assertEqual(self.source.count(), 3)
+            self.assertEqual(reader.call_count, 3)
+
+    def test_foreign_owner_and_thread_fail_before_reading_sql(self):
+        with observation(self.source), ThreadPoolExecutor(max_workers=1) as executor:
+            with self.assertRaises(TransactionScopeError):
+                executor.submit(self.source.count).result(timeout=1)
+            with (
+                patch.object(self.transactions, "_connection", object()),
+                self.assertRaises(TransactionScopeError),
+            ):
+                self.source.current_revision()
+        self.assertFalse(self.counts)
+
+    def test_all_five_sources_share_the_same_closed_observation_contract(self):
+        for module_name, class_name in _SOURCES:
+            with self.subTest(adapter=module_name):
+                source_type = getattr(
+                    import_module("branespace.data_layer." + module_name), class_name
+                )
+                connection = object()
+                transactions = SimpleNamespace(_connection=connection, _storage_phase=None)
+                source = source_type(connection, transactions=transactions)
+                with patch.object(
+                    source, "_read_facts", return_value=MessageSourceFacts(2, 3, 7, 9)
+                ) as reader:
+                    with observation(source):
+                        self.assertEqual(source.current_revision(), (2, 3))
+                        self.assertEqual(source.count(), 7)
+                        self.assertEqual(source.current_revision(), source.current_revision())
+                        self.assertEqual(source.count(), source.count())
+                    self.assertEqual(reader.call_count, 1)
+                    with observation(source, writer=True):
+                        source.current_revision()
+                        source.current_revision()
+                        source.count()
+                        source.count()
+                    self.assertEqual(reader.call_count, 5)

@@ -21,6 +21,9 @@ from branespace.kernel.domain.agents.runs.agent_run_contracts import (
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE as SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
@@ -69,9 +72,6 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
-SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE = (
-    "kernel.agent.move.sequential_model_input_selection.recorded"
-)
 SEQUENTIAL_MODEL_CALLBACK_UNAVAILABLE_REASON = "sequential agent model callback is unavailable."
 
 _SIGNED_64_MAX = (1 << 63) - 1
@@ -304,6 +304,7 @@ class SequentialBoundModelSessionCustody(Protocol):
         delegation_scope_digest: str,
         binding_digest: str,
         worker_generation_id: str,
+        storage_phase=None,
     ) -> int: ...
 
     def model_effect_currentness(
@@ -314,6 +315,7 @@ class SequentialBoundModelSessionCustody(Protocol):
         callback_ordinal: int,
         binding_digest: str,
         worker_generation_id: str,
+        storage_phase=None,
     ) -> str | None: ...
 
 
@@ -410,55 +412,62 @@ def model_input_selection_payload(
     move: Move,
     layout: SequentialAgentResolvedModelLayout,
 ) -> Mapping[str, Any]:
+    return AgentRunSequentialModelInputSelection({
+        **model_input_selection_fields(identity=identity, layout=layout), "move_id": move.id,
+    }).payload
+
+
+def model_input_selection_fields(
+    *,
+    identity: SequentialAgentModelCallbackIdentity,
+    layout: SequentialAgentResolvedModelLayout,
+) -> Mapping[str, Any]:
     version = 3 if layout.instruction_references else 2 if layout.text_composition else 1
-    return AgentRunSequentialModelInputSelection(
-        {
-            "schema_id": f"agent.run.sequential.model_input_selection.v{version}",
-            "schema_version": version,
-            **(
-                {
-                    "instruction_entries": [
-                        {
-                            "position": position,
-                            "kind": reference.kind,
-                            "handle_ordinal": reference.handle_ordinal,
-                        }
-                        for position, reference in enumerate(layout.instruction_references, start=1)
-                    ]
-                }
-                if version == 3
-                else {}
-            ),
-            **(
-                {"text_composition": layout.text_composition}
-                if layout.text_composition is not None
-                else {}
-            ),
-            "invocation_id": identity.invocation_id,
-            "job_id": identity.job_id,
-            "run_id": identity.run_id,
-            "move_id": move.id,
-            "agent_provider_id": identity.agent_provider_id,
-            "agent_provider_plugin_id": identity.agent_provider_plugin_id,
-            "execution_profile": identity.execution_profile,
-            "binding_digest": identity.binding_digest,
-            "authority_scope_digest": identity.authority_scope_digest,
-            "memory_mode": identity.memory_mode,
-            "memory_recall_move_id": (
-                None if layout.memory_recall_move is None else layout.memory_recall_move.id
-            ),
-            "layout_entries": [
-                {
-                    "position": position,
-                    "kind": reference.kind,
-                    "handle_ordinal": reference.handle_ordinal,
-                }
-                for position, reference in enumerate(layout.references, start=1)
-            ],
-            "payload_persisted": False,
-            "response_data_persisted": False,
-        }
-    ).payload
+    return {
+        "schema_id": f"agent.run.sequential.model_input_selection.v{version}",
+        "schema_version": version,
+        **(
+            {
+                "instruction_entries": [
+                    {
+                        "position": position,
+                        "kind": reference.kind,
+                        "handle_ordinal": reference.handle_ordinal,
+                    }
+                    for position, reference in enumerate(layout.instruction_references, start=1)
+                ]
+            }
+            if version == 3
+            else {}
+        ),
+        **(
+            {"text_composition": layout.text_composition}
+            if layout.text_composition is not None
+            else {}
+        ),
+        "invocation_id": identity.invocation_id,
+        "job_id": identity.job_id,
+        "run_id": identity.run_id,
+        "agent_provider_id": identity.agent_provider_id,
+        "agent_provider_plugin_id": identity.agent_provider_plugin_id,
+        "execution_profile": identity.execution_profile,
+        "binding_digest": identity.binding_digest,
+        "authority_scope_digest": identity.authority_scope_digest,
+        "memory_mode": identity.memory_mode,
+        "memory_recall_move_id": (
+            None if layout.memory_recall_move is None else layout.memory_recall_move.id
+        ),
+        "layout_entries": [
+            {
+                "position": position,
+                "kind": reference.kind,
+                "handle_ordinal": reference.handle_ordinal,
+            }
+            for position, reference in enumerate(layout.references, start=1)
+        ],
+        "payload_persisted": False,
+        "response_data_persisted": False,
+    }
 
 
 def model_inference_intent_payload(
@@ -467,6 +476,19 @@ def model_inference_intent_payload(
     move: Move,
     child_model_invocation_id: str,
     selection_event_id: str,
+) -> Mapping[str, Any]:
+    return AgentRunSequentialModelInferenceIntent({
+        **model_inference_intent_fields(
+            identity=identity, child_model_invocation_id=child_model_invocation_id,
+        ),
+        "move_id": move.id, "model_input_selection_event_id": selection_event_id,
+    }).payload
+
+
+def model_inference_intent_fields(
+    *,
+    identity: SequentialAgentModelCallbackIdentity,
+    child_model_invocation_id: str,
 ) -> Mapping[str, Any]:
     contextual = agent_run_sequential_execution_profile_is_contextual(identity.execution_profile)
     function_tools = identity.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
@@ -485,40 +507,36 @@ def model_inference_intent_payload(
             else MODEL_INFER_REQUEST_SCHEMA_ID
         )
     )
-    return AgentRunSequentialModelInferenceIntent(
-        {
-            "schema_id": "agent.run.sequential.model_inference_intent.v1",
-            "schema_version": AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
-            "invocation_id": identity.invocation_id,
-            "child_model_invocation_id": child_model_invocation_id,
-            "job_id": identity.job_id,
-            "run_id": identity.run_id,
-            "move_id": move.id,
-            "model_input_selection_event_id": selection_event_id,
-            "initiator": identity.initiator,
-            "agent_provider_id": identity.agent_provider_id,
-            "agent_provider_plugin_id": identity.agent_provider_plugin_id,
-            "model_provider_id": identity.model_provider_id,
-            "model_provider_plugin_id": identity.model_provider_plugin_id,
-            "model_id": identity.model_id,
-            "execution_profile": identity.execution_profile,
-            "binding_digest": identity.binding_digest,
-            "authority_scope_schema_id": identity.authority_scope_schema_id,
-            "authority_scope_digest": identity.authority_scope_digest,
-            "model_authority_scope_schema_id": identity.model_authority_scope_schema_id,
-            "model_authority_scope_digest": identity.model_authority_scope_digest,
-            "request_schema_id": request_schema,
-            "response_schema_id": (
-                MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID
-                if identity.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
-                else MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
-                if function_tools
-                else MODEL_INFER_RESPONSE_SCHEMA_ID
-            ),
-            "payload_persisted": False,
-            "response_data_persisted": False,
-        }
-    ).payload
+    return {
+        "schema_id": "agent.run.sequential.model_inference_intent.v1",
+        "schema_version": AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
+        "invocation_id": identity.invocation_id,
+        "child_model_invocation_id": child_model_invocation_id,
+        "job_id": identity.job_id,
+        "run_id": identity.run_id,
+        "initiator": identity.initiator,
+        "agent_provider_id": identity.agent_provider_id,
+        "agent_provider_plugin_id": identity.agent_provider_plugin_id,
+        "model_provider_id": identity.model_provider_id,
+        "model_provider_plugin_id": identity.model_provider_plugin_id,
+        "model_id": identity.model_id,
+        "execution_profile": identity.execution_profile,
+        "binding_digest": identity.binding_digest,
+        "authority_scope_schema_id": identity.authority_scope_schema_id,
+        "authority_scope_digest": identity.authority_scope_digest,
+        "model_authority_scope_schema_id": identity.model_authority_scope_schema_id,
+        "model_authority_scope_digest": identity.model_authority_scope_digest,
+        "request_schema_id": request_schema,
+        "response_schema_id": (
+            MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID
+            if identity.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
+            else MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
+            if function_tools
+            else MODEL_INFER_RESPONSE_SCHEMA_ID
+        ),
+        "payload_persisted": False,
+        "response_data_persisted": False,
+    }
 
 
 def require_child_matches_identity(

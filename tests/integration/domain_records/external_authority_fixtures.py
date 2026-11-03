@@ -12,10 +12,13 @@ from unittest.mock import patch
 
 import branespace.app.services.extensions.domain_records.external_authority as external
 import branespace.app.services.governance.connections.lifecycle.contract_resolution as resolution
+import branespace.app.services.governance.connections.lifecycle.queries as connection_queries
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.domain_records import (
     external_authority_admission as admission,
 )
 from branespace.app.services.extensions.domain_records.authority import (
+    CoreLocalRecordStorage,
     ResolvedDomainRecordAuthority,
 )
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
@@ -31,10 +34,7 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.extensions.runtime.facets.domain_record_facets import (
     DomainRecordExternalAuthorityDescriptor,
 )
-from branespace.app.services.governance.connections.lifecycle.dtos import (
-    ConnectionDefaultResolutionResult,
-    ConnectionRecordResult,
-)
+from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
@@ -58,15 +58,16 @@ from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordTypeDeclaration,
     domain_record_declaration_digest,
 )
-from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrantRecord,
-)
+from branespace.kernel.domain.substrate.connections import ConnectionOrigin
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
+from branespace.kernel.services.connections.service import ConnectionLifecycleService
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_ID = "fixture.external_records"
 PROVIDER_ID = "fixture.external_records.provider"
@@ -291,10 +292,16 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
         self._temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self._temporary.cleanup)
         root = Path(self._temporary.name)
-        self.app_home = root / "home"
+        self.app_home = initialized_home(root)
         self.source_root = root / "plugins"
-        self.app_home.mkdir()
         self.source_root.mkdir()
+        self.selected_storage = self.enterContext(select_core_storage(self.app_home))
+        self.storage_provider = self.selected_storage.conversation_storage()
+        with self.storage_provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        self.record_storage = self.enterContext(
+            CoreLocalRecordStorage(self.app_home, provider=self.storage_provider)
+        )
         self.declarations = (_declaration("alpha"), _declaration("beta"))
         self.authority = _authority()
         authority_digest = domain_record_authority_declaration_digest(
@@ -329,28 +336,7 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
             required_secret_names=frozenset({"api_key"}),
             allowed_secret_names=frozenset({"api_key"}),
         )
-        self.connection = ConnectionRecordResult(
-            connection_id="conn_" + "1" * 32,
-            display_name="Fixture remote records",
-            connection_type_id=CONNECTION_TYPE_ID,
-            declaring_plugin_id=PLUGIN_ID,
-            connection_type_digest=CONNECTION_TYPE_DIGEST,
-            status="active",
-            settings={"endpoint": "https://records.invalid"},
-            secret_refs={"api_key": SECRET_REF},
-            created_at="2026-08-31T00:00:00Z",
-            updated_at="2026-08-31T00:00:01Z",
-            disabled_at=None,
-            deleted_at=None,
-        )
-        self.default_connection = ConnectionDefaultResolutionResult(
-            app_home=self.app_home,
-            connection_type_id=CONNECTION_TYPE_ID,
-            default_connection_id=self.connection.connection_id,
-            available=True,
-            reason=None,
-            connection=self.connection,
-        )
+        self.connection = self._create_default_connection("conn_" + "1" * 32)
         self.vault = _RecordingVault()
         self.handler_calls: list[DomainRecordExternalAuthorityRequest] = []
         self.retained_context: Any | None = None
@@ -359,6 +345,12 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
 
         self._patches = ExitStack()
         self.addCleanup(self._patches.close)
+        # This protocol fixture supplies a synthetic provider catalog, but its
+        # captured storage and all connection/grant authority are real. Published
+        # runtime composition is exercised by test_selected_external_authority.
+        self._patches.enter_context(
+            patch.object(external, "_external_record_storage", return_value=self.record_storage)
+        )
         self._patches.enter_context(
             patch.object(
                 admission,
@@ -375,9 +367,9 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
         )
         self._patches.enter_context(
             patch.object(
-                admission,
-                "resolve_global_default_connection_in_session",
-                return_value=self.default_connection,
+                connection_queries,
+                "resolve_activated_connection_type_in_session",
+                return_value=self.connection_type,
             )
         )
         self._patches.enter_context(
@@ -394,13 +386,56 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
         self.assertTrue(inspection.ready)
         self.assertIsNotNone(inspection.scope)
         self.scope = inspection.scope
-        self._grant_patch = self._patches.enter_context(
-            patch.object(
-                admission,
-                "read_scoped_permission_grant_snapshot",
-                side_effect=self._grant_snapshot,
+        self._set_grant(active=True)
+
+    def _create_default_connection(self, connection_id):
+        with self.record_storage.open() as session, self.record_storage.transaction(session):
+            service = ConnectionLifecycleService(
+                connections=session.connections,
+                events=session.events,
+                transactions=session.transactions,
             )
-        )
+            origin = ConnectionOrigin("cli", "trusted_local_command")
+            record = service.create_in_current_transaction(
+                connection_id=connection_id,
+                display_name="Fixture remote records",
+                connection_type_id=CONNECTION_TYPE_ID,
+                declaring_plugin_id=PLUGIN_ID,
+                connection_type_digest=CONNECTION_TYPE_DIGEST,
+                settings={"endpoint": "https://records.invalid"},
+                secret_refs={"api_key": SECRET_REF},
+                origin=origin,
+                actor_id=None,
+            )
+            service.set_global_default_in_current_transaction(
+                connection_type_id=CONNECTION_TYPE_ID,
+                connection_id=connection_id,
+                origin=origin,
+                actor_id=None,
+            )
+        return connection_queries.connection_record_result(record)
+
+    def _set_grant(self, *, active):
+        with self.record_storage.open() as session, self.record_storage.transaction(session) as tx:
+            service = ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            arguments = dict(
+                scope=tx,
+                caller_plugin_id=PLUGIN_ID,
+                capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
+                risk_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
+                authority_scope_schema_id=self.scope.schema_id,
+                authority_scope_digest=self.scope.digest,
+                actor_id=None,
+            )
+            if active:
+                return service.grant_in_current_transaction(
+                    **arguments, authority_scope=self.scope.payload
+                )
+            return service.revoke_in_current_transaction(**arguments)
 
     def _mounted_runtime(self):
         provider = ActiveCapabilityProviderDescriptor(
@@ -503,21 +538,6 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
             request=request,
             vault=self.vault,
             expected_authority_scope_digest=expected_authority_scope_digest,
-        )
-
-    def _grant_snapshot(self, _database_path: Path, *, grants: Any):
-        expected = grants[0]
-        return (
-            ScopedPermissionGrantRecord(
-                caller_plugin_id=expected.caller_plugin_id,
-                capability_name=expected.capability_name,
-                risk_class=expected.risk_class,
-                authority_scope_schema_id=expected.authority_scope_schema_id,
-                authority_scope=self.scope.payload,
-                authority_scope_digest=expected.authority_scope_digest,
-                granted_by="local.node.operator",
-                granted_at="2026-08-31T00:00:00Z",
-            ),
         )
 
     def _valid_response(

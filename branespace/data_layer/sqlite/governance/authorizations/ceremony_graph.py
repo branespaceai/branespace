@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from collections import defaultdict
-from json import dumps
+from types import SimpleNamespace
 from uuid import UUID, uuid5
 
+from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+    _GraphReadBatch,
+    invalidate_graph_batch,
+    registration_graph_keys,
+)
 from branespace.data_layer.sqlite.database._dependency_memo import _ReplayReader
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore, brane_from_row
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.relations.store import (
     SQLiteRelationStore,
     relation_from_rows,
 )
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -60,7 +66,7 @@ class AuthorizationCeremonyGraph:
         if type(connection) is _ReplayReader:
             connection = connection._connection
         if (
-            type(connection) is not sqlite3.Connection
+            type(native_sqlite_connection(connection)) is not sqlite3.Connection
             or connection.row_factory is not sqlite3.Row
             or connection.text_factory is not str
             or not connection.in_transaction
@@ -125,6 +131,7 @@ class AuthorizationCeremonyGraph:
     def _brane(self, identity, schema, event, repair):
         old = self._branes.get_brane(identity)
         if old is None and repair:
+            invalidate_graph_batch(self)
             old = self._branes.create_brane(
                 brane_id=identity, brane_type=schema, source_event_id=event.id
             )
@@ -140,7 +147,9 @@ class AuthorizationCeremonyGraph:
             if old is not None:
                 if (old.relation_type, old.source_event_id) != (schema, event.id):
                     raise AuthorizationCeremonyGraphUnavailable
+                invalidate_graph_batch(self)
                 self._db.execute("DELETE FROM relations WHERE id = ?", (relation_id,))
+            invalidate_graph_batch(self)
             old = self._relations.create_relation(
                 relation_id=relation_id,
                 relation_type=schema,
@@ -213,122 +222,60 @@ class _ReplayAuthorizationCeremonyGraph(AuthorizationCeremonyGraph):
         return super()._adjacency_rows(relation_id)
 
 
-_MAX_GRAPH_KEYS = 4096
-_MAX_GRAPH_ROWS = 32768
-_MAX_GRAPH_PARAMETER_BYTES = 1024 * 1024
+def _read_graph_rows(database, statement, parameters, limit):
+    # The existing exact dependency recorder accepts positional scalar values.
+    # Only this private graph compiler supplies these named placeholders.
+    values = []
+
+    def bind(match):
+        values.append(parameters[match[1]])
+        return "?"
+
+    statement = re.sub(r":([a-z][a-z_0-9]*)", bind, statement)
+    if limit is not None:
+        statement += " LIMIT ?"
+        values.append(limit)
+    cursor = database.execute(statement, tuple(values))
+    try:
+        return tuple(dict(row) for row in cursor)
+    finally:
+        if type(database) is not _ReplayReader:
+            cursor.close()
 
 
-def _graph_parameter(values):
-    # json.dumps emits at most twelve ASCII bytes per input character (a non-BMP
-    # surrogate pair), plus delimiters. Check before allocating the serialized value.
-    if (
-        any(type(value) is not str for value in values)
-        or 2 + sum(3 + len(value) * (6 if value.isascii() else 12) for value in values)
-        > _MAX_GRAPH_PARAMETER_BYTES
-    ):
-        return None
-    return dumps(values, separators=(",", ":"))
+def _batch(graph, branes, anchors, expected):
+    return _GraphReadBatch(
+        graph, branes, anchors, expected,
+        lambda sql, params, limit: _read_graph_rows(graph._db, sql, params, limit),
+        relation_from_rows, lambda name: ":" + name, adjacency=True,
+    )
 
 
 def prefetch_graph(graph, *, branes, relations, repair):
-    """Capture this final read's complete graph dependencies in four bounded queries.
-
-    Expected IDs are selected even when damaged participants no longer touch their
-    owner. Foreign touching relations keep their full participants and original
-    lazy DTO validation order. Repairs and customized adapters use ordinary reads.
-    """
-    if repair or type(graph) is not _ReplayAuthorizationCeremonyGraph:
+    """Capture complete graph evidence in bounded pages under the existing owner."""
+    if type(graph) is not _ReplayAuthorizationCeremonyGraph:
         return
     branes = tuple(sorted(set(branes)))
     anchors = tuple(sorted({identity for identity, _ in relations}))
     expected = tuple(sorted(str(uuid5(UUID(identity), schema)) for identity, schema in relations))
-    if len(branes) + len(anchors) + len(expected) > _MAX_GRAPH_KEYS:
-        return
-    batch = _GraphReadBatch(graph, branes, anchors, expected)
-    if batch.load():
-        graph._batch = batch
-        graph._branes = graph._relations = batch
+    batch = _batch(graph, branes, anchors, expected)
+    batch.load()
+    graph._batch = batch
+    graph._branes = graph._relations = batch
 
 
-class _GraphReadBatch:
-    def __init__(self, graph, branes, anchors, expected):
-        self._db = graph._db
-        self._ordinary_branes, self._ordinary_relations = graph._branes, graph._relations
-        self.known_branes, self.anchors = frozenset(branes), frozenset(anchors)
-        self.expected_relations = frozenset(expected)
-        self._brane_parameter = dumps(branes, separators=(",", ":"))
-        self._anchor_parameter = dumps(anchors, separators=(",", ":"))
-        self._relation_parameter = dumps(expected, separators=(",", ":"))
-        self._relations = {}
-
-    def load(self):
-        branes = self._db.execute(
-            "SELECT id, brane_type, source_event_id, created_at FROM branes "
-            "WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT ?",
-            (self._brane_parameter, _MAX_GRAPH_ROWS + 1),
-        ).fetchall()
-        relations = self._db.execute(
-            "SELECT id, relation_type, source_event_id, created_at, weight, schema_version "
-            "FROM relations WHERE id IN (SELECT value FROM json_each(?) UNION "
-            "SELECT relation_id FROM relation_participants WHERE target_type = 'brane' "
-            "AND target_id IN (SELECT value FROM json_each(?))) "
-            "ORDER BY created_at, id LIMIT ?",
-            (self._relation_parameter, self._anchor_parameter, _MAX_GRAPH_ROWS + 1),
-        ).fetchall()
-        if max(len(branes), len(relations)) > _MAX_GRAPH_ROWS:
-            return False
-        participant_parameter = _graph_parameter(tuple(row["id"] for row in relations))
-        if participant_parameter is None:
-            return False
-        participants = self._db.execute(
-            "SELECT relation_id, position, role, target_type, target_id FROM relation_participants "
-            "WHERE relation_id IN (SELECT value FROM json_each(?)) "
-            "ORDER BY relation_id, position LIMIT ?",
-            (
-                participant_parameter,
-                _MAX_GRAPH_ROWS + 1,
-            ),
-        ).fetchall()
-        adjacency = self._db.execute(
-            "SELECT * FROM relation_adjacency WHERE relation_id IN "
-            "(SELECT value FROM json_each(?)) ORDER BY relation_id LIMIT ?",
-            (self._relation_parameter, _MAX_GRAPH_ROWS + 1),
-        ).fetchall()
-        if max(len(participants), len(adjacency)) > _MAX_GRAPH_ROWS:
-            return False
-        self.branes = {row["id"]: row for row in branes}
-        self.relation_rows = {row["id"]: row for row in relations}
-        self.participants, self.adjacency, self.touching = (defaultdict(list) for _ in range(3))
-        touched = defaultdict(set)
-        for row in participants:
-            self.participants[row["relation_id"]].append(row)
-            if row["target_type"] == "brane" and row["target_id"] in self.anchors:
-                touched[row["relation_id"]].add(row["target_id"])
-        # This is the same created_at/id ordering as list_relations_for_brane.
-        for row in relations:
-            for anchor in touched[row["id"]]:
-                self.touching[anchor].append(row["id"])
-        for row in adjacency:
-            self.adjacency[row["relation_id"]].append(row)
-        return True
-
-    def get_brane(self, identity):
-        if identity not in self.known_branes:
-            return self._ordinary_branes.get_brane(identity)
-        row = self.branes.get(identity)
-        return None if row is None else brane_from_row(row)
-
-    def get_relation(self, identity):
-        if identity not in self.expected_relations and identity not in self.relation_rows:
-            return self._ordinary_relations.get_relation(identity)
-        if identity not in self._relations:
-            row = self.relation_rows.get(identity)
-            self._relations[identity] = (
-                None if row is None else relation_from_rows(row, tuple(self.participants[identity]))
-            )
-        return self._relations[identity]
-
-    def list_relations_for_brane(self, identity):
-        if identity not in self.anchors:
-            return self._ordinary_relations.list_relations_for_brane(identity)
-        return tuple(self.get_relation(key) for key in self.touching[identity])
+def read_registration_graph(store, records, identity_field):
+    if not all(
+        type(participant) is expected and vars(participant) == {"_connection": store._connection}
+        for participant, expected in (
+            (store._branes, SQLiteBraneStore),
+            (store._relations, SQLiteRelationStore),
+        )
+    ):
+        return None
+    graph = SimpleNamespace(
+        _db=store._connection, _branes=store._branes, _relations=store._relations
+    )
+    batch = _batch(graph, *registration_graph_keys(store, records, identity_field))
+    batch.load()
+    return batch

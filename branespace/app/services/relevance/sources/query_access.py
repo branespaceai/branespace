@@ -16,7 +16,7 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 
 from ..query.focus import read_completed_relevance_focus
 from .storage import (
-    relevance_source_storage,
+    relevance_source_read,
     require_relevance_storage_provider,
     runtime_relevance_storage_binding,
 )
@@ -49,9 +49,8 @@ class RelevanceQuerySourceAccess:
         self._target_authority_id = target_authority_id
         self._storage_provider = require_relevance_storage_provider(storage_provider)
         with (
-            relevance_source_storage(
+            relevance_source_read(
                 provider=self._storage_provider,
-                readonly=True,
                 expected_history=expected_history,
             ) as owner,
             owner.snapshot(),
@@ -60,9 +59,8 @@ class RelevanceQuerySourceAccess:
             self._history = owner.history
 
     def _storage(self):
-        return relevance_source_storage(
+        return relevance_source_read(
             provider=self._storage_provider,
-            readonly=True,
             expected_history=self._history,
         )
 
@@ -117,22 +115,32 @@ class RelevanceQuerySourceAccess:
                     total_bytes += size
                 items.append(item)
                 consumed = message.message_id
-        with self._storage() as owner, owner.snapshot():
-            owner.require_owned_conversation(self._focus["conversation_brane_id"])
-            has_more = bool(
-                consumed
-                and owner.messages.focus_page(
-                    self._focus["conversation_brane_id"],
-                    after=consumed,
-                    limit=1,
+            has_more = self._continuation_in_snapshot(owner, consumed)
+        if has_more is None:
+            with self._storage() as owner, owner.snapshot():
+                owner.require_owned_conversation(self._focus["conversation_brane_id"])
+                has_more = bool(
+                    consumed
+                    and owner.messages.focus_page(
+                        self._focus["conversation_brane_id"],
+                        after=consumed,
+                        limit=1,
+                    )
                 )
-            )
         self._require_current()
         return {
             "items": items,
             "next_cursor": consumed if has_more else None,
             "message_count": self._query["snapshot"]["message_count"],
         }
+
+    def _continuation_in_snapshot(self, owner, consumed):
+        return self._coherent_continuation(owner, consumed)
+
+    def _coherent_continuation(self, owner, consumed):
+        return bool(consumed and owner.messages.focus_page(
+            self._focus["conversation_brane_id"], after=consumed, limit=1,
+        ))
 
     def read_feedback_page(self, *, after: str = "", limit: int = 256) -> dict[str, Any]:
         self._require_current()

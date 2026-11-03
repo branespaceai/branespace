@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.queries import plugin_list_entry
 from branespace.bootstrap.home.paths import ensure_home
@@ -481,6 +482,282 @@ def plugin_manifest(
             "settings_schema": {},
         }
     )
+
+
+class PluginActivationCurrentProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.home = ensure_home(Path(self.directory) / ".branespace")
+        initialize_database(self.home)
+        self.connection = self.enterContext(closing(connect_database(database_path(self.home))))
+        self.lifecycle = SQLitePluginLifecycleStore(self.connection)
+        self.events = SQLiteEventStore(self.connection)
+        self.plugin_id = "ai.branespace.current"
+        self.lifecycle.install(
+            plugin_id=self.plugin_id,
+            name="Current",
+            version="1.0.0",
+            source_root="/fixture",
+            manifest_path="/fixture/plugin.json",
+        )
+
+    def append(self, *, plugin_id=None, event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE):
+        return self.events.append(
+            event_type=event_type,
+            source=PLUGIN_EVENT_SOURCE,
+            actor_id=None,
+            payload={
+                "plugin_id": plugin_id or self.plugin_id,
+                "name": "Current",
+                "version": "1.0.0",
+                "manifest_path": "/fixture/plugin.json",
+                "manifest_digest": "sha256:" + "a" * 64,
+            },
+        )
+
+    def test_cold_current_read_is_one_query_at_thousand_history_entries(self):
+        with SQLiteUnitOfWork(self.connection).transaction():
+            for _ in range(1000):
+                latest = self.append()
+        with closing(connect_database(database_path(self.home))) as cold:
+            queries = []
+            cold.set_trace_callback(queries.append)
+            with patch.object(
+                SQLiteEventStore,
+                "list_events_by_type",
+                side_effect=AssertionError("history replay"),
+            ):
+                facts = SQLitePluginLifecycleStore(cold).current_activation_facts(
+                    plugin_ids=(self.plugin_id,)
+                )
+            self.assertEqual(len(queries), 1)
+            self.assertEqual(len(facts), 1)
+            self.assertEqual(facts[0].activation_event, latest)
+            plan = cold.execute("EXPLAIN QUERY PLAN " + queries[0]).fetchall()
+            self.assertTrue(any("SEARCH e USING INDEX" in row[3] for row in plan))
+            self.assertFalse(any("SCAN e" in row[3] for row in plan))
+
+    def test_incomplete_or_wrong_current_coordinates_fail_closed_without_repair(self):
+        latest = self.append()
+        with SQLiteUnitOfWork(self.connection).transaction():
+            other = self.append(plugin_id="ai.branespace.other")
+        cases = (
+            ("activation_projection_complete=0", ()),
+            ("activation_event_sequence=?", (latest.sequence + 10,)),
+            ("activation_event_id=?, activation_event_sequence=?", (other.id, other.sequence)),
+        )
+        for statement, parameters in cases:
+            with self.subTest(statement=statement):
+                self.connection.execute("SAVEPOINT corrupt_projection")
+                try:
+                    self.connection.execute("UPDATE plugin_lifecycle SET " + statement, parameters)
+                    with (
+                        patch.object(
+                            SQLiteEventStore,
+                            "list_events_by_type",
+                            side_effect=AssertionError("repair"),
+                        ),
+                        self.assertRaises(PluginLifecycleValidationError),
+                    ):
+                        self.lifecycle.current_activation_facts()
+                finally:
+                    self.connection.execute("ROLLBACK TO SAVEPOINT corrupt_projection")
+                    self.connection.execute("RELEASE SAVEPOINT corrupt_projection")
+        self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, latest)
+
+    def test_explicit_backfill_restores_latest_failure_and_marks_complete_atomically(self):
+        from branespace.data_layer.sqlite.extensions.plugins.store import (
+            complete_activation_projection,
+        )
+
+        self.append()
+        event = self.append(event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
+        self.connection.execute(
+            "UPDATE plugin_lifecycle SET activation_event_id=NULL, "
+            "activation_event_sequence=0, activation_projection_complete=0"
+        )
+        with (
+            patch.object(
+                SQLiteEventStore, "list_events_by_type", side_effect=LookupError("unavailable")
+            ),
+            self.assertRaises(LookupError),
+        ):
+            complete_activation_projection(self.connection)
+        with self.assertRaises(PluginLifecycleValidationError):
+            self.lifecycle.current_activation_facts()
+        complete_activation_projection(self.connection)
+        self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, event)
+        with patch.object(
+            SQLiteEventStore, "list_events_by_type", side_effect=AssertionError("repeated backfill")
+        ):
+            complete_activation_projection(self.connection)
+
+    def test_all_adapter_decoders_enforce_the_same_exact_evidence(self):
+        import hashlib
+        from importlib import import_module
+
+        from branespace.data_layer.sqlite.extensions.plugins.store import activation_facts_query
+
+        event = self.append()
+        query, parameters = activation_facts_query(plugin_ids=(self.plugin_id,))
+        record = dict(self.connection.execute(query, parameters).fetchone())
+        record["plugin_key"] = hashlib.sha256(self.plugin_id.encode("utf-8")).digest()
+        for dialect in ("sqlite", "postgresql", "oracle", "mysql", "sqlserver"):
+            module = import_module(
+                "branespace.data_layer."
+                + dialect
+                + ".extensions.plugins"
+                + (".store" if dialect == "sqlite" else "")
+            )
+            with self.subTest(dialect=dialect):
+                facts = module.decode_activation_facts((record,), plugin_ids=(self.plugin_id,))
+                self.assertEqual(facts[0].activation_event, event)
+                for field, value in (
+                    ("activation_projection_complete", 0),
+                    ("activation_event_sequence", event.sequence + 1),
+                    ("activation_e_source", "fixture.foreign"),
+                    ("activation_e_id", None),
+                ):
+                    with (
+                        self.subTest(field=field),
+                        self.assertRaises(PluginLifecycleValidationError),
+                    ):
+                        module.decode_activation_facts((record | {field: value},))
+                with self.assertRaises(PluginLifecycleValidationError):
+                    module.decode_activation_facts((record, record))
+                with self.assertRaises(PluginLifecycleValidationError):
+                    module.decode_activation_facts((record,), plugin_ids=("ai.branespace.other",))
+
+    def test_caught_unknown_savepoint_rollback_cannot_commit_stale_activation(self):
+        import sqlite3
+
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        initial = self.append()
+
+        class FailedSavepointRollback:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def execute(self, statement, *args, **kwargs):
+                if statement == "ROLLBACK TO SAVEPOINT recipient_rejection_append":
+                    raise sqlite3.OperationalError("injected rollback dispatch failure")
+                return self.connection.execute(statement, *args, **kwargs)
+
+        failed = FailedSavepointRollback(self.connection)
+        with (
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            SQLiteUnitOfWork(failed).transaction(),
+            patch(
+                "branespace.data_layer.sqlite.substrate.events.store.project_activation_event",
+                side_effect=LookupError("projection failure"),
+            ),
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+        ):
+            SQLiteEventStore(failed).append(
+                event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id=None,
+                payload=dict(initial.payload),
+            )
+        with self.assertRaises(sqlite3.ProgrammingError):
+            self.connection.execute("SELECT 1")
+        with closing(connect_database(database_path(self.home))) as reopened:
+            canonical = SQLiteEventStore(reopened).list_events_by_type(
+                event_types=(
+                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                )
+            )
+            self.assertEqual(canonical, (initial,))
+            self.assertEqual(
+                SQLitePluginLifecycleStore(reopened).current_activation_facts()[0].activation_event,
+                initial,
+            )
+
+    def test_failed_disposal_cannot_restore_connection_only_event_store_sql(self):
+        import sqlite3
+
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        initial = self.append()
+
+        class FailedDisposal(sqlite3.Connection):
+            close_attempts = 0
+            override_authorizer_calls = 0
+
+            def execute(self, statement, *args, **kwargs):
+                if statement == "ROLLBACK TO SAVEPOINT recipient_rejection_append":
+                    raise sqlite3.OperationalError("rollback dispatch unavailable")
+                return super().execute(statement, *args, **kwargs)
+
+            def set_authorizer(self, *_args):
+                self.override_authorizer_calls += 1
+
+            def close(self):
+                self.close_attempts += 1
+                raise sqlite3.OperationalError("disposal unavailable")
+
+        failed = sqlite3.connect(
+            database_path(self.home), factory=FailedDisposal, isolation_level=None
+        )
+        failed.row_factory = sqlite3.Row
+        # Retiring the handle must invalidate statements already in SQLite's cache.
+        failed.execute("BEGIN IMMEDIATE")
+        failed.execute("COMMIT")
+        failed.execute("SELECT 1")
+        failed.execute("PRAGMA database_list")
+        try:
+            with (
+                self.assertRaises(
+                    (TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError)
+                ),
+                SQLiteUnitOfWork(failed).transaction(),
+                patch(
+                    "branespace.data_layer.sqlite.substrate.events.store.project_activation_event",
+                    side_effect=LookupError("projection failure"),
+                ),
+                self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            ):
+                SQLiteEventStore(failed).append(
+                    event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                    source=PLUGIN_EVENT_SOURCE,
+                    actor_id=None,
+                    payload=dict(initial.payload),
+                )
+            self.assertEqual(failed.close_attempts, 1)
+            self.assertEqual(failed.override_authorizer_calls, 0)
+            for statement in ("COMMIT", "SELECT 1", "PRAGMA database_list"):
+                with self.subTest(statement=statement), self.assertRaises(sqlite3.DatabaseError):
+                    failed.execute(statement)
+        finally:
+            sqlite3.Connection.close(failed)
+        with closing(connect_database(database_path(self.home))) as reopened:
+            self.assertEqual(SQLiteEventStore(reopened).head_sequence(), initial.sequence)
+            self.assertEqual(
+                SQLitePluginLifecycleStore(reopened).current_activation_facts()[0].activation_event,
+                initial,
+            )
+
+    def test_nonadvancing_projection_rolls_back_canonical_append(self):
+        latest = self.append()
+        self.connection.execute(
+            "UPDATE plugin_lifecycle SET activation_event_sequence=?", (latest.sequence + 1000000,)
+        )
+        before = self.events.head_sequence()
+        with self.assertRaisesRegex(PluginLifecycleValidationError, "did not advance"):
+            self.append()
+        self.assertEqual(self.events.head_sequence(), before)
+        with self.assertRaises(PluginLifecycleValidationError):
+            self.lifecycle.current_activation_facts()
 
 
 class FailingEventAppender:

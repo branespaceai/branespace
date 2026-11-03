@@ -23,6 +23,9 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
+)
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     OAuthResourceAuthorization,
     ready_oauth_typed_authorizations,
@@ -30,8 +33,12 @@ from branespace.app.services.governance.authorizations.lifecycle.readiness impor
 from branespace.app.services.governance.connections.catalog.bindings import (
     RemoteCatalogToolOrigin,
     remote_catalog_binding_choices,
+    require_catalog_contents,
 )
-from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
+from branespace.app.services.governance.connections.catalog.discovery import (
+    RemoteCatalogDiscovery,
+    RemoteCatalogDiscoveryUnavailable,
+)
 from branespace.app.services.models.provider_options import resolve_model_provider_option
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -59,6 +66,10 @@ SNAPSHOT_SCHEMA_ID = "agent.tool.options_snapshot.v1"
 
 class FunctionToolOptionsUnavailable(RuntimeError):
     """Fixed diagnostics only; provider exceptions and metadata are not diagnostics."""
+
+
+class FunctionToolConnectionOptionsUnavailable(FunctionToolOptionsUnavailable):
+    """Selected connection lists need a fresh review, not a new profile."""
 
 
 class FunctionToolOptionsConflict(FunctionToolOptionsUnavailable):
@@ -267,12 +278,18 @@ class FunctionToolOptionsCatalog:
         tuple[OAuthResourceAuthorization, ...],
     ]:
         try:
+            if selected_catalogs:
+                require_catalog_contents(self._remote_catalog, selected_catalogs)
             if type(self._mounted) is not MountedPluginRuntime:
                 raise ValueError
             with self._mounted.open_operation_scope() as scope:
                 return scope._run_while_active(
                     lambda: self._capture_active(query, selected_catalogs)
                 )
+        except RemoteCatalogDiscoveryUnavailable:
+            raise FunctionToolConnectionOptionsUnavailable(
+                "connection_tools_review_required"
+            ) from None
         except Exception:
             raise FunctionToolOptionsUnavailable("tool_options_unavailable") from None
 
@@ -292,9 +309,25 @@ class FunctionToolOptionsCatalog:
         )
         if generation is None:
             raise ValueError
+        with _borrow_published_runtime_sources(
+            home=self._home,
+            plugin_source_roots=self._roots,
+            mounted_runtime=self._mounted,
+            runtime=generation,
+        ) as source_inputs:
+            return self._capture_with_sources(query, selected_catalogs, generation, source_inputs)
+
+    def _capture_with_sources(self, query, selected_catalogs, generation, source_inputs):
+        # A metadata read consumes the published release, not another execution
+        # of every plugin's registration. The borrow checks committed lifecycle
+        # changes before and after the complete model/tool/connection join.
         storage = runtime_storage_provider(self._home, generation)
-        fresh = load_plugin_runtime_providers(
-            home=self._home, plugin_source_roots=self._roots, storage_provider=storage
+        fresh = (
+            generation
+            if source_inputs is not None
+            else load_plugin_runtime_providers(
+                home=self._home, plugin_source_roots=self._roots, storage_provider=storage
+            )
         )
         current_owner, current_compatibility = resolve_model_tool_contract_compatibility(
             generation,
@@ -325,13 +358,17 @@ class FunctionToolOptionsCatalog:
             plugin_source_roots=self._roots,
             runtime_snapshot=fresh,
             storage_provider=storage,
+            _source_discovery=None if source_inputs is None else source_inputs[0],
+            _activation_candidates=None if source_inputs is None else source_inputs[1],
             provider_id=query.model_provider_id,
             model_id=query.model_id,
         )
         if option.provider_plugin_id != owner.plugin_id or option.capability_name != "model.infer":
             raise ValueError
         model_digest = tool_value_digest("model.provider_options.observation.v1", asdict(option))
-        discovery = discover_source_plugins(self._roots)
+        discovery = (
+            discover_source_plugins(self._roots) if source_inputs is None else source_inputs[0]
+        )
         if discovery.errors or discovery.conflicts:
             raise ValueError
         secretless_manifests = {
@@ -358,17 +395,21 @@ class FunctionToolOptionsCatalog:
             mounted=self._mounted,
             storage_provider=storage,
         )
-        mounted_bindings = _typed_bindings(
-            generation,
-            query,
-            compatibility.digest,
-            model_digest,
-            secretless_manifests,
-            oauth,
-            home=self._home,
-            roots=self._roots,
-            mounted=self._mounted,
-            storage_provider=storage,
+        mounted_bindings = (
+            bindings
+            if fresh is generation
+            else _typed_bindings(
+                generation,
+                query,
+                compatibility.digest,
+                model_digest,
+                secretless_manifests,
+                oauth,
+                home=self._home,
+                roots=self._roots,
+                mounted=self._mounted,
+                storage_provider=storage,
+            )
         )
         if (
             bindings != mounted_bindings

@@ -2,10 +2,22 @@
 
 from uuid import UUID, uuid5
 
+from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+    ReplayGraph,
+    invalidate_graph_batch,
+    ordinary_graph,
+    ordinary_registration_graph,
+)
+from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+    prefetch_graph as prefetch_native_graph,
+)
+from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+    read_registration_graph as read_native_registration_graph,
+)
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
-from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.data_layer.oracle.substrate.relations import OracleRelationStore, _relation
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -28,11 +40,16 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
 
 class OracleAuthorizationCeremonyGraph:
     def __init__(self, database, transactions):
-        self._db = database
+        self._db, self._transactions = database, transactions
         self._branes = OracleBraneStore(database, transactions)
         self._relations = OracleRelationStore(database, transactions)
 
     def for_replay(self):
+        if ordinary_graph(
+            self, OracleAuthorizationCeremonyGraph, OracleBraneStore, OracleRelationStore
+        ):
+            self._transactions.require_readable(self._db)
+            return _ReplayOracleAuthorizationCeremonyGraph(self._db, self._transactions)
         return self
 
     @staticmethod
@@ -104,6 +121,7 @@ class OracleAuthorizationCeremonyGraph:
     def _brane(self, identity, schema, event, repair):
         old = self._branes.get_brane(identity)
         if old is None and repair:
+            invalidate_graph_batch(self)
             old = self._branes.create_brane(
                 brane_id=identity, brane_type=schema, source_event_id=event.id
             )
@@ -119,7 +137,9 @@ class OracleAuthorizationCeremonyGraph:
             if old is not None:
                 if (old.relation_type, old.source_event_id) != (schema, event.id):
                     raise AuthorizationCeremonyUnavailable
+                invalidate_graph_batch(self)
                 native_execute(self._db, "DELETE FROM relations WHERE id = :1", (relation_id,))
+            invalidate_graph_batch(self)
             old = self._relations.create_relation(
                 relation_id=relation_id,
                 relation_type=schema,
@@ -135,3 +155,41 @@ class OracleAuthorizationCeremonyGraph:
         )
         if related != (old,):
             raise AuthorizationCeremonyUnavailable
+
+
+class _ReplayOracleAuthorizationCeremonyGraph(ReplayGraph, OracleAuthorizationCeremonyGraph):
+    pass
+
+
+def prefetch_graph(graph, *, branes, relations, repair):
+    prefetch_native_graph(
+        graph,
+        branes=branes,
+        relations=relations,
+        repair=repair,
+        replay_type=_ReplayOracleAuthorizationCeremonyGraph,
+        read=lambda sql, params, limit: _batch_rows(graph._db, sql, params, limit),
+        decode=_relation,
+        bind=lambda name: ":" + name,
+    )
+
+
+def _batch_rows(database, statement, parameters, limit):
+    return native_rows(
+        database,
+        statement + " FETCH FIRST :batch_limit ROWS ONLY",
+        parameters | {"batch_limit": limit},
+    )
+
+
+def read_registration_graph(store, records, identity_field):
+    if not ordinary_registration_graph(store, OracleBraneStore, OracleRelationStore):
+        return None
+    return read_native_registration_graph(
+        store,
+        records,
+        identity_field,
+        read=lambda sql, params, limit: _batch_rows(store._connection, sql, params, limit),
+        decode=_relation,
+        bind=lambda name: ":" + name,
+    )

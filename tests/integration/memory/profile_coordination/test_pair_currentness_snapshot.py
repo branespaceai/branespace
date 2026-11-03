@@ -6,7 +6,7 @@ import json
 import tempfile
 import unittest
 from contextlib import ExitStack, closing, contextmanager, nullcontext
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,12 +15,16 @@ from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artif
 from branespace.app.services.agents.runs.memory_aware import outer_evidence
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
+    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
 )
 from branespace.app.services.agents.runs.sequential.memory.preparation import (
     currentness as memory_currentness,
 )
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    RuntimePublicationObservation,
+)
 from branespace.app.services.memory.operation_authority import authority_checks
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _MemoryOperationAuthorityInspectionState,
@@ -47,11 +51,18 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 _OWNER = "_PreparedMemoryProfileCoordination"
 _SNAPSHOT = _OWNER + "__revalidate_snapshot"
 _PARTICIPANT = "_ProfileScopedParticipantSeal"
+
+
+def _pair_storage_type(proof):
+    return type(proof._mounted_runtime.loading_result._publication_metadata.storage_provider)
 
 
 def _replace_staged_bytes(path: Path, content: bytes) -> None:
@@ -93,13 +104,81 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
         )
 
     @staticmethod
-    def inspect_bound(proof):
+    def inspect_bound(proof, **storage):
         return proof.inspect_bound_memory_pair_currentness(
             binding=proof._sequential_binding,
             authority_scope=proof._sequential_authority_scope,
             run_id=proof._run_id,
             host_generation_id=proof._host_generation_id,
+            **storage,
         )
+
+    def test_pair_joins_its_callers_read_or_writer_without_opening_storage(self):
+        with self.arranged() as proof:
+            publication = proof._mounted_runtime.loading_result._publication_metadata
+            provider = publication.storage_provider
+            for readonly in (True, False):
+                with self.subTest(readonly=readonly), provider.phase_session(
+                    readonly=readonly, expected_history=publication.history,
+                ) as owner:
+                    operation = owner.admitted_read() if readonly else owner.admitted_transaction()
+                    with operation as acquired:
+                        session = acquired[0]
+                        scope = None if readonly else acquired[1]
+                        observed = []
+                        finish = RuntimePublicationObservation.finish
+
+                        def finish_without_publication(value, *, publish=True, finish=finish, observed=observed):
+                            self.assertFalse(publish)
+                            before = tuple(item._state.cursor for item, _, _ in value._entries)
+                            participants = tuple(item for item, _, _ in value._entries)
+                            finish(value, publish=publish)
+                            self.assertEqual(tuple(item._state.cursor for item in participants), before)
+                            observed.append(True)
+
+                        with (
+                            patch.object(type(provider), "phase_session", side_effect=AssertionError("nested session")),
+                            patch.object(type(provider), "session", side_effect=AssertionError("nested session")),
+                            patch.object(type(provider), "memory_pair_authority_facts",
+                                         side_effect=AssertionError("independent read")),
+                            patch.object(RuntimePublicationObservation, "finish", finish_without_publication),
+                        ):
+                            self.assertIs(self.inspect_bound(
+                                proof, storage_session=session, transaction_scope=scope,
+                            ), SEQUENTIAL_EXECUTION_CURRENT)
+                        self.assertEqual(observed, [True])
+
+    def test_pair_observes_uncommitted_revocation_without_poisoning_after_rollback(self):
+        with self.arranged() as proof:
+            publication = proof._mounted_runtime.loading_result._publication_metadata
+            provider = publication.storage_provider
+            grant, _ = authority_checks._memory_plan_grant_expectations(proof._recall_plan)[0]
+            class RollbackFixture(Exception):
+                pass
+            with self.assertRaises(RollbackFixture), provider.phase_session(
+                expected_history=publication.history,
+            ) as owner, owner.admitted_transaction() as (session, scope, _):
+                service = ScopedPermissionGrantService(
+                    grants=session.scoped_permissions, events=session.events, transactions=session.transactions,
+                )
+                service.revoke_in_current_transaction(scope=scope, **asdict(grant), actor_id=None)
+                self.assertIs(self.inspect_bound(
+                    proof, storage_session=session, transaction_scope=scope,
+                ), SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+                raise RollbackFixture
+            self.assertIs(self.inspect_bound(proof), SEQUENTIAL_EXECUTION_CURRENT)
+
+    def test_pair_rejects_missing_writer_scope_and_retired_session(self):
+        with self.arranged() as proof:
+            publication = proof._mounted_runtime.loading_result._publication_metadata
+            with (publication.storage_provider.phase_session(expected_history=publication.history) as owner,
+                  owner.admitted_transaction() as (session, scope, _),
+                  self.assertLogs(profile_pair_currentness.logger, level="ERROR")):
+                self.assertIs(self.inspect_bound(proof, storage_session=session),
+                              SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
+            with self.assertLogs(profile_pair_currentness.logger, level="ERROR"):
+                self.assertIs(self.inspect_bound(proof, storage_session=session, transaction_scope=scope),
+                              SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
 
     def test_cold_and_retained_plan_reads_agree_after_each_real_grant_revocation(self):
         with (
@@ -217,7 +296,7 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                 with (
                     patch.object(type(capsule), "_validate_static_custody", mutate),
                     patch.object(
-                        authority_checks, "_read_scoped_permission_grant_snapshot"
+                        _pair_storage_type(proof), "memory_pair_authority_facts"
                     ) as read,
                     self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
                 ):
@@ -255,7 +334,7 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     object.__setattr__(target, field, replacement)
                     with (
                         patch.object(
-                            authority_checks, "_read_scoped_permission_grant_snapshot"
+                            _pair_storage_type(proof), "memory_pair_authority_facts"
                         ) as read,
                     ):
                         owner = proof._recall_owner
@@ -279,60 +358,57 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     object.__setattr__(target, field, before)
                 self.assertEqual(touched, [])
 
-    def test_both_lanes_refresh_after_authority_with_custody_checked_on_both_sides(self):
+    def test_pair_currentness_acquires_one_complete_grant_snapshot(self):
+        with self.arranged() as proof:
+            provider = _pair_storage_type(proof)
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with (meter.enabled(), meter.measure("pair.currentness"),
+                  patch.object(provider, "memory_pair_authority_facts", autospec=True,
+                               side_effect=provider.memory_pair_authority_facts) as read):
+                self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY)
+            read.assert_called_once()
+            self.assertLessEqual(meter.report()["windows"]["pair.currentness"]["product"]["execute"], 7)
+            request = read.call_args.args[1]
+            expected = tuple(
+                grant for plan in (proof._recall_plan, proof._observe_plan)
+                for grant, _ in authority_checks._memory_plan_grant_expectations(plan)
+            )
+            self.assertEqual(set(request.scoped_grants), set(expected))
+            self.assertEqual(len(request.runtime_cursors), 1)
+
+    def test_both_lanes_validate_one_observation_with_custody_checked_on_both_sides(self):
         with self.arranged() as proof:
             events = []
-            original = getattr(_PreparedMemoryProfileCoordination, _SNAPSHOT)
-
-            def snapshot(owner, *, expected_state):
-                events.append("recall" if owner is proof._recall_owner else "observe")
-                return original(owner, expected_state=expected_state)
-
+            capsules = tuple(getattr(owner, _OWNER + "__capsule")
+                             for owner in (proof._recall_owner, proof._observe_owner))
+            refresh = type(capsules[0])._validate_runtime_currentness
             original_custody = _PreparedMemoryProfileCoordination._profile_pair_phase_custody
+            provider = _pair_storage_type(proof)
+            acquire = provider.memory_pair_authority_facts
+
+            def runtime(current, *, runtime_observation=None):
+                self.assertIsNotNone(runtime_observation)
+                events.append("recall" if current is capsules[0] else "observe")
+                return refresh(current, runtime_observation=runtime_observation)
 
             def custody(owner, **kwargs):
-                events.append(
-                    "recall custody" if owner is proof._recall_owner else "observe custody"
-                )
+                events.append("recall custody" if owner is proof._recall_owner else "observe custody")
                 return original_custody(owner, **kwargs)
 
-            inspect_authority = profile_pair_currentness._inspect_memory_plan_snapshot_authority
-
-            def inspect(**kwargs):
-                events.append(
-                    "recall authority"
-                    if kwargs["plan"] is proof._recall_plan
-                    else "observe authority"
-                )
-                return inspect_authority(**kwargs)
+            def read(selected, request):
+                events.append("pair authority")
+                return acquire(selected, request)
 
             with (
-                patch.object(_PreparedMemoryProfileCoordination, _SNAPSHOT, snapshot),
-                patch.object(
-                    _PreparedMemoryProfileCoordination, "_profile_pair_phase_custody", custody
-                ),
-                patch.object(
-                    profile_pair_currentness, "_inspect_memory_plan_snapshot_authority", inspect
-                ),
+                patch.object(type(capsules[0]), "_validate_runtime_currentness", runtime),
+                patch.object(_PreparedMemoryProfileCoordination, "_profile_pair_phase_custody", custody),
+                patch.object(provider, "memory_pair_authority_facts", read),
             ):
                 for _ in range(2):
                     events.clear()
-                    self.assertIs(
-                        self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY
-                    )
-                    self.assertEqual(
-                        events,
-                        [
-                            "recall custody",
-                            "observe custody",
-                            "recall authority",
-                            "observe authority",
-                            "recall",
-                            "observe",
-                            "recall custody",
-                            "observe custody",
-                        ],
-                    )
+                    self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY)
+                    self.assertEqual(events, ["recall custody", "observe custody", "pair authority",
+                                              "recall", "observe", "recall custody", "observe custody"])
 
     def test_runtime_callback_mutation_is_rejected_for_either_lane(self):
         for lane in ("_recall_owner", "_observe_owner"):
@@ -353,8 +429,9 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     visited=visited,
                     participant=participant,
                     field=field,
+                    **kwargs,
                 ):
-                    original(current)
+                    original(current, **kwargs)
                     if current is capsule:
                         visited.append(True)
                         setattr(participant, field, "revoked")
@@ -375,40 +452,34 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
 
     def test_final_pair_custody_fence_rejects_changes_after_full_validation(self):
         with self.arranged() as proof:
-            original = getattr(_PreparedMemoryProfileCoordination, _SNAPSHOT)
             for target in (proof._recall_owner, proof._observe_owner):
+                capsule = getattr(target, _OWNER + "__capsule")
+                original = type(capsule)._validate_runtime_currentness
                 for field in ("pair_identity", "capsule"):
                     name = _OWNER + "__" + field
                     before = getattr(target, name)
                     visited = []
 
-                    def snapshot(
-                        owner, *, expected_state, target=target, visited=visited, name=name
-                    ):
-                        original(owner, expected_state=expected_state)
-                        if owner is target:
+                    def refresh(current, *, target=target, capsule=capsule, visited=visited,
+                                name=name, original=original, **kwargs):
+                        original(current, **kwargs)
+                        if current is capsule:
                             visited.append(True)
-                            setattr(owner, name, object())
+                            setattr(target, name, object())
 
                     try:
-                        with (
-                            self.subTest(lane=type(target).__name__, field=field),
-                            patch.object(_PreparedMemoryProfileCoordination, _SNAPSHOT, snapshot),
-                            self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
-                        ):
-                            self.assertIs(
-                                self.inspect(proof),
-                                _MemoryOperationAuthorityInspectionState.UNAVAILABLE,
-                            )
+                        with (self.subTest(lane=type(target).__name__, field=field),
+                              patch.object(type(capsule), "_validate_runtime_currentness", refresh),
+                              self.assertLogs(profile_pair_currentness.logger, level="ERROR")):
+                            self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE)
                         self.assertEqual(visited, [True])
                     finally:
                         setattr(target, name, before)
-                    self.assertIs(
-                        self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY
-                    )
+                    self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.READY)
 
     def test_real_grant_reads_recheck_publication_and_authority_but_retain_loaded_bytes(self):
-        for mutation in ("source", "stage", "revocation", "phase", "denied_source", "publication"):
+        for mutation in ("source", "stage", "revocation", "phase", "denied_source",
+                         "publication_before_read", "publication_after_read"):
             with self.subTest(mutation=mutation), self.arranged() as proof, ExitStack() as cleanup:
                 if mutation == "stage":
                     activation = proof._recall_plan.participants[0].provider_activation
@@ -420,7 +491,7 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     target = stage.root_path / stage.artifacts[0].path
                 else:
                     target = proof._source_roots[0] / "memory_plan_provider_1" / "plugin.json"
-                original = authority_checks._read_scoped_permission_grant_snapshot
+                original = _pair_storage_type(proof).memory_pair_authority_facts
                 calls = []
 
                 def read_then_mutate(
@@ -433,6 +504,16 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     _calls=calls,
                     **kwargs,
                 ):
+                    def publish():
+                        disable_plugin(
+                            home=_proof._app_home,
+                            plugin_id=_proof._recall_plan.participants[0].provider_activation.plugin_id,
+                            plugin_source_roots=_proof._source_roots,
+                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        )
+
+                    if _mutation == "publication_before_read":
+                        publish()
                     records = _original(*args, **kwargs)
                     _calls.append(True)
                     if len(_calls) != 1:
@@ -451,31 +532,29 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                             _target.write_text(json.dumps(value))
                     elif _mutation == "revocation":
                         _proof._recall_owner._revoke()
-                    elif _mutation == "publication":
-                        disable_plugin(
-                            home=_proof._app_home,
-                            plugin_id=_proof._recall_plan.participants[
-                                0
-                            ].provider_activation.plugin_id,
-                            plugin_source_roots=_proof._source_roots,
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        )
+                    elif _mutation == "publication_after_read":
+                        publish()
+                    elif _mutation == "publication_before_read":
+                        pass
                     else:
                         field = _OWNER + "__state"
                         before = getattr(_proof._recall_owner, field)
                         _cleanup.callback(setattr, _proof._recall_owner, field, before)
                         setattr(_proof._recall_owner, field, "claimed")
                     if _mutation == "denied_source":
-                        return tuple(None for _ in records)
+                        return replace(records, scoped_grants=tuple(
+                            replace(value, record=None, event_revision=None) for value in records.scoped_grants
+                        ))
                     return records
 
                 expected = {
                     "source": _MemoryOperationAuthorityInspectionState.READY,
                     "denied_source": _MemoryOperationAuthorityInspectionState.DENIED,
+                    "publication_after_read": _MemoryOperationAuthorityInspectionState.READY,
                 }.get(mutation, _MemoryOperationAuthorityInspectionState.UNAVAILABLE)
                 with (
                     patch.object(
-                        authority_checks, "_read_scoped_permission_grant_snapshot", read_then_mutate
+                        _pair_storage_type(proof), "memory_pair_authority_facts", read_then_mutate
                     ),
                     (
                         self.assertLogs(profile_pair_currentness.logger, level="ERROR")
@@ -484,6 +563,11 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     ),
                 ):
                     self.assertIs(self.inspect(proof), expected)
+                if mutation == "publication_after_read":
+                    # Pure validators share the completed read's observation point.
+                    # That observation cannot authorize the next operation.
+                    with self.assertLogs(profile_pair_currentness.logger, level="ERROR"):
+                        self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE)
                 if mutation == "stage":
                     # A modified immutable stage also remains invalid for the
                     # unchanged pinned-byte verification at a new load.
@@ -506,7 +590,7 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
                     with (
                         self.subTest(field=field),
                         patch.object(
-                            authority_checks, "_read_scoped_permission_grant_snapshot"
+                            _pair_storage_type(proof), "memory_pair_authority_facts"
                         ) as read,
                         self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
                     ):
@@ -527,7 +611,7 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             try:
                 with (
                     patch.object(
-                        authority_checks, "_read_scoped_permission_grant_snapshot"
+                        _pair_storage_type(proof), "memory_pair_authority_facts"
                     ) as read,
                     self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
                 ):
@@ -548,26 +632,24 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
 
     def test_observe_refresh_cannot_change_recall_custody_unnoticed(self):
         with self.arranged() as proof:
-            original = getattr(_PreparedMemoryProfileCoordination, _SNAPSHOT)
+            capsules = tuple(getattr(owner, _OWNER + "__capsule")
+                             for owner in (proof._recall_owner, proof._observe_owner))
+            original = type(capsules[0])._validate_runtime_currentness
             name = _OWNER + "__pair_identity"
             before = getattr(proof._recall_owner, name)
             calls = []
 
-            def refresh(owner, *, expected_state):
-                original(owner, expected_state=expected_state)
-                calls.append(owner)
-                if owner is proof._observe_owner:
+            def refresh(current, **kwargs):
+                original(current, **kwargs)
+                calls.append(current)
+                if current is capsules[1]:
                     setattr(proof._recall_owner, name, object())
 
             try:
-                with (
-                    patch.object(_PreparedMemoryProfileCoordination, _SNAPSHOT, refresh),
-                    self.assertLogs(profile_pair_currentness.logger, level="ERROR"),
-                ):
-                    self.assertIs(
-                        self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE
-                    )
-                self.assertEqual(calls, [proof._recall_owner, proof._observe_owner])
+                with (patch.object(type(capsules[0]), "_validate_runtime_currentness", refresh),
+                      self.assertLogs(profile_pair_currentness.logger, level="ERROR")):
+                    self.assertIs(self.inspect(proof), _MemoryOperationAuthorityInspectionState.UNAVAILABLE)
+                self.assertEqual(calls, list(capsules))
             finally:
                 setattr(proof._recall_owner, name, before)
 
@@ -651,8 +733,8 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             before = getattr(identity, name)
             original = type(identity)._revalidate_currentness
 
-            def mutate(current):
-                original(current)
+            def mutate(current, **kwargs):
+                original(current, **kwargs)
                 if current is identity:
                     setattr(current, name, replace(before))
 

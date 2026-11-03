@@ -14,14 +14,15 @@ from uuid import uuid4
 
 from branespace.app.services.agents.debugging.values import capture_model_input
 from branespace.app.services.agents.runs.core.model_child import validate_model_result
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    RunStorage,
+    RunStoragePhase,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentResolvedModelLayout,
     SequentialBoundModelSessionCustody,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
@@ -90,13 +91,12 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     function_tool_profile_accepts_artifacts,
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolTranscriptHandle
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionOutcomeUnknownError,
-    TransactionScope,
 )
+from branespace.kernel.ports.tools.currentness import FunctionToolCurrentnessFacts
 
 __all__: tuple[str, ...] = ()
 
@@ -117,7 +117,7 @@ class _BoundFunctionToolModel:
         session: SequentialBoundModelSessionCustody,
         connection: Any = None,
         transactions: ScopedTransactionManager | None = None,
-        storage: ConversationStorageSession,
+        storage: RunStorage,
         expected_history: CoreHistoryAdmission | None = None,
         vault: SecretVault | None = None,
         artifact_inputs: tuple[Mapping[str, Any], ...] = (),
@@ -168,7 +168,7 @@ class _BoundFunctionToolModel:
             != (expected_history.identity.store_id, expected_history.history_id)
         ):
             raise ValueError("function_tool_model_storage_lane_unavailable")
-        transactions = storage.transactions
+        transactions = None
         self._storage_provider = publication.storage_provider
         value = binding.payload
         for key in (
@@ -287,7 +287,7 @@ class _BoundFunctionToolModel:
             raise ValueError("function_tool_model_acquisition_unavailable")
         custody.require_model_binding(
             connection=self._connection,
-            transactions=self.transactions,
+            transactions=None,
             home=self.home,
             identity=self.identity,
             model_scope=self.admission.model_scope,
@@ -316,9 +316,9 @@ class _BoundFunctionToolModel:
             authority_scope_digest=self.admission.model_scope.digest,
         )
 
-    def require_current(self, scope: TransactionScope, move: Move | None = None) -> None:
-        self._storage.require_participants(scope)
-        self._storage.history.require_current(self._history, scope=scope)
+    def require_current(self, phase: RunStoragePhase, move: Move | None = None) -> None:
+        self._storage.require_phase(phase)
+        scope = phase.scope
         if self._configured_profile is None:
             self.prepared.require_current(
                 home=self.home,
@@ -331,10 +331,17 @@ class _BoundFunctionToolModel:
             # committed dependencies. Re-running provider options here would
             # hold the writer during plugin work without adding authority.
             try:
-                self._require_configured_model()
+                # This block compares host-owned route facts only. The later
+                # admission separately brackets real participant callbacks.
+                with self._configured_profile._configuration_in_storage(
+                    phase.session, scope=phase.scope,
+                ):
+                    self._require_configured_model_identity()
+                    self.prepared._require_loaded_route(self.document)
             except Exception:
                 raise FunctionToolModelUnavailable("function_tool_model_stale") from None
         self.admission.require_model_release(
+            phase=phase,
             scope=scope,
             source_binding_digests=self.custody.result_source_binding_digests(),
         )
@@ -345,6 +352,7 @@ class _BoundFunctionToolModel:
                 callback_ordinal=move.sequence,
                 binding_digest=self.identity.binding_digest,
                 worker_generation_id=self.identity.worker_generation_id,
+                phase=phase,
             )
             if reason == "outcome_unknown":
                 raise SequentialMoveOutcomeUnknown("function_tool_model_currentness_unknown")
@@ -356,6 +364,11 @@ class _BoundFunctionToolModel:
                 )
 
     def _require_configured_model(self) -> None:
+        self._require_configured_model_identity()
+        self._configured_profile._require_configuration_current()
+        self.prepared._require_loaded_route(self.document)
+
+    def _require_configured_model_identity(self):
         profile = self._configured_profile
         if (
             type(profile) is not PreparedFunctionToolProfile
@@ -366,8 +379,97 @@ class _BoundFunctionToolModel:
             or profile.mounted_runtime is not self.prepared.mounted_runtime
         ):
             raise ValueError("function_tool_model_profile_mismatch")
-        profile._require_configuration_current()
+
+    def _require_closed_currentness(
+        self, *, moves, parents, model_policy, model_round_ordinal, read_steering_inputs=False,
+        context_request=None,
+    ) -> FunctionToolCurrentnessFacts:
+        self._require_configured_model_identity()
         self.prepared._require_loaded_route(self.document)
+        self.session._affinity(
+            self.identity.run_id, self.identity.binding_digest, self.identity.worker_generation_id
+        )
+        facts = self.session.require_closed_model_currentness(
+            admission=self.admission, moves=moves, parents=parents,
+            model_policy=model_policy, model_round_ordinal=model_round_ordinal,
+            sources=self.custody.result_source_binding_digests(),
+            read_steering_inputs=read_steering_inputs,
+            context_request=context_request,
+        )
+        self._require_configured_model_identity()
+        self.prepared._require_loaded_route(self.document)
+        self.session._affinity(
+            self.identity.run_id, self.identity.binding_digest, self.identity.worker_generation_id
+        )
+        return facts
+
+    def _require_current_boundary(
+        self, *, move, require_move, require_closed_current, artifacts, read_steering_inputs=False,
+        context_request=None,
+    ):
+        return self._require_closed_current_boundary(
+            move=move, require_move=require_move, require_closed_current=require_closed_current,
+            artifacts=artifacts,
+            read_steering_inputs=read_steering_inputs,
+            context_request=context_request,
+        )
+
+    def _require_generic_current_boundary(
+        self, *, move, require_move, require_closed_current, artifacts, read_steering_inputs=False
+    ):
+        with self._storage.read("model_authority_current") as phase:
+            require_move(phase, move)
+            self.require_current(phase, move)
+            if self.artifact_custody is not None and artifacts is not None:
+                try:
+                    self.artifact_custody.require_model_inputs_current(
+                        phase=phase, scope=phase.scope, artifacts=artifacts,
+                    )
+                except RunArtifactCustodyUnavailable:
+                    raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
+
+    def _require_closed_current_boundary(
+        self, *, move, require_move, require_closed_current, artifacts, read_steering_inputs=False,
+        context_request=None,
+    ):
+        """Share current raw facts while preserving participant callback boundaries."""
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            _ClosedCurrentnessNeedsGeneric,
+        )
+
+        profile = self._configured_profile
+        if (
+            profile is None or profile._configuration is None or not profile._configuration.cacheable
+            or type(self.session) is not FunctionToolRunCurrentness
+        ):
+            return self._require_generic_current_boundary(
+                move=move, require_move=require_move, require_closed_current=require_closed_current,
+                artifacts=artifacts,
+                read_steering_inputs=read_steering_inputs,
+            )
+        if self.artifact_custody is not None and artifacts is not None:
+            with self._storage.read("model_artifact_currentness") as phase:
+                try:
+                    self.artifact_custody.require_model_inputs_current(
+                        phase=phase, scope=phase.scope, artifacts=artifacts,
+                    )
+                except RunArtifactCustodyUnavailable:
+                    raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
+        try:
+            if context_request is not None:
+                return require_closed_current(context_request=context_request).context
+            if read_steering_inputs:
+                return require_closed_current(read_steering_inputs=True)
+            require_closed_current()
+        except _ClosedCurrentnessNeedsGeneric:
+            return self._require_generic_current_boundary(
+                move=move, require_move=require_move, require_closed_current=require_closed_current,
+                artifacts=artifacts,
+                read_steering_inputs=read_steering_inputs,
+            )
 
     @property
     def history_text(self):
@@ -433,26 +535,42 @@ class _BoundFunctionToolModel:
         ordinal: int,
         now: str,
         deadline: str,
-        require_move: Callable[[TransactionScope, Move], None],
+        require_move: Callable[[RunStoragePhase, Move], None],
+        require_closed_current: Callable[..., FunctionToolCurrentnessFacts],
     ) -> tuple[CapabilityProviderInvocationResult, ModelInferenceToolsResponse | None, str | None]:
         artifacts = None
         if self.request_version == 4 and self.unified_custody is None:
             raise SequentialAgentModelCallbackUnavailable("unified_tool_custody_unavailable")
 
-        def current():
-            with runtime_currentness_transaction(self._storage) as scope:
-                require_move(scope, move)
-                self.require_current(scope, move)
-                if self.artifact_custody is not None and artifacts is not None:
-                    try:
-                        self.artifact_custody.require_model_inputs_current(
-                            scope=scope,
-                            artifacts=artifacts,
-                        )
-                    except RunArtifactCustodyUnavailable:
-                        raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
+        def current(*, read_steering_inputs=False, context_request=None):
+            return self._require_current_boundary(
+                move=move, require_move=require_move, require_closed_current=require_closed_current,
+                artifacts=artifacts,
+                read_steering_inputs=read_steering_inputs,
+                context_request=context_request,
+            )
 
-        current()
+        artifacts = self.artifacts
+        if self.artifact_custody is not None:
+            with self._storage.write("model_artifact_inputs") as phase:
+                scope = phase.scope
+                require_move(phase, move)
+                self.require_current(phase, move)
+                try:
+                    artifacts = self.artifact_custody.materialize_for_model(
+                        phase=phase, scope=scope
+                    )
+                except RunArtifactCustodyUnavailable:
+                    raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+
+        # Local steering belongs to its controlling surface. A paired remote
+        # Run retains route authority and cannot acquire that local queue.
+        local_steering = self.identity.command_origin in {"local.cli", "local.http"}
+        # One preparation boundary owns release authority and its optional
+        # steering observation. Transcript materialization below is host-only;
+        # a steering write or provider disclosure retains its own fresh checks.
+        steering = current(read_steering_inputs=local_steering)
         exchange = self.custody.release_for_model(
             transcript,
             model_scope=self.admission.model_scope,
@@ -461,23 +579,7 @@ class _BoundFunctionToolModel:
             now=now,
             deadline=deadline,
         )
-        artifacts = self.artifacts
-        if self.artifact_custody is not None:
-            with runtime_currentness_transaction(self._storage) as scope:
-                require_move(scope, move)
-                self.require_current(scope, move)
-                try:
-                    artifacts = self.artifact_custody.materialize_for_model(scope=scope)
-                except RunArtifactCustodyUnavailable:
-                    raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
-        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
-
-        # Local steering belongs to its controlling surface. A paired remote
-        # Run retains route authority and cannot acquire that local queue.
-        if self.identity.command_origin in {
-            "local.cli",
-            "local.http",
-        }:
+        if local_steering:
             from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
                 require_personal_scope,
             )
@@ -485,20 +587,29 @@ class _BoundFunctionToolModel:
                 PersonalExecutionStorage,
             )
 
-            inputs = PendingInputs(
-                self.home,
-                execution=PersonalExecutionStorage(self._storage_provider),
-            )
-            with runtime_currentness_transaction(self._storage) as scope:
-                require_move(scope, move)
-                self.require_current(scope, move)
-                principal = require_personal_scope(self._storage)
-                updates = inputs.model_updates_in_current_transaction(
-                    store=self._storage.personal_inputs.bound(principal, scope),
-                    content=self._storage.structured_content,
-                    run_id=self.identity.run_id,
-                    invocation_id=context.invocation_id,
+            if steering is not None and not any(
+                item.mode == "steer"
+                and item.target_turn_id == steering.private_turn.turn_id
+                and item.state in {"pending", "applied"}
+                for item in steering.steering_inputs
+            ):
+                updates = ()
+            else:
+                inputs = PendingInputs(
+                    self.home,
+                    execution=PersonalExecutionStorage(self._storage_provider),
                 )
+                with self._storage.write("model_steering_inputs") as phase:
+                    scope = phase.scope
+                    require_move(phase, move)
+                    self.require_current(phase, move)
+                    principal = require_personal_scope(phase.session)
+                    updates = inputs.model_updates_in_current_transaction(
+                        store=phase.session.personal_inputs.bound(principal, scope),
+                        content=phase.session.structured_content,
+                        run_id=self.identity.run_id,
+                        invocation_id=context.invocation_id,
+                    )
         else:
             updates = ()
         request = self.request(
@@ -593,6 +704,10 @@ class _BoundFunctionToolModel:
                     request=envelope,
                     model_scope=self.admission.model_scope,
                     require_model_current=current,
+                    read_model_context_current=(
+                        (lambda request: current(context_request=request))
+                        if context_layout.owner.storage_provider is self._storage.provider else None
+                    ),
                     vault=self.vault,
                     retain_sources=retain_sources,
                     usage_scope=AgentRunStatsScope(
@@ -630,9 +745,12 @@ class _BoundFunctionToolModel:
             return None
 
         def authority_guard():
-            current()
             if native is not None:
+                # This preparation owns the combined model/Context boundary;
+                # its fresh check already invokes this exact model's current().
                 native.require_dispatch()
+            else:
+                current()
             return True
 
         try:
@@ -715,8 +833,8 @@ class _BoundFunctionToolModel:
             MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
         )
 
-        with self._storage.read_snapshot():
-            terminal = self._storage.events.list_events_by_type(
+        with self._storage.read("model_context_terminal") as phase:
+            terminal = phase.session.events.list_events_by_type(
                 event_types=(
                     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
                     MODEL_INVOCATION_FAILED_EVENT_TYPE,

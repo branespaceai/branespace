@@ -2,15 +2,23 @@
 
 import json
 
+from branespace.data_layer.agent_custody.inputs.context_operations import (
+    context_operation_parameters,
+)
+from branespace.data_layer.agent_custody.turns.submission_sources import (
+    read_first_submission_content,
+)
 from branespace.data_layer.sqlserver.agents.conversations.queries import (
     CANONICAL_UNARCHIVED,
     MESSAGE_RELATIONS,
     OWNERSHIP,
+    SELECT_PRIVATE_SESSION,
     SELECT_SESSION,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.data_layer.sqlserver.extensions.runtime import _type_key
 from branespace.data_layer.sqlserver.runtime.exclusions import excluded_conversation_ids
+from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryReader
 from branespace.data_layer.sqlserver.substrate.events import _event
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
@@ -19,13 +27,66 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_timestamp,
     validate_uuid,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
+from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
 from branespace.kernel.domain.substrate.events import require_non_empty
 
 
 class SQLServerConversationMetadataStore:
     def __init__(self, connection, transactions, ownership):
         self._connection, self._transactions, self._ownership = connection, transactions, ownership
+
+    def read_first_submission_content(self, principal_scope, *, conversation_ids, max_bytes):
+        with self._transactions.coherent_read():
+            return read_first_submission_content(
+                dialect="sqlserver",
+                read=lambda statement, values: rows(self._connection, statement, values),
+                event=_event,
+                history=SQLServerHistoryReader(self._connection, self._transactions),
+                ownership=self._ownership,
+                principal_scope=principal_scope,
+                conversation_ids=conversation_ids,
+                excluded=excluded_conversation_ids(self._connection, self._transactions),
+                max_bytes=max_bytes,
+            )
+
+    def read_context_operation_candidates(self, **values):
+        parameters = context_operation_parameters(**values)
+        fields = (
+            ("conversation_id", "context_conversation"),
+            ("model_target.provider_id", "context_provider"),
+            ("model_target.connection_id", "context_connection"),
+            ("model_target.model_id", "context_model"),
+            ("model_target.revision", "context_revision"),
+            ("compaction_provider_id", "context_compactor"),
+            ("compaction_revision", "context_compaction_revision"),
+            ("profile_revision", "context_profile"),
+        )
+        predicates = [
+            "event_type='kernel.context.operation.started'",
+            "context_operation_key=[__core__].core_context_operation_coordinate("
+            + ",".join("%(" + name + ")s" for _, name in fields)
+            + ")",
+        ]
+        for path, name in fields:
+            parent, _, field = path.rpartition(".")
+            parent = "$." + parent if parent else "$"
+            kind = f"[__core__].core_json_type(payload_json,N'{parent}',N'{field}')"
+            if parameters[name] is None:
+                predicates.append(f"({kind} IS NULL OR {kind}=0)")
+            else:
+                scalar = f"[__core__].core_json_scalar(payload_json,N'{parent}',N'{field}',N'1')"
+                predicates.append(
+                    f"{kind}=1 AND CONVERT(varbinary(max),{scalar})=CONVERT(varbinary(max),%({name})s)"
+                )
+        if parameters["context_before"] is not None:
+            predicates.append("sequence < %(context_before)s")
+        records = rows(
+            self._connection,
+            "SELECT TOP (%(context_limit)s) sequence,id,event_type,actor_id,source,payload_json,created_at "
+            "FROM events WHERE " + " AND ".join(predicates) + " ORDER BY sequence DESC",
+            parameters,
+        )
+        return tuple(_event(record) for record in records)
 
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
@@ -203,7 +264,7 @@ class SQLServerConversationMetadataStore:
             values = self._private_values(principal_scope) | {"conversation_id": conversation_id}
             result = row(
                 self._connection,
-                f"{SELECT_SESSION}{OWNERSHIP} AND b.id=%(conversation_id)s",
+                f"{SELECT_PRIVATE_SESSION}{OWNERSHIP} AND b.id=%(conversation_id)s",
                 values,
             )
             return None if result is None else self._private_record(result, principal_scope)
@@ -219,11 +280,11 @@ class SQLServerConversationMetadataStore:
         _list_arguments(limit, include_archived)
         orders = {
             ("updated_desc"): (
-                "updated_at COLLATE Latin1_General_100_BIN2_UTF8 DESC, conversation_id COLLATE "
+                "visible.updated_at COLLATE Latin1_General_100_BIN2_UTF8 DESC, visible.conversation_id COLLATE "
                 "Latin1_General_100_BIN2_UTF8 DESC"
             ),
             ("created_asc"): (
-                "b.created_at COLLATE Latin1_General_100_BIN2_UTF8, b.id COLLATE "
+                "visible.created_at COLLATE Latin1_General_100_BIN2_UTF8, visible.conversation_id COLLATE "
                 "Latin1_General_100_BIN2_UTF8"
             ),
         }
@@ -234,16 +295,19 @@ class SQLServerConversationMetadataStore:
             records = rows(
                 self._connection,
                 (
-                    f"{SELECT_SESSION}"
+                    f"SELECT visible.* FROM ({SELECT_PRIVATE_SESSION}"
                     f"{OWNERSHIP}"
                     f"{('' if include_archived else CANONICAL_UNARCHIVED)}"
-                    f" ORDER BY "
+                    f") visible ORDER BY "
                     f"{orders[order_by]}"
                     f" OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS ONLY"
                 ),
                 values,
             )
-            return tuple(self._private_record(record, principal_scope) for record in records)
+            self._ownership._require_ownership_facts(
+                tuple(self._ownership_record(record, principal_scope) for record in records)
+            )
+            return tuple(self._session_record(record) for record in records)
 
     def _private_values(self, principal_scope):
         self._ownership.require_private_scope(principal_scope)
@@ -254,9 +318,28 @@ class SQLServerConversationMetadataStore:
         }
 
     def _private_record(self, record, principal_scope):
-        if self._ownership.get_owned(record["conversation_id"], principal_scope) is None:
-            raise ResourceAuthorityError("Conversation ownership is unavailable.")
-        return _record(record)
+        self._ownership._require_ownership_fact(self._ownership_record(record, principal_scope))
+        return self._session_record(record)
+
+    @staticmethod
+    def _ownership_record(record, principal_scope):
+        return ResourceOwnership(
+            resource_id=record["conversation_id"],
+            principal_id=principal_scope.principal_id,
+            private_space_id=principal_scope.private_space_id,
+            ownership_relation_id=record["owner_relation_id"],
+            source_event_id=record["owner_event_id"],
+        )
+
+    @staticmethod
+    def _session_record(record):
+        return _record(
+            {
+                key: record[key]
+                for key in dict(record)
+                if key not in {"owner_relation_id", "owner_event_id"}
+            }
+        )
 
     def _required(self, conversation_id):
         result = self.get_session(conversation_id)

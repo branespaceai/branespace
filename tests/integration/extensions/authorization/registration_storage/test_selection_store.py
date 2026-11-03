@@ -202,6 +202,87 @@ class SQLiteSelectionStoreTests(SelectionStoreContract, unittest.TestCase):
     setUp = SelectionFixture.sqlite_setup
     reopen = storage.SQLiteConversationStorageTests.reopen
 
+    def test_existing_history_migrates_selected_and_cleared_slots_without_new_events(self):
+        import sqlite3
+
+        from branespace.data_layer.sqlite.database.manager import load_migrations, run_migrations
+        from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
+            SQLiteAuthorizationRegistrationSelectionStore,
+        )
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+        first, second = self.select(), self.select()
+        for cleared in (False, True):
+            with self.subTest(cleared=cleared):
+                if cleared:
+                    with self.provider.session() as session, session.transaction() as scope:
+                        store = self.inspect(session)
+                        store.clear(
+                            scope=scope, expected=store.get_slot(first.payload["slot_digest"])
+                        )
+                with self.provider.session(readonly=True) as session, session.read_snapshot():
+                    expected = self.inspect(session).get_slot(first.payload["slot_digest"])
+                    database = sqlite3.connect(":memory:", isolation_level=None)
+                    self.addCleanup(database.close)
+                    database.row_factory = sqlite3.Row
+                    session._connection.backup(database)
+
+                # Recreate the preceding schema on a disposable copy. Canonical
+                # events and their graph stay byte-for-byte unchanged; only the
+                # two new migrations' derived objects and receipts are removed.
+                database.execute("DROP TABLE oauth_recipient_rejections")
+                database.execute("DROP TABLE external_authorization_registration_selection_slots")
+                for name in (
+                    "oauth_slot_head_idx",
+                    "oauth_registration_lookup_idx",
+                    "oauth_selection_lookup_idx",
+                    "oauth_source_head_idx",
+                    "oauth_connection_head_idx",
+                    "remote_source_connection_creation_idx",
+                    "oauth_resource_lookup_idx",
+                ):
+                    database.execute(f'DROP INDEX "{name}"')
+                for name in (
+                    "oauth_slot_digest",
+                    "oauth_registration_id",
+                    "oauth_selection_id",
+                    "remote_source_id",
+                    "oauth_connection_id",
+                    "oauth_resource_identity",
+                ):
+                    database.execute(f'ALTER TABLE events DROP COLUMN "{name}"')
+                database.execute("DELETE FROM kernel_migrations WHERE version IN ('0014','0015')")
+                before = tuple(
+                    tuple(row)
+                    for row in database.execute(
+                        "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at "
+                        "FROM events"
+                    )
+                )
+
+                migrations = load_migrations()
+                self.assertEqual(run_migrations(database, migrations), 2)
+                self.assertEqual(run_migrations(database, migrations), 0)
+                after = tuple(
+                    tuple(row)
+                    for row in database.execute(
+                        "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at "
+                        "FROM events"
+                    )
+                )
+                self.assertEqual(after, before)
+                current = SQLiteAuthorizationRegistrationSelectionStore(
+                    database,
+                    transactions=SQLiteUnitOfWork(database),
+                    require_choice_current=self.deny_admission,
+                )
+                self.assertEqual(current.get_slot(expected.slot_digest), expected)
+                self.assertEqual(
+                    current.get_current(expected.slot_digest), None if cleared else second
+                )
+                self.assertEqual(current.get_selection(first.payload["selection_id"]), first)
+                self.assertEqual(current.audit(expected.slot_digest), expected)
+
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")

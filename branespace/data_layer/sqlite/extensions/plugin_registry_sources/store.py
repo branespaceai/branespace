@@ -36,8 +36,9 @@ from branespace.kernel.services.extensions.plugin_registry_sources.facts import 
 
 
 class SQLitePluginRegistrySourceStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def create(self, *, record: PluginRegistrySourceRecord) -> PluginRegistrySourceRecord:
         self._require_write()
@@ -170,7 +171,7 @@ class SQLitePluginRegistrySourceStore:
         return (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         )
 
     def _require_write(self):

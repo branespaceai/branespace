@@ -4,7 +4,8 @@ import asyncio
 import shutil
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -175,7 +176,8 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertTrue(all(failure.previous_failure_id is None for failure in self.active()))
 
     def model_report(
-        self, *, schema="model.infer.request.v1", runtime_revision="a", binding_revision="c"
+        self, *, schema="model.infer.request.v1", runtime_revision="a", binding_revision="c",
+        published_history=False,
     ):
         from branespace.app.services.models.inference.invocation_events import (
             ModelInvocationEventContext,
@@ -230,7 +232,60 @@ class OperationalFallbackTests(unittest.TestCase):
                 ),
             ),
         )
+        if published_history:
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                history = session.history.require_current(session.admitted_history)
+            prepared.runtime_loading_result._publication_metadata = SimpleNamespace(history=history)
         return capture_operational_failure(prepared, context)
+
+    def test_published_model_capture_preserves_exact_scope_and_prior_revision(self):
+        self.model_report(published_history=True)("response_invalid")
+        late = self.model_report(published_history=True)
+        self.model_report(published_history=True)("response_invalid")
+        late("succeeded")
+        self.assertEqual(self.active()[0].revision, 2)
+        self.model_report(published_history=True, binding_revision="f")("succeeded")
+        self.assertEqual(len(self.active()), 1)
+        self.model_report(published_history=True)("succeeded")
+        self.assertEqual(self.active(), ())
+
+    def test_published_model_optional_read_failure_still_reports_new_failure(self):
+        self.model_report(published_history=True)("response_invalid")
+        with patch.object(SQLiteOperationalFailureStore, "get_active", side_effect=RuntimeError):
+            report = self.model_report(published_history=True)
+        report("succeeded")
+        self.assertEqual(self.active()[0].revision, 1)
+        report("provider_failed", "timeout")
+        self.assertEqual(self.active()[0].revision, 2)
+
+    def test_published_model_cleanup_failure_discards_optional_recovery_proof(self):
+        self.model_report(published_history=True)("response_invalid")
+        provider_type = type(self.provider)
+        original = provider_type.phase_session
+
+        @contextmanager
+        def failed_cleanup(provider, **options):
+            with original(provider, **options) as owner:
+                yield owner
+            raise RuntimeError("synthetic read cleanup failure")
+
+        with patch.object(provider_type, "phase_session", failed_cleanup):
+            report = self.model_report(published_history=True)
+        report("succeeded")
+        self.assertEqual(self.active()[0].revision, 1)
+        report("provider_failed", "timeout")
+        self.assertEqual(self.active()[0].revision, 2)
+
+    def test_combined_prior_capture_rejects_foreign_history_even_after_read_failure(self):
+        from branespace.app.services.operational_failures.fallback import _capture_prior_in_history
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(session.admitted_history)
+        foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
+        with self.assertRaises(CoreStorageUnavailable):
+            _capture_prior_in_history(self.provider, foreign, None)
+        self.assertEqual(self.active(), ())
 
     def test_late_typed_success_cannot_clear_a_newer_observation(self) -> None:
         self.model_report()("response_invalid")

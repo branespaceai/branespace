@@ -2,9 +2,22 @@
 
 from uuid import UUID, uuid5
 
+from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+    ReplayGraph,
+    invalidate_graph_batch,
+    ordinary_graph,
+    ordinary_registration_graph,
+)
+from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+    prefetch_graph as prefetch_native_graph,
+)
+from branespace.data_layer.authorization_journal.ceremony.projection.ceremony_graph_reads import (
+    read_registration_graph as read_native_registration_graph,
+)
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
+    _relation,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
@@ -28,11 +41,18 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
 
 class PostgreSQLAuthorizationCeremonyGraph:
     def __init__(self, database, transactions):
-        self._db = database
+        self._db, self._transactions = database, transactions
         self._branes = PostgreSQLBraneStore(database, transactions)
         self._relations = PostgreSQLRelationStore(database, transactions)
 
     def for_replay(self):
+        if ordinary_graph(
+            self,
+            PostgreSQLAuthorizationCeremonyGraph,
+            PostgreSQLBraneStore,
+            PostgreSQLRelationStore,
+        ):
+            return _ReplayPostgreSQLAuthorizationCeremonyGraph(self._db, self._transactions)
         return self
 
     @staticmethod
@@ -102,6 +122,7 @@ class PostgreSQLAuthorizationCeremonyGraph:
     def _brane(self, identity, schema, event, repair):
         old = self._branes.get_brane(identity)
         if old is None and repair:
+            invalidate_graph_batch(self)
             old = self._branes.create_brane(
                 brane_id=identity, brane_type=schema, source_event_id=event.id
             )
@@ -117,7 +138,9 @@ class PostgreSQLAuthorizationCeremonyGraph:
             if old is not None:
                 if (old.relation_type, old.source_event_id) != (schema, event.id):
                     raise AuthorizationCeremonyUnavailable
+                invalidate_graph_batch(self)
                 self._db.execute("DELETE FROM relations WHERE id = %s", (relation_id,))
+            invalidate_graph_batch(self)
             old = self._relations.create_relation(
                 relation_id=relation_id,
                 relation_type=schema,
@@ -140,3 +163,41 @@ class PostgreSQLAuthorizationCeremonyGraph:
         return self._db.execute(
             "SELECT * FROM relation_adjacency WHERE relation_id = %s", (relation_id,)
         ).fetchall()
+
+
+class _ReplayPostgreSQLAuthorizationCeremonyGraph(
+    ReplayGraph, PostgreSQLAuthorizationCeremonyGraph
+):
+    pass
+
+
+def prefetch_graph(graph, *, branes, relations, repair):
+    prefetch_native_graph(
+        graph,
+        branes=branes,
+        relations=relations,
+        repair=repair,
+        replay_type=_ReplayPostgreSQLAuthorizationCeremonyGraph,
+        read=lambda sql, params, limit: _batch_rows(graph._db, sql, params, limit),
+        decode=_relation,
+        bind=lambda name: "%(" + name + ")s",
+    )
+
+
+def _batch_rows(database, statement, parameters, limit):
+    return database.execute(
+        statement + " LIMIT %(batch_limit)s", parameters | {"batch_limit": limit}
+    ).fetchall()
+
+
+def read_registration_graph(store, records, identity_field):
+    if not ordinary_registration_graph(store, PostgreSQLBraneStore, PostgreSQLRelationStore):
+        return None
+    return read_native_registration_graph(
+        store,
+        records,
+        identity_field,
+        read=lambda sql, params, limit: _batch_rows(store._connection, sql, params, limit),
+        decode=_relation,
+        bind=lambda name: "%(" + name + ")s",
+    )

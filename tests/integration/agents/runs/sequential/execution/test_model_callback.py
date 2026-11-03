@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -100,6 +100,61 @@ _MODEL_FACT_EVENT_TYPES = (
 
 
 class SequentialAgentModelCallbackTests(unittest.TestCase):
+    def test_fallback_runtime_owners_live_through_terminal_trace_and_close_once(self):
+        from branespace.app.services.extensions.runtime.loading.queries import (
+            PluginRuntimeLoadingResult,
+        )
+
+        inspect = model_callback_facts._inspect_current_inference_child
+        close = PluginRuntimeLoadingResult.close
+        for cleanup_failure in (False, True):
+            with (
+                self.subTest(cleanup_failure=cleanup_failure),
+                tempfile.TemporaryDirectory() as root,
+                _model_harness(Path(root)) as harness,
+            ):
+                loaded, closed = [], []
+
+                def capture(*, _loaded=loaded, **arguments):
+                    own = arguments.pop("_own_runtime")
+
+                    def retain(runtime):
+                        _loaded.append(runtime)
+                        own(runtime)
+
+                    return inspect(**arguments, _own_runtime=retain)
+
+                def finish(
+                    runtime,
+                    *,
+                    _loaded=loaded,
+                    _closed=closed,
+                    _failure=cleanup_failure,
+                    _harness=harness,
+                ):
+                    if any(runtime is item for item in _loaded):
+                        self.assertTrue(
+                            _harness.events.list_events_by_type(
+                                event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,)
+                            )
+                        )
+                        _closed.append(runtime)
+                    close(runtime)
+                    if _failure and any(runtime is item for item in _loaded):
+                        raise RuntimeError("fixture cleanup acknowledgement lost")
+
+                with (
+                    patch.object(model_callback_facts, "_inspect_current_inference_child", capture),
+                    patch.object(PluginRuntimeLoadingResult, "close", finish),
+                ):
+                    result = harness.callback.invoke(layout=_layout(), generation={})
+                self.assertEqual(result["output"], [{"type": "text", "text": "retain"}])
+                self.assertEqual(harness.provider_call_count, 1)
+                self.assertGreaterEqual(len(loaded), 3)
+                self.assertEqual(
+                    [id(item) for item in closed], [id(item) for item in reversed(loaded)]
+                )
+
     def test_callback_refreshes_delegation_revision_before_move_admission(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
             harness.session.delegation_revision = 3
@@ -542,123 +597,125 @@ class _Harness:
 @contextmanager
 def _model_harness(root: Path, *, memory_mode: str = "disabled"):
     fixture, model_call_log = _build_dependency_fixture(root)
-    dependency = _retention_dependency(fixture)
-    child = _PresealedModelInferenceChild(
-        caller_activation=dependency.caller_activation,
-        provider=dependency.provider,
-        provider_activation=dependency.provider_activation,
-        provider_contract=dependency.provider_contract,
-        authority_scope=dependency.authority_scope,
-        binding_context=dependency.binding_context,
-    )
-    grant_scoped_model_infer(
-        fixture.app_home,
-        caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
-        provider_id=MODEL_INFER_PROVIDER_ID,
-        provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-        model_id=RETENTION_MODEL_ID,
-        provider_class="deterministic_test",
-        data_egress_class="none",
-        connection_type_id=None,
-    )
+    with ExitStack() as resources:
+        resources.callback(fixture.runtime.close)
+        dependency = _retention_dependency(fixture)
+        child = _PresealedModelInferenceChild(
+            caller_activation=dependency.caller_activation,
+            provider=dependency.provider,
+            provider_activation=dependency.provider_activation,
+            provider_contract=dependency.provider_contract,
+            authority_scope=dependency.authority_scope,
+            binding_context=dependency.binding_context,
+        )
+        grant_scoped_model_infer(
+            fixture.app_home,
+            caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            provider_id=MODEL_INFER_PROVIDER_ID,
+            provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            model_id=RETENTION_MODEL_ID,
+            provider_class="deterministic_test",
+            data_egress_class="none",
+            connection_type_id=None,
+        )
 
-    connection = connect_existing_database(database_path(fixture.app_home))
-    runtime_store = SQLiteRuntimeStore(connection)
-    events = SQLiteEventStore(connection)
-    relations = SQLiteRelationStore(connection)
-    transactions = SQLiteUnitOfWork(connection)
-    runtime = RuntimeService(
-        runtime=runtime_store,
-        events=events,
-        transactions=transactions,
-    )
-    branes = BraneRegistryService(
-        branes=SQLiteBraneStore(connection),
-        relations=relations,
-        events=events,
-        transactions=transactions,
-    )
-    with transactions.transaction() as scope:
-        job = runtime.create_job_in_current_transaction(
-            scope=scope,
-            job_type=AGENT_RUN_JOB_TYPE,
-            payload={
-                "schema_version": 1,
-                "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-                "payload_persisted": False,
-                "response_data_persisted": False,
-            },
-            actor_id="local.node.operator",
+        connection = connect_existing_database(database_path(fixture.app_home))
+        resources.callback(connection.close)
+        runtime_store = SQLiteRuntimeStore(connection)
+        events = SQLiteEventStore(connection)
+        relations = SQLiteRelationStore(connection)
+        transactions = SQLiteUnitOfWork(connection)
+        runtime = RuntimeService(
+            runtime=runtime_store,
+            events=events,
+            transactions=transactions,
         )
-        job = runtime.transition_job_in_current_transaction(
-            scope=scope,
-            job_id=job.id,
-            state=JobState.RUNNING,
-            actor_id="local.node.operator",
+        branes = BraneRegistryService(
+            branes=SQLiteBraneStore(connection),
+            relations=relations,
+            events=events,
+            transactions=transactions,
         )
-        run = runtime.create_run_in_current_transaction(
-            scope=scope,
-            job_id=job.id,
+        with transactions.transaction() as scope:
+            job = runtime.create_job_in_current_transaction(
+                scope=scope,
+                job_type=AGENT_RUN_JOB_TYPE,
+                payload={
+                    "schema_version": 1,
+                    "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                    "payload_persisted": False,
+                    "response_data_persisted": False,
+                },
+                actor_id="local.node.operator",
+            )
+            job = runtime.transition_job_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                state=JobState.RUNNING,
+                actor_id="local.node.operator",
+            )
+            run = runtime.create_run_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                actor_id=PROVIDER_ONE_PLUGIN_ID,
+            )
+            run = runtime.transition_run_in_current_transaction(
+                scope=scope,
+                run_id=run.id,
+                state=RunState.RUNNING,
+                actor_id=PROVIDER_ONE_PLUGIN_ID,
+            )
+
+        session = _SessionCustody(transactions)
+        owner = SequentialAgentMoveLifecycleOwner(
+            job=job,
+            run=run,
             actor_id=PROVIDER_ONE_PLUGIN_ID,
+            runtime_store=runtime_store,
+            runtime=runtime,
+            transactions=transactions,
+            session=session,
         )
-        run = runtime.transition_run_in_current_transaction(
-            scope=scope,
+        identity = SequentialAgentModelCallbackIdentity(
+            invocation_id=_INVOCATION_ID,
+            job_id=job.id,
             run_id=run.id,
-            state=RunState.RUNNING,
-            actor_id=PROVIDER_ONE_PLUGIN_ID,
+            initiator=AgentRunInitiator.for_local_operator(
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN
+            ).payload,
+            agent_provider_id="ai.branespace.fixture.sequential_agent",
+            agent_provider_plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            binding_digest=_BINDING_DIGEST,
+            authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
+            authority_scope_digest=_AUTHORITY_DIGEST,
+            delegation_id=_DELEGATION_ID,
+            delegation_scope_digest=_DELEGATION_DIGEST,
+            delegation_revision_at_admission=1,
+            model_provider_id=MODEL_INFER_PROVIDER_ID,
+            model_provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            model_id=RETENTION_MODEL_ID,
+            model_authority_scope_schema_id=child.authority_scope.schema_id,
+            model_authority_scope_digest=child.authority_scope.digest,
+            memory_mode=memory_mode,
+            worker_generation_id=_WORKER_GENERATION_ID,
         )
-
-    session = _SessionCustody(transactions)
-    owner = SequentialAgentMoveLifecycleOwner(
-        job=job,
-        run=run,
-        actor_id=PROVIDER_ONE_PLUGIN_ID,
-        runtime_store=runtime_store,
-        runtime=runtime,
-        transactions=transactions,
-        session=session,
-    )
-    identity = SequentialAgentModelCallbackIdentity(
-        invocation_id=_INVOCATION_ID,
-        job_id=job.id,
-        run_id=run.id,
-        initiator=AgentRunInitiator.for_local_operator(
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN
-        ).payload,
-        agent_provider_id="ai.branespace.fixture.sequential_agent",
-        agent_provider_plugin_id=PROVIDER_ONE_PLUGIN_ID,
-        binding_digest=_BINDING_DIGEST,
-        authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
-        authority_scope_digest=_AUTHORITY_DIGEST,
-        delegation_id=_DELEGATION_ID,
-        delegation_scope_digest=_DELEGATION_DIGEST,
-        delegation_revision_at_admission=1,
-        model_provider_id=MODEL_INFER_PROVIDER_ID,
-        model_provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-        model_id=RETENTION_MODEL_ID,
-        model_authority_scope_schema_id=child.authority_scope.schema_id,
-        model_authority_scope_digest=child.authority_scope.digest,
-        memory_mode=memory_mode,
-        worker_generation_id=_WORKER_GENERATION_ID,
-    )
-    ledger = SequentialAgentModelFactLedgerAdapter(
-        transactions=transactions,
-        events=events,
-        relation_writer=branes,
-        relation_store=relations,
-    )
-    callback = SequentialAgentModelCallback(
-        identity=identity,
-        custody=SequentialBoundModelEffectCustody(
-            app_home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-            child=child,
-        ),
-        session=session,
-        ledger=ledger,
-        lifecycle=owner,
-    )
-    try:
+        ledger = SequentialAgentModelFactLedgerAdapter(
+            transactions=transactions,
+            events=events,
+            relation_writer=branes,
+            relation_store=relations,
+        )
+        callback = SequentialAgentModelCallback(
+            identity=identity,
+            custody=SequentialBoundModelEffectCustody(
+                app_home=fixture.app_home,
+                plugin_source_roots=(fixture.source_root,),
+                child=child,
+            ),
+            session=session,
+            ledger=ledger,
+            lifecycle=owner,
+        )
         yield _Harness(
             app_home=fixture.app_home,
             callback=callback,
@@ -671,8 +728,6 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
             model_call_log=model_call_log,
             connection=connection,
         )
-    finally:
-        connection.close()
 
 
 def _layout() -> SequentialAgentResolvedModelLayout:

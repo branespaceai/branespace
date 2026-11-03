@@ -583,10 +583,14 @@ def register_model_parsers(
     model_embedding_authority_revoke_parser.set_defaults(func=run_model_embedding_authority_revoke)
 
 
-def run_agent_runs_invoke(args: argparse.Namespace) -> int:
+def run_agent_runs_invoke(
+    args: argparse.Namespace, *, storage_provider=None, native_stats_repository=None
+) -> int:
     try:
         arguments = {
             "home": args.home,
+            "storage_provider": storage_provider,
+            "native_stats_repository": native_stats_repository,
             "request_payload": agent_run_request_payload_from_args(args),
             "agent_provider_id": args.agent_provider_id,
             "model_provider_id": args.model_provider_id,
@@ -617,10 +621,11 @@ def run_agent_runs_authority_revoke(args: argparse.Namespace, *, command) -> int
     return run_agent_runs_authority_command(args, operation="revoke", command=command)
 
 
-def run_agent_run_presets_list(args: argparse.Namespace) -> int:
+def run_agent_run_presets_list(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = list_agent_run_composition_presets(
             home=args.home,
+            storage_provider=storage_provider,
             limit=parse_positive_cli_int("limit", args.limit, max_value=100),
             after_preset_id=args.after_preset_id,
         )
@@ -631,10 +636,11 @@ def run_agent_run_presets_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_agent_run_presets_show(args: argparse.Namespace) -> int:
+def run_agent_run_presets_show(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = get_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
         )
     except (AgentRunCompositionPresetQueryError, ValueError) as exc:
@@ -644,10 +650,11 @@ def run_agent_run_presets_show(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_agent_run_presets_create(args: argparse.Namespace) -> int:
+def run_agent_run_presets_create(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = create_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             **agent_run_composition_preset_document_from_args(args),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
@@ -659,10 +666,11 @@ def run_agent_run_presets_create(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_agent_run_presets_replace(args: argparse.Namespace) -> int:
+def run_agent_run_presets_replace(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = replace_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             **agent_run_composition_preset_document_from_args(args),
@@ -676,10 +684,11 @@ def run_agent_run_presets_replace(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_agent_run_presets_delete(args: argparse.Namespace) -> int:
+def run_agent_run_presets_delete(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = delete_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -692,10 +701,11 @@ def run_agent_run_presets_delete(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_agent_run_presets_set_default(args: argparse.Namespace) -> int:
+def run_agent_run_presets_set_default(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = set_default_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -708,13 +718,14 @@ def run_agent_run_presets_set_default(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_agent_run_presets_clear_default(args: argparse.Namespace) -> int:
+def run_agent_run_presets_clear_default(args: argparse.Namespace, *, storage_provider=None) -> int:
     if (args.expected_preset_id is None) != (args.expected_preset_revision is None):
         print("default preset identity must be supplied together.", file=sys.stderr)
         return 1
     try:
         result = clear_default_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             expected_preset_id=args.expected_preset_id,
             expected_preset_revision=args.expected_preset_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -833,12 +844,20 @@ def run_memory_aware_agent_run_authority_command(
     return 0
 
 
-def run_model_provider_options_list(args: argparse.Namespace) -> int:
-    return model_provider_catalog.run_model_provider_options_list(args)
+def run_model_provider_options_list(
+    args: argparse.Namespace, *, storage_provider=None, native_stats_repository=None
+) -> int:
+    return model_provider_catalog.run_model_provider_options_list(
+        args, storage_provider=storage_provider, native_stats_repository=native_stats_repository
+    )
 
 
-def run_model_provider_account_catalog_list(args: argparse.Namespace) -> int:
-    return model_provider_catalog.run_model_provider_account_catalog_list(args)
+def run_model_provider_account_catalog_list(
+    args: argparse.Namespace, *, storage_provider=None, native_stats_repository=None
+) -> int:
+    return model_provider_catalog.run_model_provider_account_catalog_list(
+        args, storage_provider=storage_provider, native_stats_repository=native_stats_repository
+    )
 
 
 def run_model_inference_invoke(args: argparse.Namespace, *, invoker) -> int:

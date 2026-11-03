@@ -1,0 +1,161 @@
+"""Bounded sets of saved Agent profiles and their canonical witnesses.
+
+The adapter supplies its exact event selector and existing decoders. No allow
+decision is retained, and no caller supplies SQL. Listing decodes in order so
+unrequested later records cannot change a page's validation behavior.
+"""
+
+from importlib import import_module
+
+from branespace.data_layer.transactions.query_parts import statement
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AgentRunCompositionPresetValidationError,
+    validate_preset_id,
+)
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+    SequentialAgentRunCompositionPresetValidationError,
+)
+from branespace.kernel.domain.agents.presets.sequential_preset_events import (
+    require_sequential_preset_record,
+)
+
+_BATCH = 16
+_COLUMNS = {
+    "profile": (
+        "preset_id", "family", "display_name", "agent_provider_id", "agent_provider_plugin_id",
+        "model_provider_id", "model_provider_plugin_id", "model_id", "compaction_provider_id",
+        "compaction_provider_plugin_id", "memory_mode", "memory_plugin_id",
+        "memory_recall_provider_id", "memory_observe_provider_id", "memory_scope_id",
+        "computer_resource_reference", "computer_selection_id", "image_generation_provider_id",
+        "image_generation_provider_plugin_id", "image_generation_model_id", "web_search_provider_id",
+        "web_search_provider_plugin_id", "web_search_model_id", "function_tool_binding_set_digest",
+        "function_tool_execution_profile", "revision", "status", "created_at", "updated_at",
+        "deleted_at",
+    ),
+    "event": ("id", "sequence", "event_type", "actor_id", "source", "payload_json", "created_at"),
+    "binding": (
+        "preset_id", "preset_revision", "preset_family", "ordinal", "binding_id", "source_class",
+        "binding_digest", "binding_json",
+    ),
+}
+
+
+def profile_query_parts(identities, *, dialect, event_match):
+    bind = (lambda name: ":" + name) if dialect in {"sqlite", "oracle"} else (
+        lambda name: f"%({name})s"
+    )
+    table = (lambda name: "[__core__]." + name) if dialect == "sqlserver" else lambda name: name
+    parameters = {"sp_id" + str(index): value for index, value in enumerate(identities)}
+    wanted = " UNION ALL ".join(
+        "SELECT " + bind(name) + " AS preset_id" + (" FROM dual" if dialect == "oracle" else "")
+        for name in parameters
+    )
+    kinds = {"sp_" + kind: "kernel.agent_run.sequential_composition_preset." + kind
+             for kind in ("created", "replaced", "deleted")}
+    event_ctes, event_sets = [], []
+    for index, parameter in enumerate(parameters):
+        source = "sp_event_tail" + str(index)
+        # Preserve the original indexed top-two lookup. Ranking every matching
+        # historical event would reduce round trips but replay the full history.
+        query = (
+            ("SELECT TOP (2) e.*" if dialect == "sqlserver" else "SELECT e.*")
+            + f" FROM {table('events')} e WHERE "
+            + event_match.replace("w.preset_id", bind(parameter))
+            + " AND e.event_type IN (" + ",".join(bind(name) for name in kinds) + ")"
+            + " ORDER BY e.sequence DESC"
+            + (" FETCH FIRST 2 ROWS ONLY" if dialect == "oracle" else
+               "" if dialect == "sqlserver" else " LIMIT 2")
+        )
+        event_ctes.append(source + " AS (" + query + ")")
+        event_sets.append(
+            f"SELECT {bind(parameter)} AS selected_preset_id,e.*,ROW_NUMBER() OVER "
+            f"(ORDER BY e.sequence DESC) AS evidence_position FROM {source} e"
+        )
+    event_ctes.append("sp_events AS (" + " UNION ALL ".join(event_sets) + ")")
+    parts = [(["sp_wanted AS (" + wanted + ")"], [], [], [], parameters)]
+    specifications = (
+        ("profile", "sp_profiles", "preset_id", "0", None, [
+            f"sp_profiles AS (SELECT p.* FROM {table('agent_run_sequential_composition_presets')} p "
+            "JOIN sp_wanted w ON p.preset_id=w.preset_id)"], {}),
+        ("event", "sp_events", "selected_preset_id", "evidence_position", 2, event_ctes, kinds),
+        ("binding", "sp_bindings", "preset_id", "evidence_position", 33, [
+            "sp_bindings AS (SELECT b.*,ROW_NUMBER() OVER (PARTITION BY b.preset_id ORDER BY b.ordinal) "
+            f"AS evidence_position FROM {table('agent_run_function_tool_preset_bindings')} b "
+            f"JOIN sp_profiles p ON p.preset_id=b.preset_id WHERE p.family={bind('sp_family')})"],
+         {"sp_family": SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY}),
+    )
+    for role, source, key, position, limit, ctes, values in specifications:
+        alias = "sp_" + role
+        index = f"CAST({position} AS SIGNED)" if dialect == "mysql" else position
+        parts.append((
+            ctes,
+            [f"SELECT '{role}' AS record_role,{key} AS record_key,{index} AS record_position "
+             f"FROM {source}" + ("" if limit is None else f" WHERE evidence_position<={limit}")],
+            [f"{alias}.{name} AS {alias}_{name}" for name in _COLUMNS[role]],
+            [f"LEFT JOIN {source} {alias} ON k.record_role='{role}' AND {alias}.{key}=k.record_key"
+             + ("" if limit is None else f" AND {alias}.evidence_position=k.record_position")],
+            values,
+        ))
+    return tuple(parts)
+
+
+def _read(connection, sql, parameters, dialect):
+    if dialect in {"sqlite", "postgresql"}:
+        cursor = connection.execute(sql, parameters)
+        try:
+            return tuple(dict(row) for row in cursor)
+        finally:
+            cursor.close()
+    return import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
+        connection, sql, parameters,
+    )
+
+
+def iter_current_profiles(store, identities, *, dialect, event_match, event_decoder):
+    """Yield canonical records in selector order, one bounded read per batch."""
+    identities = tuple(identities)
+    offset = 0
+    while offset < len(identities):
+        selected = []
+        for value in identities[offset:offset + _BATCH]:
+            try:
+                selected.append(validate_preset_id(value))
+            except AgentRunCompositionPresetValidationError:
+                # Preserve lazy page validation: the caller may finish before
+                # this candidate. It becomes an error only when requested.
+                if not selected:
+                    raise
+                break
+        if len(set(selected)) != len(selected):
+            raise SequentialAgentRunCompositionPresetValidationError("Duplicate profile selectors.")
+        sql, parameters = statement(
+            profile_query_parts(tuple(selected), dialect=dialect, event_match=event_match),
+            dialect=dialect, maximum_rows=36 * len(selected),
+        )
+        records = _read(store._connection, sql, parameters, dialect)
+        yield from decode_current_profiles(store, tuple(selected), records, event_decoder=event_decoder)
+        offset += len(selected)
+
+
+def decode_current_profiles(store, identities, records, *, event_decoder):
+    """Decode the same bounded evidence in standalone or composed acquisition."""
+    if len(records) > 36 * len(identities):
+        raise SequentialAgentRunCompositionPresetValidationError("Profile evidence exceeds its bound.")
+    grouped = {identity: {role: [] for role in _COLUMNS} for identity in identities}
+    for record in records:
+        identity, role = record["record_key"], record["record_role"]
+        if identity not in grouped or role not in _COLUMNS:
+            raise SequentialAgentRunCompositionPresetValidationError("Profile evidence has a foreign owner.")
+        payload = {name: record["sp_" + role + "_" + name] for name in _COLUMNS[role]}
+        grouped[identity][role].append((record["record_position"], payload))
+    for identity in identities:
+        groups = {role: [row for _, row in sorted(values, key=lambda item: item[0])]
+                  for role, values in grouped[identity].items()}
+        if len(groups["profile"]) > 1 or len(groups["event"]) > 2 or len(groups["binding"]) > 33:
+            raise SequentialAgentRunCompositionPresetValidationError("Profile evidence is ambiguous.")
+        projection = (None if not groups["profile"] else store._projection_from_row(
+            groups["profile"][0], binding_rows=groups["binding"],
+        ))
+        events = tuple(event_decoder(row) for row in groups["event"])
+        yield identity, require_sequential_preset_record(projection, events)

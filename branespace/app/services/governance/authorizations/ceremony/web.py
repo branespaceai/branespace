@@ -36,6 +36,7 @@ class _ReviewHandle:
     binding: object
     connection_id: str
     request_id: str
+    replacement_requested: bool
     review: object = None
     allow_refresh: bool = False
     closed: bool = False
@@ -126,11 +127,13 @@ class OAuthWebSetup:
         validate_connection_id(connection_id)
         binding = self._binding(presenter, shell_origin)
         if (
-            type(configure_client) is not bool
+            type(replace_existing) is not bool
+            or type(configure_client) is not bool
             or configure_client
             and consumer_class != "remote_mcp"
         ):
             raise OAuthDiscoveryUnavailable
+        replacing = self._retire_previous_review(connection_id, binding, replace_existing)
         # No network, credential access or durable authorization is created by options.
         with self._lock:
             if self._closed:
@@ -159,7 +162,7 @@ class OAuthWebSetup:
                     expected_source_revision,
                     storage_provider=self._storage_provider,
                 )
-                attempt._replace_existing = replace_existing
+                attempt._replace_existing = replacing
                 attempt._connection_id = connection_id
                 attempt._consumer_class = consumer_class
                 attempt._runtime_scope = self._mounted.open_operation_scope()
@@ -186,7 +189,11 @@ class OAuthWebSetup:
                             presenter_session_id=binding.presenter_session_id
                         )
                         existing = _ReviewHandle(
-                            attempt, binding, connection_id, options.snapshot["snapshot_id"]
+                            attempt,
+                            binding,
+                            connection_id,
+                            options.snapshot["snapshot_id"],
+                            replace_existing,
                         )
                     else:
                         existing = _ReviewHandle(
@@ -194,6 +201,7 @@ class OAuthWebSetup:
                             binding,
                             connection_id,
                             prepared.snapshot["snapshot_id"],
+                            replace_existing,
                             selection=prepared,
                         )
                     self._handles[connection_id] = existing
@@ -218,11 +226,38 @@ class OAuthWebSetup:
                 existing.attempt._source_id != source_id
                 or existing.attempt._consumer_class != consumer_class
                 or existing.attempt._revision != expected_source_revision
-                or existing.attempt._replace_existing != replace_existing
+                or existing.replacement_requested != replace_existing
             ):
                 raise OAuthDiscoveryUnavailable
             self._arm_expiry(existing)
             return self._view(existing)
+
+    def _retire_previous_review(self, connection_id, binding, replace_existing):
+        with self._lock:
+            handle = self._handles.get(connection_id)
+        if handle is None or handle.binding == binding:
+            return replace_existing
+        # An explicit new preparation may retire another page's presentation.
+        # Serialize with its command so a running effect is never abandoned.
+        with handle.lock:
+            if self._closed:
+                raise OAuthDiscoveryUnavailable
+            self._require_binding(binding)
+            if not handle.closed:
+                # close() proves pre-exchange cancellation where possible;
+                # pending callbacks and uncertain effects keep their own fences.
+                self._release(handle)
+                if (
+                    replace_existing
+                    and handle.attempt._reserved
+                    and not handle.attempt._uncertain
+                    and not handle.attempt._keep_pending
+                ):
+                    # Proven cancellation restores the exact predecessor. An
+                    # interrupted first sign-in is absent again, not replaceable.
+                    # Fresh option preparation still validates that durable state.
+                    return handle.attempt._replace_existing
+        return replace_existing
 
     def inspect(self, *, connection_id, presenter, shell_origin):
         binding = self._binding(presenter, shell_origin)
@@ -231,8 +266,14 @@ class OAuthWebSetup:
         if handle is None:
             self._client_setup.recover(connection_id, binding=binding)
             setup = self._client_setup.inspect(connection_id)
-            if setup is not None and setup.payload["state"] != "ready":
+            if setup is not None and (
+                setup.payload["state"] != "ready" or self._client_setup.awaiting_sign_in(setup)
+            ):
                 return self._client_view(setup)
+            return self._idle(connection_id)
+        if handle.binding != binding:
+            # A reload cannot inherit another page's review or consent. There
+            # is no review for this presenter; canonical status remains separate.
             return self._idle(connection_id)
         with handle.lock:
             self._require_handle(handle, binding)

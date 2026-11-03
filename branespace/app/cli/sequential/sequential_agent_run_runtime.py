@@ -14,6 +14,7 @@ from branespace.app.cli.commands.agentic.computer_executions import (
     _resource_record_payloads,
     _select_current_generation_resource,
 )
+from branespace.app.cli.storage.lifetime import runtime_storage_arguments
 from branespace.app.services.agents.runs.sequential import (
     LocalCliSequentialRunInitialOutcome,
     LocalCliSequentialRunPreparationResult,
@@ -81,6 +82,7 @@ def invoke_local_cli_sequential_agent_run(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     prepare_request_for_resource: Callable[[str], SequentialRunPrepareRequest],
+    selected_storage=None,
 ) -> AgentRunSequentialCommandResult:
     """Prepare, approve, and foreground-execute one exact sequential Run."""
 
@@ -98,6 +100,7 @@ def invoke_local_cli_sequential_agent_run(
         mounted_runtime = load_and_mount_plugin_runtime(
             home=app_home,
             plugin_source_roots=source_roots,
+            **runtime_storage_arguments(selected_storage),
         )
         asyncio.run(mounted_runtime.start())
         provider = runtime_storage_provider(app_home, mounted_runtime.loading_result)

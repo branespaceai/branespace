@@ -14,7 +14,7 @@ from .dtos import (
     AgentRunCompositionPresetListResult,
     AgentRunCompositionPresetResult,
 )
-from .storage import PRESET_STORAGE_ERRORS, preset_storage
+from .storage import PRESET_STORAGE_ERRORS, preset_storage_scope
 
 
 class AgentRunCompositionPresetQueryError(RuntimeError):
@@ -32,8 +32,11 @@ def get_agent_run_composition_preset(
     storage_provider=None,
 ) -> AgentRunCompositionPresetResult:
     try:
-        provider = preset_storage(home, storage_provider)
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            preset_storage_scope(home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             record = session.presets.get(preset_id)
     except (*PRESET_STORAGE_ERRORS, ValueError) as exc:
         raise AgentRunCompositionPresetQueryError(
@@ -54,8 +57,11 @@ def list_agent_run_composition_presets(
     if type(limit) is not int or not 1 <= limit <= 100:
         raise AgentRunCompositionPresetQueryError("limit must be between 1 and 100.")
     try:
-        provider = preset_storage(home, storage_provider)
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            preset_storage_scope(home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             records = session.presets.list_records(
                 limit=limit + 1,
                 after_preset_id=after_preset_id,

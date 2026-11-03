@@ -65,11 +65,15 @@ def prepare_memory_observe_participant(
     runtime_snapshot: PluginRuntimeLoadingResult,
     caller_plugin_id: str,
     selection: MemoryObserveParticipantSelection,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryObserveParticipant:
     try:
         roots = _source_roots(plugin_source_roots)
         source = _source_evidence(home=home, source_roots=roots)
         return _prepare_memory_observe_participant(
+            _before_current_facts=_before_current_facts,
+            _read_current_facts=_read_current_facts,
             home=home,
             plugin_source_roots=roots,
             runtime_snapshot=runtime_snapshot,
@@ -90,11 +94,15 @@ def prepare_memory_recall_participant(
     runtime_snapshot: PluginRuntimeLoadingResult,
     caller_plugin_id: str,
     selection: MemoryRecallParticipantSelection,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryRecallParticipant:
     try:
         roots = _source_roots(plugin_source_roots)
         source = _source_evidence(home=home, source_roots=roots)
         return _prepare_memory_recall_participant(
+            _before_current_facts=_before_current_facts,
+            _read_current_facts=_read_current_facts,
             home=home,
             plugin_source_roots=roots,
             runtime_snapshot=runtime_snapshot,
@@ -202,10 +210,14 @@ def rederive_prepared_memory_observe_participant(
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     prepared: PreparedMemoryObserveParticipant,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryObserveParticipant:
     if type(prepared) is not PreparedMemoryObserveParticipant:
         raise _plan_unavailable()
     return prepare_memory_observe_participant(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -220,10 +232,14 @@ def rederive_prepared_memory_recall_participant(
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     prepared: PreparedMemoryRecallParticipant,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryRecallParticipant:
     if type(prepared) is not PreparedMemoryRecallParticipant:
         raise _plan_unavailable()
     return prepare_memory_recall_participant(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -238,8 +254,12 @@ def revalidate_prepared_memory_observe_participant(
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     prepared: PreparedMemoryObserveParticipant,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryObserveParticipant:
     current = rederive_prepared_memory_observe_participant(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -256,8 +276,12 @@ def revalidate_prepared_memory_recall_participant(
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     prepared: PreparedMemoryRecallParticipant,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryRecallParticipant:
     current = rederive_prepared_memory_recall_participant(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -349,6 +373,8 @@ def _prepare_memory_observe_participant(
     selection: MemoryObserveParticipantSelection,
     source: _MemorySourceEvidence,
     caller_activation: ActivatedPluginManifestDigest | None = None,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryObserveParticipant:
     if type(selection) is not MemoryObserveParticipantSelection:
         raise _plan_unavailable()
@@ -362,6 +388,8 @@ def _prepare_memory_observe_participant(
         caller_activation=caller_activation,
     )
     return _build_memory_observe_participant(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -379,6 +407,8 @@ def _build_memory_observe_participant(
     selection: MemoryObserveParticipantSelection,
     source: _MemorySourceEvidence,
     evidence: _MemoryRuntimeEvidence,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryObserveParticipant:
     if (
         type(selection) is not MemoryObserveParticipantSelection
@@ -388,6 +418,8 @@ def _build_memory_observe_participant(
     ):
         raise _plan_unavailable()
     _revalidate_dependencies(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -450,6 +482,8 @@ def _prepare_memory_recall_participant(
     selection: MemoryRecallParticipantSelection,
     source: _MemorySourceEvidence,
     caller_activation: ActivatedPluginManifestDigest | None = None,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryRecallParticipant:
     if type(selection) is not MemoryRecallParticipantSelection:
         raise _plan_unavailable()
@@ -463,6 +497,8 @@ def _prepare_memory_recall_participant(
         caller_activation=caller_activation,
     )
     return _build_memory_recall_participant(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -480,6 +516,8 @@ def _build_memory_recall_participant(
     selection: MemoryRecallParticipantSelection,
     source: _MemorySourceEvidence,
     evidence: _MemoryRuntimeEvidence,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> PreparedMemoryRecallParticipant:
     if (
         type(selection) is not MemoryRecallParticipantSelection
@@ -489,6 +527,8 @@ def _build_memory_recall_participant(
     ):
         raise _plan_unavailable()
     _revalidate_dependencies(
+        _before_current_facts=_before_current_facts,
+        _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -623,6 +663,9 @@ def _prepare_memory_observe_profile_participant(
     selection: MemoryObserveParticipantSelection,
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
+    settings_observation=None,
 ) -> PreparedMemoryObserveParticipant:
     if _source_discovery is None:
         _source_discovery = _discover_memory_provider_sources(provider_currentness)
@@ -631,6 +674,8 @@ def _prepare_memory_observe_profile_participant(
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     _revalidate_profile_dependencies(
         home=home,
@@ -642,6 +687,9 @@ def _prepare_memory_observe_profile_participant(
         dependency=selection.dependency,
         sealed_embedding_binding=sealed_embedding_binding,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
+        settings_observation=settings_observation,
     )
     return _assemble_memory_observe_participant(
         selection=selection,
@@ -660,6 +708,9 @@ def _prepare_memory_recall_profile_participant(
     selection: MemoryRecallParticipantSelection,
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
+    settings_observation=None,
 ) -> PreparedMemoryRecallParticipant:
     if _source_discovery is None:
         _source_discovery = _discover_memory_provider_sources(provider_currentness)
@@ -668,6 +719,8 @@ def _prepare_memory_recall_profile_participant(
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     _revalidate_profile_dependencies(
         home=home,
@@ -679,6 +732,9 @@ def _prepare_memory_recall_profile_participant(
         dependency=selection.dependency,
         sealed_embedding_binding=sealed_embedding_binding,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
+        settings_observation=settings_observation,
     )
     return _assemble_memory_recall_participant(
         selection=selection,
@@ -697,6 +753,9 @@ def _require_prepared_memory_profile_participant_current(
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
+    settings_observation=None,
 ) -> None:
     # This whole reconstruction is callback-free. A caller may supply only its
     # own fresh discovery from the same validation boundary, never sealed state.
@@ -707,6 +766,8 @@ def _require_prepared_memory_profile_participant_current(
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     if type(participant) is PreparedMemoryObserveParticipant:
         expected = _prepare_memory_observe_profile_participant(
@@ -719,6 +780,9 @@ def _require_prepared_memory_profile_participant_current(
             selection=participant.selection,
             sealed_embedding_binding=sealed_embedding_binding,
             _source_discovery=_source_discovery,
+            storage_session=storage_session,
+            runtime_observation=runtime_observation,
+            settings_observation=settings_observation,
         )
     elif type(participant) is PreparedMemoryRecallParticipant:
         expected = _prepare_memory_recall_profile_participant(
@@ -731,6 +795,9 @@ def _require_prepared_memory_profile_participant_current(
             selection=participant.selection,
             sealed_embedding_binding=sealed_embedding_binding,
             _source_discovery=_source_discovery,
+            storage_session=storage_session,
+            runtime_observation=runtime_observation,
+            settings_observation=settings_observation,
         )
     else:
         raise _plan_unavailable()

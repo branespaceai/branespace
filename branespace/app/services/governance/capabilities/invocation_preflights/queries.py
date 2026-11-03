@@ -9,6 +9,9 @@ from branespace.app.services.governance.capabilities.admissions import (
     CapabilityAdmissionProviderResult,
     inspect_capability_admission,
 )
+from branespace.app.services.governance.capabilities.admissions.observations import (
+    PermissionAdmissionObservation,
+)
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
@@ -98,6 +101,8 @@ _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
         IMAGE_GENERATE_CAPABILITY_NAME,
         WEB_SEARCH_CAPABILITY_NAME,
         "agent.run.tool_use",
+        "ollama.runtime.inspect",
+        "ollama.runtime.setup",
         "profile.route",
         "context.compact",
         "schedule.next",
@@ -154,6 +159,7 @@ def inspect_capability_invocation_preflight(
     plugin_source_roots: Iterable[Path] = (),
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     storage_provider: ConversationStorageProvider | None = None,
+    _permission_observation: PermissionAdmissionObservation | None = None,
 ) -> CapabilityInvocationPreflightInspectionResult:
     command_decision = decide_capability_invocation_command(
         command_origin=command_origin,
@@ -197,6 +203,7 @@ def inspect_capability_invocation_preflight(
         plugin_source_roots=plugin_source_roots,
         runtime_loading_result=runtime_loading_result,
         storage_provider=storage_provider,
+        _permission_observation=_permission_observation,
     )
     return result_from_admission(
         command_name=command_decision.command_name,

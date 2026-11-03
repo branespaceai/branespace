@@ -89,4 +89,14 @@ def publish_initial_identity(connection, transactions, identity, *, scope):
             "p_digest)s, %(source_event_id)s)",
             {**identity.to_payload(), "source_event_id": confirmation[0].id},
         )
+        from branespace.data_layer.transactions.schema_maintenance import complete
+
+        complete(
+            connection,
+            dialect="mysql",
+            identity=identity,
+            source_event_id=confirmation[0].id,
+            transactions=transactions,
+            scope=scope,
+        )
         return inspect_core_identity(connection, transactions, expected_store_id=identity.store_id)

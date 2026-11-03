@@ -3,9 +3,10 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch, sentinel
+from unittest.mock import MagicMock, Mock, patch, sentinel
 
 import branespace.app.services.relevance.spatial_neighborhoods.foreground as foreground
+from branespace.app.runtime.storage import selection
 from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodQuery,
 )
@@ -17,8 +18,26 @@ FOCUS_SESSION_ID = "bba74cb5-8104-4732-a9d0-63fd624b88b2"
 
 
 class SpatialSemanticNeighborhoodForegroundTests(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        self.provider = MagicMock()
+        self.close = Mock(side_effect=lambda: self.events.append("close"))
+        services = SimpleNamespace(
+            conversations=self.provider,
+            statistics=sentinel.statistics,
+            memory_native_vector_layouts=sentinel.memory_layouts,
+            close=self.close,
+        )
+        self.selected = selection.SelectedCoreStorage(APP_HOME, None, None, services, "fixture")
+        self.choose = self.enterContext(
+            patch.object(selection, "select_core_storage", return_value=self.selected)
+        )
+        self.enterContext(
+            patch.object(foreground, "configuration_facts_for_session", return_value=((), None))
+        )
+
     def test_query_starts_one_runtime_passes_loading_result_and_always_stops(self) -> None:
-        runtime = _Runtime()
+        runtime = _Runtime(self.events)
         query = _query()
         with (
             patch.object(
@@ -41,11 +60,17 @@ class SpatialSemanticNeighborhoodForegroundTests(unittest.TestCase):
         loader.assert_called_once_with(
             home=APP_HOME.resolve(),
             plugin_source_roots=(SOURCE_ROOT,),
+            storage_provider=self.provider,
+            native_stats_repository=sentinel.statistics,
+            memory_native_vector_layouts=sentinel.memory_layouts,
         )
+        self.assertEqual(self.events, ["stop", "close"])
+        self.choose.assert_called_once_with(APP_HOME.resolve())
         service.assert_called_once_with(
             app_home=APP_HOME.resolve(),
             plugin_source_roots=(SOURCE_ROOT,),
             runtime_loading_result=sentinel.loading_result,
+            storage_provider=self.provider,
         )
         service.return_value.query.assert_called_once_with(query)
 
@@ -58,14 +83,6 @@ class SpatialSemanticNeighborhoodForegroundTests(unittest.TestCase):
         with (
             patch.object(
                 foreground,
-                "lifecycle_records_for_home",
-                return_value=(
-                    (SimpleNamespace(manifest_path=absolute_manifest),),
-                    None,
-                ),
-            ),
-            patch.object(
-                foreground,
                 "discover_source_plugins",
                 side_effect=lambda roots: _discovery_for(
                     roots,
@@ -75,7 +92,7 @@ class SpatialSemanticNeighborhoodForegroundTests(unittest.TestCase):
             ),
         ):
             aligned = foreground._lifecycle_aligned_source_roots(
-                app_home=APP_HOME,
+                lifecycle_records=(SimpleNamespace(manifest_path=absolute_manifest),),
                 source_roots=(source_root,),
             )
 
@@ -87,14 +104,6 @@ class SpatialSemanticNeighborhoodForegroundTests(unittest.TestCase):
         with (
             patch.object(
                 foreground,
-                "lifecycle_records_for_home",
-                return_value=(
-                    (SimpleNamespace(manifest_path=relative_manifest),),
-                    None,
-                ),
-            ),
-            patch.object(
-                foreground,
                 "discover_source_plugins",
                 side_effect=lambda roots: _discovery_for(
                     roots,
@@ -104,14 +113,14 @@ class SpatialSemanticNeighborhoodForegroundTests(unittest.TestCase):
             ),
         ):
             aligned = foreground._lifecycle_aligned_source_roots(
-                app_home=APP_HOME,
+                lifecycle_records=(SimpleNamespace(manifest_path=relative_manifest),),
                 source_roots=(source_root,),
             )
 
         self.assertEqual(aligned, (source_root,))
 
     def test_query_failure_still_stops_started_runtime(self) -> None:
-        runtime = _Runtime()
+        runtime = _Runtime(self.events)
         with (
             patch.object(
                 foreground,
@@ -132,12 +141,14 @@ class SpatialSemanticNeighborhoodForegroundTests(unittest.TestCase):
             )
 
         self.assertEqual((runtime.start_count, runtime.stop_count), (1, 1))
+        self.assertEqual(self.events, ["stop", "close"])
 
 
 class _Runtime:
     loading_result = sentinel.loading_result
 
-    def __init__(self) -> None:
+    def __init__(self, events) -> None:
+        self.events = events
         self.start_count = 0
         self.stop_count = 0
 
@@ -146,6 +157,7 @@ class _Runtime:
 
     async def stop(self) -> None:
         self.stop_count += 1
+        self.events.append("stop")
 
 
 def _discovery_for(

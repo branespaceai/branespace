@@ -200,7 +200,13 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
             )
         )
 
-        classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+        contracts = ast.parse((BOUND_MODULE.parent / "_bound_contracts.py").read_text())
+        classes = {
+            node.name: node
+            for module in (tree, contracts)
+            for node in module.body
+            if isinstance(node, ast.ClassDef)
+        }
         expected_fields = {
             "_PresealedModelInferenceChild": (
                 ("caller_activation", "ActivatedPluginManifestDigest"),

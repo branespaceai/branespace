@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,8 +49,8 @@ from tests.integration.agents.runs.sequential.admission.test_initial_challenge i
 
 class SequentialAgentCliApprovalTests(unittest.TestCase):
     def test_approval_applies_only_the_durable_cas(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             terminal = _PacketApprovalTerminal(fixture, approve=True)
 
             with (
@@ -84,8 +84,8 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             _assert_no_lifecycle(self, fixture.app_home)
 
     def test_wrong_phrase_denies_without_lifecycle_or_runtime_mount(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             terminal = _PacketApprovalTerminal(fixture, approve=False)
 
             with patch(
@@ -109,8 +109,8 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             _assert_no_lifecycle(self, fixture.app_home)
 
     def test_stale_and_reused_packets_never_present_twice(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            stale = _prepared_fixture(Path(tmpdir) / "stale")
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            stale = _prepared_fixture(Path(tmpdir) / "stale", resources=resources)
             stale_terminal = _PacketApprovalTerminal(stale, approve=True)
             stale_result = _approve(stale, stale_terminal, timestamp=_EXPIRES)
             self.assertIs(
@@ -123,7 +123,7 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             )
             _assert_no_lifecycle(self, stale.app_home)
 
-            reused = _prepared_fixture(Path(tmpdir) / "reused")
+            reused = _prepared_fixture(Path(tmpdir) / "reused", resources=resources)
             first = _approve(reused, _PacketApprovalTerminal(reused, approve=True))
             self.assertIs(first.state, SequentialRunApprovalDecisionResultState.APPROVED)
             replay_terminal = _PacketApprovalTerminal(reused, approve=True)
@@ -145,8 +145,12 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             b"x" * (SEQUENTIAL_RUN_MAX_CHALLENGE_PACKET_BYTES + 1),
         )
         for index, packet_bytes in enumerate(packet_cases):
-            with self.subTest(index=index), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _prepared_fixture(Path(tmpdir))
+            with (
+                self.subTest(index=index),
+                tempfile.TemporaryDirectory() as tmpdir,
+                ExitStack() as resources,
+            ):
+                fixture = _prepared_fixture(Path(tmpdir), resources=resources)
                 terminal = _PacketApprovalTerminal(
                     fixture,
                     approve=True,
@@ -164,8 +168,8 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
                 _assert_no_lifecycle(self, fixture.app_home)
 
     def test_row_packet_mismatch_leaves_row_unchanged(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             payload = _packet_payload(fixture)
             prepare_request = dict(payload["prepare_request"])
             prepare_request["model_id"] = "mismatched-model"
@@ -190,8 +194,8 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             _assert_no_lifecycle(self, fixture.app_home)
 
     def test_post_commit_uncertainty_never_retries_or_launches(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             terminal = _PacketApprovalTerminal(fixture, approve=True)
             apply_decision = cli_approval.apply_cli_sequential_run_challenge_decision_with_receipt
 
@@ -227,8 +231,8 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             _assert_no_lifecycle(self, fixture.app_home)
 
     def test_post_presentation_cas_loser_reports_already_decided(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             terminal = _PacketApprovalTerminal(fixture, approve=True)
             apply_decision = cli_approval.apply_cli_sequential_run_challenge_decision_with_receipt
 

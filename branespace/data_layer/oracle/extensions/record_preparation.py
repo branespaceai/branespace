@@ -266,14 +266,29 @@ class SchemaJournal(SchemaCatalog):
             return self.require_prepared(plan.request)
 
 
-def prepare_under_custody(connection, runtime, request, require_current):
+def prepare_under_custody(connection, runtime, request, require_current, *, transactions=None):
+    from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
+    from branespace.data_layer.transactions.schema_maintenance import (
+        begin_profile_change,
+        complete_profile_change,
+    )
+
     plan = schema_plan(request)
-    transactions = OracleUnitOfWork(connection)
+    transactions = transactions or OracleUnitOfWork(connection)
     journal = SchemaJournal(connection, transactions, runtime)
     with transactions.transaction() as scope:
         require_current(transactions)
         journal.enter(plan, scope)
-    return journal.materialize(plan, lambda: require_current(transactions))
+    change = begin_profile_change(connection, "oracle")
+    receipt = journal.materialize(plan, lambda: require_current(transactions))
+    with open_connection(runtime) as check:
+        require_runtime_privileges(check, runtime)
+    with transactions.transaction() as scope:
+        require_current(transactions)
+        complete_profile_change(
+            connection, "oracle", change, transactions=transactions, scope=scope
+        )
+    return receipt
 
 
 class OracleRecordSchemaMaintenance:
@@ -282,21 +297,70 @@ class OracleRecordSchemaMaintenance:
         self.operator, self.runtime, self.revision = operator, runtime, revision
         self.history = expected_history
 
-    def prepare(self, request):
+    def _preparation_inputs(self, session, plugin_id):
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+
+        history = require_session_admission(
+            session._connection, expected_store_id=self.revision.identity.store_id,
+            expected_revision=self.revision, expected_history=self.history,
+            transactions=session.transactions,
+        )
+        return RecordSchemaPreparationInputs(
+            plugin_id, self.revision, history, session.lifecycle.get(plugin_id),
+            session.plugin_activity.has_pending_agent_activity(),
+        )
+
+    def inspect_preparation_inputs(self, plugin_id):
+        from branespace.data_layer.oracle.agents.composition.session import (
+            OracleConversationSession,
+        )
+        from branespace.kernel.domain.extensions.plugins import validate_lifecycle_identifier
+
+        validate_lifecycle_identifier("plugin_id", plugin_id)
         with (
             open_connection(self.operator) as connection,
             _initialization_lock(connection, self.operator.namespace) as lease,
         ):
-
-            def current(transactions):
+            session = OracleConversationSession(
+                connection, self.revision.identity.store_id, expected_revision=self.revision,
+                expected_history=self.history, readonly=True,
+            )
+            with session.transactions.read_snapshot():
                 lease.require_held()
                 _require_personal_namespace(connection)
-                require_session_admission(
-                    connection,
-                    expected_store_id=self.revision.identity.store_id,
-                    expected_revision=self.revision,
-                    expected_history=self.history,
-                    transactions=transactions,
-                )
+                return self._preparation_inputs(session, plugin_id)
 
-            return prepare_under_custody(connection, self.runtime, request, current)
+    def prepare(self, request, *, expected_inputs=None):
+        from branespace.data_layer.oracle.agents.composition.session import (
+            OracleConversationSession,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+
+        if expected_inputs is not None:
+            require(type(expected_inputs) is RecordSchemaPreparationInputs
+                    and expected_inputs.plugin_id == request.plugin_id)
+        with (
+            open_connection(self.operator) as connection,
+            _initialization_lock(connection, self.operator.namespace) as lease,
+        ):
+            session = OracleConversationSession(
+                connection, self.revision.identity.store_id, expected_revision=self.revision,
+                expected_history=self.history,
+            )
+
+            def current(transactions):
+                require(transactions is session.transactions)
+                lease.require_held()
+                _require_personal_namespace(connection)
+                if expected_inputs is not None:
+                    require(self._preparation_inputs(session, request.plugin_id) == expected_inputs)
+                else:
+                    require_session_admission(
+                        connection, expected_store_id=self.revision.identity.store_id,
+                        expected_revision=self.revision, expected_history=self.history,
+                        transactions=transactions,
+                    )
+
+            return prepare_under_custody(
+                connection, self.runtime, request, current, transactions=session.transactions
+            )

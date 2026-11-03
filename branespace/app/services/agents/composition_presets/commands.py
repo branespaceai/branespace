@@ -32,7 +32,7 @@ from .dtos import (
     AgentRunCompositionPresetMutationResult,
 )
 from .queries import default_result, preset_result
-from .storage import PRESET_STORAGE_ERRORS, preset_storage
+from .storage import PRESET_STORAGE_ERRORS, preset_write_storage
 
 CREATE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = "kernel.agent_run.composition_presets.create"
 REPLACE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = "kernel.agent_run.composition_presets.replace"
@@ -337,12 +337,14 @@ def _require_command(command_name: str, command_origin: str | None, actor_id: st
 
 @contextmanager
 def _composition(home, storage_provider):
-    provider = preset_storage(home, storage_provider)
-    with provider.session() as session:
+    with (
+        preset_write_storage(home, storage_provider) as storage,
+        storage.provider.session() as session,
+    ):
         yield AgentRunCompositionPresetService(
             presets=session.presets,
             events=session.events,
-            transactions=session,
+            transactions=storage.transactions(session),
         )
 
 

@@ -372,6 +372,24 @@
   display: none;
 }
 
+.workspace-plugin-pane[aria-busy="true"] > .workspace-plugin-pane__mount {
+  visibility: hidden;
+}
+
+.workspace-plugin-pane__loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--br-space-3);
+  padding: var(--br-space-6);
+  font-size: 0.82rem;
+  font-weight: 400;
+  text-align: center;
+}
+
 .sandbox-plugin-view-frame {
   display: block;
   width: 100%;

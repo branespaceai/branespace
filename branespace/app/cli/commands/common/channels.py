@@ -9,6 +9,7 @@ from dataclasses import fields, is_dataclass
 from uuid import uuid4
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
+from branespace.app.cli.storage.lifetime import run_storage_command
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
@@ -136,10 +137,23 @@ def _confirm(text, value, phrase):
             raise RuntimeError("channel_local_review_declined")
 
 
-def run(args):
+def run(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run(args, *, selected_storage):
     try:
-        home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
-        selected_storage = select_core_storage(home)
+        home, roots = (
+            resolve_home(args.home),
+            plugin_source_roots_from_args(
+                args, storage_provider=selected_storage.plugin_configuration_storage()
+            ),
+        )
         storage_provider = selected_storage.conversation_storage()
         command = args.channel_command
         if command == "list":

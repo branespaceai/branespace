@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -17,8 +18,13 @@ from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.native_stats import AgentRunTokenUsage
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionActivityProjection,
+    AgentSessionCorpusRevisionProjection,
+    AgentSessionEndpointUnavailable,
     AgentSessionProjection,
     AgentSessionSummaryProjection,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.corpus_revision import (
+    wait_for_corpus_revision,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routes import _session_stream
 from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
@@ -326,6 +332,177 @@ def _events(text):
         )
         for event in text.strip().split("\n\n")
     ]
+
+
+class CorpusRevisionWaitTests(unittest.TestCase):
+    def endpoint(self, *, changed=False, revisions=(7, 7)):
+        wait = SimpleNamespace(changed=Mock(return_value=changed), close=Mock())
+        endpoint = SimpleNamespace(
+            open_corpus_revision_wait=Mock(return_value=wait),
+            corpus_revision=Mock(side_effect=[
+                AgentSessionCorpusRevisionProjection(value) for value in revisions
+            ]),
+        )
+        return endpoint, wait
+
+    async def observe(self, endpoint, **kwargs):
+        return await wait_for_corpus_revision(
+            request=_NeverDisconnectedRequest(), endpoint=endpoint, after_revision=7,
+            wait_milliseconds=kwargs.pop("wait_milliseconds", 15),
+            request_drain_signal=kwargs.pop("drain", None), poll_seconds=0.001,
+            require_authority=kwargs.pop("authority", lambda: None), **kwargs,
+        )
+
+    def test_idle_pulses_skip_full_reads_but_final_disclosure_is_fresh(self):
+        endpoint, wait = self.endpoint()
+        authority = Mock()
+        result = asyncio.run(self.observe(endpoint, authority=authority))
+        self.assertEqual(result.revision, 7)
+        self.assertEqual(endpoint.corpus_revision.call_count, 2)
+        self.assertGreater(wait.changed.call_count, 0)
+        self.assertEqual(authority.call_count, 2)
+        wait.close.assert_called_once_with()
+
+    def test_changed_pulse_reloads_facts_and_no_wait_needs_no_pulse(self):
+        endpoint, wait = self.endpoint(changed=True, revisions=(7, 8))
+        result = asyncio.run(self.observe(endpoint))
+        self.assertEqual(result.revision, 8)
+        self.assertEqual(endpoint.corpus_revision.call_count, 2)
+        wait.close.assert_called_once_with()
+        immediate, unused = self.endpoint(revisions=(7,))
+        asyncio.run(self.observe(immediate, wait_milliseconds=0))
+        immediate.open_corpus_revision_wait.assert_not_called()
+        unused.close.assert_not_called()
+        immediate.corpus_revision.assert_called_once_with()
+
+    def test_pulse_failure_or_final_authority_failure_never_releases_old_result(self):
+        endpoint, wait = self.endpoint()
+        wait.changed.side_effect = AgentSessionEndpointUnavailable("unavailable")
+        with self.assertRaises(AgentSessionEndpointUnavailable):
+            asyncio.run(self.observe(endpoint))
+        wait.close.assert_called_once_with()
+        endpoint, wait = self.endpoint()
+        authority = Mock(side_effect=(None, PermissionError("revoked")))
+        with self.assertRaises(PermissionError):
+            asyncio.run(self.observe(endpoint, authority=authority))
+        self.assertEqual(endpoint.corpus_revision.call_count, 1)
+        wait.close.assert_called_once_with()
+
+    def test_drain_and_cancellation_close_the_request_owner(self):
+        async def exercise(cancel):
+            endpoint, wait = self.endpoint()
+            drain = asyncio.Event()
+            task = asyncio.create_task(self.observe(endpoint, wait_milliseconds=15000, drain=drain))
+            while endpoint.corpus_revision.call_count == 0:
+                await asyncio.sleep(0)
+            if cancel:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            else:
+                drain.set()
+                self.assertEqual((await task).revision, 7)
+                self.assertEqual(endpoint.corpus_revision.call_count, 2)
+            wait.close.assert_called_once_with()
+        asyncio.run(exercise(False))
+        asyncio.run(exercise(True))
+
+    def test_cancellation_during_owner_acquisition_cannot_leak_it(self):
+        async def exercise():
+            endpoint, wait = self.endpoint()
+            started, release = threading.Event(), threading.Event()
+            def acquire():
+                started.set()
+                if not release.wait(1):
+                    raise TimeoutError("test owner acquisition was not released")
+                return wait
+            endpoint.open_corpus_revision_wait.side_effect = acquire
+            task = asyncio.create_task(self.observe(endpoint))
+            while not started.is_set():
+                await asyncio.sleep(0)
+            task.cancel()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            wait.close.assert_called_once_with()
+            endpoint.corpus_revision.assert_not_called()
+        asyncio.run(exercise())
+
+    def test_real_wait_observes_external_commits_and_keeps_watermark_partition(self):
+        from branespace.app.runtime.storage.selection import (
+            initialize_selected_core,
+            select_core_storage,
+        )
+        from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+        from branespace.kernel.domain.extensions.plugins import PLUGIN_ENABLED_EVENT_TYPE
+        from branespace.kernel.domain.substrate.feedback import FEEDBACK_SET_EVENT_TYPE
+        from tests.integration.agents.sessions.http_session_fixtures import append_test_event
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            initialize_selected_core(home)
+            selected = select_core_storage(home)
+            self.addCleanup(selected.close)
+            service = AgentSessionService(
+                app_home=home, plugin_source_roots=(),
+                storage_provider=selected.conversation_storage(),
+            )
+            self.addCleanup(service.close)
+            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+            wait = endpoint.open_corpus_revision_wait()
+            self.addCleanup(wait.close)
+            self.assertEqual(endpoint.corpus_revision().revision, 0)
+            self.assertFalse(wait.changed())
+            append_test_event(home, event_type="kernel.test.unrelated", plugin_id="test.plugin")
+            self.assertTrue(wait.changed())
+            self.assertFalse(wait.changed())
+            self.assertEqual(endpoint.corpus_revision().revision, 0)
+            revision = append_test_event(
+                home, event_type=PLUGIN_ENABLED_EVENT_TYPE, plugin_id="test.plugin"
+            )
+            self.assertTrue(wait.changed())
+            self.assertEqual(endpoint.corpus_revision().non_feedback_revision, revision)
+            feedback = append_test_event(
+                home, event_type=FEEDBACK_SET_EVENT_TYPE, plugin_id="test.plugin"
+            )
+            self.assertTrue(wait.changed())
+            observed = endpoint.corpus_revision()
+            self.assertEqual((observed.revision, observed.non_feedback_revision), (feedback, revision))
+            wait.close()
+            with self.assertRaises(AgentSessionEndpointUnavailable):
+                wait.changed()
+
+    def test_advisory_cursor_rejects_history_or_prefix_replacement_and_closes(self):
+        from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
+        from branespace.app.services.agents.sessions.projections.corpus_revision import (
+            AgentSessionCorpusRevisionWait,
+        )
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangeCursor,
+        )
+
+        original = ProfilePreparationChangeCursor("store", "history", 7, "event", "kind", "source")
+        for changed in (
+            replace(original, store_id="another"),
+            replace(original, history_id="restored"),
+            replace(original, sequence=6),
+            replace(original, event_id="rewritten"),
+            None,
+        ):
+            with self.subTest(changed=changed):
+                reader = SimpleNamespace(
+                    observe_current=Mock(side_effect=(
+                        SimpleNamespace(cursor=original), SimpleNamespace(cursor=changed),
+                    )), close=Mock(),
+                )
+                wait = AgentSessionCorpusRevisionWait(
+                    SimpleNamespace(preparation_reader=Mock(return_value=reader))
+                )
+                with self.assertRaises(AgentSessionUnavailable):
+                    wait.changed()
+                reader.close.assert_called_once_with()
+                wait.close()
+                reader.close.assert_called_once_with()
 
 
 if __name__ == "__main__":

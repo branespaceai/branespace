@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from branespace.app.services.agents.tools.preparation.options import (
+    FunctionToolConnectionOptionsUnavailable,
     FunctionToolOptionsCatalog,
     FunctionToolOptionsConflict,
     FunctionToolOptionsResult,
@@ -101,6 +102,10 @@ class FunctionToolPresetError(RuntimeError):
 
 
 class FunctionToolPresetConflict(FunctionToolPresetError):
+    pass
+
+
+class FunctionToolPresetConnectionReviewRequired(FunctionToolPresetConflict):
     pass
 
 
@@ -564,6 +569,10 @@ def _errors():
         yield
     except FunctionToolPresetError:
         raise
+    except FunctionToolConnectionOptionsUnavailable:
+        raise FunctionToolPresetConnectionReviewRequired(
+            "connection_tools_review_required"
+        ) from None
     except SequentialAgentRunCompositionPresetRevisionConflict, FunctionToolOptionsConflict:
         raise FunctionToolPresetConflict("function_tool_preset_selection_conflict") from None
     except TransactionOutcomeUnknownError:

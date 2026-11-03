@@ -12,7 +12,7 @@ from .execution import ScheduledExecution
 
 
 class AppSchedulerEndpoint:
-    def __init__(self, *, home, roots, mounted, sessions, tools, routing):
+    def __init__(self, *, home, roots, mounted, sessions, tools, routing, work_poll=None):
         self.home, self.sessions, self.tools, self.routing = home, sessions, tools, routing
         self.planner = CalendarPlanner(
             home=home,
@@ -21,6 +21,7 @@ class AppSchedulerEndpoint:
             storage_provider=sessions._service._execution.provider,
         )
         self.service = ScheduledTasks(home, self.planner, execution=sessions._service._execution)
+        self._work_poll = work_poll
         self._stop, self._lock = Event(), RLock()
         self._thread = None
         self._starting = False
@@ -150,6 +151,8 @@ class AppSchedulerEndpoint:
                 self._tick_active = False
 
     def _tick(self):
+        if self._idle_work_absent():
+            return
         with self._lock:
             futures, executions = tuple(self._futures.items()), tuple(self._executions.items())
         for identity, future in futures:
@@ -168,7 +171,7 @@ class AppSchedulerEndpoint:
                     self.service.fail(identity)
         self.service.reconcile()
         for identity, execution in executions:
-            with self.service.transaction() as store:
+            with self.service.transaction(readonly=True) as store:
                 record = store.occurrence(identity)
             if record.state not in {"claimed", "running"} and identity not in self._futures:
                 execution.close()
@@ -204,6 +207,31 @@ class AppSchedulerEndpoint:
                     )
             except Exception:
                 self.service.fail(occurrence.occurrence_id)
+
+    def _idle_work_absent(self):
+        with self._lock:
+            if self._executions or self._futures:
+                return False
+            missed, self._missed_pending = self._missed_pending, False
+            if missed and self._work_poll is not None:
+                # The shared observation may precede this clock jump. Preserve
+                # missed-work reconciliation instead of accepting its idle hint.
+                self._missed_pending = True
+                return False
+        try:
+            available = (self.service.work_availability() if self._work_poll is None
+                else self._work_poll.read().schedules)
+        except BaseException:
+            with self._lock:
+                self._missed_pending |= missed
+            raise
+        if available.due or available.active:
+            with self._lock:
+                self._missed_pending |= missed
+            return False
+        # Consume only the jump observed before the query. A jump arriving
+        # during this observation must remain pending for the next tick.
+        return True
 
     def begin_shutdown(self):
         with self._lock:

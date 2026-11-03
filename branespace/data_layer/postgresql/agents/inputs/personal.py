@@ -27,7 +27,6 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     CONTROL_EVENT,
 )
-from branespace.kernel.domain.agents.sessions.metadata import require_conversation_metadata
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
     INPUT_BRANE,
@@ -419,6 +418,21 @@ class PostgreSQLPersonalPendingInputStore:
         return tuple(sorted(records, key=lambda record: (record.position, record.input_id)))
 
     @_native_operation
+    def snapshot_facts(self, session_id):
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_snapshot_facts
+
+        return read_snapshot_facts(self, session_id)
+
+    @_native_operation
+    def ledger_is_empty(self):
+        record = self._connection.execute(
+            "SELECT NOT EXISTS(SELECT 1 FROM events WHERE event_type = %s) "
+            "AND NOT EXISTS(SELECT 1 FROM conversation_pending_inputs) AS ledger_empty",
+            (INPUT_EVENT,),
+        ).fetchone()
+        return record["ledger_empty"] is True
+
+    @_native_operation
     def sessions(self):
         self._require()
         selected = set()
@@ -678,39 +692,20 @@ class PostgreSQLPersonalPendingInputStore:
 
     @_native_operation
     def latest_turn(self, session_id):
-        self._owner(session_id)
-        session = self._conversations.get_private_session(session_id, self._principal_scope)
-        if session is None:
-            raise PendingInputConflict("Personal conversation is unavailable.")
-        require_conversation_metadata(
-            session,
-            creation=self._events.get_event(session.source_event_id),
-            latest_field_events=self._conversations.latest_metadata_events(session_id),
-        )
-        if session.archived:
-            raise PendingInputConflict("Personal conversation is archived.")
-        active = self._personal_turns.active_for_conversation(session_id, **self._turn_args())
-        if (None if active is None else active.turn_id) != session.active_turn_id:
-            raise PendingInputConflict("Personal conversation activity projection differs.")
+        return self._latest_turn_facts(session_id)[0]
+
+    def _latest_turn_facts(self, session_id):
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_latest_turn_facts
+
+        return read_latest_turn_facts(self, session_id)
+
+    def _latest_accepted_turn_id(self, session_id):
         latest_row = self._connection.execute(
             "SELECT * FROM events WHERE event_type = %s AND "
             "payload_json::jsonb->>'conversation_id' = %s ORDER BY sequence DESC LIMIT 1",
             ("kernel.conversation.turn.accepted", session_id),
         ).fetchone()
-        latest_id = (
-            None if latest_row is None else event_from_row(latest_row).payload.get("turn_id")
-        )
-        if latest_id != session.latest_turn_id:
-            raise PendingInputConflict("Personal conversation lost its canonical latest turn.")
-        if session.latest_turn_id is not None:
-            latest = self.get_turn(session.latest_turn_id)
-            if (
-                latest is None
-                or latest.conversation_id != session_id
-                or latest.state != session.latest_turn_state
-            ):
-                raise PendingInputConflict("Personal conversation latest turn differs.")
-        return session
+        return None if latest_row is None else event_from_row(latest_row).payload.get("turn_id")
 
     @_native_operation
     def require_claim(self, record):
@@ -720,7 +715,7 @@ class PostgreSQLPersonalPendingInputStore:
             raise PendingInputConflict("Personal queue claim changed.")
         if self.latest_turn(record.session_id).active_turn_id is not None:
             raise PendingInputConflict("Personal conversation has an active turn.")
-        events, rows = self._intake._facts(record.session_id)
+        events, rows = self._intake._facts(record.session_id, claims={"pending": record.input_id})
         require_personal_pending_intake_available(
             record=record,
             events=events,

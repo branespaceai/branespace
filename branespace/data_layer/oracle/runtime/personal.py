@@ -384,9 +384,25 @@ def _workspace_identity(connection, operator, runtime):
         or actual["authentication"] != "PASSWORD_PROXY"
         or rows(connection, "SELECT role FROM session_roles")
         or privileges
-        != {"CREATE SESSION", "CREATE TABLE", "CREATE VIEW", "CREATE TRIGGER", "CREATE SEQUENCE"}
+        != {
+            "CREATE SESSION",
+            "CREATE TABLE",
+            "CREATE VIEW",
+            "CREATE TRIGGER",
+            "CREATE SEQUENCE",
+            "CREATE PROCEDURE",
+        }
     ):
         raise CoreStorageUnavailable("Oracle recovery requires its exact limited proxy workspace.")
+    if (
+        row(
+            connection,
+            "SELECT 1 FROM user_tab_privs_recd WHERE owner='SYS' "
+            "AND table_name='DBMS_CRYPTO' AND privilege='EXECUTE'",
+        )
+        is None
+    ):
+        raise CoreStorageUnavailable("Oracle recovery workspace hash authority is unavailable.")
     grants = rows(connection, "SELECT table_name,grantee,privilege,type FROM user_tab_privs_made")
     if any(
         item
@@ -458,6 +474,7 @@ def clear_recovery_workspace(connection, catalog, require_current):
     """Remove only successfully verified workspace objects; never on failure."""
     from branespace.data_layer.oracle.database.catalog import identifier
     from branespace.data_layer.oracle.database.statements import execute, rows
+    from branespace.data_layer.oracle.runtime.archive import drop_fact_routines
 
     for view in catalog["views"]:
         require_current()
@@ -482,6 +499,7 @@ def clear_recovery_workspace(connection, catalog, require_current):
     for table in catalog["tables"]:
         require_current()
         execute(connection, "DROP TABLE " + identifier(table["table_name"]) + " PURGE")
+    drop_fact_routines(connection, catalog, require_current)
     if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
         raise CoreStorageUnavailable("Oracle recovery workspace cleanup is incomplete.")
 

@@ -32,8 +32,12 @@ from branespace.surfaces.http.features.onboarding.schemas import (
 )
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
+from .runtime_setup_routes import router as runtime_setup_router
+
 router = APIRouter(prefix="/api/v1/onboarding", tags=["onboarding"])
 MAX_ONBOARDING_REQUEST_BYTES = 65_536
+
+router.include_router(runtime_setup_router)
 
 
 @router.post("/native-tool-options/query", response_model=NativeToolCandidatesResponse)
@@ -43,10 +47,16 @@ async def query_native_tool_options(
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     _require_authority(services, authorization)
-    await _native_tool_request(request, NativeToolCatalogRequest)
+    query = await _native_tool_request(request, NativeToolCatalogRequest)
     try:
-        result = await run_in_threadpool(_require_reader(services).query_native_tool_options)
-        response = NativeToolCandidatesResponse(options=[asdict(item) for item in result])
+        result = await run_in_threadpool(
+            _require_reader(services).query_native_tool_options, cursor=query.cursor
+        )
+        response = NativeToolCandidatesResponse(
+            options=[asdict(item) for item in result.options],
+            catalog_digest=result.catalog_digest,
+            next_cursor=result.next_cursor,
+        )
         keys = {
             (item.capability_name, item.provider_id, item.provider_plugin_id, item.model_id)
             for item in response.options

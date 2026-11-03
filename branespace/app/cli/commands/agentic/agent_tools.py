@@ -11,7 +11,7 @@ from uuid import uuid4
 from branespace.app.cli.commands.agentic.agent_tool_consents import register_consent_parsers
 from branespace.app.cli.commands.agentic.agent_tool_setup import register_setup_parsers
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.cli.storage.lifetime import runtime_storage_arguments
 from branespace.app.services.agents.tools.authority.consent_management import (
     RememberedToolConsentService,
 )
@@ -66,17 +66,29 @@ def register_agent_tool_parsers(
             )
 
 
-def _consent_service(home):
-    return RememberedToolConsentService(
-        storage_provider=select_core_storage(resolve_home(home)).conversation_storage()
-    )
+def _consent_service(home, *, storage_provider):
+    return RememberedToolConsentService(storage_provider=storage_provider)
 
 
-def run_remote_sources(args):
+def run_remote_sources(args, *, selected_storage=None):
     mounted, exit_code = None, 1
     try:
-        home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
-        mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+        home, roots = (
+            resolve_home(args.home),
+            plugin_source_roots_from_args(
+                args,
+                storage_provider=(
+                    None
+                    if selected_storage is None
+                    else selected_storage.plugin_configuration_storage()
+                ),
+            ),
+        )
+        mounted = load_and_mount_plugin_runtime(
+            home=home,
+            plugin_source_roots=roots,
+            **runtime_storage_arguments(selected_storage),
+        )
         asyncio.run(mounted.start())
         if args.remote_source_action == "list":
             result = RemoteSourceInventory(

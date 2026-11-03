@@ -61,7 +61,10 @@ def iter_rows(
     # Streaming cursors require a separate ownership contract before adoption.
     with connection.cursor(DictCursor) as cursor:
         cursor.execute(statement, _bindings(statement, parameters))
-        yield from cursor
+        # Let the context own cleanup. Delegated `yield from` forwards close()
+        # to the cursor before __exit__, invalidating its still-active facade.
+        for record in cursor:  # noqa: UP028 -- generator close must not delegate to the cursor.
+            yield record
 
 
 def ordered_text_keys(connection, statement, parameters, *, key, limit):

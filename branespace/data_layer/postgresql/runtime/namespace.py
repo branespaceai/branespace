@@ -214,13 +214,10 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
         with (
             open_connection(self._operator) as connection,
             self._lock(connection, "barrier"),
-            connection.transaction(),
         ):
             self._require_current_core(connection)
             self._state(connection)
             _grant_runtime_access(connection, self._runtime)
-        with open_connection(self._runtime) as connection:
-            self._require_runtime_privileges(connection)
 
     def start_service(self) -> PostgreSQLManagedService:
         context = open_connection(self._runtime)
@@ -539,10 +536,7 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
                 )
             # Native restore excludes ACLs and owners from the archive. Restore
             # only this deployment's already configured runtime role privileges.
-            with connection.transaction():
-                _grant_runtime_access(connection, self._runtime)
-            with open_connection(self._runtime) as runtime:
-                self._require_runtime_privileges(runtime)
+            _grant_runtime_access(connection, self._runtime)
             with transactions.transaction() as scope:
                 reader.require_current(admission, scope=scope)
                 row = connection.execute(
@@ -679,14 +673,27 @@ class PostgreSQLManagedService:
             raise NamespaceAdmissionError("Managed owner handle is no longer active.")
         self._connection.execute("SELECT 1")
 
-    @contextmanager
     def admission(self, session):
+        return self._admission(session)
+
+    def _fixed_admission(self, session, acquisition):
+        return self._admission(session, acquisition)
+
+    def _admission_state(self, session, acquisition):
+        if acquisition is not None:
+            from branespace.data_layer.agent_custody.managed.namespace import fixed_namespace_state
+
+            return fixed_namespace_state(acquisition, self, session)
+        return self._namespace._state(session._connection)
+
+    @contextmanager
+    def _admission(self, session, acquisition=None):
         connection = _require_postgresql_session(session, self._namespace._runtime)
         self._require_owner()
         with self._namespace._lock(connection, "barrier", shared=True):
             self._require_owner()
             self._namespace._require_runtime_privileges(connection)
-            current, phase = self._namespace._state(connection)
+            current, phase = self._admission_state(session, acquisition)
             require_admission(current=current, expected=self.stamp, phase=phase)
             identity = id(connection)
             if identity in self._admitted_connections:
@@ -698,11 +705,21 @@ class PostgreSQLManagedService:
                 self._admitted_connections.discard(identity)
 
     def validate_transaction(self, session, scope):
+        self._validate_transaction(session, scope)
+
+    def _fixed_validate_transaction(self, session, scope, acquisition):
+        self._validate_transaction(session, scope, acquisition)
+
+    def _validate_transaction(self, session, scope, acquisition=None):
         if id(session._connection) not in self._admitted_connections:
             raise NamespaceAdmissionError("Current authority requires active managed admission.")
-        session.require_participants(scope)
+        if acquisition is None:
+            session.require_participants(scope)
+        else:
+            session._require_read_participants()
+            session.transactions.require_active_for_connection(scope, connection=session._connection)
         self._require_owner()
-        current, phase = self._namespace._state(session._connection)
+        current, phase = self._admission_state(session, acquisition)
         require_admission(current=current, expected=self.stamp, phase=phase)
 
     def close(self):

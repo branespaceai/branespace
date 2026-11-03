@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from contextlib import nullcontext
 from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -259,7 +260,14 @@ class CaptureTests(unittest.TestCase):
                         }
                     ),
                     session=SimpleNamespace(
-                        job=None, run=SimpleNamespace(id="run"), authority_scope=None
+                        job=None,
+                        run=SimpleNamespace(id="run"),
+                        authority_scope=None,
+                        delegation=SimpleNamespace(
+                            scope=SimpleNamespace(payload={"authority_scope": {}})
+                        ),
+                        _storage_provider=object(),
+                        binding=SimpleNamespace(payload={}),
                     ),
                     model=None,
                     currentness=None,
@@ -269,18 +277,21 @@ class CaptureTests(unittest.TestCase):
                         composition, "capture_profile_coordinates", side_effect=RuntimeError
                     ),
                     patch.object(composition, "_model_identity"),
-                    patch.object(composition, "SequentialAgentModelFactLedgerAdapter"),
+                    patch.object(composition, "replace", return_value=None),
+                    patch(
+                        "branespace.app.services.models.context.sources.source_from_turn_metadata",
+                        return_value=None,
+                    ),
                     patch.object(composition, "SequentialAgentModelCallback") as callback,
                 ):
                     composition._compose_sequential_model_callback(
                         prepared=prepared,
                         metadata={},
-                        transactions=None,
-                        events=None,
-                        relations=None,
-                        branes=None,
                         lifecycle=None,
                         model_input_capture=self.store,
-                        storage=object(),
+                        storage=SimpleNamespace(
+                            history=object(),
+                            read=lambda operation: nullcontext(SimpleNamespace(session=object())),
+                        ),
                     )
                 self.assertIsNone(callback.call_args.kwargs["capture_profile"])

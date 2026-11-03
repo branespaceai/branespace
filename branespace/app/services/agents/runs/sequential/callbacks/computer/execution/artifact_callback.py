@@ -7,9 +7,6 @@ import time
 from dataclasses import replace
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
     SequentialMoveOutcomeUnknown,
@@ -50,18 +47,23 @@ class ComputerArtifactAcquisitionCallback:
         self.custody = None
         self._facts = {}
 
-    def require_current(self, scope):
-        self._live.read_current_boundary(scope, ())
-        self._model._bound.require_current(scope)
+    def require_current(self, scope, *, phase):
+        self._live.read_current_boundary(scope, (), phase=phase)
+        self._model._bound.require_current(phase)
 
     def require_acquisition(
-        self, scope, operation_id, source_binding_digest, content_object_id, size_bytes
+        self, scope, operation_id, source_binding_digest, content_object_id, size_bytes, *, phase
     ):
         facts = self._facts.get(operation_id)
         if facts is None:
             raise SequentialMoveOutcomeUnknown("computer_artifact_receipt_unavailable")
         facts.require_acquired(
-            scope, operation_id, source_binding_digest, content_object_id, size_bytes
+            scope,
+            operation_id,
+            source_binding_digest,
+            content_object_id,
+            size_bytes,
+            storage_phase=phase,
         )
 
     def invoke(self, request):
@@ -74,28 +76,35 @@ class ComputerArtifactAcquisitionCallback:
             approval_id = self._approvals.review_read(operation_id=operation_id, path=exact.path)
             operation = self._source.prepare(operation_id)
             identity = self._model._bound.identity
-            revision = self._live.require_callback_delegation_revision(
-                **{
-                    key: getattr(identity, key)
-                    for key in (
-                        "run_id",
-                        "delegation_id",
-                        "delegation_scope_digest",
-                        "binding_digest",
-                        "worker_generation_id",
-                    )
-                }
-            )
+            with self._model._storage.read("artifact_delegation") as phase:
+                revision = self._live.require_callback_delegation_revision(
+                    **{
+                        key: getattr(identity, key)
+                        for key in (
+                            "run_id",
+                            "delegation_id",
+                            "delegation_scope_digest",
+                            "binding_digest",
+                            "worker_generation_id",
+                        )
+                    },
+                    storage_phase=phase,
+                )
             identity = replace(identity, delegation_revision_at_admission=revision)
 
-            def admit_read(scope):
-                self.require_current(scope)
+            def admit_read(scope, *, phase):
+                self.require_current(scope, phase=phase)
                 self._approvals.consume_read(
-                    scope, approval_id=approval_id, operation_id=operation_id, path=exact.path
+                    scope,
+                    phase=phase,
+                    approval_id=approval_id,
+                    operation_id=operation_id,
+                    path=exact.path,
                 )
 
             facts = ComputerArtifactFacts(
-                ledger=self._model._ledger,
+                storage=self._model._storage,
+                ledger_for_phase=self._model._ledger,
                 metadata=self._metadata(identity),
                 identity=identity,
                 source=self._source,
@@ -112,8 +121,8 @@ class ComputerArtifactAcquisitionCallback:
                 del move, intent
                 # A refusal proven before dispatch is a known unavailable read.
                 try:
-                    with runtime_currentness_transaction(self._model._transactions) as scope:
-                        self.require_current(scope)
+                    with self._model._storage.read("artifact_pre_effect") as phase:
+                        self.require_current(phase.scope, phase=phase)
                 except TransactionOutcomeUnknownError:
                     raise
                 except Exception:

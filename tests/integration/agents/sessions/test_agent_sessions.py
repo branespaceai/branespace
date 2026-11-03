@@ -55,6 +55,45 @@ from tests.support.connections.sqlite_contention import held_read_snapshot
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
+    def test_standalone_creation_acknowledgement_survives_owner_close_failure(self):
+        from dataclasses import replace
+        from datetime import UTC, datetime
+
+        from branespace.app.runtime.storage import selection
+        from branespace.app.services.agents.sessions.lifecycle import session_mutations
+        from branespace.app.services.agents.sessions.projections.queries import list_sessions
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            selection.initialize_selected_core(home)
+            selected = selection.select_core_storage(home)
+
+            def close():
+                selected.close()
+                raise CoreStorageUnavailable("private native close detail")
+
+            owned = replace(selected, _services=replace(selected._services, close=close))
+            with (
+                patch.object(selection, "select_core_storage", return_value=owned) as choose,
+                self.assertLogs(selection.__name__, level="WARNING") as logs,
+            ):
+                created = session_mutations.create_session(
+                    app_home=home,
+                    clock=lambda: datetime.now(UTC),
+                    authority_scope="app_home:test",
+                    idempotency_key="owner-close",
+                    actor_id=None,
+                    origin="local.cli",
+                )
+            choose.assert_called_once_with(home)
+            self.assertFalse(created.duplicate)
+            self.assertNotIn("private native", " ".join(logs.output))
+            records = list_sessions(app_home=home, include_archived=False, normalized_limit=10)
+            self.assertEqual(
+                tuple(item.session_id for item in records), (created.session.session_id,)
+            )
+
     def test_turn_token_usage_survives_restart_and_http_projection_without_reexecution(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, revision = configured_service(Path(tmpdir))
@@ -744,6 +783,191 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 ("assistant", ("Legacy answer",)),
             ),
         )
+
+
+class BatchedSessionTitleTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="brane-title-test-")))
+        self.service, self.preset, self.revision = configured_service(root)
+        self.addCleanup(self.service.close)
+        self.provider = self.service._execution.provider
+
+    def submit(self, suffix):
+        return create_and_submit(
+            self.service, preset_id=self.preset, preset_revision=self.revision, suffix=suffix
+        )
+
+    def corrupt(self, table, statement, parameters):
+        # Explicit operator corruption fixture. Restore exact guard bytes before
+        # ordinary admission; the test exercises data validation, not missing DDL.
+        with closing(connect_database(database_path(self.service.app_home))) as connection:
+            definitions = connection.execute(
+                "SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?", (table,)
+            ).fetchall()
+            for row in definitions:
+                connection.execute('DROP TRIGGER "' + row["name"] + '"')
+            connection.execute(statement, parameters)
+            for row in definitions:
+                connection.execute(row["sql"])
+            connection.commit()
+
+    def test_shared_native_page_scenario_uses_real_selected_storage(self):
+        from tests.support.agents.runs.session_service import verify_native_session_title_page
+        verify_native_session_title_page(self, self.provider, self.service.app_home)
+
+    def test_page_reuses_raw_ownership_rows_but_revalidates_each_consumer(self):
+        from branespace.data_layer.sqlite.substrate.identity import ownership
+
+        self.submit("one")
+        self.submit("two")
+        original = ownership.read_observed_record
+        acquisitions = []
+
+        def observe(reader, *, read, **values):
+            def acquire():
+                acquisitions.append(values["key"])
+                return read()
+            return original(reader, read=acquire, **values)
+
+        store = ownership.SQLiteResourceOwnershipStore
+        with patch.object(ownership, "read_observed_record", side_effect=observe), patch.object(
+            store, "_require_ownership_records", wraps=store._require_ownership_records
+        ) as validate:
+            for repeat in range(2):
+                self.assertEqual(len(self.service.list_sessions()), 2)
+                self.assertEqual(len(acquisitions), repeat + 1)
+                self.assertEqual(validate.call_count, 4 * (repeat + 1))
+
+    def test_page_uses_bounded_batch_and_preserves_order_empty_and_override(self):
+        first, second = self.submit("first"), self.submit("second")
+        empty = self.service.create_session(
+            command_origin="local.http", authority_scope=AUTHORITY_SCOPE, idempotency_key="empty"
+        )
+        self.service.rename_session(
+            session_id=first.session_id,
+            title="Chosen title",
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="rename-first",
+        )
+        from branespace.data_layer.agent_custody.turns import submission_sources
+
+        with patch.object(
+            submission_sources, "_sources", wraps=submission_sources._sources
+        ) as read:
+            page = self.service.list_sessions(limit=100)
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(read.call_args.args[2], (second.session_id,))
+        titles = {row.session_id: row.title for row in page}
+        self.assertEqual(titles[first.session_id], "Chosen title")
+        self.assertEqual(titles[second.session_id], "goal-second")
+        self.assertEqual(titles[empty.session.session_id], "New session")
+        self.assertEqual(
+            page, tuple(sorted(page, key=lambda x: (x.updated_at, x.session_id), reverse=True))
+        )
+        self.assertEqual(len(self.service.list_sessions(limit=1)), 1)
+
+    def test_corrupt_selected_submission_is_withheld_without_hiding_other_titles(self):
+        first, second = self.submit("corrupt"), self.submit("sound")
+        self.corrupt(
+            "events",
+            "UPDATE events SET payload_json=json_set(payload_json,'$.submitted_message_id',?) "
+            "WHERE id=(SELECT accepted_event_id FROM conversation_agent_turns WHERE turn_id=?)",
+            (second.submitted_message_id, first.turn_id),
+        )
+        titles = {row.session_id: row.title for row in self.service.list_sessions(limit=100)}
+        self.assertEqual(titles[first.session_id], "Agent session")
+        self.assertEqual(titles[second.session_id], "goal-sound")
+
+    def test_later_execution_state_is_not_a_dependency_of_first_submission_title(self):
+        first = self.submit("original")
+        with self.provider.session() as session, session.transaction():
+            session.events.append(
+                event_type="kernel.conversation.turn.failed",
+                actor_id="local.node.operator",
+                source="kernel.conversation.runtime",
+                payload={"schema_version": 1, "turn_id": first.turn_id},
+            )
+        self.assertEqual(self.service.list_sessions()[0].title, "goal-original")
+
+    def test_missing_body_or_changed_membership_never_reveals_selected_bytes(self):
+        first, second = self.submit("missing"), self.submit("foreign-edge")
+        self.corrupt(
+            "structured_content_references",
+            "DELETE FROM structured_content_references WHERE brane_id=?",
+            (first.submitted_message_id,),
+        )
+        self.corrupt(
+            "relation_participants",
+            "UPDATE relation_participants SET target_id=? WHERE role='conversation' "
+            "AND relation_id IN (SELECT r.id FROM relations r JOIN relation_participants p ON p.relation_id=r.id "
+            "WHERE r.relation_type='core.conversation.has_message' AND p.role='message' AND p.target_id=?)",
+            (first.session_id, second.submitted_message_id),
+        )
+        self.assertEqual({row.title for row in self.service.list_sessions()}, {"Agent session"})
+
+    def test_foreign_scope_returns_no_content_for_exact_requested_conversation(self):
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            ConversationStorageContract,
+        )
+
+        first = self.submit("private")
+        foreign = ConversationStorageContract.provision_scope(self)
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            own = require_personal_scope(session)
+            self.assertEqual(
+                session.conversations.read_first_submission_content(
+                    foreign,
+                    conversation_ids=(first.session_id,),
+                    max_bytes=1024,
+                ),
+                (None,),
+            )
+            self.assertIn(
+                b"goal-private",
+                session.conversations.read_first_submission_content(
+                    own,
+                    conversation_ids=(first.session_id,),
+                    max_bytes=1024,
+                )[0],
+            )
+
+    def test_exact_content_hash_size_and_byte_bound_are_preserved(self):
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+
+        first = self.submit("bounded")
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            self.assertEqual(
+                session.conversations.read_first_submission_content(
+                    require_personal_scope(session),
+                    conversation_ids=(first.session_id,),
+                    max_bytes=1,
+                ),
+                (None,),
+            )
+        self.corrupt(
+            "structured_content_objects",
+            "UPDATE structured_content_objects SET payload_text=?,size_bytes=length(CAST(? AS BLOB)) "
+            "WHERE object_id=(SELECT submitted_content_object_id "
+            "FROM conversation_agent_turns WHERE turn_id=?)",
+            (
+                '{"blocks":[{"text":"changed","type":"text"}],"schema_id":"core.message.content.v1"}',
+                '{"blocks":[{"text":"changed","type":"text"}],"schema_id":"core.message.content.v1"}',
+                first.turn_id,
+            ),
+        )
+        self.assertEqual(self.service.list_sessions()[0].title, "Agent session")
 
 
 if __name__ == "__main__":

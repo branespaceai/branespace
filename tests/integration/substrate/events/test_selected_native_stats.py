@@ -53,6 +53,7 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
         self.home = self.root / "personal"
         initialize_selected_core(self.home)
         self.selected = select_core_storage(self.home)
+        self.addCleanup(self.selected.close)
         self.path = self.selected.home / self.selected.binding.destination
         self.repository = self.selected.native_statistics_repository()
         self.today = datetime.now(UTC).date()
@@ -224,8 +225,11 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
                 migration_manifest_digest(),
             ),
         )
-        with self.assertRaises(CoreStorageUnavailable):
-            capture_native_statistics_repository(self.home)
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            capture_native_statistics_repository(self.home),
+        ):
+            pass
         self.invoke(self.report)
         self.assertEqual(
             token_usage_summary(self.repository, days=30, today=self.today).reported_calls, 0

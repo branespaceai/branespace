@@ -605,8 +605,8 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
         self.select = self.enterContext(
             patch.object(
                 registration_update,
-                "select_core_storage",
-                return_value=Mock(binding=self.plan.storage_after),
+                "selected_core_binding",
+                return_value=self.plan.storage_after,
             )
         )
 
@@ -792,7 +792,7 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
             self.plan, after=self.plan.before, storage_after=self.plan.storage_before
         )
         self.capture.return_value = self.plan.storage_before
-        self.select.return_value = Mock(binding=self.plan.storage_before)
+        self.select.return_value = self.plan.storage_before
         original = self.paths.selection.read_bytes()
         with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
             with patch.object(registrations, "write_bytes") as write_selection:
@@ -841,7 +841,7 @@ class NormalUpdateRegistrationTests(unittest.TestCase):
             with self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"):
                 self.publish(snapshot, custody)
             self.capture.return_value = self.plan.storage_after
-            self.select.return_value.binding = self.binding
+            self.select.return_value = self.binding
             with self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"):
                 self.publish(snapshot, custody)
         self.assertFalse(registration_update.registration_update_pending(self.paths))

@@ -163,6 +163,60 @@ describe("trusted relevance-authorization bridge", () => {
     );
   });
 
+  test("reads only the requested maintenance source and preserves cancellation", async () => {
+    const response = maintenanceInspection("permission_needed");
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(response);
+    const operations = createRelevanceAuthorizationOperations({ get } as unknown as TrustedRouteClient);
+    const controller = new AbortController();
+
+    await expect(operations.inspectRelevanceMaintenanceAuthorizations({
+      sourcePluginId: SOURCE_PLUGIN_ID, signal: controller.signal,
+    })).resolves.toEqual(parseRelevanceMaintenanceAuthorizationInspection(response));
+    expect(get).toHaveBeenCalledExactlyOnceWith(
+      `/api/v1/relevance-federations/maintenance-authorizations?source_plugin_id=${SOURCE_PLUGIN_ID}`,
+      { signal: controller.signal, maxResponseBytes: 524_288 },
+    );
+  });
+
+  test("preserves an absent requested source without falling back to a full read", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue({ routes: [] });
+    const operations = createRelevanceAuthorizationOperations({ get } as unknown as TrustedRouteClient);
+
+    await expect(operations.inspectRelevanceMaintenanceAuthorizations({
+      sourcePluginId: SOURCE_PLUGIN_ID,
+    })).resolves.toEqual({ routes: [] });
+    expect(get).toHaveBeenCalledExactlyOnceWith(
+      `/api/v1/relevance-federations/maintenance-authorizations?source_plugin_id=${SOURCE_PLUGIN_ID}`,
+      { signal: undefined, maxResponseBytes: 524_288 },
+    );
+  });
+
+  test("rejects any unrelated source in a scoped maintenance response", async () => {
+    const other = { source_plugin_id: "ai.example.other", state: "unavailable", reason_code: "relevance.maintenance.route_unavailable" };
+    const get = vi.fn<TrustedRouteClient["get"]>()
+      .mockResolvedValueOnce({ routes: [other] })
+      .mockResolvedValueOnce({ routes: [other, ...maintenanceInspection("permission_needed").routes] });
+    const operations = createRelevanceAuthorizationOperations({ get } as unknown as TrustedRouteClient);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(operations.inspectRelevanceMaintenanceAuthorizations({
+        sourcePluginId: SOURCE_PLUGIN_ID,
+      })).rejects.toThrow("Relevance maintenance authorization source changed.");
+    }
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  test("rejects malformed source filters before transport", async () => {
+    const get = vi.fn<TrustedRouteClient["get"]>();
+    const operations = createRelevanceAuthorizationOperations({ get } as unknown as TrustedRouteClient);
+    for (const sourcePluginId of ["", " ai.example.records", "ai.example.records?all=true", "x".repeat(256), null]) {
+      await expect(operations.inspectRelevanceMaintenanceAuthorizations({
+        sourcePluginId: sourcePluginId as string,
+      })).rejects.toBeInstanceOf(TypeError);
+    }
+    expect(get).not.toHaveBeenCalled();
+  });
+
   test("reads and mutates the separate focus-free maintenance authority", async () => {
     const get = vi
       .fn<TrustedRouteClient["get"]>()

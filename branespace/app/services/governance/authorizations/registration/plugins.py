@@ -9,10 +9,6 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-)
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
@@ -151,18 +147,12 @@ def current_registration_manifest(
         raise PluginRegistrationUnavailable
     if database is not None:
         raise PluginRegistrationUnavailable
-    lifecycle = storage.lifecycle
-    events = storage.events
+    facts = storage.lifecycle.current_activation_facts(plugin_ids=(plugin_id,))
     activated = currently_activated_plugin_manifests(
-        lifecycle_records=lifecycle.list_records(),
+        lifecycle_records=tuple(item.lifecycle for item in facts),
         activation_candidates=discover_activation_manifest_candidates(discovery),
         activation_statuses=activation_statuses_from_events(
-            events.list_events_by_type(
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                )
-            ),
+            item.activation_event for item in facts if item.activation_event is not None
         ),
     )
     return _registration_manifest_from_activated(

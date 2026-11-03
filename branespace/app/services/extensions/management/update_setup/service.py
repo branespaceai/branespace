@@ -6,10 +6,13 @@ from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agents.routing_profiles.authority import (
     require_binding_matches_record,
     routing_grant_states,
-    routing_profile_grant_requests,
 )
-from branespace.app.services.agents.routing_profiles.candidates import resolve_routing_candidates
+from branespace.app.services.agents.routing_profiles.candidates import (
+    resolve_conversation_companion,
+    resolve_routing_candidates,
+)
 from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
+from branespace.app.services.agents.routing_profiles.reviews import routing_review_requirements
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 from branespace.app.services.agents.runs.core.model_authority import (
     AgentRunModelAuthorityRejected,
@@ -24,7 +27,13 @@ from branespace.app.services.extensions.management.settings.commands import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_FAMILY
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+    sequential_preset_family,
+)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
@@ -153,6 +162,8 @@ class UpdateSetupInspection:
         selected_routers, router_destinations = [], set()
         for record in routers:
             deps = {record.document.router_plugin_id}
+            if record.document.compaction_provider_plugin_id is not None:
+                deps.add(record.document.compaction_provider_plugin_id)
             destinations = set()
             for candidate in record.document.candidates:
                 identity = (candidate.family, candidate.preset_id)
@@ -341,7 +352,54 @@ class UpdateSetupInspection:
         return rows, edges
 
     def _basic(self, record):
+        return self._model_profile(record)
+
+    def model_authority_selection(self, record, *, native=False):
+        """Exact saved text-only selections for the existing model authority owner."""
         doc = record.document
+        selection = dict(
+            agent_provider_id=doc.agent_provider_id,
+            expected_agent_provider_plugin_id=doc.agent_provider_plugin_id,
+            model_provider_id=doc.model_provider_id,
+            expected_model_provider_plugin_id=doc.model_provider_plugin_id,
+            model_id=doc.model_id,
+            preset_id=record.preset_id,
+            expected_preset_revision=record.revision,
+            execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+        )
+        if not native:
+            return selection
+        if sequential_preset_family(doc) != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
+            raise AgentRunModelAuthorityRejected("Saved native Agent family is unavailable.")
+        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            current = session.agent_profile_presets.get(record.preset_id)
+            if current != record:
+                raise AgentRunModelAuthorityRejected("Saved native Agent changed.")
+            companion = resolve_conversation_companion(record, session.presets).document
+        selection.update(
+            execution_profile=AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+            conversation_authority_agent_provider_id=companion.agent_provider_id,
+            expected_conversation_authority_agent_provider_plugin_id=companion.agent_provider_plugin_id,
+            **{
+                name: getattr(doc, name)
+                for name in (
+                    "memory_mode",
+                    "memory_plugin_id",
+                    "memory_recall_provider_id",
+                    "memory_observe_provider_id",
+                    "memory_scope_id",
+                    "image_generation_provider_id",
+                    "image_generation_provider_plugin_id",
+                    "image_generation_model_id",
+                    "web_search_provider_id",
+                    "web_search_provider_plugin_id",
+                    "web_search_model_id",
+                )
+            },
+        )
+        return selection
+
+    def _model_profile(self, record, *, native=False):
         try:
             result = inspect_agent_run_model_authority(
                 storage_provider=self.storage_provider,
@@ -349,24 +407,24 @@ class UpdateSetupInspection:
                 runtime_snapshot=self.mounted,
                 plugin_source_roots=self.roots,
                 command_origin="local.http",
-                agent_provider_id=doc.agent_provider_id,
-                expected_agent_provider_plugin_id=doc.agent_provider_plugin_id,
-                model_provider_id=doc.model_provider_id,
-                expected_model_provider_plugin_id=doc.model_provider_plugin_id,
-                model_id=doc.model_id,
-                execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+                **self.model_authority_selection(record, native=native),
             )
             return (
                 ("ready", None)
                 if result.conjunction_active
                 else ("permissions", "permissions_required")
             )
-        except AgentRunModelAuthorityRejected:
+        except AgentRunModelAuthorityRejected, RoutingProfileConflict:
             return "profile_review", "profile_binding_changed"
         except Exception:
             return "unavailable", "review_required"
 
     def _agent(self, record, allowance, lifetime, surface):
+        if (
+            sequential_preset_family(record.document)
+            != SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
+        ):
+            return self._model_profile(record, native=True)
         if self.reviews is None or allowance is None or lifetime is None:
             return "unavailable", "review_required"
         try:
@@ -399,11 +457,11 @@ class UpdateSetupInspection:
                 resolve_routing_candidates(record.document.candidates, session=session)
             binding = profiles.binding(record.document.router_provider_id)
             require_binding_matches_record(record, binding)
-            requests = routing_profile_grant_requests(record=record, binding=binding)
             binding.require_runtime_current(self.home, self.roots)
             with profiles.read() as session:
                 resolve_routing_candidates(record.document.candidates, session=session)
                 binding.require_session_current(session)
+                requests, _, _, _ = routing_review_requirements(record, binding, session)
                 states = routing_grant_states(session.scoped_permissions, requests)
             ready = all(grant is not None and grant.status.value == "active" for grant, _ in states)
             return ("ready", None) if ready else ("permissions", "permissions_required")

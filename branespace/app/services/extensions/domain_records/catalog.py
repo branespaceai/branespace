@@ -93,6 +93,11 @@ def _list_activated_domain_record_types_from_sources(
         activation_candidates=activation_candidates,
         activation_statuses=activation_statuses,
     )
+    return domain_record_types_from_activated(activated)
+
+
+def domain_record_types_from_activated(activated) -> tuple[ActivatedDomainRecordType, ...]:
+    """Project the host's already-checked activation facts; perform no storage reads."""
     records: list[ActivatedDomainRecordType] = []
     for plugin in activated:
         authority_digest = (

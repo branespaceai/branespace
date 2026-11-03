@@ -26,7 +26,7 @@ def register_managed_node_parsers(actions, *, add_home_argument):
         command.set_defaults(func=run_managed_node)
 
 
-def run_managed_node(args):
+def run_managed_node(args, *, storage_provider=None):
     try:
         from branespace.app.services.governance.identity.local_nodes import (
             LocalNodeBindingOutcomeUnknown,
@@ -40,6 +40,7 @@ def run_managed_node(args):
     try:
         common = {
             "home": resolve_home(args.home),
+            "storage_provider": storage_provider,
             "context_id": args.context,
             "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
         }

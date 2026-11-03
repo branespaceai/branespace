@@ -206,7 +206,7 @@ class PackageOwnerPeerTests(NativeApplicationGuardFixture, unittest.TestCase):
         super().setUpClass()
         source = Path(cls.build.name) / "package-files-probe.cpp"
         source.write_text(r"""
-#include "homebrew/files.hpp"
+#include "homebrew/native/files.hpp"
 #include <iostream>
 int main(int argc, char **argv) {
     namespace files = branespace::package_macos;
@@ -567,18 +567,7 @@ int main(int argc, char **argv) {
 }
 """)
         executable = self.root / "journal-probe"
-        objects = sorted(
-            path
-            for path in Path(self.build.name).glob("*.o")
-            if path.name
-            not in {
-                "transaction.o",
-                "manager_session.o",
-                "files.o",
-                "replacement.o",
-                "authentication.o",
-            }
-        )
+        objects = [path for path in self.c_objects if Path(path).stem != "transaction"]
         subprocess.run(
             [
                 "/usr/bin/cc",
@@ -677,8 +666,12 @@ int main(int argc, char **argv) {
         marker = self.root / "unexpected-python"
         runtime = self.resources / "runtime/bin/python3.14"
         runtime.write_text("#!/bin/sh\nprintf called > " + shlex.quote(str(marker)) + "\n")
-        for role in ("update", "repair", "retirement"):
-            option = "--branespace-package-owner-" + role
+        for option in (
+            "--branespace-package-owner-update",
+            "--branespace-package-owner-repair",
+            "--branespace-package-owner-retirement",
+            "--branespace-homebrew-owner",
+        ):
             for name in ("BranespaceCLI", "Branespace"):
                 for extra in ([], ["unexpected"]):
                     arguments = [str(self.binaries / name), option, *extra]
@@ -701,12 +694,16 @@ int main(int argc, char **argv) {
 
     def test_python_entry_independently_refuses_an_ordinary_socket_parent(self):
         source = Path(__file__).resolve().parents[4]
-        for module, role in (("direct_update", "update"), ("updates", "retirement")):
+        for module, function, arguments in (
+            ("direct_update", "_package_owner_update_main", "['--package-owner-update']"),
+            ("updates", "_package_owner_retirement_main", "['--package-owner-retirement']"),
+            ("homebrew.worker", "main", "[]"),
+        ):
             script = (
                 f"import sys;sys.path.insert(0,{str(source)!r});"
-                f"from branespace.app.runtime.custody.{module} import _package_owner_{role}_main;"
-                f"sys.argv=['fixture','--package-owner-{role}',sys.argv[1]];"
-                f"raise SystemExit(_package_owner_{role}_main())"
+                f"from branespace.app.runtime.custody.{module} import {function};"
+                f"sys.argv=['fixture',*{arguments},sys.argv[1]];"
+                f"raise SystemExit({function}())"
             )
             parent, child = socket.socketpair()
             with parent, child:
@@ -727,7 +724,7 @@ class PackageAuthenticationTests(NativeApplicationGuardFixture, unittest.TestCas
         super().setUpClass()
         source = Path(cls.build.name) / "authentication-probe.cpp"
         source.write_text(r"""
-#include "homebrew/authentication.cpp"
+#include "homebrew/native/authentication.cpp"
 #include <iostream>
 int main(int argc, char **argv) {
     using namespace branespace::package_macos;

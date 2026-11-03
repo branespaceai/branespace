@@ -5,6 +5,7 @@ from functools import wraps
 
 from branespace.data_layer.sqlite.transactions.admission import defer_unstarted_write
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.phase import repository_write
 
 
 def queued_coordination_write(method=None, *, defer_busy=False):
@@ -27,6 +28,8 @@ def queued_coordination_write(method=None, *, defer_busy=False):
             if connection.in_transaction
             else SQLiteUnitOfWork(connection).transaction(),
         ):
-            return method(store, *args, **kwargs)
+            scope = None if store._transactions is None else store._transactions._scope
+            with repository_write(store, scope):
+                return method(store, *args, **kwargs)
 
     return wrapped

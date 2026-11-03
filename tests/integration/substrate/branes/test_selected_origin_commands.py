@@ -92,6 +92,7 @@ class OriginCommandContract:
         prepared = prepare_managed_context(
             **common, action="join", configuration=self.configuration
         )
+        self.addCleanup(prepared.close)
         return complete_managed_context(
             home=self.home, command_origin="local.cli", prepared=prepared, remote_scope=self.remote
         )
@@ -144,6 +145,7 @@ class OriginCommandContract:
         prepared = prepare_managed_context(
             **self.common, action="join", configuration=self.configuration
         )
+        self.addCleanup(prepared.close)
         with patch(
             "branespace.app.services.governance.identity.storage.select_core_storage",
             side_effect=AssertionError("Prepared provider must remain selected"),
@@ -157,7 +159,9 @@ class OriginCommandContract:
         self.assertEqual(joined.local_principal_id, self.local.principal_id)
         foreign = self.home / "other"
         initialize_selected_core(foreign)
-        other = select_core_storage(foreign).conversation_storage()
+        selected = select_core_storage(foreign)
+        self.addCleanup(selected.close)
+        other = selected.conversation_storage()
         for changed in (replace(prepared, _storage_provider=other), prepared):
             with (
                 self.subTest(foreign_provider=changed is not prepared),
@@ -295,7 +299,9 @@ class SQLiteOriginCommandTests(OriginCommandContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
         self.setup_commands()
 
 

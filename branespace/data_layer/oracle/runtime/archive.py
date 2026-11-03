@@ -347,7 +347,7 @@ class _Pump:
             # also excludes account metadata and unrelated schema-level objects.
             cursor.callproc(
                 "DBMS_DATAPUMP.METADATA_FILTER",
-                [handle, "INCLUDE_PATH_EXPR", "IN ('TABLE','VIEW')"],
+                [handle, "INCLUDE_PATH_EXPR", "IN ('TABLE','VIEW','FUNCTION','PROCEDURE')"],
             )
             if source_schema is not None:
                 cursor.callproc(
@@ -697,6 +697,9 @@ class PreparedNativeReplacement:
             for table in self._current_catalog["tables"]:
                 self._require_open()
                 execute(connection, "DROP TABLE " + identifier(table["table_name"]) + " PURGE")
+            # The projection source virtual column depends on its pure routine.
+            phase = "remove_routines"
+            drop_fact_routines(connection, self._current_catalog, self._require_open)
             phase = "native_import"
             with _native_connection(
                 self._lease._namespace._operator, namespace_required=False
@@ -901,10 +904,15 @@ def prepare_replacement(
 def compile_recovered_schema(connection, require_current):
     """Ask Oracle to resolve restored dependencies without rewriting their source."""
     require_current()
+    from branespace.data_layer.oracle.runtime.privileges import CORE_FACT_ROUTINES
+
     invalid_sql = "SELECT object_name,object_type FROM user_objects WHERE status='INVALID'"
     invalid = rows(connection, invalid_sql)
     if any(
-        item["object_type"] not in {"VIEW", "TRIGGER"}
+        (
+            item["object_type"] not in {"VIEW", "TRIGGER"}
+            and (item["object_name"], item["object_type"]) not in CORE_FACT_ROUTINES
+        )
         or (item["object_type"] == "VIEW" and item["object_name"] not in _VIEWS)
         for item in invalid
     ):
@@ -918,6 +926,18 @@ def compile_recovered_schema(connection, require_current):
         require_current()
         if rows(connection, invalid_sql):
             raise CoreStorageUnavailable("Oracle restored objects could not be recompiled.")
+
+
+def drop_fact_routines(connection, catalog, require_current):
+    """Remove only exact routines from an already-admitted replacement catalog."""
+    from branespace.data_layer.oracle.runtime.privileges import fact_routine_inventory
+
+    routines = {(item["name"], item["type"]) for item in catalog.get("routines", ())}
+    if routines != fact_routine_inventory(catalog.get("tables", ()), catalog.get("columns", ())):
+        raise CoreStorageUnavailable("Oracle replacement routine inventory differs.")
+    for name, kind in sorted(routines, reverse=True):
+        require_current()
+        execute(connection, "DROP " + kind + " " + identifier(name))
 
 
 def restore_identity_counters(connection, metadata, require_current):

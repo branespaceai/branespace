@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from branespace.data_layer.authorization_journal.resource_custody import (
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     OAuthResourceUseUnavailable,
     require_idle_resource_uses,
@@ -151,34 +151,16 @@ def resource_uses(database, transactions, binding_digest):
 
 
 def require_recipient_current(database, transactions, binding_digest):
+    """Read the incrementally maintained denial facts, not every resource history."""
     with _snapshot(database, transactions):
-        rows = native_rows(
+        rejection = native_row(
             database,
-            (
-                "SELECT * FROM events WHERE event_type = %(1)s AND ((CASE WHEN "
-                "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, "
-                "'$.authorization_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
-                "THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.authorization_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 "
-                "THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, "
-                "'$.authorization_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
-                "THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.authorization_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = "
-                "%(2)s ORDER BY sequence LIMIT 1"
-            ),
-            (RECIPIENT_ACCEPTANCE_EVENTS[1], binding_digest),
+            "SELECT source_event_id FROM oauth_recipient_rejections "
+            "WHERE binding_digest = %(1)s LIMIT 1",
+            (binding_digest,),
         )
-        for row in rows:
-            event = _event(row)
-            operation = MySQLToolInvocationStore(database, transactions=transactions).get(
-                event.payload.get("invocation_id")
-            )
-            require_rejection_receipt(operation, event)
+        if rejection is not None:
             raise OAuthResourceUseUnavailable
-        for kind, operation in resource_uses(database, transactions, binding_digest):
-            fact = operation.terminal_fact if kind == "catalog" else operation.settlement
-            if fact is not None and fact.get("diagnostic_code") == "credential_reflection_blocked":
-                raise OAuthResourceUseUnavailable
 
 
 def _receipts(database, event_type, invocation_id):
@@ -289,6 +271,18 @@ def close_tool_credential_custody(
 
 
 def require_resources_idle(database, transactions, binding_digest, *, replacement=False):
+    """Read current custody facts; full resource history remains an explicit audit."""
+    from branespace.data_layer.authorization_journal.resource.current_query import (
+        current_idle_facts,
+    )
+
+    with _snapshot(database, transactions):
+        current_idle_facts(database, binding_digest, dialect="mysql").require_idle(
+            replacement=replacement
+        )
+
+
+def audit_resource_uses_idle(database, transactions, binding_digest, *, replacement=False):
     with _snapshot(database, transactions):
         require_idle_resource_uses(
             resource_uses(database, transactions, binding_digest),
@@ -374,7 +368,7 @@ def _resource_reservation_state(
 
 
 def _require_dispatch_before_disconnect(database, transactions, snapshot, value, kind):
-    from branespace.data_layer.authorization_journal.disconnect import REQUESTED
+    from branespace.data_layer.authorization_journal.ceremony.commands.disconnect import REQUESTED
 
     if kind == "catalog":
         key, event_type = ("operation_id", CATALOG_EVENTS[1])

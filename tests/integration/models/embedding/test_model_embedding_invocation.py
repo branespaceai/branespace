@@ -206,6 +206,46 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
                 ),
             )
 
+    def test_owned_admission_runtime_stays_live_through_trace_and_late_close_failure(self):
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+        from branespace.app.services.extensions.runtime.loading import lifetime
+        from branespace.app.services.governance.capabilities.admissions import queries
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            loaded, closed = [], []
+            original_load = queries.load_plugin_runtime_providers
+            original_close = PluginRuntimeLoadingResult.close
+
+            def load(**inputs):
+                runtime = original_load(**inputs)
+                loaded.append(runtime)
+                return runtime
+
+            def close(runtime):
+                if any(runtime is current for current in loaded):
+                    self.assertIn(
+                        "kernel.capability.invocation.traced",
+                        [event.event_type for event in all_events(fixture)],
+                    )
+                    closed.append(runtime)
+                original_close(runtime)
+                if any(runtime is current for current in loaded):
+                    raise RuntimeError("synthetic late runtime close failure")
+
+            with (
+                patch.object(queries, "load_plugin_runtime_providers", side_effect=load),
+                patch.object(PluginRuntimeLoadingResult, "close", new=close),
+                patch.object(lifetime, "report_storage_cleanup_failure") as warning,
+            ):
+                result = invoke_embedding(fixture, model_embedding_request("fixture"))
+            self.assertEqual(result.invocation_result.invocation_state, "succeeded", result)
+            self.assertEqual(result.trace_state, "recorded", result)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(closed, loaded)
+            warning.assert_called_once_with()
+
     def test_model_inference_scope_cannot_authorize_embedding(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_model_embedding_fixture(Path(tmpdir))

@@ -63,11 +63,12 @@ def inspect_capability_route(
 
     app_home = resolve_home(home)
     try:
-        runtime_result = load_plugin_runtime_providers(
+        with load_plugin_runtime_providers(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             storage_provider=storage_provider,
-        )
+        ) as runtime_result:
+            pass
     except CoreStorageUnavailable, PluginConfigurationStorageError:
         return unavailable_result(
             app_home=app_home,

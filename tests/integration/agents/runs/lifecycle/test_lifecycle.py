@@ -193,3 +193,98 @@ class AgentRunLifecycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentInvocationStorageOwnershipTests(unittest.TestCase):
+    def test_owned_runtime_closes_after_durable_terminal_and_preserves_late_close_failure(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.agents.runs.core import invocation
+        from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+        from branespace.app.services.extensions.runtime.loading import lifetime
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+        from tests.support.plugins import lifecycle as fixture
+
+        for close_fails in (False, True):
+            with self.subTest(close_fails=close_fails), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                source = root / "plugins"
+                fixture.write_fixture_plugins(source, behavior="success")
+                home = fixture.initialized_home(root)
+                fixture.activate_fixture_plugins(home, source)
+                fixture.grant_fixture_authority(home, source)
+                loaded, closed = [], []
+                original_load = invocation.load_plugin_runtime_providers
+                original_close = PluginRuntimeLoadingResult.close
+
+                def load(original_load=original_load, loaded=loaded, **inputs):
+                    runtime = original_load(**inputs)
+                    loaded.append(runtime)
+                    return runtime
+
+                def close(
+                    runtime, loaded=loaded, home=home, closed=closed,
+                    original_close=original_close, close_fails=close_fails,
+                ):
+                    if any(runtime is current for current in loaded):
+                        with closing(connect_database(database_path(home))) as connection:
+                            types = [event.event_type for event in SQLiteEventStore(connection).list_events()]
+                        self.assertIn("kernel.capability.invocation.traced", types)
+                        closed.append(runtime)
+                    original_close(runtime)
+                    if close_fails and any(runtime is current for current in loaded):
+                        raise RuntimeError("synthetic late runtime closure failure")
+
+                with (
+                    patch.object(invocation, "load_plugin_runtime_providers", side_effect=load),
+                    patch.object(PluginRuntimeLoadingResult, "close", new=close),
+                    patch.object(lifetime, "report_storage_cleanup_failure") as warning,
+                ):
+                    result = fixture.invoke_fixture(home, source)
+                self.assertEqual(result.invocation_state, "succeeded", result)
+                self.assertEqual(len(loaded), 1)
+                self.assertEqual(closed, loaded)
+                self.assertEqual(warning.call_count, int(close_fails))
+                with (
+                    self.assertRaises((ConversationStorageError, RuntimeError)),
+                    loaded[0]._publication_metadata.storage_provider.session(),
+                ):
+                    pass
+
+    def test_injected_runtime_survives_the_whole_command(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.agents.runs.core.commands import invoke_agent_run
+        from branespace.app.services.extensions.runtime import (
+            PluginRuntimeLoadingResult,
+            load_plugin_runtime_providers,
+        )
+        from tests.support.plugins import lifecycle as fixture
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root, source = Path(tmpdir), Path(tmpdir) / "plugins"
+            fixture.write_fixture_plugins(source, behavior="success")
+            home = fixture.initialized_home(root)
+            fixture.activate_fixture_plugins(home, source)
+            fixture.grant_fixture_authority(home, source)
+            with load_plugin_runtime_providers(home=home, plugin_source_roots=(source,)) as runtime:
+                original_close = PluginRuntimeLoadingResult.close
+                closed = []
+
+                def close(current):
+                    closed.append(current)
+                    original_close(current)
+
+                with patch.object(PluginRuntimeLoadingResult, "close", new=close):
+                    result = invoke_agent_run(
+                        home=home, caller_plugin_id=fixture.CALLER_PLUGIN_ID,
+                        request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "fixture"}]},
+                        agent_provider_id=fixture.AGENT_PROVIDER_ID,
+                        model_provider_id=fixture.MODEL_PROVIDER_ID, model_id=fixture.MODEL_ID,
+                        command_origin=fixture.LOCAL_CLI_COMMAND_ORIGIN,
+                        plugin_source_roots=(source,), runtime_loading_result=runtime,
+                    )
+                self.assertEqual(result.invocation_state, "succeeded", result)
+                self.assertFalse(any(current is runtime for current in closed))
+                with runtime._publication_metadata.storage_provider.session(readonly=True) as session:
+                    self.assertTrue(session.events.list_events())

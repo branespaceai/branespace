@@ -11,7 +11,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.plugins import sources as source_queries
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.extensions.management.lifecycle import queries as lifecycle_queries
 from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,
@@ -68,7 +70,7 @@ def _count_discoveries():
         return discover_source_plugins(roots)
 
     with ExitStack() as stack:
-        for module in (currentness, preparation, queries):
+        for module in (currentness, preparation, queries, source_queries):
             if hasattr(module, "discover_source_plugins"):
                 stack.enter_context(patch.object(module, "discover_source_plugins", discover))
         yield roots_seen
@@ -165,9 +167,53 @@ def _measure_boundary_counts(root):
 
 
 class MemorySourceDiscoveryReuseTests(unittest.TestCase):
+    def test_database_evidence_reads_only_selected_activation_despite_catalog_growth(self):
+        from branespace.app.runtime.storage.selection import (
+            initialize_selected_core,
+            select_core_storage,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home = root / ".branespace"
+        initialize_selected_core(home)
+        selected = self.enterContext(select_core_storage(home))
+        fixture = self.enterContext(MemoryDatabaseFacetFixture(
+            root, storage_provider=selected.conversation_storage(),
+        ))
+        provider = fixture.add_provider("selected_evidence")
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        original = lifecycle_queries.configuration_facts_for_session
+        observed = []
+
+        def acquire(*args, **kwargs):
+            with meter.measure(f"selected_activation_{len(observed)}"):
+                result = original(*args, **kwargs)
+            observed.append(result)
+            return result
+
+        for count in (1, 4):
+            if count > 1:
+                for index in range(count - 1):
+                    fixture.add_provider(f"unrelated_evidence_{index}")
+            mounted = fixture.mount()
+            with meter.enabled(), patch.object(lifecycle_queries, "configuration_facts_for_session", acquire):
+                fixture.prepare(mounted, provider)
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(len(observed), 2)
+        for lifecycle, _ in observed:
+            self.assertEqual(tuple(record.plugin_id for record in lifecycle), (provider.plugin_id,))
+        counts = [report["windows"][f"selected_activation_{i}"]["product"]["execute"]
+                  for i in range(2)]
+        self.assertGreater(counts[0], 0)
+        self.assertEqual(counts[0], counts[1])
+
     def _database_preparation(self, suffix="release_reuse", *, published=True):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        fixture = MemoryDatabaseFacetFixture(root)
+        fixture = self.enterContext(MemoryDatabaseFacetFixture(root))
         provider = fixture.add_provider(suffix)
         mounted = fixture.mount()
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
@@ -402,8 +448,9 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         self.assertEqual(facts.call_count, 3)
 
     def test_unreadable_publication_evidence_never_retains_positive_currentness(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture, model_log = _build_dependency_fixture(Path(tmpdir))
+            resources.enter_context(fixture.runtime)
             _, recall = _dependent_selections(fixture)
             prepared = _prepare(fixture, recall, "recall")
             with (
@@ -442,8 +489,9 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             )
 
     def test_source_edits_remain_inert_but_selected_publication_invalidates(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture, model_log = _build_dependency_fixture(Path(tmpdir))
+            resources.enter_context(fixture.runtime)
             observe, _ = _dependent_selections(fixture)
             kwargs = _prepare(fixture, observe, "observe")
             path = fixture.source_root / "memory_plan_provider_1" / "plugin.json"
@@ -507,8 +555,9 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             self.assertEqual(_model_call_count(model_log), 0)
 
     def test_preparation_rejects_substituted_host_without_source_discovery(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture, _ = _build_dependency_fixture(Path(tmpdir))
+            resources.enter_context(fixture.runtime)
             _, recall = _dependent_selections(fixture)
             prepared = _prepare(fixture, recall, "recall")
             prepared["plugin_source_roots"] = (Path(tmpdir) / "unrelated",)

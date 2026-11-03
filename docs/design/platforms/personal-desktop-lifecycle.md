@@ -5,6 +5,219 @@ the bounded personal desktop startup amendment; ADR-164 retains child recovery
 and settlement, and ADR-174 retains managed-service authority. This document is
 an implementation plan, not additional architecture authority.
 
+## Current Homebrew direction — 2026-10-26
+
+The owner rejected any dependency on changing upstream Homebrew. The private
+patch and submission draft below are withdrawn, not pending publication.
+Branespace must adapt its own installation lifecycle to released stock Homebrew.
+
+The local mismatch is concrete: package retirement removes startup selections
+and active registrations before deleting the application; the replacement
+installer then either requires the old application or rejects the retained
+removal history as an invalid first install. Updating does not inherently require
+the old service to remain running. It requires its instance selections, identity
+and prior-running state to survive a controlled stop.
+
+Released [Homebrew 7.0.10](https://github.com/Homebrew/brew/releases/tag/7.0.10)
+already provides a documented private `{{temp}}` directory shared by the phases
+of one upgrade/reinstall, removed on success and retained on failure. A separate
+uninstall followed by install does not share it. This was verified in the tagged
+source, not inferred from unreleased main. It offers a transport for a bounded
+Branespace handoff through supported declarative steps; it is not itself proof
+of authority, settlement or successful recovery.
+Use 7.0.10 as the verified minimum for this route; an older or unsupported
+environment must refuse before stopping services and explain how to update Brew.
+
+The owner-approved local implementation is:
+
+1. Before removing any service, capture each user's exact private selection and
+   prior-running state. Reuse existing settlement and native removal checks;
+   busy or unreachable owners postpone before mutation. Retain only minimal
+   operational references and digests in the protected shared checkpoint.
+2. Stop and unregister the services, preserving instance data, installation
+   identity and browser bindings. Carry only a reference to the protected
+   checkpoint through the current Homebrew operation. Do not copy credentials,
+   database contents or executable commands into Homebrew's temporary directory.
+3. The new authenticated native installer distinguishes a completed removal
+   with an exact operation-bound handoff from a first install or incomplete
+   removal. It uses a new ordinary-account worker and the existing storage
+   admission/backup rules to recreate registrations and restart only previously
+   running instances. It cannot depend on an executable in the removed app.
+4. Explicit uninstall ends with no active services. A later unrelated install
+   cannot consume an old handoff or automatically revive background execution.
+   One-use consumption, the initiating operation's lifetime, changed inventories
+   and copied/stale tickets require native validation, not filename existence.
+   The first accepted candidate binds the checkpoint to its exact selection
+   before any storage mutation; an old-generation rollback hook cannot rebind it.
+5. Failed or uncertain transitions retain inspectable recovery. Neither a
+   retained temp directory nor Homebrew restoring old files authorizes replay,
+   database rollback or clearing an existing attention hold.
+
+The accepted ADR-162 amendment records one bounded ordering change:
+Homebrew downloads the candidate before removing old artifacts, but stages it
+and runs the new install steps afterward. Branespace's full native candidate and
+storage checks would therefore follow the settled service pause. Those checks
+must still precede database mutation and resumed service. New native helpers
+must themselves be authenticated before execution, using the existing bootstrap.
+A rejected candidate can leave the instance stopped for explicit recovery.
+ADR-164 settlement and ADR-175 storage authority remain unchanged. This implementation plan remains non-authoritative; ADR-162 owns the decision.
+The work is R&D, not release qualification or cask publication.
+
+The inert real-command rehearsal passed four observations on pristine released
+7.0.10 (`8f10429b56be28a25032b87463fffc95e556b5bc`), with its required portable
+Ruby `4.0.7_1`: upgrade handoff, same-version reinstall handoff, absence of a
+handoff across separate uninstall/install commands, and retained temporary state
+after a controlled postflight failure. Successful operations cleaned their temp
+directories. No Homebrew patch, real Branespace service or database was involved.
+
+The failure also demonstrated that Homebrew can restore the old package and
+rerun its postflight with the **same** ticket. This is a concrete regression case
+for the candidate-bound checkpoint, not automatic rollback authority. Evidence
+and command exit codes are under
+`/private/tmp/branespace-stock-temp-handoff-observation-20261026-run3`; the
+reproduction script is `/private/tmp/branespace-stock-temp-handoff-20261026.py`.
+The private execution prefix/cache were removed; failure evidence was retained.
+The owner's installed Homebrew remained unchanged.
+
+The source implementation now connects these stock hooks through
+`tools/web_shell/homebrew/delivery/cask.py`, the existing signed native bootstrap,
+`tools/web_shell/homebrew/native/handoff*.cpp`, and the ordinary-account worker
+under `branespace/app/runtime/custody/homebrew/`. The cask uses `stage_only` with
+declarative uninstall/install steps so application replacement remains under
+Branespace's existing file guard. `macos_installer.py --homebrew-cask` renders a
+private recipe from exact selected image/helper inputs; it does not publish one.
+
+The worker reuses retirement settlement, storage admission, backup and recovery
+implementations. Private checkpoints preserve installation identity, selections
+and running state across removal. Startup fences survive process restart. The
+native checkpoint retains a root-owned `Finish update.command` and helper outside
+the application, including when the app is absent. A rejected candidate may
+restore the old release only after the old runtime proves unchanged, usable
+storage; advanced or uncertain storage remains held for inspection. The original
+candidate binding survives this restoration. Recovery refuses conflicting private
+fences instead of replacing them. Separate uninstall/install does not start prior
+services. Neither ordinary cask `quit:` nor forceful termination replaces settlement.
+
+Focused R&D verification on 2026-10-26:
+
+- Five `HomebrewStorageAdmissionTests` exercised real disposable SQLite admission,
+  lost acknowledgement without maintenance replay, unapproved schema refusal,
+  unchanged-storage restoration and refusal after storage advanced. Sixteen
+  `test_homebrew_handoff` tests cover private journals, candidate binding, fences,
+  selection publication, stopped/running restoration and startup ordering. Native
+  service and database ports are substituted in the latter workflow tests.
+- Three cask tests validate rendered Ruby/Bash and supported hook/authentication
+  boundaries. The moved bootstrap tests, the image-capture tests (12 passed, two
+  root-only cases skipped), focused desktop regression tests and the new native
+  peer refusals pass. A C-only test probe was corrected to link only C objects.
+  Sandbox-blocked launchd/host checks passed in focused unsandboxed reruns.
+- The complete native fixture compiles Swift/C/C++; new C++ sources also pass
+  `-Wall -Wextra -Werror` syntax checks. Repository architecture checks and the
+  skill structure checker pass for the eight affected implementation/tool/test
+  scopes. Only the owner's exact custody-directory exception is used there.
+
+Exact command outputs are retained under `/private/tmp/branespace-homebrew-`
+with suffixes `focused-final.log`, `authority-final.log`, `fixtures-final.log`,
+`regression-final.log`, `host-checks-final.log`, `image-checks-final.log`, and
+`architecture-final.log`. The regression log retains the original sandbox/linker
+failures; the focused rerun logs record their resolution. These are local R&D
+observations, not canonical release evidence.
+
+The disposable privileged rehearsal is prepared by:
+
+```sh
+.venv/bin/python -B -m tools.web_shell.homebrew.experiments.native_handoff --prepare-only
+.venv/bin/python -B -m tools.web_shell.homebrew.experiments.native_handoff --run --prepared <reported-evidence-directory>
+```
+
+The second command requires ordinary Terminal administrator authentication.
+It creates a unique root-owned `/private/tmp` fixture with zero private consumers;
+it covers first install, upgrade, reinstall, bound rollback refusal/explicit repair
+and unrelated uninstall/install. It preserves failure logs and cleans only its own
+fixture on success. It neither installs Branespace nor changes the owner's Homebrew.
+
+The owner's first privileged run on 2026-10-26 failed before first installation:
+the rehearsal placed its helper in a `0755` directory, while the existing native
+image check requires its immediate holder to be `0700`. Evidence remains in
+`/private/tmp/branespace-homebrew-native-evidence-iw9rw5lr` and its root fixture
+`/private/tmp/branespace-homebrew-native-fixture-cb21c456-202f-4bd0-ae34-a4cbe75569ea`.
+The same mismatch was found in the production recovery helper's placement. Both
+now use a dedicated private `native/` holder, while `Finish update.command` remains
+readable outside that holder. The native security check is unchanged.
+
+`python -B -m unittest tools.web_shell.homebrew.tests.test_native_handoff
+tools.web_shell.homebrew.tests.test_cask` passes five focused tests. The new real
+native image-check regression reproduced the failure before the correction,
+accepts the corrected fixture layout, and still refuses a public helper holder.
+It also verifies that a retry cannot overwrite prior failure evidence. The
+rehearsal now invokes the retained recovery command instead of the bootstrap
+helper for recovery, and reports native diagnostics directly. Ruff, structure
+checks and a fresh full native build pass.
+
+The owner's corrected privileged run passed on 2026-10-26:
+
+```sh
+.venv/bin/python -B -m tools.web_shell.homebrew.experiments.native_handoff \
+  --run --prepared /private/tmp/branespace-homebrew-native-evidence-2jiiiwxr
+```
+
+`result.json` and `commands.jsonl` confirm all five observations: first install,
+same-command upgrade, same-version reinstall, bound rollback refusal followed by
+the retained recovery command, and separate uninstall/fresh install. Successful
+cleanup of `/private/tmp/branespace-homebrew-native-fixture-b81b647a-9615-4cde-a1eb-3617f665a627`
+was independently read back. The failed first attempt remains intact.
+This verifies the privileged native file/handoff protocol with zero private
+consumers and synthetic unsigned application inputs. A composed running/stopped
+multi-user application rehearsal, signed cask lifecycle and release qualification
+remain unrun; this result does not establish those outcomes or a shipped tap.
+
+## Homebrew upstream investigation — 2026-10-25 (withdrawn)
+
+The owner reopened Homebrew work after the completed 2026-10-24 lifecycle goal.
+The first milestone is a supported distinction between upgrade/reinstall and
+explicit removal. Homebrew distribution is still unavailable; reopening R&D does
+not qualify or publish a cask. The historical closeout scope below remains the
+record of the earlier goal, not a prohibition on this follow-up.
+
+Current Homebrew/brew `8d799352d3ff25e726867ce3a8c989461df25ab2` was fetched into
+an isolated checkout. Stock real-command observation again produced
+`install 1 missing → remove 1 1 → install 2 missing` with inert vendor scripts.
+The existing opt-in `run_on_upgrade: false` proposal was refreshed against that
+revision. Its two exact script/early-script regression examples failed before
+the implementation and passed afterward. `./bin/brew lgtm` and
+`./bin/brew lgtm --online` passed global type checking, style and the two affected
+RSpec files, including twelve added cases. Documentation lint, the Jekyll build,
+link checks, documentation style and Vale prose checks also passed using isolated
+dependencies. The Homebrew harness directory passed the repository structure
+check with fifteen entries and no exceptions.
+
+The existing proposal runner passed all eight real-command observations with
+portable Ruby 4.0.9: busy refusal before replacement, idle upgrade, reinstall,
+refused and forced removal, successful explicit removal retry, uncertain
+replacement and separate simulated repair. Installed JSON receipts preserved
+the removal handler and did not replay the old installer. These fixtures exercise
+package-manager ordering and receipts, not native Core or database transitions.
+The three observer fault/child-cleanup tests also passed. Both disposable
+observation prefixes were removed after preserving logs and receipts.
+
+The refreshed [patch](../../../tools/web_shell/homebrew/experiments/lifecycle-proposal.patch)
+and [private submission draft](../../../tools/web_shell/homebrew/experiments/upstream-request.md)
+contain only the generic Homebrew extension, tests and documentation. Homebrew's
+contribution policy requires the human submitter to review AI-assisted work and
+answer maintainer questions without AI assistance. Nothing has been submitted
+upstream or installed into the owner's Homebrew. A supported upstream mechanism,
+the actual cask/tap, manager-owned desktop Update and composed signed application
+rehearsal remain outstanding.
+
+Local evidence is in `/private/tmp/branespace-brew-stock-observation-20261025`,
+`/private/tmp/branespace-homebrew-proposal-20261025` and
+`/private/tmp/branespace-brew-review-state-20261025`. Reproduction commands are
+`python -B -m tools.web_shell.homebrew.proposal --workspace <new-private-tmp-child>
+--homebrew-source <clean-checkout-with-portable-ruby> --patch
+tools/web_shell/homebrew/lifecycle-proposal.patch` and
+`python -B -m unittest tools.web_shell.homebrew.test_rehearse`.
+This follow-up is R&D, not release qualification or an application release.
+
 ## Current goal status — 2026-10-24
 
 The scoped implementation and disposable integrated rehearsals are complete in

@@ -8,9 +8,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4, uuid5
 
-from branespace.app.services.extensions.domain_records import (
-    external_authority_admission as admission,
-)
 from branespace.app.services.extensions.domain_records import tool_service
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
@@ -306,12 +303,6 @@ class DomainRecordToolServiceTests(unittest.TestCase):
 
 
 class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
-    def setUp(self):
-        super().setUp()
-        from branespace.app.runtime.storage.selection import initialize_selected_core
-
-        initialize_selected_core(self.app_home)
-
     def _prepare_service(self):
         self._patches.enter_context(
             patch.object(
@@ -334,7 +325,7 @@ class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
             provider_plugin_id=EXTERNAL_PLUGIN_ID,
             scope=_scope(self.declarations[0].record_type_id),
             vault=self.vault,
-            storage_provider=sqlite_storage_provider(self.app_home),
+            storage_provider=self.storage_provider,
         )
 
     def test_remote_route_floors_read_and_mutation_use_existing_authority(self):
@@ -368,7 +359,7 @@ class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
             self.assertNotIn(key, self.handler_calls[-1].payload)
 
     def test_preparation_needs_no_grant_but_dispatch_keeps_source_grant(self):
-        self._grant_patch.side_effect = lambda *_args, **_kwargs: (None,)
+        self._set_grant(active=False)
         prepared = self._prepare_service()
         adapter, sdk, effects, _ = _open(prepared)
         self.addCleanup(adapter.close)
@@ -397,26 +388,340 @@ class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
         prepared = self._prepare_service()
         adapter, sdk, effects, _ = _open(prepared)
         self.addCleanup(adapter.close)
-        connection = replace(self.connection, connection_id="conn_" + "2" * 32)
-        changed = replace(
-            self.default_connection,
-            default_connection_id=connection.connection_id,
-            connection=connection,
-        )
-        with patch.object(
-            admission, "resolve_global_default_connection_in_session", return_value=changed
-        ):
-            with self.assertRaises(DomainRecordServiceUnavailable):
-                sdk.read(record_type_id=self.declarations[0].record_type_id, record_id=RECORD_ID)
-            with self.assertRaises(DomainRecordServiceUnavailable):
-                sdk.replace(
-                    record_type_id=self.declarations[0].record_type_id,
-                    record_id=RECORD_ID,
-                    expected_revision=1,
-                    document={"title": "Alpha title"},
-                )
+        self._create_default_connection("conn_" + "2" * 32)
+        with self.assertRaises(DomainRecordServiceUnavailable):
+            sdk.read(record_type_id=self.declarations[0].record_type_id, record_id=RECORD_ID)
+        with self.assertRaises(DomainRecordServiceUnavailable):
+            sdk.replace(
+                record_type_id=self.declarations[0].record_type_id,
+                record_id=RECORD_ID,
+                expected_revision=1,
+                document={"title": "Alpha title"},
+            )
         self.assertEqual(self.handler_calls, [])
         self.assertEqual(effects, [])
+
+
+class GenericApplicationContract:
+    """Public declaration/service behavior shared by selected native adapters."""
+
+    def test_cross_owner_record_declaration_identity_collision_is_rejected(self):
+        self.prepare_generic_apps(collide_declarations=True)
+
+    def test_settings_absence_creation_and_shared_authority_change_refresh_warm_apps(self):
+        from contextlib import ExitStack, closing
+
+        apps = self.prepare_generic_apps()
+        with ExitStack() as resources:
+            clients = []
+            for index in range(2):
+                adapter, sdk, _ = apps.open(index)
+                resources.enter_context(closing(adapter))
+                clients.append(sdk)
+                sdk.describe()
+                self.assertIsNone(apps.settings(index))
+                self.assertIsNone(apps.settings(index))
+            created = apps.replace_settings(0, 7)
+            self.assertEqual(apps.settings(0).revision, created.revision)
+            self.assertEqual(apps.settings(0).settings["precision"], 7)
+            self.assertIsNone(apps.settings(1))
+            # A settings creation preserves the same local authority contract.
+            clients[0].describe()
+            clients[1].describe()
+            apps.make_shared_private_owner_ambiguous()
+            for sdk in clients:
+                with self.assertRaises(DomainRecordServiceUnavailable):
+                    sdk.describe()
+
+    def test_two_apps_concurrently_reuse_local_action_ids_without_cross_owner_results(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+        from threading import Barrier
+
+        apps = self.prepare_generic_apps()
+        ready, invocation = Barrier(2), str(uuid4())
+
+        def create(index):
+            adapter, sdk, _ = apps.open(index, invocation=invocation)
+            with closing(adapter):
+                ready.wait(timeout=10)
+                return sdk.create(
+                    record_type_id=apps.type_id(index, apps.SAMPLE),
+                    document=apps.document(str(index)),
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(create, index) for index in range(2)]
+            results = [future.result(timeout=30) for future in futures]
+        self.assertEqual([row["result_state"] for row in results], ["created", "created"])
+        self.assertNotEqual(results[0]["record_id"], results[1]["record_id"])
+        for index in range(2):
+            adapter, sdk, _ = apps.open(index)
+            with closing(adapter):
+                rows = sdk.query(record_type_id=apps.type_id(index, apps.SAMPLE))["records"]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["record_id"], results[index]["record_id"])
+
+    def test_record_snapshot_rejects_foreign_identity_and_retired_views(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        apps = self.prepare_generic_apps()
+        storage = apps.prepared[0]._storage
+        with apps.provider.session(readonly=True) as foreign, storage.snapshot() as session:
+            old_identity = session.local_identity
+            old_ownership = session.ownership
+            with (
+                patch.object(old_ownership, "_local_identity", foreign.local_identity),
+                self.assertRaises(TransactionScopeError),
+            ):
+                old_ownership.require_private_scope(storage.principal)
+            old_ownership.require_private_scope(storage.principal)
+        with storage.snapshot() as current:
+            self.assertEqual(
+                current.local_identity.read().principal_id, storage.principal.principal_id
+            )
+            with self.assertRaises(TransactionScopeError):
+                old_identity.read()
+            with self.assertRaises(TransactionScopeError):
+                old_ownership.require_private_scope(storage.principal)
+
+    def test_record_snapshot_rejects_raw_mutation_and_preserves_foreign_scope_validation(self):
+        from types import SimpleNamespace
+
+        from branespace.app.services.extensions.domain_records.authority import (
+            DomainRecordAuthorityUnavailable,
+        )
+        from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            ConversationStorageContract,
+        )
+
+        apps = self.prepare_generic_apps()
+        storage = apps.prepared[0]._storage
+        foreign = ConversationStorageContract.provision_scope(
+            SimpleNamespace(provider=apps.provider)
+        )
+        with (
+            storage.snapshot() as session,
+            patch.object(
+                session.local_identity, "read", side_effect=LocalIdentityUnavailable("fixture")
+            ),
+        ):
+            session.ownership.require_private_scope(foreign)
+        with (
+            self.assertRaises((DomainRecordAuthorityUnavailable, TransactionScopeError)),
+            storage.snapshot() as session,
+            closing(session._connection.cursor()) as cursor,
+        ):
+            cursor.execute("DELETE FROM local_identity_bindings")
+        with storage.snapshot() as session:
+            self.assertEqual(
+                session.local_identity.read().principal_id, storage.principal.principal_id
+            )
+
+    def test_unfamiliar_apps_preserve_public_crud_references_versions_and_owner_isolation(self):
+        from contextlib import closing
+
+        from tests.integration.domain_records.selected_tool_fixture import GenericApplicationFixture
+
+        apps = self.prepare_generic_apps()
+        invocation = str(uuid4())
+        adapter_a, sdk_a, _ = apps.open(0, invocation=invocation)
+        adapter_b, sdk_b, _ = apps.open(1, invocation=invocation)
+        with closing(adapter_a), closing(adapter_b):
+            self.assertEqual(sdk_a.query(record_type_id=apps.SAMPLE)["records"], ())
+            self.assertEqual(
+                sdk_b.query(record_type_id=apps.type_id(1, apps.SAMPLE))["records"], ()
+            )
+            first = sdk_a.create(record_type_id=apps.SAMPLE, document=apps.document("a"))
+            other = sdk_b.create(
+                record_type_id=apps.type_id(1, apps.SAMPLE), document=apps.document("b")
+            )
+            self.assertEqual((first["result_state"], other["result_state"]), ("created", "created"))
+            self.assertNotEqual(first["record_id"], other["record_id"])
+            self.assertIsNone(sdk_a.read(record_type_id=apps.SAMPLE, record_id=other["record_id"]))
+            self.assertIsNone(
+                sdk_b.read(
+                    record_type_id=apps.type_id(1, apps.SAMPLE), record_id=first["record_id"]
+                )
+            )
+            observed = sdk_a.create(
+                record_type_id=apps.OBSERVATION,
+                document=apps.document("observed") | {"anchor_id": first["record_id"]},
+            )
+            self.assertEqual(observed["result_state"], "created")
+            update = sdk_a.replace(
+                record_type_id=apps.SAMPLE,
+                record_id=first["record_id"],
+                expected_revision=1,
+                document=apps.document("updated"),
+            )
+            self.assertEqual(update["revision"], 2)
+            conflict = sdk_a.replace(
+                record_type_id=apps.SAMPLE,
+                record_id=first["record_id"],
+                expected_revision=1,
+                document=apps.document("stale"),
+            )
+            self.assertEqual(conflict["result_state"], "revision_conflict")
+            self.assertEqual(
+                apps.historical(0, first["record_id"], 1), GenericApplicationFixture.document("a")
+            )
+            self.assertEqual(
+                apps.historical(0, first["record_id"], 2),
+                GenericApplicationFixture.document("updated"),
+            )
+            deleted = sdk_a.tombstone(
+                record_type_id=apps.SAMPLE, record_id=first["record_id"], expected_revision=2
+            )
+            self.assertEqual(deleted["result_state"], "tombstoned")
+            tombstone = sdk_a.read(record_type_id=apps.SAMPLE, record_id=first["record_id"])
+            self.assertEqual(tombstone["lifecycle_state"], "tombstoned")
+            self.assertIsNone(tombstone["document"])
+            self.assertEqual(sdk_a.query(record_type_id=apps.SAMPLE)["records"], ())
+            self.assertEqual(
+                sdk_a.read(record_type_id=apps.OBSERVATION, record_id=observed["record_id"])[
+                    "document"
+                ]["anchor_id"],
+                first["record_id"],
+            )
+            self.assertEqual(
+                apps.historical(0, first["record_id"], 1), GenericApplicationFixture.document("a")
+            )
+            fresh_adapter, fresh_sdk, _ = apps.open(1)
+            with closing(fresh_adapter):
+                self.assertEqual(
+                    fresh_sdk.read(
+                        record_type_id=apps.type_id(1, apps.SAMPLE), record_id=other["record_id"]
+                    )["document"],
+                    apps.document("b"),
+                )
+        with self.assertRaises(DomainRecordServiceUnavailable):
+            sdk_a.describe()
+
+
+class GenericApplicationCostContract:
+    """Selected driver observation is supplied explicitly by the native test."""
+
+    def test_warm_app_work_does_not_grow_with_unrelated_app_records_and_settings(self):
+        from collections import Counter
+        from contextlib import closing
+
+        from tests.integration.domain_records.selected_tool_fixture import application_work_observer
+
+        meter = self.application_meter()
+        measured, work, label = [], [], None
+        with meter.enabled():
+            try:
+                apps = self.prepare_generic_apps()
+                adapter_a, sdk_a, _ = apps.open(0)
+                adapter_b, sdk_b, _ = apps.open(1)
+                with closing(adapter_a), closing(adapter_b):
+                    row = sdk_a.create(record_type_id=apps.SAMPLE, document=apps.document("a"))
+                    for _ in range(2):
+                        sdk_a.describe()
+                        sdk_a.read(record_type_id=apps.SAMPLE, record_id=row["record_id"])
+                    with application_work_observer(apps, window=lambda: label) as (
+                        counts,
+                        boundaries,
+                    ):
+                        for amount in (0, 1, 8, 32):
+                            for index in range(amount):
+                                sdk_b.create(
+                                    record_type_id=apps.type_id(1, apps.SAMPLE),
+                                    document=apps.document("unrelated"),
+                                )
+                                apps.replace_settings(1, index)
+                            counts.clear()
+                            label = f"a_after_b_{amount}"
+                            with meter.measure(label) as observed:
+                                sdk_a.describe()
+                                self.assertEqual(
+                                    sdk_a.read(
+                                        record_type_id=apps.SAMPLE, record_id=row["record_id"]
+                                    )["document"],
+                                    apps.document("a"),
+                                )
+                            measured.append(observed)
+                            work.append(dict(counts))
+                            label = None
+                        contexts = boundaries.report()["contexts"]
+                        for index, observed in enumerate(measured):
+                            work[index]["boundaries"] = dict(
+                                Counter(
+                                    item["kind"]
+                                    for item in contexts
+                                    if item["window_entered"] == observed["name"]
+                                )
+                            )
+            finally:
+                # The collector must observe explicit fixture closure before disarming.
+                self.doCleanups()
+        self.generic_app_cost_evidence = meter.report() | {"application_work": work}
+        self.assertTrue(self.generic_app_cost_evidence["valid"])
+        self.assertTrue(all(item["connections_opened"] == 0 for item in measured))
+        self.assertTrue(all(item.get("catalog_rebuilds", 0) == 0 for item in work), work)
+        self.assertTrue(all(item.get("settings_payload_reads", 0) == 0 for item in work), work)
+        self.assertTrue(all(item.get("fact_payload_rows", 0) == 0 for item in work), work)
+        self.assertTrue(all(item == work[0] for item in work), work)
+
+        def feed_statements(item):
+            return sum(
+                count
+                for site, count in item["read_sites"].items()
+                if "preparation_changes.py:_read" in site
+            )
+
+        # An advanced frontier requires its bounded feed observation. Separate
+        # that real work from A's unchanged catalog, payload and resource reads.
+        base = sum(measured[0]["statements"].values()) - feed_statements(measured[0])
+        self.assertTrue(
+            all(
+                sum(item["statements"].values()) - feed_statements(item) == base
+                for item in measured
+            ),
+            measured,
+        )
+        changed = sum(measured[1]["statements"].values())
+        self.assertTrue(
+            all(sum(item["statements"].values()) == changed for item in measured[1:]), measured
+        )
+
+
+class SQLiteGenericApplicationTests(
+    GenericApplicationContract, GenericApplicationCostContract, unittest.TestCase
+):
+    def application_meter(self):
+        from tests.integration.relevance.performance.meter import SQLiteMeter
+
+        return SQLiteMeter()
+
+    def prepare_generic_apps(self, *, collide_declarations=False):
+        from branespace.app.runtime.storage.selection import (
+            initialize_selected_core,
+            select_core_storage,
+        )
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from tests.integration.domain_records.selected_tool_fixture import GenericApplicationFixture
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home = root / "home"
+        initialize_selected_core(home)
+        selected = self.enterContext(select_core_storage(home))
+
+        def prepare(request):
+            with personal_storage_maintenance(home) as custody:
+                custody.require(home)
+                return selected.record_schema_maintenance().prepare(request)
+
+        return GenericApplicationFixture(
+            self,
+            home=home,
+            provider=selected.conversation_storage(),
+            prepare_schema=prepare,
+            collide_declarations=collide_declarations,
+        )
 
 
 if __name__ == "__main__":

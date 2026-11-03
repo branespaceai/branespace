@@ -201,6 +201,7 @@ class MySQLPersonalRecordPreparationTests(unittest.TestCase):
             side_effect=AssertionError("Factory cannot connect"),
         ):
             services = compose_core_storage(context)
+        self.addCleanup(services.close)
         vault.read_secret.assert_not_called()
         services.probe_initialization()
         services.bootstrap.initialize(native.identity)
@@ -211,5 +212,6 @@ class MySQLPersonalRecordPreparationTests(unittest.TestCase):
         with services.conversations.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.record_fields.require_prepared(request), receipt)
         stale = compose_core_storage(replace(context, revision=replace(revision, revision=2)))
+        self.addCleanup(stale.close)
         with self.assertRaises(CoreStorageUnavailable):
             stale.record_schemas.prepare(request)

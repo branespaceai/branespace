@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
+import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
@@ -27,6 +29,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session.contract
 from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -70,6 +73,8 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
+    COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
     ComputerExecutionResponse,
 )
 from branespace.kernel.domain.models.model_inference import (
@@ -386,6 +391,7 @@ def sequential_runtime_fixture(
         times = delegation_times(delegation_lifetime_seconds)
         computer_resource = prepare_sequential_run_computer_resource(
             app_home=fixture.app_home,
+            storage_provider=runtime_storage_provider(fixture.app_home, runtime),
             catalog=mounted.computer_resources,
             prepared_resource=prepared_computer,
             presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
@@ -433,6 +439,7 @@ def sequential_runtime_fixture(
             )
         initialized = _initialize_sequential_agent_session_for_test_fixture(
             app_home=fixture.app_home,
+            storage_provider=runtime_storage_provider(fixture.app_home, runtime),
             initiator=initiator,
             binding=binding,
             authority_scope=authority,
@@ -813,6 +820,14 @@ def _write_computer_plugin(
     cancel_response_on_signal: bool = False,
     call_log_path: Path | None = None,
 ) -> None:
+    windows = sys.platform == "win32"
+    contract_id = (COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID if windows
+                   else COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID)
+    contract_digest = (COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST if windows
+                       else COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST)
+    contract_reference = dict(_COMPUTER_CONTRACT_REFERENCE,
+                              contract_id=contract_id, contract_digest=contract_digest)
+    shell = str(Path(os.environ["SYSTEMROOT"]) / "System32" / "cmd.exe") if windows else "/bin/sh"
     plugin = source_root / "sequential_computer"
     plugin.mkdir()
     manifest = {
@@ -827,7 +842,7 @@ def _write_computer_plugin(
                 {
                     "name": "computer.execute",
                     "risk_class": "critical",
-                    "contract_references": [_COMPUTER_CONTRACT_REFERENCE],
+                    "contract_references": [contract_reference],
                 }
             ],
             "requires": [],
@@ -857,22 +872,21 @@ def _write_computer_plugin(
         time.sleep(0.002)
     return ComputerExecutionResponse.from_payload(
         {"schema_version": 1, "outcome": "cancelled"},
-        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+        contract_id=CONTRACT_ID,
     )
 """
         if cancel_response_on_signal
         else f"""    return ComputerExecutionResponse.from_payload(
         {response_payload!r},
-        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+        contract_id=CONTRACT_ID,
     )
 """
     )
     (plugin / "runtime.py").write_text(
-        f"""from branespace.app.runtime.computer.host import resolve_local_macos_computer_host_facts
+        f"""from branespace.app.runtime.computer.host import resolve_local_computer_host_facts
 import time
 
 from branespace.kernel.domain.computer.resources.computer_resources import (
-    COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     ComputerExecutionResponse,
 )
 from branespace.kernel.domain.computer.resources.execution_limits_policies import ComputerExecutionLimits
@@ -887,11 +901,12 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 
+CONTRACT_ID = {contract_id!r}
 CALL_LOG_PATH = {None if call_log_path is None else str(call_log_path)!r}
 
 
 def resource():
-    facts = resolve_local_macos_computer_host_facts()
+    facts = resolve_local_computer_host_facts()
     return ComputerResourceDescriptorDeclaration(
         schema_id=COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
         provider_resource_id="sequential.local",
@@ -903,10 +918,10 @@ def resource():
         platform_build=facts.platform_build,
         architecture=facts.architecture,
         shell_profiles=(ComputerResourceShellProfile(
-            shell_profile_id="shell.posix.sh.v1",
-            executable="/bin/sh",
+            shell_profile_id={"shell.windows.cmd.v1" if windows else "shell.posix.sh.v1"!r},
+            executable={shell!r},
             executable_revision="sequential-fixture-shell-v1",
-            dialect_id="shell.posix.v1",
+            dialect_id={"shell.windows.cmd.v1" if windows else "shell.posix.v1"!r},
         ),),
         principal_class="current_user",
         trust_class="trusted_host",
@@ -920,8 +935,8 @@ def resource():
             schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
             deadline_milliseconds=120000, stdout_bytes=786432,
             stderr_bytes=786432, argument_count=128, argument_bytes=8192,
-            aggregate_argument_bytes=65536, command_line_limit=None,
-            command_line_unit="none", concurrency=1,
+            aggregate_argument_bytes=65536, command_line_limit={32767 if windows else None!r},
+            command_line_unit={"utf16_code_units" if windows else "none"!r}, concurrency=1,
         ),
     )
 
@@ -943,8 +958,8 @@ def register(context):
     context.declare_provider_contract(
         provider_id={COMPUTER_PROVIDER_ID!r},
         steward_plugin_id={COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID!r},
-        contract_id={COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID!r},
-        contract_digest={COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST!r},
+        contract_id={contract_id!r},
+        contract_digest={contract_digest!r},
     )
 """,
         encoding="utf-8",

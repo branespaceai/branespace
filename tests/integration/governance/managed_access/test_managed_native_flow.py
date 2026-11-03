@@ -31,7 +31,7 @@ from branespace.app.services.governance.managed_access.access_token import (
     ManagedAccessTokenVerifier,
 )
 from branespace.app.services.governance.managed_access.config import OidcClientConfiguration
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

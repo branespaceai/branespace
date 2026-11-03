@@ -272,3 +272,127 @@ class OracleIdentityTests(unittest.TestCase):
                 self.assertRaises(TransactionScopeError),
             ):
                 second.identities.create(local, scope=scope)
+
+    def test_current_identity_whole_queries_keep_exact_index_probes_as_graph_grows(self):
+        from branespace.data_layer.oracle.governance.identity import current
+        from branespace.kernel.domain.governance.identity import (
+            LOCAL_IDENTITY_EVENT_TYPE,
+            PRINCIPAL_BRANE_TYPE,
+            PRIVATE_SPACE_BRANE_TYPE,
+            PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+            RESOURCE_OWNERSHIP_RELATION_TYPE,
+        )
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+
+        with self.native.session() as session:
+            identity = session.local_bootstrap.ensure()
+        principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+        previous = 0
+        growing = {"BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"}
+        for count in (1, 100):
+            with (
+                self.native.session(owner=True) as session,
+                session.transactions.transaction() as scope,
+            ):
+
+                def brane(kind):
+                    return session.service.create_brane_in_current_transaction(
+                        scope=scope, brane_type=kind, actor_id="local.node.operator"
+                    )
+
+                def relation(kind, coordinates):
+                    session.service.create_relation_in_current_transaction(
+                        scope=scope,
+                        relation_type=kind,
+                        actor_id="local.node.operator",
+                        participants=tuple(
+                            RelationParticipant(role, RelationTargetType.BRANE, target, position)
+                            for position, (role, target) in enumerate(coordinates, 1)
+                        ),
+                    )
+
+                for _ in range(previous, count):
+                    resource = brane("fixture.identity.resource")
+                    relation(
+                        RESOURCE_OWNERSHIP_RELATION_TYPE,
+                        (
+                            ("resource", resource.id),
+                            ("owner", identity.principal_id),
+                            ("space", identity.private_space_id),
+                        ),
+                    )
+                    other, space = brane(PRINCIPAL_BRANE_TYPE), brane(PRIVATE_SPACE_BRANE_TYPE)
+                    relation(
+                        PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+                        (("owner", other.id), ("space", space.id)),
+                    )
+            previous = count
+            with (
+                self.subTest(resources=count, other_spaces=count),
+                self.native.session(owner=True) as session,
+            ):
+                connection = session.connection
+                with connection.cursor() as cursor:
+                    for table in growing:
+                        cursor.callproc(
+                            "DBMS_STATS.GATHER_TABLE_STATS", [self.native.owner.user, table]
+                        )
+                with session.transactions.read_snapshot():
+                    self.assertEqual(session.identities.read(), identity)
+                    session.ownership.require_private_scope(principal)
+                with connection.cursor() as cursor:
+                    index_tables = dict(
+                        cursor.execute("SELECT index_name,table_name FROM user_indexes").fetchall()
+                    )
+                    for name, statement, parameters in (
+                        (
+                            "local",
+                            current._LOCAL,
+                            {
+                                "identity_kind": LOCAL_IDENTITY_EVENT_TYPE,
+                                "owner_kind": PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+                            },
+                        ),
+                        (
+                            "scope",
+                            current._SCOPE,
+                            {
+                                "principal_id": identity.principal_id,
+                                "private_space_id": identity.private_space_id,
+                                "owner_kind": PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+                            },
+                        ),
+                    ):
+                        plan_id = "IDENTITY_" + name.upper() + "_" + str(count)
+                        cursor.execute(
+                            "EXPLAIN PLAN SET STATEMENT_ID='" + plan_id + "' FOR " + statement,
+                            parameters,
+                        )
+                        plan = cursor.execute(
+                            "SELECT operation,options,object_name FROM plan_table "
+                            "WHERE statement_id=:plan_id ORDER BY id",
+                            {"plan_id": plan_id},
+                        ).fetchall()
+                        self.assertTrue(
+                            any(
+                                operation == "INDEX"
+                                and option == "RANGE SCAN"
+                                and target == "IDENTITY_SPACE_PARTICIPANT_IDX"
+                                for operation, option, target in plan
+                            ),
+                            plan,
+                        )
+                        if count == 100:
+                            for operation, option, target in plan:
+                                table = (
+                                    target
+                                    if operation == "TABLE ACCESS"
+                                    else index_tables.get(target)
+                                )
+                                self.assertFalse(
+                                    table in growing and "FULL" in (option or ""), plan
+                                )
+                connection.rollback()

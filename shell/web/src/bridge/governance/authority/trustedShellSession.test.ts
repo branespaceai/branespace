@@ -292,6 +292,7 @@ describe("trusted Web Shell session expiry", () => {
       "revokeRememberedToolConsent",
       "revokeRemoteCatalog",
       "routingProfiles",
+      "runtimeSetup",
       "saveRemoteClientSelection",
       "scheduler",
       "selectExternalDomainRecordAuthority",
@@ -326,7 +327,8 @@ describe("trusted Web Shell session expiry", () => {
     const session = await trustedSession(fetchImpl);
     const authority = createStableShellAuthorityController(session);
     expect(authority.snapshot().preferenceScope).toBe("app_home:/tmp/brane-home");
-    expect(Object.keys(authority.commands.updateSetup)).toEqual(["inspectUpdateSetup"]);
+    expect(Object.keys(authority.commands.updateSetup)).toEqual(["inspectUpdateSetup", "permissions"]);
+    expect(Object.keys(authority.commands.updateSetup.permissions!)).toEqual(["review", "authorize"]);
     expect(session.commands.updateSetup).not.toHaveProperty("preferenceScope");
     expect(fetchImpl).not.toHaveBeenCalled();
     authority.dispose();

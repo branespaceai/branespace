@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from branespace.kernel.domain.extensions.runtime import Move
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -11,6 +11,9 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+if TYPE_CHECKING:
+    from branespace.kernel.ports.tools.invocation_commands import ToolInvocationCommand
 
 
 class ToolInvocationPersistenceError(RuntimeError):
@@ -33,6 +36,16 @@ class ToolInvocationRecord:
 
 
 class ToolInvocationStore(Protocol):
+    def apply_command(
+        self, command: ToolInvocationCommand, *, scope: TransactionScope
+    ) -> ToolInvocationRecord:
+        """Apply one typed invocation command in its original admitted writer.
+
+        The host retains policy and effect custody. Failure poisons the entire
+        command; success is provisional until outer confirmation and commit.
+        """
+        ...
+
     def get(self, invocation_id: str) -> ToolInvocationRecord | None: ...
 
     def prepare_oauth_fences(

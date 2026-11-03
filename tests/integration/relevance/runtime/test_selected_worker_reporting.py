@@ -1,7 +1,7 @@
 """Selected worker failures, startup reconciliation and completion notices."""
 
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,6 +12,8 @@ from branespace.app.services.operational_failures.relevance import (
     problem_key,
     reconcile_existing_indexing_failures,
 )
+from branespace.kernel.domain.extensions.runtime import JobState
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.relevance.runtime import test_selected_worker as worker
 from tests.integration.relevance.runtime.test_selected_worker import SelectedWorkerContract
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
@@ -25,6 +27,174 @@ class SelectedWorkerReportingContract:
     authorize = SelectedWorkerContract.authorize
     start = SelectedWorkerContract.start
     finish = SelectedWorkerContract.finish
+
+    def test_terminal_projection_and_job_commit_or_rollback_together(self):
+        service, authorization = self.start()
+        with service._storage.read() as storage:
+            failure_type = type(storage.source.session.operational_failures)
+            queued = storage.projections.list_recoverable(limit=1)[0]
+        terminalize = service._job_custody.terminalize_job
+
+        def fail_invalidation(job_id, state, *, storage=None):
+            terminalize(job_id, state, storage=storage)
+            raise RuntimeError("synthetic failed invalidation acknowledgement")
+
+        with patch.object(service._job_custody, "terminalize_job", fail_invalidation):
+            attempt = service._invalidate_record(record=queued, reason_code="synthetic.invalidated")
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        with service._storage.read() as storage:
+            self.assertEqual(storage.projections.get(queued.job_id), queued)
+            self.assertEqual(storage.runtime.get_job(queued.job_id).state, JobState.QUEUED)
+
+        with patch.object(
+            failure_type, "get_active", side_effect=RuntimeError("unavailable")
+        ) as lookup:
+            self.assertEqual(str(service.run_once().state), "applied")
+        lookup.assert_called_once()
+        for expected in ("finalized", "promotion_reserved"):
+            self.assertEqual(str(service.run_once().state), expected)
+        route = authorization.source_coordinate.maintenance_route_digest(authorization.sealed_route)
+
+        def read():
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                record = session.relevance_projections.get_build_for_route(route)
+                if record is None:
+                    record = session.relevance_projections.get_promoted_for_route(route)
+                return record, session.runtime.get_job(record.job_id)
+
+        borrows = []
+
+        def fail_after_terminal_write(job_id, state, *, storage=None):
+            self.assertIsNotNone(storage)
+            borrows.append(storage)
+            terminalize(job_id, state, storage=storage)
+            raise RuntimeError("synthetic failure after the Job transition")
+
+        with patch.object(service._job_custody, "terminalize_job", fail_after_terminal_write):
+            attempt = service.run_once()
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        record, job = read()
+        self.assertEqual(str(record.lifecycle_state), "promotion_reserved")
+        self.assertIsNone(record.promotion.promoted_at)
+        self.assertEqual(job.state, JobState.RUNNING)
+        self.assertEqual(len(borrows), 1)
+
+        # An acknowledgement lost after the combined commit must leave both
+        # facts durable, without replaying the embedding or its finalization.
+        write = service._storage.write
+        completed = False
+
+        def complete(job_id, state, *, storage=None):
+            nonlocal completed
+            terminalize(job_id, state, storage=storage)
+            completed = state is JobState.COMPLETED
+
+        @contextmanager
+        def lose_acknowledgement(**options):
+            with write(**options) as storage:
+                yield storage
+            if completed:
+                raise TransactionOutcomeUnknownError("synthetic lost completion acknowledgement")
+
+        with (
+            patch.object(service._job_custody, "terminalize_job", complete),
+            patch.object(service._storage, "write", lose_acknowledgement),
+        ):
+            attempt = service.run_once()
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        record, job = read()
+        self.assertEqual(str(record.lifecycle_state), "promoted")
+        self.assertIsNotNone(record.promotion.promoted_at)
+        self.assertEqual(job.state, JobState.COMPLETED)
+        with patch.object(service, "_invoke_worker", side_effect=AssertionError("no replay")):
+            self.assertEqual(str(service.run_once().state), "idle")
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_failed_shared_reporting_read_reacquires_required_inputs_once(self):
+        service, authorization = self.start()
+        read = service._storage.read
+        observations, acquisitions = [], []
+        with read() as storage:
+            failure_type = type(storage.source.session.operational_failures)
+        acquire = service._acquire_job
+
+        @contextmanager
+        def observed():
+            with read() as selected:
+                observations.append(selected.source.transactions._storage_phase)
+                yield selected
+
+        def acquired(**values):
+            acquisitions.append(len(observations))
+            self.assertTrue(all(phase._closed for phase in observations))
+            return acquire(**values)
+
+        with (
+            patch.object(service._storage, "read", observed),
+            patch.object(service, "_acquire_job", acquired),
+            patch.object(
+                failure_type, "get_active", side_effect=RuntimeError("unavailable")
+            ) as failure,
+        ):
+            attempt = service.run_once()
+        self.assertEqual(str(attempt.state), "applied", attempt)
+        failure.assert_called_once()
+        self.assertEqual(acquisitions, [2])
+        self.finish(service, authorization)
+
+    def test_projection_invalidation_and_failed_job_roll_back_together(self):
+        service, _ = self.start()
+        with service._storage.read() as storage:
+            record = storage.projections.list_recoverable(limit=1)[0]
+        terminalize = service._job_custody.terminalize_job
+
+        def fail_after_job_write(job_id, state, *, storage=None):
+            self.assertIsNotNone(storage)
+            terminalize(job_id, state, storage=storage)
+            raise RuntimeError("synthetic failure after invalidation Job write")
+
+        with patch.object(service._job_custody, "terminalize_job", fail_after_job_write):
+            attempt = service._invalidate_record(record=record, reason_code="synthetic.invalidated")
+        self.assertEqual(str(attempt.state), "retry", attempt)
+        with service._storage.read() as storage:
+            self.assertEqual(storage.projections.get(record.job_id), record)
+            self.assertEqual(storage.runtime.get_job(record.job_id).state, JobState.QUEUED)
+        attempt = service._invalidate_record(record=record, reason_code="synthetic.invalidated")
+        self.assertEqual(str(attempt.state), "invalidated", attempt)
+        with service._storage.read() as storage:
+            self.assertEqual(storage.runtime.get_job(record.job_id).state, JobState.FAILED)
+        self.assertFalse(self.call_log.exists())
+
+    def test_optional_read_failure_does_not_reuse_permission_revoked_before_fallback(self):
+        service, authorization = self.start()
+        read = service._storage.read
+        with read() as storage:
+            failure_type = type(storage.source.session.operational_failures)
+        revoked = False
+
+        @contextmanager
+        def revoke_after_failed_read():
+            nonlocal revoked
+            try:
+                with read() as selected:
+                    yield selected
+            except Exception:
+                if not revoked:
+                    SelectedWorkerContract.revoke(self, authorization)
+                    revoked = True
+                raise
+
+        with (
+            patch.object(service._storage, "read", revoke_after_failed_read),
+            patch.object(
+                failure_type, "get_active", side_effect=RuntimeError("unavailable")
+            ) as lookup,
+        ):
+            attempt = service.run_once()
+        lookup.assert_called_once()
+        self.assertTrue(revoked)
+        self.assertEqual(str(attempt.state), "invalidated", attempt)
+        self.assertFalse(self.call_log.exists())
 
     def restart(self, service):
         return worker.RelevanceHostProjectionMaintenanceService(

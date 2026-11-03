@@ -7,6 +7,7 @@ import asyncio
 import os
 import tempfile
 import unittest
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -34,7 +35,69 @@ from tests.integration.agents.function_tools.profiles.test_tool_options import Q
 from tests.integration.substrate.persistence import test_conversation_storage as native
 
 
+@contextmanager
+def admitted_profile_reads():
+    """Route every existing import of this owner for the portable candidate."""
+    from importlib import import_module
+
+    from branespace.app.services.agents.tools.preparation import storage
+
+    with ExitStack() as scope:
+        for name in (
+            "tools.preparation.storage", "tools.preparation.profile",
+            "runs.function_tools.preparation.initial", "sequential_presets.function_tool_authority",
+            "sessions.personal.function_tools", "sessions.runtime.function_tool_web",
+            "tools.native.provider_options", "tools.native.bound_invocations",
+        ):
+            scope.enter_context(patch.object(
+                import_module("branespace.app.services.agents." + name),
+                "profile_read_session", storage._admitted_profile_read_session,
+            ))
+        yield
+
+
 class SelectedProfileContract(fixture.ProfileFixture):
+
+    def test_admitted_profile_preparation_preserves_reuse_and_settings_invalidation(self):
+        with admitted_profile_reads():
+            before = self.events()
+            first, second = self.prepare(), self.prepare()
+            self.assertEqual(first.record, self.preset)
+            self.assertEqual(second.record, self.preset)
+            first.require_current()
+            second.require_current()
+            self.assertEqual(self.events(), before)
+            fixture.replace_settings(self, first.agent.caller_activation)
+            with self.assertRaises(FunctionToolProfileUnavailable):
+                first.require_current()
+            current = self.prepare()
+            self.assertNotEqual(current.worker_settings, first.worker_settings)
+            current.require_current()
+            self.assertEqual(self.source.requests(), [])
+            self.assertFalse(self.source.computer_calls.exists())
+
+    def test_admitted_profile_read_rejects_unconfirmed_native_cleanup(self):
+        from types import SimpleNamespace
+
+        from branespace.app.services.agents.tools.preparation import storage
+
+        publication = self.generation._publication_metadata
+        provider = getattr(publication.storage_provider, "native", publication.storage_provider)
+        original = type(provider).phase_session
+
+        @contextmanager
+        def unconfirmed(owner, **options):
+            with original(owner, **options) as lease:
+                lease._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+                yield lease
+
+        with (
+            patch.object(type(provider), "phase_session", unconfirmed),
+            self.assertRaisesRegex(ValueError, "cleanup_unconfirmed"),
+            storage._admitted_profile_read_session(self.home, self.generation) as session,
+        ):
+            self.assertEqual(session.agent_profile_presets.get(self.preset.preset_id), self.preset)
+
     def test_real_profile_preparation_reuses_configuration_without_writing_or_dispatching(self):
         before = self.events()
         warm_function_tool_profile_configuration(**self.arguments())
@@ -162,13 +225,20 @@ class SQLiteProfileTests(SelectedProfileContract, unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.home = ensure_home(Path(self.temp.name)).resolve()
+        # Bootstrap owns a newly created home and establishes its private ACL;
+        # an inherited TemporaryDirectory ACL is not an admitted Windows home.
+        self.home = ensure_home(Path(self.temp.name) / "home").resolve()
+        from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
+
+        self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
         initialize_selected_core(self.home)
         self.provider = self.reopen()
         fixture.arrange(self)
 
     def reopen(self):
-        return select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        return selected.conversation_storage()
 
 
 @unittest.skipUnless(
@@ -180,7 +250,19 @@ class PostgreSQLProfileTests(SelectedProfileContract, unittest.TestCase):
         self.addCleanup(fixture.drop_native_namespace, self.destination)
         fixture.arrange(self)
 
-    reopen = native.PostgreSQLConversationStorageTests.reopen
+    def reopen(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+
+        provider = native.PostgreSQLConversationStorageTests.reopen(self)
+        if not hasattr(self, "_profile_revision"):
+            with provider.session(readonly=True) as reader, reader.read_snapshot():
+                self._profile_history = reader.history.current()
+            identity = self._profile_history.identity
+            self._profile_revision = CoreStorageRevision(identity, 1, "1" * 64, identity.bootstrap_digest)
+        # Selected production providers pin both coordinates before Run custody.
+        # Reopening must preserve those pins, never adopt a later revision/history.
+        return replace(provider, expected_revision=self._profile_revision,
+                       expected_history=self._profile_history)
 
     def test_native_choices_and_preparation_never_open_sqlite(self):
         with patch(

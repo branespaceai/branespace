@@ -10,6 +10,8 @@ from branespace.kernel.domain.extensions.plugins import validate_version
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
+    ScopedPermissionGrantStatus,
     scoped_authority_scope_digest,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
@@ -316,6 +318,20 @@ def _exact_mapping(
     return dict(value)
 
 
+def require_projection_maintenance_grant(record, authority_scope):
+    """Apply the same exact scope rule to application and fixed-writer facts."""
+    if type(authority_scope) is not RelevanceHostProjectionMaintenanceAuthorityScope:
+        raise ValueError("Projection maintenance authority is unavailable.")
+    expected = authority_scope.grant
+    if (type(record) is not ScopedPermissionGrantRecord
+            or record.status is not ScopedPermissionGrantStatus.ACTIVE
+            or record.to_grant() != expected
+            or record.authority_scope != authority_scope.payload
+            or record.authority_scope_digest != authority_scope.digest):
+        raise ValueError("Projection maintenance permission is inconsistent.")
+    return expected
+
+
 def relevance_host_projection_maintenance_grant(
     *,
     authority_scope_digest: str,
@@ -338,4 +354,5 @@ __all__ = (
     "RELEVANCE_HOST_PROJECTION_MAINTENANCE_REQUIRED_RISK_CLASS",
     "RelevanceHostProjectionMaintenanceAuthorityScope",
     "relevance_host_projection_maintenance_grant",
+    "require_projection_maintenance_grant",
 )

@@ -6,6 +6,19 @@ Date: 2026-07-26
 
 Accepted
 
+Amended 2026-11-03 with owner approval: model-start authority and conditional
+writes belong to one serialized writer. An exact closed-command result after
+acknowledged commit and confirmed cleanup replaces its routine start readback.
+Terminal Move/Run receipts and subsequent effect authority remain separate.
+
+Clarified 2026-11-03: content sealing and its empty acknowledgement are local
+protocol operations, with no storage acquisition or grant of effect authority.
+Worker affinity, ordering, lifetime and cancellation exclusion still apply.
+
+Clarified 2026-11-02 with ADR-175's operation-owned command amendment: one
+atomic model start may include its child invocation-started fact. Exact intent
+and started receipts precede provider execution; no effect spans the transaction.
+
 Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
 presentation and correlation. Existing role ownership, approvals, grants, limits,
 byte custody and historical packages retain their meanings.
@@ -433,9 +446,21 @@ and strictly reads back the Move before returning its closed, bounded,
 provider-free callback result to the engine. For a computer Move, this includes
 the exact validated ADR-122 response and retained stream prefixes; Core does
 not classify or redact their content. Pure engine computation, content sealing,
-and final-result construction are not Moves. Nested effects already owned by a
+and final-result construction are not Moves. Sealing only the worker's supplied
+text and acknowledging it requires no database observation; it grants no later
+effect or result-release authority. Nested effects already owned by a
 role contract, such as Memory's embedding call, retain their own accepted facts
 rather than becoming peer agent Moves.
+
+For a model Move, one serialized writer checks current authority and atomically
+appends selection, intent and the exact child invocation-started event in canonical
+order. A closed command returns their exact validated facts only after acknowledged
+commit and confirmed cleanup; no separate preflight, database-wide change comparison
+or normal start reread is required. Other start owners retain independent readback
+until they provide that contract. Failure before commit rolls back the whole start;
+unknown commit or failed cleanup forbids dispatch and retry. A known commit remains
+committed even when cleanup fails. Terminal receipts and later effect authority
+remain separate; the exact companion states the order.
 
 Core imposes no successful Move-count ceiling and carries no agent token,
 monetary-cost, inference-cost, or time budget. Generic sequence overflow,

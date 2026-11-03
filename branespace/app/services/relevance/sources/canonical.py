@@ -36,6 +36,7 @@ from .message_images import generated_image_position
 from .routes import ActivatedRelevanceSource
 from .storage import (
     RelevanceSourceStorage,
+    relevance_source_read,
     relevance_source_storage,
     require_relevance_storage_provider,
 )
@@ -125,7 +126,7 @@ def canonical_claims_are_current(
 ) -> bool:
     def matches(owner):
         if is_message_source(source):
-            return _message_claims_match(owner, request, response)
+            return _current_message_claims_match(owner, request, response)
         return _record_claims_match(
             owner,
             app_home=app_home,
@@ -137,6 +138,15 @@ def canonical_claims_are_current(
 
     try:
         provider = require_relevance_storage_provider(storage_provider)
+        if (
+            not is_message_source(source)
+            and expected_history is not None
+            and expected_history.history_id == expected_history.identity.history_id
+        ):
+            with relevance_source_read(
+                provider=provider, expected_history=expected_history
+            ) as owner:
+                return matches(owner)
         with relevance_source_storage(
             provider=provider, readonly=True, expected_history=expected_history
         ) as owner:
@@ -157,6 +167,7 @@ def _record_claims_match(owner, *, app_home, plugin_source_roots, source, reques
             )
             if item.declaring_plugin_id == source.source_plugin_id
         }
+        selected = []
         for claim in response.claims:
             references = (
                 claim["target"],
@@ -167,20 +178,24 @@ def _record_claims_match(owner, *, app_home, plugin_source_roots, source, reques
                 activated = records.get(reference["brane_type_id"])
                 if activated is None:
                     return False
-                current = owner.domain_records.get(
-                    declaring_plugin_id=source.source_plugin_id,
-                    record_type_id=activated.declaration.record_type_id,
-                    record_id=reference["brane_id"],
+                selector = (
+                    source.source_plugin_id,
+                    activated.declaration.record_type_id,
+                    reference["brane_id"],
                 )
-                if current is None or (
-                    reference["authority_id"] != source.source_plugin_id + "/local"
-                    or current.declaration_digest != activated.declaration_digest
-                    or current.lifecycle_state is not DomainRecordLifecycleState.ACTIVE
-                    or current.current_version_brane_id != reference["version_brane_id"]
-                    or current.stable_brane_type != reference["brane_type_id"]
-                    or current.version_brane_type != reference["version_brane_type_id"]
-                ):
-                    return False
+                selected.append((selector, activated, reference))
+        current_rows = owner.current_record_rows(value[0] for value in selected)
+        for selector, activated, reference in selected:
+            current = current_rows[selector]
+            if current is None or (
+                reference["authority_id"] != source.source_plugin_id + "/local"
+                or current.declaration_digest != activated.declaration_digest
+                or current.lifecycle_state is not DomainRecordLifecycleState.ACTIVE
+                or current.current_version_brane_id != reference["version_brane_id"]
+                or current.stable_brane_type != reference["brane_type_id"]
+                or current.version_brane_type != reference["version_brane_type_id"]
+            ):
+                return False
         return True
 
 
@@ -191,18 +206,45 @@ def _message_claims_match(owner, request, response):
         for claim in response.claims:
             message = owner.messages.get(claim["target"]["brane_id"])
             anchor = owner.messages.get(claim.get("context_match", {}).get("brane_id", ""))
-            if (
-                message is None
-                or not message.eligible
-                or message.conversation_id == focus
-                or claim["target"] != message.reference
-                or claim["presentable_parent"] != message.reference
-                or claim["source_lineage"]
-                or anchor is None
-                or not anchor.eligible
-                or anchor.conversation_id != focus
-                or claim.get("context_match") != anchor.reference
-            ):
+            if not _message_claim_matches(message, anchor, focus, claim):
                 return False
             owner.require_owned_conversation(message.conversation_id)
+        return True
+
+
+def _message_claim_matches(message, anchor, focus, claim):
+    return not (
+        message is None or not message.eligible or message.conversation_id == focus
+        or claim["target"] != message.reference
+        or claim["presentable_parent"] != message.reference or claim["source_lineage"]
+        or anchor is None or not anchor.eligible or anchor.conversation_id != focus
+        or claim.get("context_match") != anchor.reference
+    )
+
+
+def _current_message_claims_match(owner, request, response):
+    return _message_claims_match_set(owner, request, response)
+
+
+def _message_claims_match_set(owner, request, response):
+    """Candidate exact-set acquisition in the original canonical release snapshot."""
+    from ..persistence.query_reads import query_message_facts
+
+    if owner.history.history_id != owner.history.identity.history_id:
+        return _message_claims_match(owner, request, response)
+    focus = request.payload["focus"]["conversation_brane_id"]
+    ids = tuple(identity for claim in response.claims
+        for identity in (claim["target"]["brane_id"], claim.get("context_match", {}).get("brane_id", "")))
+    with owner.snapshot():
+        facts = query_message_facts(owner, focus_conversation_id=focus, message_ids=ids)
+        messages = {message.message_id: message for message in facts.messages}
+        conversations = {value.resource_id for value in facts.conversations}
+        if focus not in conversations:
+            return False
+        for claim in response.claims:
+            message = messages.get(claim["target"]["brane_id"])
+            anchor = messages.get(claim.get("context_match", {}).get("brane_id", ""))
+            if (not _message_claim_matches(message, anchor, focus, claim)
+                    or message.conversation_id not in conversations):
+                return False
         return True

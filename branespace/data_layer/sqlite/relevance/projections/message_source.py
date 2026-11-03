@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import sqlite3
 
+from branespace.data_layer.transactions.message_source_facts import (
+    decode_message_source_facts,
+    message_source_statement,
+    read_message_source_facts,
+)
 from branespace.kernel.domain.relevance.message_source import (
     MAX_MESSAGE_SOURCE_PAGE,
     MessageRelevanceChange,
@@ -21,20 +26,21 @@ from branespace.kernel.domain.relevance.message_source import (
 
 
 class SQLiteMessageRelevanceSource:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def current_revision(self) -> tuple[int, int]:
-        row = self._connection.execute(
-            "SELECT corpus_revision, source_event_sequence FROM conversation_relevance_changes "
-            "ORDER BY corpus_revision DESC LIMIT 1"
-        ).fetchone()
-        return (0, 0) if row is None else (row[0], row[1])
+        facts = read_message_source_facts(self)
+        return facts.corpus_revision, facts.source_event_sequence
 
     def count(self) -> int:
-        return self._connection.execute(
-            "SELECT COUNT(*) FROM conversation_relevance_messages WHERE eligible=1"
-        ).fetchone()[0]
+        return read_message_source_facts(self).eligible_count
+
+    def _read_facts(self):
+        return decode_message_source_facts(
+            self._connection.execute(message_source_statement("sqlite")).fetchone()
+        )
 
     def growth_preserves_messages(self, *, after_revision: int, minimum_revision: int) -> bool:
         """Prove bounded append-only growth, including any newer observed changes.

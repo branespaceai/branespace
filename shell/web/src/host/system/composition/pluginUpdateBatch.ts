@@ -15,6 +15,7 @@ export interface PluginUpdateBatchState {
   readonly items: readonly PluginUpdateBatchItem[];
   readonly message?: string;
   readonly stopRequested: boolean;
+  readonly interruptedPluginId?: string;
 }
 
 export function localPluginUpdates(inventory: PluginInventory | undefined): readonly PluginLifecycleProjection[] {
@@ -90,8 +91,20 @@ export function createPluginUpdateBatch(options: {
     if (ids.length > 0) options.onSettled(ids);
   }
 
+  function closeForInspection(): void {
+    if (state()?.phase === "running") return;
+    setState(undefined);
+    // Keep verified changes remembered without navigating away from inspection.
+  }
+
   function recordVerified(pluginId: string): void {
     changed.add(pluginId);
+    if (!disposed) setState((current) => current?.phase === "stopped" && current.interruptedPluginId === pluginId
+      ? { ...current, interruptedPluginId: undefined,
+        message: "The interrupted operation was verified. Remaining updates are still stopped; no command was repeated.",
+        items: current.items.map((item) => item.plugin.pluginId === pluginId
+          ? { ...item, status: "Operation verified · review remaining steps" } : item) }
+      : current);
     if (!disposed) options.onVerified?.(pluginId);
     // Recovery verifies only the interrupted command. It never restarts this batch.
     settle();
@@ -166,8 +179,9 @@ export function createPluginUpdateBatch(options: {
     } catch (error) {
       if (currentPluginId) updateItem(currentPluginId, "Stopped · inspect current state");
       if (!disposed) setState((current) => current && { ...current, phase: "stopped",
+        interruptedPluginId: currentPluginId,
         message: error instanceof Error ? error.message : "Updates stopped because the current state could not be verified." });
     }
   }
-  return { state, review, start, close, settle, recordVerified, running: () => state()?.phase === "running" };
+  return { state, review, start, close, closeForInspection, settle, recordVerified, running: () => state()?.phase === "running" };
 }

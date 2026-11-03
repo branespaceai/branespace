@@ -5,7 +5,6 @@ from uuid import UUID, uuid5
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.data_layer.sqlserver.runtime.history import (
     SQLServerHistoryReader,
-    inspect_current_history,
 )
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
@@ -50,7 +49,7 @@ def _read_exclusions(connection, transactions):
     Reading a resource cannot turn a missing exclusion index into permission.
     Caller owns a coherent read snapshot or writer; no admission is created here.
     """
-    current = inspect_current_history(connection, transactions)
+    current = SQLServerHistoryReader(connection, transactions).current()
     if current.transition_event_id is None:
         return ()
     events = SQLServerEventStore(connection, transactions)

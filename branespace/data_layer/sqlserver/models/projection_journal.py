@@ -1,6 +1,7 @@
 """Native, transaction-bound custody for exact projection operation evidence."""
 
-from branespace.data_layer.relevance_vectors.journal_records import (
+from branespace.data_layer.relevance.vectors.commands import projection_write
+from branespace.data_layer.relevance.vectors.journal_records import (
     COLUMNS,
     STATE_COLUMNS,
     record_from_row,
@@ -26,7 +27,7 @@ class SQLServerRelevanceProjectionJournalStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         if type(record) is not ProjectionOperationRecord:
             raise ProjectionJournalError("Projection journal record is invalid.")
-        with self._atomic():
+        with projection_write(self, scope), self._atomic():
             if (
                 self._row(
                     "SELECT job_id FROM relevance_projection_retirements WHERE job_id=%(1)s",

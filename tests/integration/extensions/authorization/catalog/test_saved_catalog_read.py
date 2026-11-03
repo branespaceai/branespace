@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import sqlite3
 import time
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -24,19 +23,14 @@ from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
 )
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionRollbackOutcomeUnknownError,
+    TransactionScopeError,
+)
 from tests.support.extensions.mcp_gateway import catalog_grant_command, fault_server, reply, tool
 from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_oauth_mcp as fixture
-from .selected_readers import selected_readers
-
-
-class _LostReadRollback(sqlite3.Connection):
-    def execute(self, sql, parameters=()):
-        result = super().execute(sql, parameters)
-        if sql == "ROLLBACK":
-            raise sqlite3.OperationalError("fixture lost rollback acknowledgement")
-        return result
 
 
 class SavedCatalogConjunctiveReadTests(unittest.TestCase):
@@ -67,22 +61,26 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
         )
 
     def test_each_saved_read_joins_authorization_once_and_retains_exact_observation(self):
-        original_read = SQLiteAuthorizationCeremonyStore.get_authorization
-        original_connect = connect_readonly_database
+        original_read = SQLiteAuthorizationCeremonyStore.get_for_binding_digest
+        provider = self.f.catalog._provider
         joins, readers = [], []
 
         def read_authorization(store, *args, **kwargs):
             joins.append(store._db)
             return original_read(store, *args, **kwargs)
 
-        def connect(*args, **kwargs):
-            database = original_connect(*args, **kwargs)
-            readers.append(database)
-            return database
+        class Readers:
+            @contextmanager
+            def session(self, **kwargs):
+                with provider.session(**kwargs) as storage:
+                    readers.append(storage)
+                    yield storage
 
         with (
-            patch.object(SQLiteAuthorizationCeremonyStore, "get_authorization", read_authorization),
-            selected_readers(self.f.catalog, connect),
+            patch.object(
+                SQLiteAuthorizationCeremonyStore, "get_for_binding_digest", read_authorization
+            ),
+            patch.object(self.f.catalog, "_provider", Readers()),
             patch.object(self.f.vault, "read_secret", side_effect=AssertionError("Vault used")),
             patch("socket.getaddrinfo", side_effect=AssertionError("DNS used")),
         ):
@@ -104,8 +102,9 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
         self.assertEqual(observations[0].selection, observations[1].selection)
         self.assertEqual(len(readers), 4)
         for reader in readers:
-            with self.assertRaises(sqlite3.ProgrammingError):
-                _ = reader.in_transaction
+            with self.assertRaises(TransactionScopeError):
+                reader.require_coherent_read()
+        self.assertEqual(provider.connection_owner.state().active, 0)
 
         # Previously admitted metadata does not borrow the catalog-read grant
         # needed by NEW discovery. Invocation permission is checked elsewhere.
@@ -208,57 +207,52 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
                         self.read(maintenance=True, readiness_revision=self.revision)
 
         readers = []
-        normal_connect = connect_readonly_database
+        provider = self.f.catalog._provider
 
-        def connect(path):
-            if not readers:
-                reader = normal_connect(path)
-            else:
-                reader = sqlite3.connect(
-                    path.resolve().as_uri() + "?mode=ro",
-                    uri=True,
-                    isolation_level=None,
-                    factory=_LostReadRollback,
-                )
-                reader.row_factory = sqlite3.Row
-                reader.execute("PRAGMA query_only=ON")
-            readers.append(reader)
-            return reader
+        class LostReadReply:
+            @contextmanager
+            def session(self, **kwargs):
+                with provider.session(**kwargs) as selected:
+                    readers.append(selected)
+                    if len(readers) != 2:
+                        yield selected
+                        return
+                    original = selected.read_snapshot
+
+                    @contextmanager
+                    def lose_reply():
+                        # Complete the real selected snapshot's native rollback,
+                        # then lose its completion proof before publication.
+                        with original():
+                            yield
+                        raise TransactionRollbackOutcomeUnknownError("fixture lost read reply")
+
+                    with patch.object(selected, "read_snapshot", lose_reply):
+                        yield selected
 
         with (
-            selected_readers(self.f.catalog, connect),
+            patch.object(self.f.catalog, "_provider", LostReadReply()),
             self.assertRaises(discovery.RemoteCatalogDiscoveryUnavailable),
         ):
             self.read(maintenance=True)
         self.assertEqual(len(readers), 2)
         for reader in readers:
-            with self.assertRaises(sqlite3.ProgrammingError):
-                _ = reader.in_transaction
+            with self.assertRaises(TransactionScopeError):
+                reader.require_coherent_read()
 
-        # Successful cleanup can also take the witness past its fixed deadline.
-        # Final currentness must run after close, not just before rollback.
+        # A pooled selected lease completes independently of physical close.
+        # Delaying that completion must still expire the fixed witness.
         readers.clear()
         current_ms = [anchor]
 
-        class LateClose(sqlite3.Connection):
-            def close(self):
-                super().close()
-                current_ms[0] = expiry
-
-        def late_connect(path):
-            if not readers:
-                reader = normal_connect(path)
-            else:
-                reader = sqlite3.connect(
-                    path.resolve().as_uri() + "?mode=ro",
-                    uri=True,
-                    isolation_level=None,
-                    factory=LateClose,
-                )
-                reader.row_factory = sqlite3.Row
-                reader.execute("PRAGMA query_only=ON")
-            readers.append(reader)
-            return reader
+        class LateRelease:
+            @contextmanager
+            def session(self, **kwargs):
+                with provider.session(**kwargs) as selected:
+                    readers.append(selected)
+                    yield selected
+                if len(readers) == 2:
+                    current_ms[0] = expiry
 
         clock = SimpleNamespace(
             time_ns=lambda: current_ms[0] * 1_000_000,
@@ -266,12 +260,13 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
         )
         with (
             patch.object(saved_observations, "time", clock),
-            selected_readers(self.f.catalog, late_connect),
+            patch.object(self.f.catalog, "_provider", LateRelease()),
             self.assertRaises(discovery.RemoteCatalogDiscoveryUnavailable),
         ):
             self.read(maintenance=True)
         self.assertEqual(len(readers), 2)
         self.assertEqual(current_ms[0], expiry)
+        self.assertEqual(provider.connection_owner.state().active, 0)
 
     def test_application_maintenance_does_not_turn_metadata_into_token_readiness(self):
         metadata = next(

@@ -255,18 +255,41 @@ def build_relevance_source_scope_facts(
 
 
 def resolve_core_local_domain_record_relevance_source_coordinate(
+    *, source, selected_authority, sealed_route, source_storage,
+) -> RelevanceHostLocalSourceCoordinate:
+    """Resolve the canonical source using the caller's original live snapshot."""
+    from dataclasses import replace
+
+    coordinate = build_core_local_relevance_source_coordinate(
+        source=source, selected_authority=selected_authority, sealed_route=sealed_route,
+        corpus_revision=0,
+    )
+    try:
+        if source_storage is None:
+            raise ValueError
+        revision, _ = (
+            source_storage.messages.current_revision() if is_message_source(source)
+            else source_storage.domain_records.corpus_revision()
+        )
+        return replace(coordinate, corpus_revision=revision)
+    except (DomainRecordProjectionConflict, CoreStorageUnavailable, TypeError, ValueError):
+        raise RelevanceSourceCoordinateUnavailable(
+            "Core-local relevance source coordinate is unavailable."
+        ) from None
+
+
+def build_core_local_relevance_source_coordinate(
     *,
     source: ActivatedRelevanceSource,
     selected_authority: ResolvedDomainRecordAuthority,
     sealed_route: SealedRelevanceRoute,
-    source_storage,
+    corpus_revision: int,
 ) -> RelevanceHostLocalSourceCoordinate:
-    """Resolve the canonical Core-local domain-record feed and current watermark."""
+    """Project exact source identity and a separately acquired fresh watermark."""
 
     try:
         if (
-            source_storage is None
-            or type(source) is not ActivatedRelevanceSource
+            type(source) is not ActivatedRelevanceSource
             or type(selected_authority) is not ResolvedDomainRecordAuthority
             or type(sealed_route) is not SealedRelevanceRoute
             or selected_authority.mode.kind is not DomainRecordAuthorityKind.CORE_LOCAL
@@ -317,12 +340,6 @@ def resolve_core_local_domain_record_relevance_source_coordinate(
                 ),
             }
         )
-        if is_message_source(source):
-            corpus_revision, _latest_event_sequence = source_storage.messages.current_revision()
-        else:
-            corpus_revision, _latest_event_sequence = (
-                source_storage.domain_records.corpus_revision()
-            )
         return RelevanceHostLocalSourceCoordinate(
             schema_id=RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
             schema_version=1,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pyodbc import Connection
 
-from branespace.data_layer.sqlserver.database.statements import execute, row, rows
+from branespace.data_layer.sqlserver.database.statements import row, rows
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.substrate.branes import Brane, BraneValidationError, require_non_empty
 from branespace.kernel.ports.substrate.branes import BraneReadError
@@ -38,15 +38,18 @@ class SQLServerBraneStore:
             "brane_type": require_non_empty("brane_type", brane_type),
             "source_event_id": require_non_empty("source_event_id", source_event_id),
         }
-        execute(
+        returned = row(
             self._connection,
-            "INSERT INTO branes (id, brane_type, source_event_id) VALUES (%(id)s, %(brane_type)s, %(source_event_id)s)",
+            "DECLARE @created TABLE (created_at nvarchar(24)); "
+            "INSERT INTO branes (id, brane_type, source_event_id) "
+            "OUTPUT INSERTED.created_at INTO @created "
+            "VALUES (%(id)s, %(brane_type)s, %(source_event_id)s); "
+            "SELECT created_at FROM @created",
             parameters,
         )
-        result = self.get_brane(brane_id)
-        if result is None:
+        if returned is None:
             raise BraneValidationError("brane was not persisted.")
-        return result
+        return Brane(**parameters, created_at=returned["created_at"])
 
     def get_brane(self, brane_id: str) -> Brane | None:
         record = row(

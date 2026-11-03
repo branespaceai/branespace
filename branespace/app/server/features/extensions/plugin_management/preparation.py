@@ -21,12 +21,14 @@ class WebRecordPreparation:
     def __init__(self, *, stage, request):
         self._stage, self._request = stage, request
         self._owner = None
+        self._selected_storage = None
         self._hold = None
 
-    def bind(self, owner):
+    def bind(self, owner, selected_storage=None):
         if self._owner is not None:
             raise ServerUpdatePreparationUnavailable()
         self._owner = owner
+        self._selected_storage = selected_storage
 
     def prepare(self, *, home, plugin_source_roots, result, actor_id):
         owner = self._owner
@@ -38,6 +40,7 @@ class WebRecordPreparation:
             result=result,
             core_generation_id=owner.generation_id,
             actor_id=actor_id,
+            selected_storage=self._selected_storage,
         )
         hold = owner.reserve_current_response(lambda: self._stage(intent))
         if hold is None:

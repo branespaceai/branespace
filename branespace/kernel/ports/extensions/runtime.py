@@ -11,6 +11,7 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 class RuntimeReadError(RuntimeError):
@@ -18,6 +19,32 @@ class RuntimeReadError(RuntimeError):
 
 
 RUNTIME_READ_FAILED_REASON = "runtime state could not be read."
+
+
+class RuntimeJobCommands(Protocol):
+    """Fixed Job/event writes within the caller's already admitted transaction.
+
+    Existing RuntimeService rules govern these commands. A storage observation
+    acknowledges their complete successful writes, never arbitrary caller work.
+    """
+
+    def create_job_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        job_type: str,
+        payload: Mapping[str, Any],
+        actor_id: str | None,
+    ) -> Job: ...
+
+    def transition_job_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        job_id: str,
+        state: JobState | str,
+        actor_id: str | None,
+    ) -> Job: ...
 
 
 class RuntimeStore(Protocol):

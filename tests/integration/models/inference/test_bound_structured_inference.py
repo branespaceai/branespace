@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from branespace.app.services.models.inference import bound_invocations as bound
@@ -23,6 +23,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.models.inference.test_bound_model_inference_invocations import (
+    _borrow_runtime,
     _build_fixture,
     _model_events,
     _revoke,
@@ -35,7 +36,7 @@ _SCHEMA = '{"additionalProperties":false,"properties":{"keep":{"type":"boolean"}
 _VALUE = '{"keep":false}'
 
 
-def _structured_fixture(root: Path, *, grant: bool = True):
+def _structured_fixture(test, root: Path, *, grant: bool = True):
     fixture = _build_fixture(root, grant=grant)
     sidecar = replace(
         fixture.child.provider_contract,
@@ -43,8 +44,11 @@ def _structured_fixture(root: Path, *, grant: bool = True):
         contract_digest=MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
     )
     fixture = replace(fixture, child=replace(fixture.child, provider_contract=sidecar))
-    runtime = bound.load_plugin_runtime_providers(
-        home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+    runtime = _borrow_runtime(
+        test,
+        bound.load_plugin_runtime_providers(
+            home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+        ),
     )
     runtime = _runtime_with_model_contract_sidecars(runtime, sidecars=(sidecar,))
     return fixture, runtime
@@ -74,7 +78,7 @@ def _complete(value=_VALUE):
 class BoundStructuredInferenceTests(unittest.TestCase):
     def test_host_reserved_invocation_identity_reaches_the_actual_model_events(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             calls = []
 
             def handler(_request):
@@ -105,7 +109,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_invalid_host_invocation_identity_fails_before_currentness_events_or_provider(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, _runtime = _structured_fixture(Path(directory))
+            fixture, _runtime = _structured_fixture(self, Path(directory))
             for identity in ("", "not-a-uuid", "AA000000-0000-4000-8000-000000000001", 1, False):
                 with (
                     self.subTest(identity=identity),
@@ -139,7 +143,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_exact_complete_result_uses_unchanged_leaf_grant_and_content_free_facts(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             captured = []
 
             def handler(request):
@@ -182,7 +186,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_noncomplete_envelopes_have_known_model_failure_and_no_result(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             for outcome in ("max_output_tokens", "provider_stopped", "refused"):
                 with self.subTest(outcome=outcome):
                     response = {"schema_version": 1, "outcome": outcome}
@@ -225,7 +229,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             {"schema_version": 1, "output": [{"type": "text", "text": _VALUE}]},
         )
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             for response in responses:
                 with (
                     self.subTest(response=response),
@@ -246,7 +250,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_result_byte_limit_and_trace_identity_are_checked_against_exact_request(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             responses = (
                 (_complete(), {"max_result_bytes": 1}),
                 (
@@ -279,7 +283,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_missing_exact_structured_sidecar_stops_before_provider(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             called = []
             runtime = _runtime_with_model_contract_sidecars(runtime, sidecars=())
             runtime = _runtime_with_model_handler(
@@ -294,7 +298,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
     def test_missing_and_checkpoint_revoked_grants_stop_before_provider(self):
         for grant in (False, True):
             with self.subTest(grant=grant), tempfile.TemporaryDirectory() as directory:
-                fixture, runtime = _structured_fixture(Path(directory), grant=grant)
+                fixture, runtime = _structured_fixture(self, Path(directory), grant=grant)
                 called = []
                 runtime = _runtime_with_model_handler(
                     runtime, lambda _request, called=called: called.append(True)
@@ -312,7 +316,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_invalid_schema_and_wrong_callback_do_not_fallback_to_ordinary(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             called = []
             runtime = _runtime_with_model_handler(
                 runtime, lambda _request, called=called: called.append(True)
@@ -338,7 +342,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_provider_and_terminal_uncertainty_never_retries_or_returns_a_result(self):
         with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(Path(directory))
+            fixture, runtime = _structured_fixture(self, Path(directory))
             calls = []
 
             def handler(_request):
@@ -375,3 +379,94 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoundInvocationRuntimeLifetimeTests(unittest.TestCase):
+    def variants(self):
+        from branespace.app.services.models.embedding import bound_invocations as embedding
+
+        common = dict(
+            app_home=Path("/unused"),
+            plugin_source_roots=(),
+            child=object(),
+            text_inputs=(),
+            command_origin="local.cli",
+            vault=None,
+            pre_provider_revalidation=lambda: None,
+        )
+        yield (
+            bound,
+            bound._invoke_presealed_child,
+            "_invoke_current_model_inference",
+            common
+            | {
+                "artifact_inputs": (),
+                "structured_result": None,
+                "max_output_tokens": None,
+            },
+        )
+        yield (
+            embedding,
+            embedding._invoke_presealed_model_embedding,
+            "_invoke_current_model_embedding",
+            common,
+        )
+
+    def test_all_fallback_runtimes_outlive_body_and_close_after_typed_result(self):
+        for module, invoke, target, arguments in self.variants():
+            with self.subTest(module=module.__name__):
+                first, second = Mock(), Mock()
+                result = module._bound_result("outcome_unknown")
+
+                def body(*, _own_runtime, first=first, second=second, result=result, **_kwargs):
+                    _own_runtime(first)
+                    _own_runtime(second)
+                    first.close.assert_not_called()
+                    second.close.assert_not_called()
+                    return result
+
+                with patch.object(module, target, side_effect=body):
+                    self.assertIs(invoke(**arguments), result)
+                first.close.assert_called_once_with()
+                second.close.assert_called_once_with()
+
+    def test_cleanup_failure_preserves_actual_typed_outcome_without_replay(self):
+        for module, invoke, target, arguments in self.variants():
+            with self.subTest(module=module.__name__):
+                runtime = Mock()
+                runtime.close.side_effect = RuntimeError("private cleanup detail")
+                result = module._bound_result("outcome_unknown")
+
+                def body(*, _own_runtime, runtime=runtime, result=result, **_kwargs):
+                    _own_runtime(runtime)
+                    return result
+
+                with (
+                    patch.object(module, target, side_effect=body) as called,
+                    self.assertLogs(
+                        "branespace.app.runtime.storage.selection", level="WARNING"
+                    ) as logs,
+                ):
+                    self.assertIs(invoke(**arguments), result)
+                called.assert_called_once()
+                runtime.close.assert_called_once_with()
+                self.assertNotIn("private", " ".join(logs.output))
+
+    def test_primary_exception_survives_owned_runtime_cleanup_failure(self):
+        for module, invoke, target, arguments in self.variants():
+            with self.subTest(module=module.__name__):
+                failure = KeyboardInterrupt()
+                runtime = Mock()
+                runtime.close.side_effect = RuntimeError("private cleanup detail")
+
+                def body(*, _own_runtime, runtime=runtime, failure=failure, **_kwargs):
+                    _own_runtime(runtime)
+                    raise failure
+
+                with (
+                    patch.object(module, target, side_effect=body),
+                    self.assertRaises(KeyboardInterrupt) as caught,
+                ):
+                    invoke(**arguments)
+                self.assertIs(caught.exception, failure)
+                runtime.close.assert_called_once_with()

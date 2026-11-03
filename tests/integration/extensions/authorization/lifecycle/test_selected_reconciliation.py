@@ -15,7 +15,9 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import reconciliation, refresh
-from branespace.data_layer.authorization_journal.ceremonies import AuthorizationCeremonyJournal
+from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+    AuthorizationCeremonyJournal,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (

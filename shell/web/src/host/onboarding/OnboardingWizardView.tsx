@@ -1,4 +1,5 @@
-import { Button, Collapsible, DialogWindow, Icon, SegmentedControl } from "@brane-uikit";
+import type { RuntimeSetupOperations } from "../../contracts/onboarding/runtimeSetup";
+import { Accordion, Button, Collapsible, DialogWindow, Icon, SegmentedControl } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, type Accessor } from "solid-js";
 import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
 import { SystemManagedWorkspacesPanel } from "../system/managed/SystemManagedWorkspacesPanel";
@@ -39,6 +40,9 @@ export interface OnboardingActivity {
 export interface OnboardingWizardViewModel {
   readonly snapshot: Accessor<OnboardingSnapshot | undefined>;
   readonly operationsAvailable: Accessor<boolean>;
+  readonly runtimeSetup?: RuntimeSetupOperations;
+  readonly prepareOllamaSetup: () => Promise<void>;
+  readonly useOllamaModels: (inferenceModel: string, embeddingModel: string) => void;
   readonly registryOperations: PluginRegistryOperations | undefined;
   readonly expanded: Accessor<boolean>;
   readonly activeStep: Accessor<OnboardingStepIndex>;
@@ -273,7 +277,9 @@ function InferenceStep(props: {
         title="Choose inference"
         description="Select the providers and exact models Branespace should use for Agent responses, and choose an initial default. You can add or switch providers later in Branespace Settings, and choose a different profile or model for any run."
       />
+      <p class="onboarding__provider-help">These providers are available during setup. Don’t see yours? Start with Ollama for local AI, or another provider below. After setup, browse the Plugin Registry for additional providers.</p>
       <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
+        runtimeSetup={model.runtimeSetup} prepareOllamaSetup={model.prepareOllamaSetup} useOllamaModels={model.useOllamaModels}
         discoveringProviderKey={model.activity()?.role === "inference" ? model.activity()?.providerKey : undefined}
         discoveryDisabled={(provider) => model.discoveryButtonDisabled("inference", provider)}
         discover={(key) => void model.configureAndDiscover("inference", key)} />
@@ -344,12 +350,13 @@ function ReviewStep(props: {
             />
           )}</Show>
       </UiKeyValueTable>
-      <Collapsible class="onboarding__review-providers">
-        <Collapsible.Trigger class="br-button br-collapsible__trigger" data-variant="quiet" data-size="small">
-          <Icon name="chevron" />All selected providers
-        </Collapsible.Trigger>
-        <Collapsible.Content class="br-collapsible__content">
-          <UiKeyValueTable compact class="onboarding__review-table onboarding__review-table--compact" label="All selected providers">
+      <Accordion class="br-accordion onboarding__review-providers" collapsible>
+        <Accordion.Item class="br-accordion__item" value="selected-providers">
+          <Accordion.Header class="br-accordion__heading">
+            <Accordion.Trigger class="br-accordion__trigger">All selected providers<Icon name="plus" /></Accordion.Trigger>
+          </Accordion.Header>
+          <Accordion.Content class="br-accordion__content">
+            <UiKeyValueTable compact class="onboarding__review-table onboarding__review-table--compact" label="All selected providers">
               <For each={model.inference.providers()}>{(provider) => (
                 <ReviewRow label="Inference" provider={provider.label}
                   model={model.inference.draft(provider.providerKey).modelId || "No model selected"}
@@ -360,9 +367,10 @@ function ReviewStep(props: {
                   model={model.embedding.draft(provider.providerKey).modelId || "No model selected"}
                   local={provider.kind === "local"} />
               )}</For>
-          </UiKeyValueTable>
-        </Collapsible.Content>
-      </Collapsible>
+            </UiKeyValueTable>
+          </Accordion.Content>
+        </Accordion.Item>
+      </Accordion>
       <section
         class="onboarding__foundation-summary"
         aria-labelledby="onboarding-foundations-title"

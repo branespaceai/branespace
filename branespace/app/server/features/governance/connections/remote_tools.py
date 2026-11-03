@@ -20,6 +20,9 @@ from branespace.app.services.governance.connections.catalog.client_options impor
     RemoteToolClientSelectionOutcomeUnknown,
     RemoteToolClientSelectionRequired,
 )
+from branespace.app.services.governance.connections.catalog.credentials import (
+    RemoteCatalogOAuthRecoveryRequired,
+)
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryConflict,
@@ -53,6 +56,7 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
     RemoteToolEndpointClientSelectionRequired,
     RemoteToolEndpointConflict,
     RemoteToolEndpointOAuthReauthorizationRequired,
+    RemoteToolEndpointOAuthRecoveryRequired,
     RemoteToolEndpointOutcomeUnknown,
     RemoteToolEndpointReviewExpiredAfterRefresh,
     RemoteToolEndpointUnavailable,
@@ -313,6 +317,8 @@ def _endpoint_errors():
         raise RemoteToolEndpointOAuthReauthorizationRequired(
             "remote_oauth_reauthorization_required"
         ) from None
+    except RemoteCatalogOAuthRecoveryRequired:
+        raise RemoteToolEndpointOAuthRecoveryRequired from None
     except RemoteCatalogCallerUnavailable:
         raise RemoteToolEndpointCatalogCallerUnavailable(
             "remote_catalog_caller_unavailable"

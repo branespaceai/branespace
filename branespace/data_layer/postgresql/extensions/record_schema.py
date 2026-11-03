@@ -295,6 +295,19 @@ def record_schema_objects(layout, *, declarations):
                     _deny(" OR ".join(checks), "Native record reference owner differs"),
                 )
             )
+    from branespace.data_layer.postgresql.transactions.change_tracking import (
+        TRIGGER_NAME,
+        trigger_sql,
+    )
+
+    # PostgreSQL trigger names are local to a table. The object manifest needs
+    # globally unique names, so generated record tables use a table-derived one.
+    for name in (identity_name, *tables):
+        clock_name = name + "_c"
+        clock_sql = trigger_sql(name).as_string().replace(
+            '"' + TRIGGER_NAME + '"', identifier(clock_name), 1
+        )
+        objects.append(NativeRecordObject(clock_name, "trigger", clock_sql))
     return tuple(objects)
 
 

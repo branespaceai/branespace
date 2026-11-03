@@ -40,8 +40,9 @@ SCOPED_PERMISSION_GRANT_INVALID_REASON = "scoped permission grant registry conta
 
 
 class SQLiteScopedPermissionGrantStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def list_current_grants(
         self,
@@ -66,7 +67,7 @@ class SQLiteScopedPermissionGrantStore:
             with (
                 nullcontext()
                 if self._connection.in_transaction
-                else sqlite_read_snapshot(self._connection)
+                else sqlite_read_snapshot(self._connection, transactions=self._transactions)
             ):
                 rows = self._connection.execute(
                     """
@@ -109,6 +110,28 @@ class SQLiteScopedPermissionGrantStore:
         except ValueError, TypeError, KeyError, OverflowError, sqlite3.Error:
             raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
 
+    def get_current_set_with_event_revisions(self, *, grants):
+        from branespace.data_layer.transactions.admission_rows import read_current_grant_set
+
+        if type(grants) is tuple and not grants:
+            return ()
+        try:
+            native_reader = (
+                type(self) is SQLiteScopedPermissionGrantStore
+                and all(getattr(getattr(self, method), "__func__", None) is original
+                        for method, original in _CURRENT_SET_READERS)
+            )
+            with nullcontext() if self._connection.in_transaction else sqlite_read_snapshot(
+                self._connection, transactions=self._transactions
+            ):
+                return read_current_grant_set(
+                    self, grants, dialect="sqlite", native_reader=native_reader,
+                )
+        except ValueError, TypeError, KeyError, sqlite3.Error:
+            raise ScopedPermissionGrantReadError(
+                "scoped permission grant registry contains invalid data."
+            ) from None
+
     def get_current_with_event_revision(
         self,
         *,
@@ -130,19 +153,21 @@ class SQLiteScopedPermissionGrantStore:
             authority_scope_schema_id,
             authority_scope_digest,
         )
+        from branespace.data_layer.transactions.fact_readers import read_retained_grant
+
+        try:
+            return read_retained_grant(self, grant, read=lambda: self._read_current_grant(grant))
+        except ValueError, TypeError, KeyError, sqlite3.Error:
+            raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
+
+    def _read_current_grant(self, grant):
         owns_snapshot = not self._connection.in_transaction
         try:
             if owns_snapshot:
                 self._connection.execute("BEGIN")
-            record = self.get(
-                caller_plugin_id=grant.caller_plugin_id,
-                capability_name=grant.capability_name,
-                risk_class=grant.risk_class,
-                authority_scope_schema_id=grant.authority_scope_schema_id,
-                authority_scope_digest=grant.authority_scope_digest,
-            )
             row = self._connection.execute(
                 """
+                WITH current_fact AS (
                 SELECT sequence, event_type, source, payload_json FROM events
                 WHERE event_type IN (?, ?)
                     AND json_extract(payload_json, '$.caller_plugin_id') = ?
@@ -151,6 +176,14 @@ class SQLiteScopedPermissionGrantStore:
                     AND json_extract(payload_json, '$.authority_scope_schema_id') = ?
                     AND json_extract(payload_json, '$.authority_scope_digest') = ?
                 ORDER BY sequence DESC LIMIT 1
+                )
+                SELECT g.*, e.sequence, e.event_type, e.source, e.payload_json
+                FROM (SELECT 1 AS singleton) k
+                LEFT JOIN scoped_permission_grants g
+                    ON g.caller_plugin_id = ? AND g.capability_name = ?
+                    AND g.risk_class = ? AND g.authority_scope_schema_id = ?
+                    AND g.authority_scope_digest = ?
+                LEFT JOIN current_fact e ON 1=1
                 """,
                 (
                     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -160,12 +193,20 @@ class SQLiteScopedPermissionGrantStore:
                     grant.risk_class.value,
                     grant.authority_scope_schema_id,
                     grant.authority_scope_digest,
+                    grant.caller_plugin_id,
+                    grant.capability_name,
+                    grant.risk_class.value,
+                    grant.authority_scope_schema_id,
+                    grant.authority_scope_digest,
                 ),
             ).fetchone()
-            if row is None and record is None:
-                return None, None
-            if row is None or record is None:
+            if row is None:
                 raise ValueError
+            if row["caller_plugin_id"] is None and row["sequence"] is None:
+                return None, None
+            if row["caller_plugin_id"] is None or row["sequence"] is None:
+                raise ValueError
+            record = record_from_row(row)
             _require_canonical_record(record, row)
             return record, row["sequence"]
         except ValueError, TypeError, KeyError, sqlite3.Error:
@@ -647,3 +688,93 @@ def _require_non_empty(field_name: str, value: str) -> None:
         raise ScopedPermissionValidationError(f"{field_name} must be a string.")
     if value != value.strip() or not value:
         raise ScopedPermissionValidationError(f"{field_name} must not be empty or padded.")
+
+
+GRANT_KEY = (
+    "caller_plugin_id", "capability_name", "risk_class", "authority_scope_schema_id",
+    "authority_scope_digest",
+)
+GRANT_COLUMNS = (
+    *GRANT_KEY, "authority_scope_json", "status", "granted_by", "granted_at",
+    "revoked_by", "revoked_at",
+)
+
+def current_grant_query_parts(grant, *, known_head=None):
+    ctes, keys, columns, joins, parameters = [], [], [], [], {}
+    parameters.update({
+        "operation_grant_" + name: (
+            grant.risk_class.value if name == "risk_class"
+            else getattr(grant, name)
+        ) for name in GRANT_KEY
+    })
+    parameters.update(
+        operation_granted=SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+        operation_revoked=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+    )
+    ctes.append(
+        "operation_grant_event AS (SELECT sequence,event_type,source,payload_json FROM events "
+        "WHERE event_type IN (:operation_granted,:operation_revoked) AND "
+        + " AND ".join(
+            "json_extract(payload_json,'$." + name + "')=:operation_grant_" + name
+            for name in GRANT_KEY
+        ) + " ORDER BY sequence DESC LIMIT 1)"
+    )
+    keys.append("SELECT 'operation_grant','1',NULL")
+    columns.extend(
+        "operation_grant." + name + " AS operation_grant_" + name for name in GRANT_COLUMNS
+    )
+    columns.extend(
+        "operation_grant_event." + name + " AS operation_grant_" + name
+        for name in ("sequence", "event_type", "source", "payload_json")
+    )
+    joins.extend((
+        "LEFT JOIN scoped_permission_grants operation_grant ON k.record_role='operation_grant' "
+        "AND " + " AND ".join(
+            "operation_grant." + name + "=:operation_grant_" + name for name in GRANT_KEY
+        ),
+        "LEFT JOIN operation_grant_event ON k.record_role='operation_grant'",
+    ))
+    if known_head is not None:
+        if (type(known_head) is not tuple or len(known_head) != 2
+                or any(type(value) is not int or not -1 <= value < 2**63 for value in known_head)):
+            raise ValueError("Retained grant revision is invalid.")
+        parameters.update(retention_known_grant=known_head[0],
+                          retention_known_invalid=known_head[1])
+        cold = ("NOT EXISTS (SELECT 1 FROM retention_grant_head h "
+                "CROSS JOIN retention_invalid_head i WHERE h.revision=:retention_known_grant "
+                "AND i.revision=:retention_known_invalid)")
+        # A WHERE guard alone still walks unrelated indexed event candidates
+        # before rejecting each row. Drive the canonical lookup from the bounded
+        # materialized gate; SQLite preserves CROSS JOIN order, so a warm empty
+        # gate never opens that event scan.
+        ctes[0] = ctes[0].replace(
+            "FROM events WHERE", "FROM operation_grant_needed CROSS JOIN events WHERE", 1
+        )
+        ctes.insert(0, "operation_grant_needed AS MATERIALIZED (SELECT 1 AS needed WHERE " + cold + ")")
+        keys[0] += " FROM operation_grant_needed"
+        joins[0] += " AND EXISTS (SELECT 1 FROM operation_grant_needed)"
+    return ctes, keys, columns, joins, parameters
+
+def decode_current_grant_records(records, grant):
+    if len(records) != 1 or records[0]["record_role"] != "operation_grant":
+        raise ValueError("Scoped permission evidence is missing or ambiguous.")
+    source = records[0]
+    if source["record_key"] != "1" or source["record_position"] is not None:
+        raise ValueError("Scoped permission evidence has an invalid key.")
+    row = {name: source["operation_grant_" + name] for name in
+           (*GRANT_COLUMNS, "sequence", "event_type", "source", "payload_json")}
+    if row["caller_plugin_id"] is None and row["sequence"] is None:
+        return None, None
+    if row["caller_plugin_id"] is None or row["sequence"] is None:
+        raise ValueError("Scoped permission canonical evidence is incomplete.")
+    record = record_from_row(row)
+    _require_canonical_record(record, row)
+    if (any(getattr(record, key) != getattr(grant, key) for key in GRANT_KEY)
+            or type(row["sequence"]) is not int or row["sequence"] < 1):
+        raise ValueError("Scoped permission evidence belongs to another exact key.")
+    return record, row["sequence"]
+
+
+_CURRENT_SET_READERS = tuple((method, getattr(SQLiteScopedPermissionGrantStore, method)) for method in (
+    "get_current_with_event_revision", "_read_current_grant",
+))

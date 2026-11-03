@@ -62,7 +62,7 @@ export class OnboardingCommandRejectedError extends Error {
 
 export function parseOnboarding(value: unknown): OnboardingSnapshot {
   const source = record(value);
-  if (number(source.schema_version) !== 6 || string(source.contribution_id) !== "ai.branespace.shell.onboarding") {
+  if (number(source.schema_version) !== 7 || string(source.contribution_id) !== "ai.branespace.shell.onboarding") {
     throw new TypeError("Onboarding response version is unsupported.");
   }
   const state = string(source.state);
@@ -240,6 +240,11 @@ function parseProvider(value: unknown): OnboardingProviderStatus {
     embeddingProviderId: nullableString(source.embedding_provider_id),
     connectionTypeId: string(source.connection_type_id),
     requiredSecretNames: array(source.required_secret_names).map(string),
+    connectionSettingsSchema: jsonRecord(source.connection_settings_schema),
+    connectionSecretRequirements: Object.fromEntries(Object.entries(record(source.connection_secret_requirements)).map(([name, value]) => {
+      const requirement = record(value);
+      return [name, { displayName: string(requirement.display_name), required: boolean(requirement.required) }];
+    })),
     suggestedModelIds: array(source.suggested_model_ids).map(string),
     suggestedEmbeddingModelIds: array(source.suggested_embedding_model_ids).map(string),
     suggestedBaseUrl: nullableString(source.suggested_base_url),

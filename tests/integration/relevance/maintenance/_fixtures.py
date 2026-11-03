@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from contextlib import closing
 
+from branespace.app.services.relevance.maintenance.worker_protocol import (
+    validate_relevance_host_projection_worker_receipt as _validate_worker_receipt,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -18,6 +21,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionGeneration,
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionJobMetadata,
+    RelevanceHostProjectionOperationKind,
     RelevanceHostProjectionRankingDescriptor,
     derive_relevance_host_projection_maintenance_route_digest,
 )
@@ -53,6 +57,8 @@ def metadata(
     privacy_character: str = "3",
     runtime_character: str = "2",
     source_plugin_id: str = "crm.records",
+    source_authority_id: str = "kernel.domain_records/core_local",
+    source_corpus_id: str = "kernel.domain_records",
     provider_id: str = "relevance.local_vector",
     provider_plugin_id: str = "relevance.provider",
     maintenance_authority_scope_digest: str = digest("5"),
@@ -84,8 +90,8 @@ def metadata(
     )
     route = derive_relevance_host_projection_maintenance_route_digest(
         operation_route_digest=OPERATION_ROUTE_DIGEST,
-        source_authority_id="kernel.domain_records/core_local",
-        source_corpus_id="kernel.domain_records",
+        source_authority_id=source_authority_id,
+        source_corpus_id=source_corpus_id,
         privacy_scope_digest=privacy_scope_digest,
         tenant_scope_digest=digest("4"),
         source_plugin_id=source_plugin_id,
@@ -103,8 +109,8 @@ def metadata(
     )
     return RelevanceHostProjectionJobMetadata.from_parts(
         operation_route_digest=OPERATION_ROUTE_DIGEST,
-        source_authority_id="kernel.domain_records/core_local",
-        source_corpus_id="kernel.domain_records",
+        source_authority_id=source_authority_id,
+        source_corpus_id=source_corpus_id,
         privacy_scope_digest=privacy_scope_digest,
         tenant_scope_digest=digest("4"),
         source_plugin_id=source_plugin_id,
@@ -128,3 +134,65 @@ def authorization_for(
         job_id="00000000-0000-4000-8000-000000000170",
         metadata=job_metadata,
     )
+
+
+def _receipt(*, record, operation, finalize_unavailable: bool = False):
+    if operation.operation_kind is RelevanceHostProjectionOperationKind.SEED:
+        assert record.base_generation is not None
+        indexed = record.base_generation.indexed_through_revision
+        readiness = "indexing"
+    elif operation.operation_kind is RelevanceHostProjectionOperationKind.APPLY:
+        indexed = operation.through_revision
+        readiness = "indexing"
+    else:
+        indexed = operation.through_revision
+        readiness = "unavailable" if finalize_unavailable else "ready"
+    coverage = (
+        "partial"
+        if finalize_unavailable
+        else ("complete" if indexed == operation.target_corpus_revision else "lagging")
+    )
+    return _validate_worker_receipt(
+        {
+            "schema_id": "relevance.projection.host_local.provider_receipt.v1",
+            "schema_version": 1,
+            "operation_id": operation.operation_id,
+            "operation_kind": operation.operation_kind.value,
+            "batch_digest": operation.batch_digest,
+            "target_generation": dict(record.authorization.target_generation.payload),
+            "target_generation_digest": record.target_generation_digest,
+            "canonical_corpus_revision": operation.target_corpus_revision,
+            "indexed_through_revision": indexed,
+            "coverage": coverage,
+            "readiness": readiness,
+            "ranking_descriptor": dict(record.ranking_descriptor.payload),
+        },
+        record=record,
+        operation=operation,
+    )
+
+
+def _not_committed_outcome(*, record, operation, request):
+    return {
+        "schema_id": "relevance.projection.host_local.provider_recovery_outcome.v1",
+        "schema_version": 1,
+        "outcome": "not_committed",
+        "operation_state": "aborted",
+        "recovery_request_digest": request.digest,
+        "operation_digest": operation.digest,
+        "operation_route_digest": record.operation_route_digest,
+        "maintenance_route_digest": record.maintenance_route_digest,
+        "target_generation_digest": record.target_generation_digest,
+        "ranking_descriptor_digest": record.ranking_descriptor.digest,
+    }
+
+
+def _unknown_effect_outcome(*, record, operation, request):
+    payload = _not_committed_outcome(
+        record=record,
+        operation=operation,
+        request=request,
+    )
+    payload["outcome"] = "outcome_unknown"
+    payload["operation_state"] = "effect_unresolved"
+    return payload

@@ -330,3 +330,52 @@ def _current_source_contract_steward_manifest(
     if type(manifest) is not PluginManifest or manifest.id != steward_plugin_id:
         raise ValueError
     return manifest
+
+
+def _memory_database_configuration_facts(
+    *, app_home, plugin_source_roots, mounted_runtime, runtime, provider,
+    storage_session, observation,
+):
+    """Acquire exact configuration, or consume this immediate host observation."""
+    from branespace.app.runtime.plugins.sources import discover_source_plugins
+    from branespace.app.services.extensions.management.lifecycle.queries import (
+        configuration_facts_for_session,
+    )
+    from branespace.app.services.governance.permissions.storage import permission_read_session
+
+    if observation is not None:
+        from branespace.app.services.memory.operation_coordination.plans.participant_facts import (
+            _MemoryParticipantObservation,
+        )
+
+        if storage_session is not None or type(observation) is not _MemoryParticipantObservation:
+            raise ValueError
+        return observation.database_configuration(
+            home=app_home, roots=plugin_source_roots, mounted_runtime=mounted_runtime,
+            runtime=runtime, provider=provider,
+        )
+    publication = runtime._publication_metadata
+    storage_provider = None if publication is None else publication.storage_provider
+    if storage_session is None:
+        if (publication is None or publication.home != app_home
+                or publication.history is None or storage_provider is None):
+            raise ValueError
+        # Release the selected read before inert source discovery.
+        with permission_read_session(
+            app_home, storage_provider, expected_history=publication.history,
+        ) as selected_session:
+            records, statuses = configuration_facts_for_session(
+                selected_session, plugin_ids=(provider.provider_plugin_id,),
+            )
+        if (mounted_runtime.loading_result is not runtime
+                or runtime._publication_metadata is not publication):
+            raise ValueError
+    else:
+        if (publication is None or publication.history is None
+                or storage_session.admitted_history != publication.history):
+            raise ValueError
+        storage_session.require_coherent_read()
+        records, statuses = configuration_facts_for_session(
+            storage_session, plugin_ids=(provider.provider_plugin_id,),
+        )
+    return records, statuses, discover_source_plugins(plugin_source_roots)

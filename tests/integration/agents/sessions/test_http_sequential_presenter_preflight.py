@@ -122,7 +122,9 @@ class HttpSequentialPresenterPreflightTests(unittest.TestCase):
             reopened = service.get_session(session_id=session_id)
 
         self.assertEqual(unavailable.status_code, 503, unavailable.text)
-        self.assertIn("presenter is unavailable or near expiry", unavailable.text)
+        self.assertIn(
+            "browser approval session is unavailable or about to expire", unavailable.text
+        )
         self.assertEqual(after_rejection.summary.turn_count, 0)
         self.assertEqual(after_rejection.turns, ())
         self.assertEqual(accepted.status_code, 202, accepted.text)
@@ -137,7 +139,7 @@ class HttpSequentialPresenterPreflightTests(unittest.TestCase):
         self.assertIn("idempotency key was already used", changed_selector.text)
         self.assertEqual(fresh_unavailable.status_code, 503, fresh_unavailable.text)
         self.assertIn(
-            "presenter is unavailable or near expiry",
+            "browser approval session is unavailable or about to expire",
             fresh_unavailable.text,
         )
         self.assertIsNotNone(claimed)

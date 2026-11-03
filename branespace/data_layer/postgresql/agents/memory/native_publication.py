@@ -14,7 +14,7 @@ from branespace.data_layer.postgresql.agents.memory.native_layout import (
 from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
 from branespace.data_layer.postgresql.models.native_vector_layout import from_native, to_native
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
-from branespace.data_layer.relevance_vectors.records import space_from_row
+from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.memory.corpus import MemoryCorpusStorageError
 
 
@@ -31,8 +31,8 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
     prepared = prepared_layout(connection, transactions, key=key, pin=pin)
     if prepared is None:
         return
-    for memory_id, revision, raw in vectors:
-        connection.execute(
+    with connection.cursor() as cursor:
+        cursor.executemany(
             sql.SQL(
                 "INSERT INTO {}(scope_key,generation_pin,memory_id,revision,vector_data) VALUES "
                 "(%s,%s,%s,%s,%s::real[]::{}.vector)"
@@ -40,17 +40,32 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
                 sql.Identifier(prepared.table),
                 sql.Identifier(prepared.journal.facts["extension_schema"]),
             ),
-            (key, pin, memory_id, revision, to_native(raw)),
+            tuple(
+                (key, pin, memory_id, revision, to_native(raw))
+                for memory_id, revision, raw in vectors
+            ),
         )
-        copied = connection.execute(
-            sql.SQL(
-                "SELECT vector_data::real[] AS vector_data FROM {} WHERE scope_key=%s AND "
-                "generation_pin=%s AND memory_id=%s AND revision=%s"
-            ).format(sql.Identifier(prepared.table)),
-            (key, pin, memory_id, revision),
-        ).fetchall()
-        if len(copied) != 1 or from_native(copied[0]["vector_data"]) != raw:
-            raise MemoryCorpusStorageError("Native Memory vector copy differs.")
+    copied = connection.execute(
+        sql.SQL(
+            "SELECT memory_id,revision,vector_data::real[] AS vector_data FROM {} WHERE scope_key=%s AND "
+            "generation_pin=%s AND (memory_id,revision) IN ({})"
+        ).format(
+            sql.Identifier(prepared.table),
+            sql.SQL(",").join(sql.SQL("(%s,%s)") for _ in vectors),
+        ),
+        (
+            key,
+            pin,
+            *(value for memory_id, revision, _ in vectors for value in (memory_id, revision)),
+        ),
+    ).fetchall()
+    wanted = {(memory_id, revision): raw for memory_id, revision, raw in vectors}
+    if (
+        len(copied) != len(wanted)
+        or {(row["memory_id"], row["revision"]): from_native(row["vector_data"]) for row in copied}
+        != wanted
+    ):
+        raise MemoryCorpusStorageError("Native Memory vector copy differs.")
 
 
 def require_promotable_index(connection, transactions, *, key, pin):

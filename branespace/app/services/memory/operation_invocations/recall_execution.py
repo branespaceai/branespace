@@ -589,11 +589,27 @@ def _run_memory_recall_participant(
     except Exception:
         return _result("unavailable")
 
+    from branespace.app.services.memory.operation_coordination.plans.participant_read import (
+        _prepare_memory_participant_read,
+    )
+
+    try:
+        input_owner = _prepare_memory_participant_read(
+            home=resolved_home,
+            plugin_source_roots=source_roots,
+            runtime_snapshot=mounted_runtime.loading_result,
+            participant=participant,
+            mounted_runtime=mounted_runtime,
+        )
+    except Exception:
+        return _result("unavailable")
+
     current = _inspect_current_participant(
         app_home=resolved_home,
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,
         participant=participant,
+        input_owner=input_owner,
     )
     if current.state is not _CurrentMemoryRecallState.READY:
         return _result(
@@ -645,6 +661,7 @@ def _run_memory_recall_participant(
             mounted_runtime=mounted_runtime,
             participant=current_participant,
             revalidate_outer_flow=revalidate_outer_flow,
+            input_owner=input_owner,
         )
         if final_state is not None:
             return _record_terminal_result(intent=intent, state=final_state)
@@ -660,6 +677,7 @@ def _run_memory_recall_participant(
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             participant=current_participant,
+            input_owner=input_owner,
         )
         _resolve_memory_recall_execution_profile(participant=current_participant)
     except Exception:
@@ -703,6 +721,7 @@ def _run_memory_recall_participant(
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             participant=current_participant,
+            input_owner=input_owner,
         )
         return _record_terminal_result(
             intent=intent,
@@ -721,6 +740,7 @@ def _run_memory_recall_participant(
             participant=current_participant,
             operation_participant=provider_participant,
             revalidate_outer_flow=revalidate_outer_flow,
+            input_owner=input_owner,
         )
         if gate_state is not None:
             _freeze_database_after_gate(operation)
@@ -738,6 +758,7 @@ def _run_memory_recall_participant(
             command_origin=command_origin,
             vault=vault,
             outer_revalidation=revalidate_outer_flow,
+            input_owner=input_owner,
         )
         provider_context = _MemoryRecallProviderContext(
             controller=controller,
@@ -792,6 +813,7 @@ def _run_memory_recall_participant(
             mounted_runtime=mounted_runtime,
             participant=provider_participant,
             revalidate_outer_flow=revalidate_outer_flow,
+            input_owner=input_owner,
         )
         if reveal_state is not None:
             return _record_terminal_result(intent=intent, state=reveal_state)

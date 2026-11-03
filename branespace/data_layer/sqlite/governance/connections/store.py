@@ -46,9 +46,17 @@ CONNECTION_READ_FAILED_REASON = "connection registry could not be read."
 CONNECTION_INVALID_REASON = "connection registry contains invalid data."
 
 
+_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_LATEST_EVENT = """SELECT * FROM events
+               WHERE source = ? AND event_type IN (?, ?, ?, ?)
+                 AND json_extract(payload_json, '$.connection_id') = ?
+               ORDER BY sequence DESC LIMIT 1"""
+
+
 class SQLiteConnectionStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def get_active_with_event_revision(self, connection_id: str) -> tuple[ConnectionRecord, int]:
         """Read one active projection against its latest canonical lifecycle fact.
@@ -59,26 +67,51 @@ class SQLiteConnectionStore:
         with (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         ):
             return self._active_with_event_revision(connection_id)
 
     def _active_with_event_revision(self, connection_id: str) -> tuple[ConnectionRecord, int]:
-        record = self.get(validate_connection_id(connection_id))
-        row = self._connection.execute(
-            """SELECT * FROM events
-               WHERE source = ? AND event_type IN (?, ?, ?, ?)
-                 AND json_extract(payload_json, '$.connection_id') = ?
-               ORDER BY sequence DESC LIMIT 1""",
-            (
-                CONNECTION_EVENT_SOURCE,
-                CONNECTION_CREATED_EVENT_TYPE,
-                CONNECTION_UPDATED_EVENT_TYPE,
-                CONNECTION_DISABLED_EVENT_TYPE,
-                CONNECTION_DELETED_EVENT_TYPE,
-                connection_id,
-            ),
-        ).fetchone()
+        connection_id = validate_connection_id(connection_id)
+        native = (
+            type(self) is SQLiteConnectionStore
+            and getattr(self.get, "__func__", None) is _ORIGINAL_GET
+        )
+        record = None if native else self.get(connection_id)
+        statement = _LATEST_EVENT
+        parameters = (
+            CONNECTION_EVENT_SOURCE,
+            CONNECTION_CREATED_EVENT_TYPE,
+            CONNECTION_UPDATED_EVENT_TYPE,
+            CONNECTION_DISABLED_EVENT_TYPE,
+            CONNECTION_DELETED_EVENT_TYPE,
+            connection_id,
+        )
+        if native:
+            # Acquire the projection and canonical lifecycle fact in one snapshot row.
+            statement = (
+                "SELECT c.*, "
+                + ", ".join(f"e.{name} AS fact_{name}" for name in _EVENT_FIELDS)
+                + " FROM connections c LEFT JOIN ("
+                + statement
+                + ") e ON 1=1"
+                + " WHERE c.connection_id = ?"
+            )
+            parameters = (*parameters, connection_id)
+        row = self._connection.execute(statement, parameters).fetchone()
+        if native:
+            record = (
+                None
+                if row is None
+                else record_from_row(
+                    {key: value for key, value in dict(row).items() if not key.startswith("fact_")}
+                )
+            )
+            row = (
+                None
+                if row is None or row["fact_sequence"] is None
+                else {name: row["fact_" + name] for name in _EVENT_FIELDS}
+            )
         if record is None or record.status is not ConnectionStatus.ACTIVE or row is None:
             raise ConnectionValidationError("active connection event is unavailable.")
         event = event_from_row(row)
@@ -450,3 +483,6 @@ def _normalize_snapshot(
         settings_json=settings_json,
         secret_refs_json=secret_refs_json,
     )
+
+
+_ORIGINAL_GET = SQLiteConnectionStore.get

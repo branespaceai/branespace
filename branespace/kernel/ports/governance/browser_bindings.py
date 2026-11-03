@@ -58,3 +58,16 @@ class LocalShellBrowserBindingStore(Protocol):
     ) -> LocalShellBrowserBindingMutation: ...
     def record_last_used(self, *, binding_id: str) -> None: ...
     def rebuild_projection(self) -> int: ...
+
+
+def canonical_binding_is_active(
+    self: LocalShellBrowserBindingStore, binding_id: str, *,
+    installation_id: str, shell_origin: str,
+) -> bool:
+    """The canonical get-and-test implementation, without additional store policy."""
+    binding = self.get(binding_id)
+    return (
+        binding is not None and binding.active
+        and binding.installation_id == installation_id
+        and binding.shell_origin == shell_origin
+    )

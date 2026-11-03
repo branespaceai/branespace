@@ -270,8 +270,13 @@ print(json.dumps({'starter_plugins': sorted(ids), 'execution_imported': False}))
                 f"ai.branespace.provider.computer.local_{host}",
                 "ai.branespace.provider.openai",
                 "ai.branespace.provider.ollama",
+                "ai.branespace.provider.vllm",
                 "ai.branespace.provider.anthropic",
                 "ai.branespace.provider.gemini",
+                "ai.branespace.provider.bedrock",
+                "ai.branespace.provider.azure",
+                "ai.branespace.provider.vertex",
+                "ai.branespace.provider.cloudflare",
             },
         )
         self.assertFalse(observed["execution_imported"])

@@ -668,6 +668,7 @@ def _initialize_session(
     delegation_times = _delegation_times()
     initialized = _initialize_sequential_agent_session_for_test_fixture(
         app_home=arranged.base.app_home,
+        storage_provider=arranged.base.computer_resource._storage_provider,
         initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli"),
         binding=arranged.binding,
         authority_scope=arranged.authority_scope,

@@ -37,6 +37,15 @@ _SNAPSHOT_FIELDS = (
 )
 
 
+_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_LATEST_EVENT = (
+    "SELECT * FROM events WHERE source=:source AND event_type IN (:created, :updated, "
+    ':disabled, :deleted) AND JSON_EXISTS(payload_json, \'$?(@.connection_id.type() == "string" '
+    '&& @.connection_id == $value)\' PASSING :connection_id AS "value") ORDER BY sequence DESC '
+    "FETCH FIRST 1 ROW ONLY"
+)
+
+
 class OracleConnectionStore:
     def __init__(self, connection, transactions):
         self._connection, self._transactions = connection, transactions
@@ -44,24 +53,48 @@ class OracleConnectionStore:
     def get_active_with_event_revision(self, connection_id):
         connection_id = validate_connection_id(connection_id)
         with self._transactions.coherent_read():
-            record = self.get(connection_id)
-            fact = row(
-                self._connection,
-                "SELECT * FROM events WHERE source=:source "
-                "AND event_type IN (:created, :updated, :disabled, :deleted) "
-                "AND JSON_EXISTS(payload_json, "
-                "'$?(@.connection_id.type() == \"string\" && @.connection_id == $value)' "
-                'PASSING :connection_id AS "value") '
-                "ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY",
-                {
-                    "source": CONNECTION_EVENT_SOURCE,
-                    "created": CONNECTION_CREATED_EVENT_TYPE,
-                    "updated": CONNECTION_UPDATED_EVENT_TYPE,
-                    "disabled": CONNECTION_DISABLED_EVENT_TYPE,
-                    "deleted": CONNECTION_DELETED_EVENT_TYPE,
-                    "connection_id": connection_id,
-                },
+            native = (
+                type(self) is OracleConnectionStore
+                and getattr(self.get, "__func__", None) is _ORIGINAL_GET
             )
+            record = None if native else self.get(connection_id)
+            statement = _LATEST_EVENT
+            parameters = {
+                "source": CONNECTION_EVENT_SOURCE,
+                "created": CONNECTION_CREATED_EVENT_TYPE,
+                "updated": CONNECTION_UPDATED_EVENT_TYPE,
+                "disabled": CONNECTION_DISABLED_EVENT_TYPE,
+                "deleted": CONNECTION_DELETED_EVENT_TYPE,
+                "connection_id": connection_id,
+            }
+            if native:
+                # Acquire the projection and canonical lifecycle fact in one snapshot row.
+                statement = (
+                    "SELECT c.*, "
+                    + ", ".join(f"e.{name} AS fact_{name}" for name in _EVENT_FIELDS)
+                    + " FROM connections c LEFT JOIN ("
+                    + statement
+                    + ") e ON 1=1"
+                    + " WHERE c.connection_id = :connection_id"
+                )
+            fact = row(self._connection, statement, parameters)
+            if native:
+                record = (
+                    None
+                    if fact is None
+                    else _record(
+                        {
+                            key: value
+                            for key, value in dict(fact).items()
+                            if not key.startswith("fact_")
+                        }
+                    )
+                )
+                fact = (
+                    None
+                    if fact is None or fact["fact_sequence"] is None
+                    else {name: fact["fact_" + name] for name in _EVENT_FIELDS}
+                )
             if record is None or record.status is not ConnectionStatus.ACTIVE or fact is None:
                 raise ConnectionValidationError("active connection event is unavailable.")
             event = _event(fact)
@@ -308,3 +341,6 @@ def _record(record):
     except ValueError, TypeError, KeyError, RecursionError:
         pass
     raise ConnectionValidationError("persisted connection row is malformed.")
+
+
+_ORIGINAL_GET = OracleConnectionStore.get

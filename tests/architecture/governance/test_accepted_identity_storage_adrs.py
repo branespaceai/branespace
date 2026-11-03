@@ -685,9 +685,17 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
             .default,
             Parameter.empty,
         )
-        records = {number: text for number, _, text in adr_records()}
-        self.assertIn("exact reservation readback", records["175"])
-        self.assertIn("Storage selection grants no additional execution authority", records["122"])
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn(
+            "selected persistence preserves ADR-010/121/122 authority and uncertainty",
+            records["175"],
+        )
+        for clause in (
+            "Atomic consent, intent/reservation and terminal writes, exact fresh readback",
+            "one-attempt effect ordering and conservative uncertainty remain mandatory for every adapter",
+            "Storage selection grants no additional execution authority",
+        ):
+            self.assertIn(clause, records["122"])
         companion = (
             ADR_DIRECTORY / "companions/2026-07-22-direct-supervised-computer-execution-contract.md"
         )
@@ -790,6 +798,7 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
                 "150",
                 "156",
                 "158",
+                "160",
                 "161",
                 "162",
                 "164",
@@ -852,6 +861,9 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
             "committed event prefix",
             "explicit committed, confirmed-aborted and unknown outcomes",
             "ordinary plugin changes to their logically owned data",
+            "compose existing bounded typed fact sets under the same selected history and private scope",
+            "Consumers validate raw facts after native cleanup",
+            "Generic phases and admitted database-only plugin callbacks retain witnesses",
         ):
             self.assertIn(clause, records["175"])
 
@@ -870,10 +882,12 @@ class AcceptedIdentityStorageAdrTests(unittest.TestCase):
             "Recovery does not approve, retry, or replay the denied request",
         ):
             self.assertIn(clause, records["010"])
-        self.assertIn(
-            "ADR-010 explicit grants are canonical Core policy persisted by the selected admitted adapter",
-            records["175"],
-        )
+        for clause in (
+            "ADR-010 grants persist through the selected adapter",
+            "Local authority, exact tuple, lifecycle, CLI-only generic mutation, registered risk "
+            "and fixed recovery remain unchanged",
+        ):
+            self.assertIn(clause, records["175"])
 
     def test_node_authentication_does_not_conflate_authority_or_effect_evidence(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}

@@ -31,6 +31,30 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 )
 
 _DIGEST_PATTERN = re.compile("^sha256:[0-9a-f]{64}$")
+# Native plans compiled against an empty store otherwise choose the lifecycle
+# index and later scan every unrelated frozen source. This exact owned index
+# always narrows the complete three-field source before full CLOB comparisons.
+_SOURCE_SELECT = (
+    "SELECT /*+ INDEX(relevance_host_projection_coordination relevance_projection_source_idx) */ "
+)
+# Inspection may know only the plugin. Its selector also carries latest order,
+# so an absent plugin or an old latest row cannot scan unrelated generations.
+_PLUGIN_SELECT = (
+    "SELECT /*+ INDEX(relevance_host_projection_coordination relevance_projection_plugin_idx) */ "
+)
+# Empty-store plans otherwise retain a full table scan as unrelated routes grow.
+_ROUTE_SELECT = (
+    "SELECT /*+ INDEX(relevance_host_projection_coordination relevance_projection_route_idx) */ "
+)
+
+
+def _long_clobs(*values):
+    """Only native SELECT binds beyond VARCHAR2's byte bound need a locator."""
+    return tuple(
+        str(index)
+        for index, value in enumerate(values, 1)
+        if isinstance(value, str) and len(value.encode("utf-8")) > 4000
+    )
 
 
 def get_route_record(
@@ -38,7 +62,7 @@ def get_route_record(
 ) -> RelevanceHostProjectionCoordinationRecord | None:
     rows = native_rows(
         connection,
-        "SELECT "
+        _ROUTE_SELECT
         + COLUMNS
         + (
             " FROM relevance_host_projection_coordination WHERE maintenance_route_digest = :1 AND "
@@ -71,10 +95,11 @@ def get_source_build(
 ) -> RelevanceHostProjectionCoordinationRecord | None:
     rows = native_rows(
         connection,
-        "SELECT "
+        _SOURCE_SELECT
         + COLUMNS
         + (
             " FROM relevance_host_projection_coordination WHERE "
+            "source_coordinate_key=projection_source_coordinate(:1,:2,:3) AND "
             "DBMS_LOB.COMPARE(source_authority_id,:1)=0 AND "
             "DBMS_LOB.COMPARE(source_corpus_id,:2)=0 AND "
             "DBMS_LOB.COMPARE(JSON_VALUE(authorization_json, '$.source_plugin_id.stringOnly()' "
@@ -90,7 +115,7 @@ def get_source_build(
             "3": _text("source_plugin_id", source_plugin_id),
             "states": encode_canonical_json(list(states)),
         },
-        clob_parameters=("1", "2", "3"),
+        clob_parameters=_long_clobs(source_authority_id, source_corpus_id, source_plugin_id),
     )
     if len(rows) > 1:
         raise RelevanceHostProjectionValidationError(
@@ -107,13 +132,24 @@ def get_latest_source_generation(
     source_corpus_id: str | None = None,
 ) -> RelevanceHostProjectionCoordinationRecord | None:
     """Inspect prior coordination across provider/route changes, never private vectors."""
+    exact_source = (
+        "source_coordinate_key=projection_source_coordinate(:3,:5,:1) AND "
+        if source_authority_id is not None and source_corpus_id is not None
+        else "source_plugin_key=projection_source_coordinate("
+        "TO_CLOB('relevance.projection.plugin'),TO_CLOB('v1'),:1) AND "
+    )
     row = native_row(
         connection,
-        "SELECT "
+        (
+            _SOURCE_SELECT
+            if source_authority_id is not None and source_corpus_id is not None
+            else _PLUGIN_SELECT
+        )
         + COLUMNS
         + (
             " FROM relevance_host_projection_coordination WHERE "
-            "DBMS_LOB.COMPARE(JSON_VALUE(authorization_json, '$.source_plugin_id.stringOnly()' "
+            + exact_source
+            + "DBMS_LOB.COMPARE(JSON_VALUE(authorization_json, '$.source_plugin_id.stringOnly()' "
             "RETURNING CLOB),:1)=0 AND (:2 IS NULL OR DBMS_LOB.COMPARE(source_authority_id,:3)=0) "
             "AND (:4 IS NULL OR DBMS_LOB.COMPARE(source_corpus_id,:5)=0) ORDER BY "
             "coordination_sequence DESC FETCH FIRST 1 ROWS ONLY"
@@ -121,13 +157,15 @@ def get_latest_source_generation(
         native_bindings(
             (
                 _text("source_plugin_id", source_plugin_id),
+                None if source_authority_id is None else 1,
                 source_authority_id,
-                source_authority_id,
-                source_corpus_id,
+                None if source_corpus_id is None else 1,
                 source_corpus_id,
             )
         ),
-        clob_parameters=("1", "3", "5"),
+        clob_parameters=_long_clobs(
+            source_plugin_id, None, source_authority_id, None, source_corpus_id
+        ),
     )
     return None if row is None else record_from_row(row)
 
@@ -143,10 +181,11 @@ def get_latest_source_provider_generation(
 ) -> RelevanceHostProjectionCoordinationRecord | None:
     row = native_row(
         connection,
-        "SELECT "
+        _SOURCE_SELECT
         + COLUMNS
         + (
             " FROM relevance_host_projection_coordination WHERE "
+            "source_coordinate_key=projection_source_coordinate(:1,:2,:3) AND "
             "DBMS_LOB.COMPARE(source_authority_id,:1)=0 AND "
             "DBMS_LOB.COMPARE(source_corpus_id,:2)=0 AND "
             "DBMS_LOB.COMPARE(JSON_VALUE(authorization_json, '$.source_plugin_id.stringOnly()' "
@@ -168,7 +207,9 @@ def get_latest_source_provider_generation(
                 )
             )
         ),
-        clob_parameters=("1", "2", "3", "4", "5"),
+        clob_parameters=_long_clobs(
+            source_authority_id, source_corpus_id, source_plugin_id, provider_id, provider_plugin_id
+        ),
     )
     return None if row is None else record_from_row(row)
 
@@ -178,7 +219,7 @@ def get_latest_route_generation(
 ) -> RelevanceHostProjectionCoordinationRecord | None:
     row = native_row(
         connection,
-        "SELECT "
+        _ROUTE_SELECT
         + COLUMNS
         + (
             " FROM relevance_host_projection_coordination WHERE maintenance_route_digest = :1 "
@@ -332,6 +373,7 @@ def advance_checkpoint(
     provider_receipt_digest: str,
     now: str,
     transactions,
+    _observed_job=None,
 ) -> RelevanceHostProjectionCoordinationRecord:
     exact_acquisition = _positive_revision(
         "expected_acquisition_generation", expected_acquisition_generation
@@ -346,7 +388,7 @@ def advance_checkpoint(
     exact_descriptor = _ranking_descriptor(ranking_descriptor)
     exact_receipt = _digest("provider_receipt_digest", provider_receipt_digest)
     exact_now = _timestamp("now", now)
-    _require_live_active(connection, current)
+    _require_live_active(connection, current, observed_job=_observed_job)
     if exact_descriptor != current.ranking_descriptor:
         raise RelevanceHostProjectionValidationError(
             "provider ranking descriptor does not match the target generation."
@@ -614,12 +656,20 @@ def _same_operation_request(
 
 
 def _require_live_active(
-    connection: Connection, current: RelevanceHostProjectionCoordinationRecord
+    connection: Connection, current: RelevanceHostProjectionCoordinationRecord,
+    *, observed_job=None,
 ) -> None:
     if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE:
         raise RelevanceHostProjectionValidationError(
             "only active relevance projection coordination can dispatch work."
         )
+    if observed_job is not None:
+        from branespace.kernel.domain.relevance.host_projection_jobs import (
+            require_projection_job_authorization,
+        )
+
+        require_projection_job_authorization(current.authorization, observed_job)
+        return
     row = native_row(
         connection,
         (

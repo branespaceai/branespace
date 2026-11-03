@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 OwnerKind = Literal[
     "connection",
@@ -51,3 +51,67 @@ class Snapshot(Closed):
     complete: bool
     checked_owner_count: int = Field(ge=0)
     items: list[Item]
+
+
+class PermissionReviewRequest(Closed):
+    updated_plugin_ids: list[str] = Field(default_factory=list)
+    computer_allowance: int | None = Field(default=None, ge=0)
+    delegation_lifetime_seconds: int | None = Field(default=None, ge=1)
+    focus_session_id: str | None = None
+    focus_turn_id: str | None = None
+
+    @model_validator(mode="after")
+    def consistent_context(self):
+        if (
+            (self.computer_allowance is None) != (self.delegation_lifetime_seconds is None)
+            or self.focus_turn_id is not None
+            and self.focus_session_id is None
+            or len(self.updated_plugin_ids) != len(set(self.updated_plugin_ids))
+            or any(
+                not value or value.strip() != value or len(value) > 255
+                for value in self.updated_plugin_ids
+            )
+        ):
+            raise ValueError("Invalid review context")
+        return self
+
+
+class PermissionRequirement(Closed):
+    key: str
+    label: str
+    capability_name: str
+    caller_plugin_id: str
+    recipient: str
+    data_egress_class: str | None
+    authority_scope_digest: str
+    grant_status: Literal["missing", "active", "revoked"]
+    risk_class: str
+    effect_class: str | None
+    disclosures: list[str]
+
+
+class PermissionEntry(Closed):
+    owner_key: str
+    owner_kind: OwnerKind
+    display_name: str
+    state: Literal["eligible", "ready", "needs_attention"]
+    reason_code: str | None
+    target: Target
+    requirements: list[PermissionRequirement]
+
+
+class PermissionReview(Closed):
+    review_id: str
+    expires_in_seconds: int = Field(ge=1)
+    entries: list[PermissionEntry]
+
+
+class PermissionAuthorizeRequest(Closed):
+    review_id: str = Field(min_length=1, max_length=255)
+    owner_key: str = Field(min_length=1, max_length=1024)
+    idempotency_key: str = Field(min_length=1, max_length=255)
+
+
+class PermissionAuthorization(Closed):
+    owner_key: str
+    state: Literal["authorized", "already_active"]

@@ -142,7 +142,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(ollamaButton.querySelector(".ui-async-button__spinner")).toBeNull();
     expect(host.querySelector(".onboarding__activity")).toBeNull();
     fetchButton.click();
-    expect(accountModels).toHaveBeenCalledTimes(2);
+    expect(accountModels.mock.calls.filter(([id]) => id === "ai.branespace.provider.openai.default")).toHaveLength(2);
+    expect(accountModels.mock.calls.filter(([id]) => id === "ai.branespace.provider.ollama.local")).toHaveLength(1);
     retry.reject(new Error("Account catalog unavailable."));
     await waitFor(() => !fetchButton.disabled);
     expect(host.textContent).toContain("Account catalog unavailable.");
@@ -260,7 +261,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
     buttonByLabel(host, "Back").click();
     buttonByLabel(host, "Show inference models").click();
     expect(host.textContent).toContain("compatibility unconfirmed");
-    expect(host.querySelector('[role="option"][aria-disabled="true"]')).not.toBeNull();
+    const unconfirmed = [...host.querySelectorAll('[role="option"]')]
+      .find((option) => option.textContent?.includes("compatibility unconfirmed"));
+    expect(unconfirmed).toBeDefined();
+    expect(unconfirmed?.getAttribute("aria-disabled")).not.toBe("true");
   });
 
   test("does not leak hidden embedding discovery failures into inference", async () => {
@@ -542,7 +546,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(
       () => labeledValue(host, "Ollama base URL") === "http://127.0.0.1:11434",
     );
-    expect(labeledControl(host, "Ollama base URL").required).toBe(true);
+    expect(labeledControl(host, "Ollama base URL").required).toBe(false);
 
     buttonByLabel(host, "Fetch inference models from Ollama").click();
 
@@ -758,9 +762,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(() => host.textContent?.includes("Ollama base URL"));
     expect(labeledValue(host, "Ollama base URL")).toBe("");
-    expect(
-      labeledControl(host, "Ollama base URL").getAttribute("placeholder"),
-    ).toBe("Saved endpoint will be reused");
+    expect(labeledControl(host, "Ollama base URL").getAttribute("placeholder")).toBe("Default: http://127.0.0.1:11434");
+    expect(host.textContent).toContain("Unchanged settings reuse the saved connection.");
   });
 
   test("shows explicit restart recovery only when bounded expansion is unavailable", async () => {
@@ -822,8 +825,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
     advanceWizard(host); buttonByLabel(host, "Save and review permissions").click();
 
     await waitFor(() => inspectOnboarding.mock.calls.length === 2);
-    await waitFor(() => host.textContent?.includes("could not safely expand"));
-    expect(host.textContent).toContain("Restart branespace serve as a recovery step");
+    await waitFor(() => host.textContent?.includes("selected providers could not be loaded"));
+    expect(host.textContent).toContain("Restart Branespace, then review setup before continuing");
     expect(host.textContent).toContain("Inference provider");
     expect(buttonByLabel(host, "Close").disabled).toBe(false);
     expect(onConfigured).toHaveBeenCalledOnce();

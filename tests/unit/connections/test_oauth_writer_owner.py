@@ -31,6 +31,8 @@ class OAuthWriterOwnerTests(unittest.TestCase):
         first.close()
         second = OAuthWriterOwner(home=self.home, authorization_id=self.identity)
         self.addCleanup(second.close)
+        second.require_current()
+        second.close()
         self.assertEqual(second._path.read_bytes(), b"")
         with self.assertRaises(OAuthWriterUnavailable):
             first.require_current()
@@ -64,10 +66,34 @@ sys.stdin.readline()
         recovered.require_current()
         self.assertFalse((self.home / "data" / "branespace.sqlite3").exists())
 
+    @unittest.skipIf(os.name == "nt", "POSIX mode bits; Windows validates native DACLs")
     def test_replaced_or_nonprivate_lock_cannot_claim_current_ownership(self):
         owner = OAuthWriterOwner(home=self.home, authorization_id=self.identity)
         self.addCleanup(owner.close)
         os.chmod(owner._path, 0o644)
+        with self.assertRaises(OAuthWriterUnavailable):
+            owner.require_current()
+        owner.close()
+        with self.assertRaises(OAuthWriterUnavailable):
+            OAuthWriterOwner(home=self.home, authorization_id=self.identity)
+
+    @unittest.skipUnless(os.name == "nt", "Windows private lock admission")
+    def test_nonprivate_windows_lock_is_not_adopted(self):
+        from branespace.bootstrap.home.paths import ensure_home
+
+        path = ensure_home(self.home) / "config" / f"oauth-writer.{self.identity}.lock"
+        # An ordinary token-default DACL is not the exact private lock profile.
+        path.write_bytes(b"")
+        with self.assertRaises(OAuthWriterUnavailable):
+            OAuthWriterOwner(home=self.home, authorization_id=self.identity)
+
+    @unittest.skipUnless(os.name == "nt", "Windows byte-range lock validation")
+    def test_windows_owner_rejects_contents_outside_the_locked_byte(self):
+        owner = OAuthWriterOwner(home=self.home, authorization_id=self.identity)
+        self.addCleanup(owner.close)
+        with owner._path.open("r+b") as file:
+            file.seek(1)
+            file.write(b"x")
         with self.assertRaises(OAuthWriterUnavailable):
             owner.require_current()
         owner.close()

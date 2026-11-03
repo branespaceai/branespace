@@ -110,6 +110,15 @@ def _read_one(connection, transactions, family, identity, journal_type):
     _require(steps["table"] is not None)
     table = _FAMILIES[family][1] + sha256(identity.encode("ascii")).hexdigest()[:24]
     if family == "message":
+        origin = connection.execute(
+            "SELECT scope_digest,slot FROM relevance_native_vector_slots WHERE origin_job_id=%s",
+            (identity,),
+        ).fetchone()
+        _require(
+            origin is not None
+            and facts.get("scope_digest") == origin["scope_digest"]
+            and facts.get("slot") == origin["slot"]
+        )
         present = inspect_layout(
             connection,
             SimpleNamespace(job_id=identity, vector_space=space),
@@ -125,11 +134,8 @@ def _read_one(connection, transactions, family, identity, journal_type):
         )
     granted = present and inspect_table_grants(connection, table, facts["runtime_user"])
     indexed = present and inspect_native_index(
-        connection, table, vector_column=3 if family == "message" else 5
+        connection, table, vector_column=4 if family == "message" else 5
     )
-    retirement = journal.read("retire") if family == "message" else None
-    if retirement is not None:
-        _require(retirement["completion_event_id"] is None or not present)
     native = dict(table=present, grant=granted, index=indexed)
     previous = None
     for step in ("table", "grant", "index"):
@@ -144,11 +150,7 @@ def _read_one(connection, transactions, family, identity, journal_type):
                     and steps[previous]["completion_event_id"] is not None
                 )
             )
-            _require(
-                record["completion_event_id"] is None
-                or native[step]
-                or (retirement is not None and not present)
-            )
+            _require(record["completion_event_id"] is None or native[step])
         previous = step
     return dict(
         family=family,
@@ -212,6 +214,8 @@ def archive_entries(objects):
                 ["FK CONSTRAINT", "<core>", table, table + "_f"],
             ]
         )
+        if obj["family"] == "message":
+            rows.append(["FK CONSTRAINT", "<core>", table, table + "_c"])
         if obj["indexed"]:
             rows.append(["INDEX", "<core>", table + "_a"])
     return sorted(rows)

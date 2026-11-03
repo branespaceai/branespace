@@ -10,7 +10,9 @@ from unittest.mock import patch
 from branespace.app.runtime.oauth.writer_owner import StoppedToolOwnerUnavailable
 from branespace.app.services.governance.authorizations.lifecycle import reconciliation
 from branespace.app.services.governance.connections.lifecycle import storage as selection
-from branespace.data_layer.authorization_journal.resource_custody import TOOL_CUSTODY_CLOSED_EVENT
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
+    TOOL_CUSTODY_CLOSED_EVENT,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tools.remote_storage.recovery_fixture import RecoveryFixture
 from tests.integration.extensions.authorization.registration_storage.fixture import storage

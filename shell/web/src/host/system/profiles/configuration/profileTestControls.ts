@@ -43,6 +43,8 @@ export function chooseProfileOption(control: HTMLElement, value: string) {
   if (!option) throw new Error(`Option missing: ${control.getAttribute("aria-label")} / ${value}`);
   if (control instanceof HTMLInputElement) {
     const options = profileOptions(control);
+    // Combobox navigation does not wrap; start before any currently selected option.
+    control.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
     for (let i = 0; i < options.length && control.getAttribute("aria-activedescendant") !== option.id; i++) {
       control.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     }

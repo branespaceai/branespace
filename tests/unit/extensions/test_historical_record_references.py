@@ -286,6 +286,32 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
                 self.assertIn(plan.layouts[1].root.name, obj.sql.lower())
                 self.assertIn("revision", obj.sql.lower())
 
+    def test_sqlserver_nested_reference_columns_match_target_types_and_collation(self):
+        from branespace.data_layer.sqlserver.extensions.record_schema import schema_plan
+
+        request = RecordSchemaRequest(
+            PLUGIN,
+            "1.0.0",
+            "sha256:" + "a" * 64,
+            None,
+            (report_declaration(), record_declaration("target")),
+        )
+        plan = schema_plan(request)
+        report, target = plan.layouts
+        ref = report.references[0]
+        tables = {
+            obj.name: obj for objects in plan.objects for obj in objects if obj.kind == "table"
+        }
+        source_columns = {name: native for name, native, _ in tables[ref.table].columns}
+        target_columns = {name: native for name, native, _ in tables[target.root.name].columns}
+        self.assertEqual(source_columns[ref.column], target_columns["record_id"])
+        self.assertEqual(source_columns[ref.revision_column], target_columns["revision"])
+        # Physical field names repeat across tables; an unrelated root field is
+        # not a reference merely because its local column name matches one.
+        root_columns = {name: native for name, native, _ in tables[report.root.name].columns}
+        label = next(field for field in report.root.fields if field.name == "label")
+        self.assertIn("(max)", root_columns[label.column])
+
 
 class SQLiteHistoricalForeignKeyTests(unittest.TestCase):
     def setUp(self):

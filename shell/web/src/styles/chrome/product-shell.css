@@ -44,6 +44,11 @@
   .product-view--workspace .workspace-header__copy, .product-view--workspace .workspace-runtime { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .product-view--workspace .workspace-deck { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 0; }
   .product-view--workspace .workspace-pane, .product-view--workspace .workspace-pane__mount { width: 100%; height: 100%; min-height: 0; }
+  /* Installed apps fill the view below any host-owned status or recovery banner. */
+  .product-view--workspace .workspace-plugin-pane:not([hidden]):not(.workspace-plugin-pane--consent) { display: flex; flex-direction: column; overflow: hidden; }
+  .product-view--workspace .workspace-plugin-pane__status { flex: 0 0 auto; }
+  .product-view--workspace .workspace-plugin-pane__mount { flex: 1 1 0; min-width: 0; min-height: 0; border: 0; border-radius: 0; }
+  .product-view--workspace .workspace-plugin-pane__mount > .sandbox-plugin-view-frame { height: 100%; min-height: 0; }
   .product-view--workspace .workspace-empty { flex: 1 1 auto; min-height: 0; }
   .product-toolbar-tabs .workspace-tabs { align-items: center; width: 100%; min-width: 0; max-width: 100%; gap: var(--br-space-1); padding: 0; border: 0; background: transparent; overflow: visible; }
   .product-toolbar-tabs .workspace-tab-list { flex: 1 1 0; min-width: 0; align-items: center; overflow-x: auto; scrollbar-width: none; border-bottom: 0; }

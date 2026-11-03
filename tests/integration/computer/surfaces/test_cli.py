@@ -549,7 +549,9 @@ class ComputerExecutionCliTests(unittest.TestCase):
             patch.object(
                 computer_cli,
                 "select_core_storage",
-                return_value=SimpleNamespace(conversation_storage=lambda: STORAGE_PROVIDER),
+                return_value=SimpleNamespace(
+                    conversation_storage=lambda: STORAGE_PROVIDER, close=Mock()
+                ),
             ),
         ):
             try:

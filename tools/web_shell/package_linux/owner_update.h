@@ -50,6 +50,11 @@ int branespace_owner_update_resume(const struct brane_package_update *update,
 int branespace_owner_retirement_start(const char *application, const char *operation,
     const struct brane_consumer_snapshot *inventory, uid_t uid,
     struct brane_owner_update *session, int timeout_ms);
+/* Dedicated stock-Homebrew handoff peer. Request is closed public data built by
+ * its native owner, never a private path or an executable command. */
+int branespace_homebrew_owner_start(const char *application, const char *sha256,
+    const char *request, size_t length, uid_t uid, int detaching,
+    struct brane_owner_update *session, int timeout_ms);
 /* Closed update operations: prepare, stop, backup, publish, finish, cancel. Retirement
  * accepts prepare then retire. An uncertain reply
  * invalidates the session. No operation retries a mutation. Stop releases this

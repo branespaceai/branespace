@@ -11,9 +11,11 @@ from branespace.data_layer.postgresql.runtime.history import (
     _require_history_admission,
     history_snapshot,
     inspect_current_history,
+    read_current_admission,
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.fact_retention import remember_event_prefix
 from branespace.kernel.domain.substrate.storage import (
     CORE_HISTORY_TRANSITION_EVENT,
     CORE_PROVIDER_ADMITTED_EVENT,
@@ -50,6 +52,26 @@ def require_selected_revision(
         current_schema=current_schema,
         admission_migration_digest=admission_migration_digest,
     )
+
+
+def require_current_session_admission(
+    connection,
+    *,
+    expected_store_id,
+    expected_revision=None,
+    expected_history=None,
+    transactions=None,
+):
+    """Check ordinary current pins and schema witnesses; full audits remain separate."""
+    with history_snapshot(connection):
+        observation = read_current_admission(
+            connection,
+            expected_store_id=expected_store_id,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+        )
+        remember_event_prefix(transactions, observation)
+        return observation.history
 
 
 def require_session_admission(
@@ -148,9 +170,9 @@ def _maintain_selection(connection, *, before, after, migration_digest):
         return 0
     require_selected_revision(connection, before, current_schema=False)
     count = run_forward_migrations(connection)
-    with transactions.transaction():
+    with transactions.transaction() as scope:
         require_selected_revision(connection, before, current_schema=False)
-        events.append(
+        event = events.append(
             event_type=CORE_PROVIDER_ADMITTED_EVENT,
             source=CORE_STORE_EVENT_SOURCE,
             actor_id="local.node.operator",
@@ -159,6 +181,16 @@ def _maintain_selection(connection, *, before, after, migration_digest):
                 "previous_binding_digest": before.binding_digest,
                 "migration_digest": migration_digest,
             },
+        )
+        from branespace.data_layer.transactions.schema_maintenance import complete
+
+        complete(
+            connection,
+            dialect="postgresql",
+            identity=after.identity,
+            source_event_id=event.id,
+            transactions=transactions,
+            scope=scope,
         )
         require_selected_revision(connection, after)
     return count

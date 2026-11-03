@@ -31,6 +31,7 @@ def run_managed_storage_command(args):
     from branespace.app.runtime.storage.destination_input import load_destination_bytes
     from branespace.app.runtime.storage.managed import initialize_managed_core
     from branespace.app.runtime.storage.managed_maintenance import maintain_managed_core
+    from branespace.app.runtime.storage.selection import close_selected_storage
     from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
     from branespace.bootstrap.home.paths import resolve_home
 
@@ -45,18 +46,31 @@ def run_managed_storage_command(args):
             )
         else:
             selected = maintain_managed_core(home, vault=vault)
-        print(
-            json.dumps(
-                {
-                    "store_id": selected.identity.store_id,
-                    "history_id": selected.identity.history_id,
-                    "profile": selected.binding.profile,
-                    "provider_id": selected.binding.provider_id,
-                    "revision": selected.binding.selection_revision,
-                },
-                sort_keys=True,
+        try:
+            print(
+                json.dumps(
+                    {
+                        "store_id": selected.identity.store_id,
+                        "history_id": selected.identity.history_id,
+                        "profile": selected.binding.profile,
+                        "provider_id": selected.binding.provider_id,
+                        "revision": selected.binding.selection_revision,
+                    },
+                    sort_keys=True,
+                )
             )
-        )
+        except BaseException as error:
+            close_selected_storage(selected, error=error)
+            raise
+        try:
+            selected.close()
+        except Exception:
+            print(
+                "Selected storage cleanup could not be confirmed. "
+                "The storage outcome is as reported above; inspect it before retrying.",
+                file=sys.stderr,
+            )
+            return 1
         return 0
     except Exception:
         print(

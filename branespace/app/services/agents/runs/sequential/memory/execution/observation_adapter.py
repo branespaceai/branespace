@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
@@ -98,6 +99,7 @@ class SequentialADR121MemoryObserveOwner:
         "_plugin_source_roots",
         "_prepared_owner",
         "_state",
+        "_storage",
         "_vault",
     )
 
@@ -110,7 +112,8 @@ class SequentialADR121MemoryObserveOwner:
         prepared_owner: object,
         command_origin: str,
         vault: object | None,
-        event_reader: object,
+        event_reader: object = None,
+        storage: RunStorage | None = None,
         original_input: tuple[str, ...],
         identity: SequentialMemoryObservationIdentity,
         pair_currentness: SequentialADR121MemoryPairCurrentness | None = None,
@@ -121,7 +124,11 @@ class SequentialADR121MemoryObserveOwner:
             or type(plugin_source_roots) is not tuple
             or type(mounted_runtime) is not MountedPluginRuntime
             or type(prepared_owner) is not _PreparedMemoryObserveProfileCoordination
-            or not callable(getattr(event_reader, "list_events_by_type", None))
+            or (
+                not callable(getattr(event_reader, "list_events_by_type", None))
+                if storage is None
+                else type(storage) is not RunStorage or event_reader is not None
+            )
             or type(identity) is not SequentialMemoryObservationIdentity
             or (
                 presealed_envelope is not None
@@ -152,6 +159,7 @@ class SequentialADR121MemoryObserveOwner:
         self._command_origin = command_origin
         self._vault = vault
         self._event_reader = event_reader
+        self._storage = storage
         self._identity = identity
         self._pair_currentness = pair_currentness
         self._original_input = original_input
@@ -256,12 +264,20 @@ class SequentialADR121MemoryObserveOwner:
             revalidate_outer_flow=exact_revalidate,
         )
         invocation_state, _disposition = _validated_observe_invocation_result(invocation)
-        intent, outcome = _operation_fact_pair(
-            self._event_reader,
-            operation_id=operation_id,
-            participant=metadata,
-            parent_operation_id=parent_operation_id,
-        )
+
+        def read_facts(events):
+            return _operation_fact_pair(
+                events,
+                operation_id=operation_id,
+                participant=metadata,
+                parent_operation_id=parent_operation_id,
+            )
+
+        if self._storage is None:
+            intent, outcome = read_facts(self._event_reader)
+        else:
+            with self._storage.read("memory_observe_provider_readback") as phase:
+                intent, outcome = read_facts(phase.session.events)
         lane_state = _observe_lane_state(
             invocation_state=invocation_state,
             intent=intent,
@@ -327,6 +343,7 @@ class SequentialADR121MemoryObserveOwner:
             self._pair_currentness = None
             self._envelope = None
             self._event_reader = None
+            self._storage = None
             self._identity = None
             self._original_input = ()
             self._vault = None
@@ -338,22 +355,26 @@ class SequentialADR121MemoryObserveOwner:
 
 
 class SequentialMemoryObservationLedger:
-    """Terminal-Run and one-shot observation facts in one captured Core session."""
+    """Terminal-Run facts in explicit phases, or the retained legacy session."""
 
-    __slots__ = ("_events", "_runtime", "_transactions", "_storage", "_history", "_participants")
+    __slots__ = ("_storage", "_history", "_participants")
 
     def __init__(self, *, storage, expected_history):
         if type(expected_history) is not CoreHistoryAdmission:
             raise TypeError("observation ledger requires captured Core history.")
         self._storage, self._history = storage, expected_history
-        self._transactions, self._runtime, self._events = storage, storage.runtime, storage.events
+        if type(storage) is RunStorage:
+            if storage.history != expected_history:
+                raise ValueError("observation ledger history changed.")
+            self._participants = None
+            return
         self._participants = (
             storage.transactions,
             storage.history,
             storage.runtime,
             storage.events,
         )
-        with self._snapshot():
+        with self._snapshot("memory_observation_prepare"):
             pass
 
     def _require_storage(self, scope=None):
@@ -366,17 +387,25 @@ class SequentialMemoryObservationLedger:
         storage.history.require_current(self._history, scope=scope)
 
     @contextmanager
-    def _transaction(self):
-        with runtime_currentness_transaction(self._transactions) as scope:
+    def _transaction(self, operation):
+        if type(self._storage) is RunStorage:
+            with self._storage.write(operation) as phase:
+                yield phase, phase.scope, phase.session
+            return
+        with runtime_currentness_transaction(self._storage) as scope:
             self._require_storage(scope)
-            yield scope
+            yield None, scope, self._storage
             self._require_storage(scope)
 
     @contextmanager
-    def _snapshot(self):
+    def _snapshot(self, operation):
+        if type(self._storage) is RunStorage:
+            with self._storage.read(operation) as phase:
+                yield phase.session
+            return
         with self._storage.read_snapshot():
             self._require_storage()
-            yield
+            yield self._storage
             self._require_storage()
 
     def append_claim_and_readback(
@@ -391,14 +420,15 @@ class SequentialMemoryObservationLedger:
         except Exception:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
+        phase = None
         scope: TransactionScope | None = None
         try:
-            with self._transaction() as scope:
-                self._require_terminal(identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(identity)
+            with self._transaction("memory_observation_claim") as (phase, scope, session):
+                self._require_terminal(session, identity, agent_terminal_state)
+                claims, terminals = self._observation_facts(session, identity)
                 if claims or terminals:
                     raise ValueError
-                written = self._events.append(
+                written = session.events.append(
                     event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
                     source=SEQUENTIAL_AGENT_EVENT_SOURCE,
@@ -407,17 +437,17 @@ class SequentialMemoryObservationLedger:
         except TransactionOutcomeUnknownError:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         except Exception:
-            return self._rollback_write(scope)
+            return self._rollback_write(phase, scope)
         if written is None:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         try:
-            with self._snapshot():
-                self._require_terminal(identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(identity)
+            with self._snapshot("memory_observation_claim_readback") as session:
+                self._require_terminal(session, identity, agent_terminal_state)
+                claims, terminals = self._observation_facts(session, identity)
                 if claims != (written,) or terminals:
                     raise ValueError
                 _require_exact_observation_event(
-                    self._events.get_event(written.id),
+                    session.events.get_event(written.id),
                     written,
                     event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
@@ -435,14 +465,14 @@ class SequentialMemoryObservationLedger:
         claim_event: Event,
     ) -> str | None:
         try:
-            with self._transaction() as scope:
-                self._transactions.require_active(scope)
-                self._require_terminal(identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(identity)
+            with self._transaction("memory_observation_dispatch") as (_, scope, session):
+                session.transactions.require_active(scope)
+                self._require_terminal(session, identity, agent_terminal_state)
+                claims, terminals = self._observation_facts(session, identity)
                 if claims != (claim_event,) or terminals:
                     raise ValueError
                 _require_exact_observation_event(
-                    self._events.get_event(claim_event.id),
+                    session.events.get_event(claim_event.id),
                     claim_event,
                     event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
@@ -463,19 +493,20 @@ class SequentialMemoryObservationLedger:
     ) -> SequentialMemoryObservationWrite:
         try:
             exact_payload = validate_agent_run_sequential_observation_terminal_payload(payload)
-            with self._snapshot():
-                _require_effect_memory_facts(self._events, identity=identity, effect=effect)
+            with self._snapshot("memory_observation_effect_readback") as session:
+                _require_effect_memory_facts(session.events, identity=identity, effect=effect)
         except Exception:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
+        phase = None
         scope: TransactionScope | None = None
         try:
-            with self._transaction() as scope:
-                self._require_terminal(identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(identity)
+            with self._transaction("memory_observation_terminal") as (phase, scope, session):
+                self._require_terminal(session, identity, agent_terminal_state)
+                claims, terminals = self._observation_facts(session, identity)
                 if claims != (claim_event,) or terminals:
                     raise ValueError
-                written = self._events.append(
+                written = session.events.append(
                     event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
                     source=SEQUENTIAL_AGENT_EVENT_SOURCE,
@@ -484,17 +515,17 @@ class SequentialMemoryObservationLedger:
         except TransactionOutcomeUnknownError:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         except Exception:
-            return self._rollback_write(scope)
+            return self._rollback_write(phase, scope)
         if written is None:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         try:
-            with self._snapshot():
-                self._require_terminal(identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(identity)
+            with self._snapshot("memory_observation_terminal_readback") as session:
+                self._require_terminal(session, identity, agent_terminal_state)
+                claims, terminals = self._observation_facts(session, identity)
                 if claims != (claim_event,) or terminals != (written,):
                     raise ValueError
                 _require_exact_observation_event(
-                    self._events.get_event(written.id),
+                    session.events.get_event(written.id),
                     written,
                     event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
@@ -506,11 +537,12 @@ class SequentialMemoryObservationLedger:
 
     def _require_terminal(
         self,
+        session,
         identity: SequentialMemoryObservationIdentity,
         agent_terminal_state: str,
     ) -> None:
-        run = self._runtime.get_run(identity.run_id)
-        job = self._runtime.get_job(identity.job_id)
+        run = session.runtime.get_run(identity.run_id)
+        job = session.runtime.get_job(identity.job_id)
         expected_run = RunState(agent_terminal_state)
         expected_job = JobState(agent_terminal_state)
         if (
@@ -525,11 +557,12 @@ class SequentialMemoryObservationLedger:
 
     def _observation_facts(
         self,
+        session,
         identity: SequentialMemoryObservationIdentity,
     ) -> tuple[tuple[Event, ...], tuple[Event, ...]]:
         claims: list[Event] = []
         terminals: list[Event] = []
-        facts = self._events.list_events_by_type(
+        facts = session.events.list_events_by_type(
             event_types=(
                 SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
                 SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
@@ -555,9 +588,16 @@ class SequentialMemoryObservationLedger:
             target.append(fact)
         return tuple(claims), tuple(terminals)
 
-    def _rollback_write(self, scope: TransactionScope | None) -> SequentialMemoryObservationWrite:
+    def _rollback_write(
+        self, phase, scope: TransactionScope | None
+    ) -> SequentialMemoryObservationWrite:
         try:
-            self._transactions.require_rolled_back(scope)
+            if type(self._storage) is RunStorage:
+                if phase is None:
+                    raise ValueError("Memory observation rollback proof is unavailable.")
+                phase.require_rolled_back()
+            else:
+                self._storage.require_rolled_back(scope)
             return SequentialMemoryObservationWrite(state="unavailable")
         except Exception:
             return SequentialMemoryObservationWrite(state="outcome_unknown")

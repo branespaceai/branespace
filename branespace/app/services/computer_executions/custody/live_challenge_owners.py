@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 from uuid import RFC_4122, UUID
 from weakref import WeakValueDictionary
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
@@ -805,12 +805,11 @@ def _durable_active_identity(
     key: tuple[Path, str, str], *, storage_provider=None, expected_history=None
 ) -> tuple[str, str] | None:
     home, authority_scope, physical_resource_lock_id = key
-    provider = (
-        select_core_storage(home).conversation_storage()
-        if storage_provider is None
-        else storage_provider
-    )
-    with provider.session(readonly=True) as session, session.read_snapshot():
+    with (
+        conversation_storage_scope(home, storage_provider) as provider,
+        provider.session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
         if expected_history is not None:
             session.history.require_current(expected_history)
         return session.sequential_challenges.active_identity_for_tuple(

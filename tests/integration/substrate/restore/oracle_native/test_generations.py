@@ -2,7 +2,7 @@
 
 import unittest
 
-from branespace.data_layer.oracle.agents.composition.session import OracleConversationProofProvider
+from branespace.data_layer.oracle.agents.composition.provider import OracleConversationProofProvider
 from branespace.data_layer.oracle.agents.memory.native_layout import layout_name as memory_table
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.statements import execute, rows

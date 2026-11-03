@@ -8,7 +8,7 @@ from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
     approve_supervised_computer_execution_from_local_controlling_terminal,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

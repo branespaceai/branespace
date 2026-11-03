@@ -1,6 +1,6 @@
 """Native conversation metadata queries, including activity and private candidates."""
 
-SELECT_SESSION = """
+_SESSION_COLUMNS = """
 SELECT b.id AS conversation_id, b.source_event_id, b.created_at,
     GREATEST(s.updated_at, COALESCE(
         (SELECT t.updated_at FROM conversation_agent_turns t
@@ -24,14 +24,24 @@ SELECT b.id AS conversation_id, b.source_event_id, b.created_at,
         WHERE t.conversation_id=b.id AND t.state IN ('queued','running','cancellation_requested')
         ORDER BY t.accepted_event_sequence FETCH FIRST 1 ROW ONLY) AS active_turn_state,
     s.title_override, s.archived, s.revision AS session_revision,
-    s.latest_event_id AS metadata_event_id, s.latest_event_sequence AS metadata_event_sequence
-FROM branes b JOIN conversation_agent_sessions s ON s.conversation_id=b.id
+    s.latest_event_id AS metadata_event_id, s.latest_event_sequence AS metadata_event_sequence"""
+_SESSION_FROM = """
+FROM branes b JOIN conversation_agent_sessions s ON s.conversation_id=b.id"""
+_SESSION_WHERE = """
 WHERE b.brane_type='core.conversation'
 """
 
+SELECT_SESSION = _SESSION_COLUMNS + _SESSION_FROM + _SESSION_WHERE
+SELECT_PRIVATE_SESSION = (
+    _SESSION_COLUMNS
+    + ", own.ownership_relation_id AS owner_relation_id, own.source_event_id AS owner_event_id"
+    + _SESSION_FROM
+    + "\nJOIN resource_ownerships own ON own.resource_id = b.id"
+    + _SESSION_WHERE
+)
+
 OWNERSHIP = """
- AND EXISTS (SELECT 1 FROM resource_ownerships own WHERE own.resource_id=b.id
-    AND own.principal_id=:principal_id AND own.private_space_id=:space_id)
+ AND own.principal_id=:principal_id AND own.private_space_id=:space_id
  AND b.id NOT IN (SELECT id FROM JSON_TABLE(:excluded, '$[*]'
     COLUMNS (id VARCHAR2(36 CHAR) PATH '$')))
 """

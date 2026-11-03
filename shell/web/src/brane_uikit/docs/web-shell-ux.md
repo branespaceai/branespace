@@ -119,6 +119,23 @@ Return to the originating conversation, router or update setup without sending
 the draft. Router destinations retain their explicitly saved revision until the
 user reviews and saves a new routing selection.
 
+The profile editor's **Tools & connections** step presents saved MCP connections
+in a searchable table with sign-in status, tool-list status, selected-tool counts
+and row actions. **Load tools** operates on the explicitly checked connections:
+reuse current lists or load missing/expired lists through existing exact grants.
+Account sign-in and credential refresh remain connection-owned and shared across
+profiles. Opening the editor only reads local status; it never starts discovery
+or sign-in. Failed connections retain their own actionable status while other
+selected connections finish loading. Unknown results are not retried by the batch.
+
+Connection setup opens in a separate shared dialog, preserving the profile draft
+and returning focus to the originating row. A ready account and saved connection
+method advance directly to tool access. The dialog's fixed footer returns to the
+profile or uses the current list; neither action selects tools or grants their
+execution permissions. Renew an expired temporary check under an existing grant
+when the user explicitly requests discovery; changed or missing permissions still
+require review. Keep unchanged tool selections and explicitly review changed ones.
+
 Wizard warnings belong near the bottom, centered horizontally, above Back/Next
 with balanced margins. They remain readable without being interleaved with the
 step's form fields. While the final action runs, show a circular spinner in
@@ -280,8 +297,27 @@ editor or closing a review is not proof of completion. Read-only refresh never
 runs compatibility probes or inference, edits a Profile, or grants permissions.
 Keep unavailable information distinct from an actionable configuration or
 permission requirement. **Later** leaves remaining work visible without changing
-its status. The wizard owns navigation only: existing owners retain configuration,
-bindings and grants, and successful updates do not imply finished setup.
+its status. Existing owners retain configuration, bindings and grants, and
+successful updates do not imply finished setup.
+
+**Review permissions together** reads the exact current access from those
+owners after the updates are verified. Group readable access and recipients by
+Profile or service, with individually selectable eligible owners. Skip current
+grants; distinguish previously revoked access and leave it unselected. Keep
+settings, Profile choices, tool catalogues and OAuth recovery in a separate
+actionable group. Basic text access does not include selected-file access.
+One **Allow reviewed permissions** action authorizes only the selected reviewed
+owners, sequentially through their existing grant implementations. Revalidate
+each owner before issuing its grants and reuse shared grants that are already
+current. A missing prerequisite may expose more access on a later fresh review;
+do not promise that this action completes every setup step.
+
+Keep review handles and selection in memory only. Preserve partial results and
+stop on changed or expired review, authority replacement, rejection or uncertain
+outcome. Cancellation stops future requests after the current request settles;
+it does not undo completed access. Never replay a command or resume after
+reconnection, dialog reopening or page reload. Checking current setup remains a
+read-only action and does not infer permission from completed plugin updates.
 
 Keep **Resume update setup** separate from the explicit **Check all setup**
 action. Remember verified updated plugin IDs in browser-local storage scoped to

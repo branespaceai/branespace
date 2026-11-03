@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -65,6 +66,89 @@ HANDOFF_CODE = encode_canonical_base64url(b"h" * 32)
 
 
 class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
+    def test_same_store_active_binding_consumes_one_fresh_record(self):
+        self._register_binding()
+        with patch.object(self.store, "get", wraps=self.store.get) as get:
+            first = self.coordinator._active_binding(BINDING_ID)
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(self.coordinator._active_binding(BINDING_ID), first)
+            self.assertEqual(get.call_count, 2)
+            self.assertTrue(self.gate.allows(BINDING_ID))
+            self.assertEqual(get.call_count, 3)
+
+    def test_observed_binding_preserves_gate_disable_and_foreign_store_path(self):
+        self._register_binding()
+        binding = self.store.get(BINDING_ID)
+        with patch.object(self.store, "is_active", return_value=False) as active:
+            self.assertFalse(self.gate._allows_observed(BINDING_ID, binding, store=object()))
+            active.assert_called_once_with(
+                BINDING_ID, installation_id=INSTALLATION_ID, shell_origin=SHELL_ORIGIN
+            )
+        self.assertFalse(self.gate._allows_observed(str(uuid4()), binding, store=self.store))
+        self.assertFalse(self.gate._allows_observed(BINDING_ID, object(), store=self.store))
+        self.gate.disable()
+        with self.assertRaises(BrowserBindingProtocolError) as rejected:
+            self.coordinator._active_binding(BINDING_ID)
+        self.assertEqual(rejected.exception.code, "binding_revoked")
+
+    def test_observed_binding_preserves_custom_gate_and_store_denials(self):
+        self._register_binding()
+        for target, method in ((self.gate, "allows"), (self.store, "is_active")):
+            with self.subTest(method=method), patch.object(
+                target, method, return_value=False
+            ) as denial, self.assertRaises(BrowserBindingProtocolError) as rejected:
+                self.coordinator._active_binding(BINDING_ID)
+            self.assertEqual(rejected.exception.code, "binding_revoked")
+            denial.assert_called_once()
+
+        class DenyingStore(type(self.store)):
+            def is_active(self, *args, **kwargs):
+                return False
+
+        denied_store = DenyingStore(database_path(self.app_home))
+        self.coordinator._store = denied_store
+        self.gate._store = denied_store
+        with self.assertRaises(BrowserBindingProtocolError) as rejected:
+            self.coordinator._active_binding(BINDING_ID)
+        self.assertEqual(rejected.exception.code, "binding_revoked")
+
+    def test_custom_gate_subclass_remains_ineligible_for_coordinator(self):
+        class DenyingGate(BrowserBindingAuthorityGate):
+            def allows(self, binding_id):
+                return False
+
+        gate = DenyingGate(
+            store=self.store, installation_id=INSTALLATION_ID, shell_origin=SHELL_ORIGIN
+        )
+        with self.assertRaisesRegex(TypeError, "authority gate"):
+            BrowserBindingAuthorityCoordinator(
+                installation_id=INSTALLATION_ID, shell_origin=SHELL_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE, authority_token=AUTHORITY_TOKEN,
+                host_generation_id=HOST_GENERATION_ID,
+                supervisor_lifetime_id=SUPERVISOR_LIFETIME_ID, store=self.store,
+                presenter_registry=self.registry, authority_gate=gate,
+            )
+
+    def test_binding_revocation_during_signature_check_prevents_presenter_issuance(self):
+        from branespace.kernel.ports.governance.browser_bindings import (
+            LocalShellBrowserBindingRevocation,
+        )
+
+        self._register_binding()
+        request = RenewalChallengeRequest(BINDING_ID, PAGE_INSTANCE_ID, RENEWAL_REQUEST_ID)
+        with patch(
+            "branespace.app.services.governance.local_access.browser_bindings.coordinator._verify_ecdsa",
+            side_effect=lambda *args: self.store.revoke(LocalShellBrowserBindingRevocation(
+                binding_id=BINDING_ID, revocation_request_id=str(uuid4()),
+                reason_code="user_requested",
+            )),
+        ), patch.object(
+            InMemoryWebShellPresenterRegistry, "issue_binding_session"
+        ) as issue, self.assertRaises(BrowserBindingProtocolError) as rejected:
+            self._renew(request)
+        self.assertEqual(rejected.exception.code, "binding_revoked")
+        issue.assert_not_called()
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

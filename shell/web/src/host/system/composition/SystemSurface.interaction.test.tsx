@@ -546,14 +546,14 @@ describe("SystemSurface Core projection boundary", () => {
     lifecycleHelp.focus();
     await waitFor(() =>
       describedTooltip(lifecycleHelp)?.textContent?.includes(
-        "reconnect automatically",
+        "reconnect or restart",
       ),
     );
     expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
-      "Supervised installed and development launches reconnect automatically after a changed enable, disable, activation, or replacement command",
+      "Enable and activate a plugin to use it",
     );
     expect(describedTooltip(lifecycleHelp)?.textContent).toContain(
-      "An unsupervised development server may require a restart",
+      "Follow the instructions shown after each change",
     );
     buttonByLabel(document.body, "Actions and details for Example plugin").dispatchEvent(
       new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
@@ -706,9 +706,9 @@ describe("SystemSurface Core projection boundary", () => {
         'button[aria-label="Refresh system settings"]',
       )?.disabled,
     ).toBe(false);
-    expect(document.body.textContent).toContain("restart branespace serve when running from source");
+    expect(document.body.textContent).toContain("Restart Branespace to apply the plugin changes");
     expect(document.body.textContent).toContain(
-      "refreshing the browser does not restart them",
+      "refreshing the browser is not enough",
     );
   });
 

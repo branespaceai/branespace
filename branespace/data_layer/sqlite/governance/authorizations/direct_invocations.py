@@ -2,13 +2,15 @@
 
 from contextlib import nullcontext
 
-from branespace.data_layer.authorization_journal.direct_invocations import (
+from branespace.data_layer.authorization_journal.resource.direct_invocations import (
     DirectResourceInvocationJournal,
     replay_direct_resource_invocation,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.transactions.unit_of_work import (
+    is_sqlite_unit_of_work,
+)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE as SOURCE,
 )
@@ -19,7 +21,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 
 class SQLiteDirectResourceInvocationStore(DirectResourceInvocationJournal):
     def __init__(self, connection, *, transactions):
-        if type(transactions) is not SQLiteUnitOfWork or transactions._connection is not connection:
+        if not is_sqlite_unit_of_work(transactions) or transactions._connection is not connection:
             raise TypeError("direct_resource_transaction_invalid")
         self._connection = self.connection = connection
         self._transactions = self.transactions = transactions
@@ -28,7 +30,7 @@ class SQLiteDirectResourceInvocationStore(DirectResourceInvocationJournal):
         return (
             nullcontext()
             if self.connection.in_transaction
-            else sqlite_read_snapshot(self.connection)
+            else sqlite_read_snapshot(self.connection, transactions=self._transactions)
         )
 
     def get_if_direct(self, invocation_id):
@@ -66,10 +68,11 @@ class SQLiteDirectResourceInvocationStore(DirectResourceInvocationJournal):
                 self.connection, self.transactions, reservation, kind="capability"
             )
 
-    def _append(self, trace):
+    def _append(self, trace, *, _resource_projection=None):
         return SQLiteEventStore(self.connection).append(
             event_type=EVENT,
             source=SOURCE,
             actor_id=trace["caller_plugin_id"],
             payload=trace,
+            _resource_projection=_resource_projection,
         )

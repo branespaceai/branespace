@@ -67,9 +67,9 @@ export function PluginWorkspaceViewPane(props: PluginWorkspaceViewPaneProps) {
       </Show>
       <Show when={props.instance.state === "loading"}>
         <UiLoadingIndicator
-          class="workspace-plugin-pane__status"
-          label={`Opening ${props.instance.view.title} in its isolated frame…`}
-          variant="linear"
+          class="workspace-plugin-pane__loading"
+          label={`Opening ${props.instance.view.title}…`}
+          variant="circular"
         />
       </Show>
       <Show when={props.instance.state === "failed"}>

@@ -15,6 +15,10 @@ _GUARD_BODY = (
     "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20023, "
     "'Core mutation clock is unavailable'); END IF; END;"
 )
+# Existing Core migrations contain these two exact spellings of the same
+# generated program. Keep both complete bodies; no arbitrary SQL normalization
+# or partial/prefix match may attest a mutation guard.
+_GUARD_BODIES = frozenset((_GUARD_BODY, _GUARD_BODY.replace("-20023, '", "-20023,'")))
 
 
 def _trigger(table):
@@ -24,6 +28,96 @@ def _trigger(table):
 def install_change_tracking(connection):
     for statement in change_tracking_statements():
         execute(connection, statement)
+
+
+def revision_query_parts():
+    """Compose the clock only inside an eligible, owned fixed read."""
+    return (
+        ["committed_change_input AS (SELECT 1 AS singleton FROM dual)"],
+        ["SELECT 'committed_change' AS record_role,'1' AS record_key,"
+         "CAST(NULL AS NUMBER(10)) AS record_position FROM committed_change_input"],
+        ["committed_clock.revision AS committed_change_revision",
+         "committed_clock.ORA_ROWSCN AS committed_change_commit_scn",
+         "CASE WHEN k.record_role='committed_change' THEN SYS_CONTEXT('USERENV','CURRENT_SCHEMA') "
+         "END AS committed_change_namespace"],
+        ["LEFT JOIN oracle_storage_changes committed_clock "
+         "ON k.record_role='committed_change' AND committed_clock.singleton=1"],
+        {},
+    )
+
+
+def decode_revision(records):
+    """Decode raw clock evidence; native witness custody remains independent."""
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    records = tuple(records)
+    if len(records) != 1:
+        raise TransactionScopeError("Committed-change evidence is missing or ambiguous.")
+    record = records[0]
+    try:
+        namespace = record["committed_change_namespace"]
+        revision = record["committed_change_revision"]
+        commit_scn = record["committed_change_commit_scn"]
+        selector = record["record_role"], record["record_key"], record["record_position"]
+    except (KeyError, TypeError):
+        raise TransactionScopeError("Committed-change evidence is invalid.") from None
+    if (
+        selector != ("committed_change", "1", None)
+        or type(namespace) is not str or not namespace
+        or type(revision) is not int or revision < 0
+        or type(commit_scn) is not int or commit_scn < 0
+    ):
+        raise TransactionScopeError("Committed-change evidence is invalid.")
+    return namespace, revision, commit_scn
+
+
+def revision_witness(connection, transactions):
+    """Return the original native witness, or disable retained clock use."""
+    if transactions._connection is not connection or transactions._scope is not None:
+        return None
+    witness = transactions._observation_witness()
+    if witness is None or not transactions._read_profile_eligible():
+        return None
+    return witness
+
+
+def require_revision_witness(connection, transactions, witness):
+    """Withhold a composed read if its original native ownership changed."""
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    if (
+        witness is None
+        or transactions._connection is not connection
+        or transactions._scope is not None
+        or transactions._observation_witness() is not witness
+    ):
+        raise TransactionScopeError("Committed-change observation ownership changed.")
+
+
+def readonly_revision(connection, transactions):
+    """Fresh protected clock and commit SCN in the exact immutable snapshot."""
+    if transactions._connection is not connection or transactions._scope is not None:
+        return None
+    witness = transactions._observation_witness()
+    if witness is None or not transactions._read_profile_eligible():
+        return None
+    record = row(
+        connection,
+        "SELECT revision,ORA_ROWSCN AS commit_scn,"
+        "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace "
+        "FROM oracle_storage_changes WHERE singleton=1",
+    )
+    if (
+        record is None
+        or any(
+            type(record[name]) is not int or record[name] < 0 for name in ("revision", "commit_scn")
+        )
+        or type(record["namespace"]) is not str
+        or not record["namespace"]
+        or transactions._observation_witness() is not witness
+    ):
+        return None
+    return record["namespace"], record["revision"], record["commit_scn"]
 
 
 def change_tracking_statements(*, tables=_SUBSTRATE_TABLES):
@@ -79,7 +173,7 @@ def change_tracking_eligible(connection):
             "AND RTRIM(action_type)='PL/SQL'",
             {"owner": identity["namespace"]},
         )
-        if record["trigger_body"] == _GUARD_BODY
+        if record["trigger_body"] in _GUARD_BODIES
     }
     return all(
         present.get(_trigger(table)) == table

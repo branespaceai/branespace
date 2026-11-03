@@ -50,6 +50,7 @@ class RemoteSubmissionTests(unittest.TestCase):
             app_home=self.h.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(self.sessions.close)
         created = self.sessions.create_session(
             command_origin="local.cli",
             authority_scope=f"app_home:{self.h.home}",

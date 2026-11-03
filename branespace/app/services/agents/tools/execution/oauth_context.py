@@ -1,8 +1,6 @@
 """Typed OAuth context owned by an already approved Agent tool invocation."""
 
 import time
-from contextlib import nullcontext
-from threading import get_ident
 
 from branespace.app.services.governance.authorizations.custody.resource import (
     ProtectedResourceOAuthContext,
@@ -49,14 +47,10 @@ class TypedToolOAuthContext(ProtectedResourceOAuthContext):
         self._journal.mark_dispatch_started(self._seal, protected_resource_dispatch=record)
         return self._journal.inspect(self._seal).dispatch
 
-    def _require_current(self):
-        if not self._open or get_ident() != self._thread:
-            raise TypedToolOAuthUnavailable
-        self._scope._run_while_active(lambda: None)
-        if self._provider_open:
-            self._journal.revalidate(self._seal)
-        else:
-            self._journal.revalidate_settlement(self._seal)
+    def _require_local(self):
+        super()._require_local()
+        # inspect and operation_deadline_ns inspect only this journal's sealed,
+        # acknowledged in-memory record; neither acquires a storage phase.
         current = self._journal.inspect(self._seal)
         if (
             current.settlement is not None
@@ -69,15 +63,24 @@ class TypedToolOAuthContext(ProtectedResourceOAuthContext):
             and current.dispatch != self._dispatch
         ):
             raise TypedToolOAuthUnavailable
+
+    def _require_current(self):
+        self._require_local()
+        if self._provider_open:
+            self._journal.revalidate(self._seal)
+        else:
+            self._journal.revalidate_settlement(self._seal)
+        self._require_local()
+        current = self._journal.inspect(self._seal)
         journal = self._journal
         storage = journal._storage
-        with storage.read_snapshot() if storage is not None else nullcontext():
-            journal._require_storage()
-            journal._store.require_oauth_fence(current.reservation)
+        with storage.read("typed_tool_oauth_fence") as phase:
+            journal._require_storage(phase)
+            phase.session.tool_invocations.require_oauth_fence(current.reservation)
 
     def _invalidate_recipient(self):
         journal = self._journal
-        with journal._transaction() as scope:
+        with journal._transaction("typed_tool_oauth_recipient_rejection") as phase:
             expected = journal.inspect(self._seal)
 
             def proved(observed):
@@ -90,18 +93,23 @@ class TypedToolOAuthContext(ProtectedResourceOAuthContext):
                 ):
                     raise TypedToolOAuthUnavailable
 
-            invalidated = journal._store.invalidate_oauth_recipient(
-                scope=scope,
+            invalidated = phase.session.tool_invocations.invalidate_oauth_recipient(
+                scope=phase.scope,
                 expected=expected,
                 require_evidence=proved,
             )
         storage = journal._storage
-        with storage.read_snapshot() if storage is not None else nullcontext():
-            journal._require_storage()
+        with storage.read("typed_tool_oauth_rejection_readback") as phase:
+            journal._require_storage(phase)
             if (
-                journal._store.inspect_oauth_recipient_rejection(
+                phase.session.tool_invocations.inspect_oauth_recipient_rejection(
                     expected.reservation.payload["invocation_id"]
                 )
                 != invalidated
             ):
                 raise TypedToolOAuthUnavailable
+
+    def _require_normalized_current(self):
+        # Closing provider use changes this owner's authority callback. Keep
+        # that fresh settlement admission once, outside the local byte scan.
+        self._require_current()

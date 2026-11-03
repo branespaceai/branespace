@@ -26,14 +26,18 @@ describe("System relevance permissions panel", () => {
     document.body.replaceChildren();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   test("setup opens only the requested indexing source and returns without granting", async () => {
     const onRouteClose = vi.fn();
-    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue(maintenanceInspection("permission_needed")) });
+    const slowUnrelatedSources = deferred<RelevanceMaintenanceAuthorizationInspection>();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockImplementation(options =>
+      options.sourcePluginId ? Promise.resolve(maintenanceInspection("permission_needed")) : slowUnrelatedSources.promise) });
     const host = mount(api, undefined, true, { routeRequest: { id: "index", category: "maintenance", sourcePluginId: SOURCE_PLUGIN_ID }, onRouteClose });
     await waitFor(() => host.querySelector('[role="dialog"]')?.textContent?.includes("Authorize host-managed indexing"));
     expect(api.inspectRelevanceAuthorizations).not.toHaveBeenCalled();
+    expect(api.inspectRelevanceMaintenanceAuthorizations).toHaveBeenCalledExactlyOnceWith({ sourcePluginId: SOURCE_PLUGIN_ID, signal: expect.any(AbortSignal) });
     expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
     button(host, "Back to setup").click();
     expect(onRouteClose).toHaveBeenCalledOnce();
@@ -49,6 +53,20 @@ describe("System relevance permissions panel", () => {
     expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
   });
 
+  test("parent navigation owns the full-grid read when leaving a direct source review", async () => {
+    const [request, setRequest] = createSignal<RelevanceRouteNavigationRequest | undefined>({ id: "direct", category: "maintenance", sourcePluginId: SOURCE_PLUGIN_ID });
+    const inspect = vi.fn().mockResolvedValue(maintenanceInspection("permission_needed"));
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: inspect });
+    const host = mount(api, undefined, false, { get routeRequest() { return request(); }, onRouteClose: () => setRequest(undefined) });
+    await waitFor(() => host.textContent?.includes("Authorize host-managed indexing"));
+    button(host, "Back to setup").click();
+    await waitFor(() => !buttonByLabel(host, "Refresh relevance permissions").disabled);
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(inspect.mock.calls[0]![0].sourcePluginId).toBe(SOURCE_PLUGIN_ID);
+    expect(inspect.mock.calls[1]![0].sourcePluginId).toBeUndefined();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   test("missing setup conversation never borrows the active conversation", async () => {
     const onRouteClose = vi.fn();
     const api = operations({});
@@ -60,8 +78,8 @@ describe("System relevance permissions panel", () => {
 
   test("missing setup source keeps a return action instead of selecting another source", async () => {
     const onRouteClose = vi.fn();
-    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue(maintenanceInspection("permission_needed")) });
-    const host = mount(api, undefined, false, { routeRequest: { id: "missing", category: "maintenance", sourcePluginId: "missing-source" }, onRouteClose });
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue({ routes: [] }) });
+    const host = mount(api, undefined, false, { routeRequest: { id: "missing", category: "maintenance", sourcePluginId: "example.missing" }, onRouteClose });
     await waitFor(() => host.textContent?.includes("The selected module’s permission route could not be read"));
     expect(host.querySelector('[role="dialog"]')?.textContent).not.toContain("Authorize host-managed indexing");
     button(host, "Back to setup").click(); expect(onRouteClose).toHaveBeenCalledOnce();
@@ -292,7 +310,8 @@ describe("System relevance permissions panel", () => {
     expect(host.textContent).toContain("Previously loaded details");
     buttonByLabel(host, "Refresh permission details").click();
     await waitFor(() => failedInspect.mock.calls.length === 3 && !buttonByLabel(host, "Refresh permission details").disabled);
-    expect(host.textContent).not.toContain("could not load");
+    expect(host.querySelector('[role="dialog"]')?.textContent).not.toContain("could not load");
+    if (kind === "query") expect(host.textContent).toContain("Semantic indexing unavailable");
     expect(button(host, kind === "query" ? "Revoke host-managed indexing" : "Revoke exact route").disabled).toBe(false);
     expect(api.grantRelevanceAuthorization).toHaveBeenCalledTimes(kind === "query" ? 1 : 0);
     expect(api.grantRelevanceMaintenanceAuthorization).toHaveBeenCalledTimes(kind === "maintenance" ? 1 : 0);
@@ -545,6 +564,149 @@ describe("System relevance permissions panel", () => {
     expect(buttonByLabel(host, "Refresh relevance permissions").disabled).toBe(true);
   });
 
+  test("a scoped recovery leaves a failed full grid incomplete and other source actions blocked", async () => {
+    const other = "ai.example.other";
+    const full = { routes: [...maintenanceInspection("permission_needed").routes, ...maintenanceInspection("permission_needed", other).routes] };
+    const inspect = vi.fn().mockResolvedValueOnce(full).mockRejectedValueOnce(new Error("All-source read failed"))
+      .mockResolvedValue(maintenanceInspection("authorized"));
+    const readiness = vi.fn();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: inspect,
+      inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("authorized", "query_content")) });
+    const host = mount(api, undefined, true, { onReadinessChanged: readiness });
+    await waitFor(() => !buttonByLabel(host, "Refresh relevance permissions").disabled);
+    button(host, "Semantic indexing").click();
+    buttonByLabel(host, "Refresh relevance permissions").click();
+    await waitFor(() => host.textContent?.includes("Semantic indexing unavailable"));
+    buttonByLabel(host.querySelector(`tr[data-source-plugin-id="${SOURCE_PLUGIN_ID}"]`)!, "Review permission").click();
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => host.textContent?.includes("Revoke host-managed indexing"));
+    expect(button(host, "Revoke host-managed indexing").disabled).toBe(false);
+    expect(inspect.mock.calls[2]![0].sourcePluginId).toBe(SOURCE_PLUGIN_ID);
+    expect(host.textContent).toContain("Semantic indexing unavailable");
+    expect(readiness.mock.lastCall?.[0]).toEqual({ ready: false, busy: false });
+    // A source-scoped response cannot certify the other full-grid rows.
+    buttonByLabel(host, "Close permission details").click();
+    await waitFor(() => !buttonByLabel(host, "Refresh relevance permissions").disabled);
+    buttonByLabel(host.querySelector(`tr[data-source-plugin-id="${other}"]`)!, "Review permission").click();
+    expect(button(host, "Authorize host-managed indexing").disabled).toBe(true);
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test.each(["absent", "foreign"] as const)("a %s scoped response cannot authorize another module", async outcome => {
+    const other = "ai.example.other";
+    const full = { routes: [...maintenanceInspection("permission_needed").routes, ...maintenanceInspection("permission_needed", other).routes] };
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValueOnce(full)
+      .mockResolvedValue(outcome === "absent" ? { routes: [] } : maintenanceInspection("authorized", other)) });
+    const host = mount(api, undefined, false);
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 2);
+    buttonByLabel(host.querySelector(`tr[data-source-plugin-id="${SOURCE_PLUGIN_ID}"]`)!, "Review permission").click();
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => !host.querySelector('[aria-label="Refresh permission details"][disabled]'));
+    if (outcome === "absent") {
+      expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Permission route unavailable");
+      expect(host.querySelector(`tr[data-source-plugin-id="${SOURCE_PLUGIN_ID}"]`)).toBeNull();
+    } else {
+      await waitFor(() => host.textContent?.includes("could not load this module"));
+      expect(button(host, "Authorize host-managed indexing").disabled).toBe(true);
+    }
+    expect(host.querySelector(`tr[data-source-plugin-id="${other}"]`)).not.toBeNull();
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test.each(["source", "operations", "authority", "close"] as const)("a changed %s fences a pending scoped result", async change => {
+    const oldRead = deferred<RelevanceMaintenanceAuthorizationInspection>();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockReturnValue(oldRead.promise) });
+    const nextApi = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue({ routes: [] }) });
+    const [request, setRequest] = createSignal<RelevanceRouteNavigationRequest>({ id: "old", category: "maintenance", sourcePluginId: SOURCE_PLUGIN_ID });
+    const [currentApi, setApi] = createSignal(api); const [available, setAvailable] = createSignal(true);
+    const host = mount(api, undefined, false, { get routeRequest() { return request(); },
+      get operations() { return currentApi(); }, get authorityAvailable() { return available(); } });
+    const signal = vi.mocked(api.inspectRelevanceMaintenanceAuthorizations).mock.calls[0]![0]!.signal!;
+    if (change === "source") { vi.mocked(api.inspectRelevanceMaintenanceAuthorizations).mockResolvedValue({ routes: [] }); setRequest({ id: "next", category: "maintenance", sourcePluginId: "ai.example.other" }); }
+    if (change === "operations") setApi(nextApi);
+    if (change === "authority") setAvailable(false);
+    if (change === "close") { vi.mocked(api.inspectRelevanceMaintenanceAuthorizations).mockResolvedValue({ routes: [] }); buttonByLabel(host, "Close permission details").click(); }
+    expect(signal.aborted).toBe(true);
+    oldRead.resolve(maintenanceInspection("authorized"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(host.textContent).not.toContain("Revoke host-managed indexing");
+    expect(host.querySelector(`tr[data-source-plugin-id="${SOURCE_PLUGIN_ID}"]`)).toBeNull();
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("a scoped deadline explains the timeout and keeps stale actions disabled", async () => {
+    const inspect = vi.fn().mockResolvedValueOnce(maintenanceInspection("permission_needed"))
+      .mockImplementation(({ signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))));
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: inspect });
+    const host = mount(api, undefined, false);
+    await waitFor(() => host.textContent?.includes("Permission needed"));
+    buttonByLabel(host, "Review permission").click();
+    vi.useFakeTimers(); buttonByLabel(host, "Refresh permission details").click();
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(host.textContent).not.toContain("check timed out");
+    expect(button(host, "Authorize host-managed indexing").disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(host.textContent).toContain("This indexing permission check timed out");
+    expect(button(host, "Authorize host-managed indexing").disabled).toBe(true);
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("a complete mutation reply can establish readiness without a redundant full-list read", async () => {
+    const readiness = vi.fn();
+    const inspect = vi.fn().mockResolvedValueOnce(maintenanceInspection("permission_needed"))
+      .mockResolvedValue(maintenanceInspection("authorized"));
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: inspect,
+      grantRelevanceMaintenanceAuthorization: vi.fn().mockResolvedValue(maintenanceInspection("authorized")),
+      inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("authorized", "query_content")) });
+    const host = mount(api, undefined, true, { onReadinessChanged: readiness,
+      routeRequest: { id: "direct", category: "maintenance", sourcePluginId: SOURCE_PLUGIN_ID, focus: { sessionId: SESSION_ID } } });
+    await waitFor(() => host.textContent?.includes("Authorize host-managed indexing"));
+    expect(readiness.mock.lastCall?.[0]).toEqual({ ready: false, busy: false });
+    button(host, "Authorize host-managed indexing").click(); button(host, "Confirm indexing authority").click();
+    await waitFor(() => readiness.mock.lastCall?.[0].ready === true);
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(inspect.mock.calls.every(([options]) => options.sourcePluginId === SOURCE_PLUGIN_ID)).toBe(true);
+  });
+
+  test.each(["authorized", "absent"] as const)("a late full-list read preserves a newer %s source result", async state => {
+    const fullRead = deferred<RelevanceMaintenanceAuthorizationInspection>();
+    const other = "ai.example.other";
+    const [request, setRequest] = createSignal<RelevanceRouteNavigationRequest>();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockReturnValueOnce(fullRead.promise)
+      .mockResolvedValue(state === "absent" ? { routes: [] } : maintenanceInspection("authorized")) });
+    const host = mount(api, undefined, false, { get routeRequest() { return request(); } });
+    setRequest({ id: "selected", category: "maintenance", sourcePluginId: SOURCE_PLUGIN_ID });
+    await waitFor(() => host.textContent?.includes(state === "absent" ? "Permission route unavailable" : "Revoke host-managed indexing"));
+    fullRead.resolve({ routes: [...maintenanceInspection("permission_needed").routes, ...maintenanceInspection("permission_needed", other).routes] });
+    await waitFor(() => !!host.querySelector(`tr[data-source-plugin-id="${other}"]`));
+    const source = host.querySelector(`tr[data-source-plugin-id="${SOURCE_PLUGIN_ID}"]`);
+    if (state === "absent") expect(source).toBeNull();
+    else expect(source?.textContent).toContain("Authorized");
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("refreshing another source preserves an unresolved mutation's feedback and action lock", async () => {
+    const other = "ai.example.other";
+    const full = { routes: [...maintenanceInspection("permission_needed").routes, ...maintenanceInspection("permission_needed", other).routes] };
+    const inspect = vi.fn().mockResolvedValueOnce(full).mockResolvedValue(maintenanceInspection("permission_needed", other));
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: inspect,
+      grantRelevanceMaintenanceAuthorization: vi.fn().mockRejectedValue(new RelevanceAuthorizationMutationError(
+        "outcome_unknown", "The permission outcome is unknown. Inspect the saved state.")) });
+    const host = mount(api, undefined, false);
+    await waitFor(() => host.querySelectorAll("tbody tr").length === 2);
+    buttonByLabel(host.querySelector(`tr[data-source-plugin-id="${SOURCE_PLUGIN_ID}"]`)!, "Review permission").click();
+    button(host, "Authorize host-managed indexing").click(); button(host, "Confirm indexing authority").click();
+    await waitFor(() => host.textContent?.includes("The permission outcome is unknown"));
+    buttonByLabel(host, "Close permission details").click();
+    buttonByLabel(host.querySelector(`tr[data-source-plugin-id="${other}"]`)!, "Review permission").click();
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => inspect.mock.calls.length === 2 && !buttonByLabel(host, "Refresh permission details").disabled);
+    expect(button(host, "Authorize host-managed indexing").disabled).toBe(true);
+    buttonByLabel(host, "Close permission details").click();
+    expect(host.textContent).toContain("The permission outcome is unknown");
+    expect(api.grantRelevanceMaintenanceAuthorization).toHaveBeenCalledTimes(1);
+  });
+
   test.each(["query", "maintenance"] as const)("equivalent polled focus keeps %s actions enabled and preserves exact-scope review", async (kind) => {
     const [focus, setFocus] = createSignal<RelevanceAuthorizationFocus>({ sessionId: SESSION_ID });
     const api = operations({
@@ -705,13 +867,14 @@ function inspection(
 
 function maintenanceInspection(
   state: "permission_needed" | "authorized",
+  sourcePluginId = SOURCE_PLUGIN_ID,
 ): RelevanceMaintenanceAuthorizationInspection {
   return {
     routes: [
       {
-        sourcePluginId: SOURCE_PLUGIN_ID,
+        sourcePluginId,
         state,
-        authorityId: `${SOURCE_PLUGIN_ID}/core_local`,
+        authorityId: `${sourcePluginId}/core_local`,
         authorityModeId: "core_local",
         authorityScopeDigest: SCOPE_DIGEST,
         destinationId: "ai.branespace.relevance.local_vector.query",

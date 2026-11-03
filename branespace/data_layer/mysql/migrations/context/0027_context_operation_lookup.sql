@@ -1,0 +1,16 @@
+-- Private full-selector lookup; canonical payload checks remain in the reader.
+ALTER TABLE events ADD COLUMN context_operation_key BINARY(32) GENERATED ALWAYS AS (
+ CASE WHEN event_type='kernel.context.operation.started' THEN UNHEX(SHA2(CONCAT(
+    CASE WHEN JSON_EXTRACT(payload_json,'$.conversation_id') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.conversation_id')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.conversation_id'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.conversation_id'))) END,
+    CASE WHEN JSON_EXTRACT(payload_json,'$.model_target.provider_id') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.model_target.provider_id')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.provider_id'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.provider_id'))) END,
+    CASE WHEN JSON_EXTRACT(payload_json,'$.model_target.connection_id') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.model_target.connection_id')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.connection_id'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.connection_id'))) END,
+    CASE WHEN JSON_EXTRACT(payload_json,'$.model_target.model_id') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.model_target.model_id')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.model_id'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.model_id'))) END,
+    CASE WHEN JSON_EXTRACT(payload_json,'$.model_target.revision') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.model_target.revision')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.revision'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.model_target.revision'))) END,
+    CASE WHEN JSON_EXTRACT(payload_json,'$.compaction_provider_id') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.compaction_provider_id')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.compaction_provider_id'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.compaction_provider_id'))) END,
+    CASE WHEN JSON_EXTRACT(payload_json,'$.compaction_revision') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.compaction_revision')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.compaction_revision'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.compaction_revision'))) END,
+    CASE WHEN JSON_EXTRACT(payload_json,'$.profile_revision') IS NULL OR (JSON_TYPE(JSON_EXTRACT(payload_json,'$.profile_revision')) COLLATE utf8mb4_0900_bin)='NULL' THEN 'N' ELSE CONCAT('S',OCTET_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.profile_revision'))),':',JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.profile_revision'))) END
+ ),256)) END
+) STORED
+/
+CREATE INDEX events_context_operation_binding ON events(context_operation_key,sequence DESC)
+/

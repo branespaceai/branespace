@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from enum import StrEnum as _StrEnum
 from pathlib import Path as _Path
+from threading import get_ident as _get_ident
 
 from branespace.app.services.governance.permissions.storage import (
     permission_read_session as _permission_read_session,
@@ -124,28 +125,44 @@ def _memory_plan_grant_expectations(
 
 def _inspect_memory_plan_snapshot_authority(*, app_home, snapshot, plan, runtime_snapshot=None):
     """Read current grants using this exact published plan's captured scopes."""
-    from .prepared_pair_snapshot import _PreparedMemoryPlanSnapshot
-
     try:
-        if snapshot is None:
-            if type(plan) is _PreparedMemoryRecallPlan:
-                return _inspect_memory_recall_plan_authority(
-                    app_home=app_home, runtime_snapshot=runtime_snapshot, plan=plan
-                )
-            if type(plan) is _PreparedMemoryObservePlan:
-                return _inspect_memory_observe_plan_authority(
-                    app_home=app_home, runtime_snapshot=runtime_snapshot, plan=plan
-                )
-            raise ValueError
-        if type(snapshot) is not _PreparedMemoryPlanSnapshot or snapshot.plan_token is not plan:
-            raise ValueError
         return _inspect_exact_memory_plan_authority(
             app_home=app_home,
             runtime_snapshot=runtime_snapshot,
-            expectations=snapshot._expectations(),
+            expectations=_snapshot_expectations(snapshot, plan),
         )
     except Exception:
         return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
+
+
+def _snapshot_expectations(snapshot, plan):
+    from .prepared_pair_snapshot import _PreparedMemoryPlanSnapshot
+
+    if type(plan) not in (_PreparedMemoryRecallPlan, _PreparedMemoryObservePlan):
+        raise ValueError
+    if snapshot is None:
+        return _memory_plan_grant_expectations(plan)
+    if type(snapshot) is not _PreparedMemoryPlanSnapshot or snapshot.plan_token is not plan:
+        raise ValueError
+    return snapshot._expectations()
+
+
+def _inspect_memory_plan_snapshot_authorities(*, app_home, snapshots, runtime_snapshot=None):
+    """One current grant set for the pair; each lane keeps its exact policy result."""
+    expectations = tuple(_snapshot_expectations(snapshot, plan) for snapshot, plan in snapshots)
+    grants = tuple(dict.fromkeys(grant for lane in expectations for grant, _ in lane))
+    records = (
+        _read_scoped_permission_grant_snapshot(
+            app_home, runtime_snapshot=runtime_snapshot, grants=grants
+        ) if grants else ()
+    )
+    if type(records) is not tuple or len(records) != len(grants):
+        raise ValueError
+    by_grant = dict(zip(grants, records, strict=True))
+    return tuple(
+        _inspect_memory_plan_records(lane, tuple(by_grant[grant] for grant, _ in lane))
+        for lane in expectations
+    )
 
 
 def _inspect_memory_observe_plan_authority(
@@ -422,7 +439,10 @@ def _inspect_exact_memory_plan_authority(
     )
     if type(records) is not tuple or len(records) != len(expectations):
         raise ValueError
+    return _inspect_memory_plan_records(expectations, records)
 
+
+def _inspect_memory_plan_records(expectations, records):
     denied = False
     for record, (expected, scope) in zip(records, expectations, strict=True):
         if record is None:
@@ -463,7 +483,11 @@ def _inspect_exact_memory_authority(
     )
     if type(records) is not tuple or len(records) != 1:
         raise ValueError
-    record = records[0]
+    return _inspect_exact_memory_record(records[0], expected=expected, scope=scope)
+
+
+def _inspect_exact_memory_record(record, *, expected, scope):
+    """Apply the existing exact authority predicate to freshly acquired raw facts."""
     if record is None:
         return _MemoryOperationAuthorityInspectionState.DENIED
     if (
@@ -483,6 +507,83 @@ def _inspect_exact_memory_authority(
     raise ValueError
 
 
+class _MemoryAuthorityRead:
+    """One rederivation's raw grant, acquired after its final metadata callback.
+
+    The caller consumes this only after resolution and its read phase complete.
+    No session, permission decision, or cross-invocation cache is retained.
+    """
+
+    def __init__(self, *, app_home, runtime_snapshot, participant):
+        self._runtime = runtime_snapshot
+        self._publication = runtime_snapshot._publication_metadata
+        if (
+            self._publication is None
+            or self._publication.home != _resolve_home(app_home)
+            or self._publication.history is None
+        ):
+            raise _memory_authority_unavailable()
+        if type(participant) is _PreparedMemoryObserveParticipant:
+            self._expectation = _memory_observe_grant_expectation
+        elif type(participant) is _PreparedMemoryRecallParticipant:
+            self._expectation = _memory_recall_grant_expectation
+        else:
+            raise _memory_authority_unavailable()
+        self._expected, self._scope = self._expectation(participant)
+        self._thread = _get_ident()
+        self._observed, self._record, self._consumed = False, None, False
+
+    def acquire(self, session):
+        self._observed = False
+        if (
+            self._consumed
+            or _get_ident() != self._thread
+            or self._runtime._publication_metadata is not self._publication
+        ):
+            raise _memory_authority_unavailable()
+        session.require_coherent_read()
+        session.require_observed_history(self._publication.history)
+        grant = self._expected
+        self._record = session.scoped_permissions.get(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=grant.authority_scope_digest,
+        )
+        self._observed = True
+
+    def inspect(self, participant):
+        try:
+            if (
+                not self._observed
+                or _get_ident() != self._thread
+                or self._runtime._publication_metadata is not self._publication
+                or self._expectation(participant) != (self._expected, self._scope)
+            ):
+                raise ValueError
+            return _inspect_exact_memory_record(
+                self._record, expected=self._expected, scope=self._scope
+            )
+        except Exception:
+            return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
+        finally:
+            self._observed, self._record, self._consumed = False, None, True
+
+    def acquire_facts(self, facts):
+        """Consume this owner's exact raw grant from a closed acquisition."""
+        from branespace.kernel.ports.governance.authority_storage import RuntimeScopedGrantFacts
+
+        self._observed = False
+        if (
+            self._consumed or _get_ident() != self._thread
+            or self._runtime._publication_metadata is not self._publication
+            or type(facts) is not RuntimeScopedGrantFacts or facts.selector != self._expected
+        ):
+            raise _memory_authority_unavailable()
+        self._record, self._observed = facts.record, True
+
+
 def _read_scoped_permission_grant_snapshot(app_home, *, grants, runtime_snapshot=None):
     publication = None if runtime_snapshot is None else runtime_snapshot._publication_metadata
     if publication is not None and (
@@ -492,22 +593,16 @@ def _read_scoped_permission_grant_snapshot(app_home, *, grants, runtime_snapshot
     with _permission_read_session(
         app_home,
         None if publication is None else publication.storage_provider,
+        expected_history=None if publication is None else publication.history,
     ) as session:
         # Each lane already owns exact caller/provider/dependency currentness.
         # Pin this fresh grant read to that publication's database and history;
         # invalidating the whole plugin namespace here couples unrelated lanes.
         if publication is not None:
-            session.require_coherent_read()
-            session.history.require_current(publication.history)
+            session.require_observed_history(publication.history)
         return tuple(
-            session.scoped_permissions.get(
-                caller_plugin_id=grant.caller_plugin_id,
-                capability_name=grant.capability_name,
-                risk_class=grant.risk_class,
-                authority_scope_schema_id=grant.authority_scope_schema_id,
-                authority_scope_digest=grant.authority_scope_digest,
-            )
-            for grant in grants
+            record for record, _ in
+            session.scoped_permissions.get_current_set_with_event_revisions(grants=grants)
         )
 
 

@@ -4,7 +4,7 @@ Only the existing admitted-parent model seam performs the provider effect. This
 module creates no local Job/Run/Move, child event, turn or conversation mirror.
 """
 
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from branespace.app.services.agents.runs.core.bindings import prepare_managed_agent_run_binding
@@ -24,6 +24,7 @@ from branespace.app.services.agents.runs.core.model_child import (
     incomplete_attempt,
 )
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_typed_model_inference_provider,
 )
@@ -155,9 +156,9 @@ def invoke_managed_origin_engine(
             host_attempt, execution_profile=facts.execution_profile
         ),
     )
-    provider_return, provider_failed = None, False
+    provider_return, provider_failed, provider_returned = None, False, False
     try:
-        with mounted_runtime.open_operation_scope() as operation:
+        with mounted_runtime.open_operation_scope() as operation, ExitStack() as owners:
             if new_work_guard is not None:
                 new_work_guard()
             local = _binding(
@@ -167,12 +168,18 @@ def invoke_managed_origin_engine(
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 child=child,
+                _own_runtime=lambda runtime: owners.enter_context(
+                    runtime_result_scope(
+                        runtime, owned=True, preserve_result=lambda: provider_returned
+                    )
+                ),
             )
             if current.state is not _CurrentInferenceChildState.READY:
                 raise ManagedOriginUnavailable("Origin provider publication is unavailable.")
             provider_return = operation._run_while_active(
                 lambda: local.agent_handler.handler(request, context)
             )
+            provider_returned = True
     except Exception:
         provider_failed = True
     finally:
@@ -256,7 +263,24 @@ def _seal_model(home, roots, mounted, local, storage_provider):
     )
 
 
-def _model_attempt(
+def _model_attempt(**arguments):
+    attempt = None
+    with ExitStack() as owners:
+
+        def own(runtime):
+            owners.enter_context(
+                runtime_result_scope(
+                    runtime,
+                    owned=True,
+                    preserve_result=lambda: type(attempt) is AgentRunBoundModelAttemptResult,
+                )
+            )
+
+        attempt = _model_attempt_current(_own_runtime=own, **arguments)
+        return attempt
+
+
+def _model_attempt_current(
     *,
     app_home,
     roots,
@@ -272,6 +296,7 @@ def _model_attempt(
     before_model_effect,
     storage_provider,
     attachments,
+    _own_runtime,
 ):
     dispatch = None
     child_id = None
@@ -279,7 +304,7 @@ def _model_attempt(
     try:
         _binding(app_home, mounted.loading_result, origin, facts, storage_provider)
         current = _inspect_current_inference_child(
-            app_home=app_home, plugin_source_roots=roots, child=child
+            app_home=app_home, plugin_source_roots=roots, child=child, _own_runtime=_own_runtime
         )
         if current.state is not _CurrentInferenceChildState.READY:
             return incomplete_attempt(
@@ -326,6 +351,7 @@ def _model_attempt(
             plugin_source_roots=roots,
             child=child,
             _previous=current,
+            _own_runtime=_own_runtime,
         )
         if current.state is not _CurrentInferenceChildState.READY:
             return _incomplete(

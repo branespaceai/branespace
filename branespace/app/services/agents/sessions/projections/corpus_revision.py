@@ -1,13 +1,12 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
-)
-from branespace.app.services.agents.sessions.personal.storage import (
-    select_personal_execution_storage,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
@@ -30,6 +29,10 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ENABLED_EVENT_TYPE,
     PLUGIN_INSTALLED_EVENT_TYPE,
     PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
+)
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangeCursor,
+    ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.substrate.feedback import FEEDBACK_SET_EVENT_TYPE
@@ -73,15 +76,28 @@ def read_agent_session_corpus_revision(*, app_home: Path, storage_provider=None)
 
 
 def read_agent_session_corpus_revision_details(
-    *, app_home: Path, storage_provider=None
+    *, app_home: Path, storage_provider=None, expected_history=None
 ) -> tuple[int, int]:
     """Read overall and non-feedback invalidation watermarks coherently."""
     try:
-        provider = select_personal_execution_storage(app_home, storage_provider).provider
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with ExitStack() as resources:
+            provider = resources.enter_context(conversation_storage_scope(app_home, storage_provider))
+            if expected_history is None:
+                session = resources.enter_context(provider.session(readonly=True))
+                resources.enter_context(session.read_snapshot())
+            else:
+                owner = resources.enter_context(provider.phase_session(
+                    readonly=True, expected_history=expected_history
+                ))
+                session, _ = resources.enter_context(owner.admitted_read())
             session.history.require_current(session.admitted_history)
             session.ownership.require_private_scope(require_personal_scope(session))
-            return agent_session_corpus_revision_details(session.conversations)
+            result = agent_session_corpus_revision_details(session.conversations)
+        if expected_history is not None:
+            cleanup = getattr(session, "_fact_cleanup_receipt", None)
+            if cleanup is not None and cleanup.confirmed is not True:
+                raise ConversationStorageError("Corpus revision read cleanup is unconfirmed.")
+        return result
     except (
         EventReadError,
         OSError,
@@ -103,3 +119,61 @@ def agent_session_corpus_revision_details(conversations) -> tuple[int, int]:
         feedback_event_type=FEEDBACK_SET_EVENT_TYPE,
         projection_job_type="relevance.projection.host_local.v1",
     )
+
+
+class AgentSessionCorpusRevisionWait:
+    """Request-local committed-change hint; never a disclosure or authority cache.
+
+    Capture the first pulse before reading the authorized watermark. Every pulse
+    releases native custody before waiting. The caller still reads current
+    authorized facts on change and immediately before its final response.
+    """
+
+    def __init__(self, provider):
+        try:
+            self._reader = provider.preparation_reader()
+        except (
+            OSError, CoreStorageUnavailable, ConversationStorageError,
+            ProfilePreparationChangesUnavailable, TransactionError, ValueError,
+        ) as exc:
+            raise AgentSessionUnavailable("Agent session corpus revision is unavailable.") from exc
+        self._cursor = None
+        self._closed = False
+        self._cursor = self._observe()
+
+    def _observe(self):
+        try:
+            if self._closed:
+                raise ValueError("Corpus revision wait is closed.")
+            # Supplying a preparation cursor asks that owner to reject runtime
+            # lifecycle changes. Here those changes must wake the fresh reader;
+            # each independent pulse still checks the provider's captured pins.
+            observation = self._reader.observe_current()
+            cursor = getattr(observation, "cursor", None)
+            if type(cursor) is not ProfilePreparationChangeCursor:
+                raise ValueError("Corpus revision observation is invalid.")
+            if self._cursor is not None and (
+                (cursor.store_id, cursor.history_id)
+                != (self._cursor.store_id, self._cursor.history_id)
+                or cursor.sequence < self._cursor.sequence
+                or cursor.sequence == self._cursor.sequence and cursor != self._cursor
+            ):
+                raise ValueError("Corpus revision observation changed history.")
+            return cursor
+        except (
+            OSError, CoreStorageUnavailable, ConversationStorageError,
+            ProfilePreparationChangesUnavailable, TransactionError, ValueError,
+        ) as exc:
+            self.close()
+            raise AgentSessionUnavailable("Agent session corpus revision is unavailable.") from exc
+
+    def changed(self) -> bool:
+        cursor = self._observe()
+        changed = cursor != self._cursor
+        self._cursor = cursor
+        return changed
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._reader.close()

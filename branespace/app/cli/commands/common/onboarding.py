@@ -133,10 +133,11 @@ def _add_plan_arguments(
         )
 
 
-def run_onboarding_status(args: argparse.Namespace) -> int:
+def run_onboarding_status(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = inspect_onboarding(
             home=args.home,
+            storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots_from_args(args),
         )
     except (OnboardingQueryError, ValueError) as exc:
@@ -166,6 +167,7 @@ def run_onboarding_status(args: argparse.Namespace) -> int:
         if provider.suggested_base_url is not None:
             print(f"    suggested_base_url: {format_cli_value(provider.suggested_base_url)}")
     return 0
+
 
 
 def run_onboarding_plan(args: argparse.Namespace) -> int:

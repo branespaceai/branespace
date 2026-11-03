@@ -5,7 +5,7 @@ import copy
 import pickle
 import unittest
 from threading import Thread
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from branespace.app.services.governance.secrets.mcp_bearer_response import McpBearerResponseCustody
 from branespace.kernel.domain.governance.credential_response_policy import (
@@ -122,6 +122,221 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
         )
         self.addCleanup(custody.close)
         return custody, vault, current, invalidate
+
+    def test_typed_internal_scans_use_local_lifetime_but_bearer_release_stays_current(self):
+        local = Mock(return_value=None)
+        custody, vault, current, invalidated = self.make(
+            credential_revision=1,
+            credential_use_fence_digest=DIGEST,
+            access_token_release_seal_digest=DIGEST,
+            protected_resource_dispatch_digest=DIGEST,
+            require_local=local,
+        )
+        custody.release_oauth_access_token()
+        self.assertEqual(current.call_count, 2)
+        local.assert_not_called()
+        current.side_effect = AssertionError("internal scan reacquired durable authority")
+        raw = custody.admit_raw(b"safe raw")
+        self.assertRegex(custody.admit_normalized(b"safe result", raw_admission=raw), r"^sha256:")
+        self.assertEqual(local.call_count, 4)
+        self.assertEqual(len(vault.read_refs), 1)
+        invalidated.assert_not_called()
+        self.assertIsNone(custody._local)
+
+    def typed_custody(self):
+        from branespace.app.services.governance.secrets.mcp_bearer_response import (
+            typed_response_binding,
+        )
+
+        fields = dict(
+            operation_id="7db2d3e4-aaaa-4abc-9def-123456789012",
+            source_binding_digest=DIGEST,
+            recipient_acceptance_digest=DIGEST,
+            dispatch_fence_digest=DIGEST,
+            credential_revision=1,
+            credential_use_fence_digest=DIGEST,
+            access_token_release_seal_digest=DIGEST,
+            protected_resource_dispatch_digest=DIGEST,
+        )
+        custody, vault, current, invalidate = self.make(require_local=lambda: None, **fields)
+        return custody, vault, current, invalidate, typed_response_binding(**fields)
+
+    def test_prepared_normalized_response_is_pure_and_consumed_once_by_exact_binding(self):
+        custody, _, current, invalidate, binding = self.typed_custody()
+        custody.release_oauth_access_token()
+        raw = custody.admit_raw(b"safe wire bytes")
+        current.side_effect = AssertionError("pure preparation reacquired authority")
+        prepared = custody.prepare_normalized(b"safe normalized bytes", raw_admission=raw)
+        self.assertFalse(prepared.reflection_blocked)
+        self.assertIsNone(custody._private)
+        invalidate.assert_not_called()
+        for encode in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(CredentialResponseUnavailable):
+                encode(prepared)
+        self.assertRegex(prepared.consume(expected_binding=binding), r"^sha256:[0-9a-f]{64}$")
+        with self.assertRaises(CredentialResponseUnavailable):
+            prepared.consume(expected_binding=binding)
+
+    def test_prepared_reflection_does_not_invalidate_before_owning_writer_consumes_it(self):
+        custody, _, current, invalidate, binding = self.typed_custody()
+        custody.release_oauth_access_token()
+        raw = custody.admit_raw(b"safe")
+        current.side_effect = AssertionError("pure preparation reacquired authority")
+        prepared = custody.prepare_normalized(PRIVATE.encode(), raw_admission=raw)
+        self.assertTrue(prepared.reflection_blocked)
+        invalidate.assert_not_called()
+        self.assertIsNone(custody._private)
+        self.assertIsNone(prepared.consume(expected_binding=binding))
+        invalidate.assert_not_called()
+
+    def test_typed_ticket_consumption_uses_only_its_local_cell_and_revokes_custody(self):
+        custody, _, current, invalidate, binding = self.typed_custody()
+        custody.release_oauth_access_token()
+        raw = custody.admit_raw(b"safe")
+        prepared = custody.prepare_normalized(b"safe", raw_admission=raw)
+        current.side_effect = AssertionError("ticket called application currentness")
+        with patch.object(custody, "close", side_effect=AssertionError("ticket called app owner")):
+            self.assertRegex(prepared.consume(expected_binding=binding), r"^sha256:[0-9a-f]{64}$")
+        invalidate.assert_not_called()
+        with self.assertRaises(CredentialResponseUnavailable):
+            custody.admit_raw(b"a second response")
+
+    def test_typed_ticket_requires_its_original_live_cell_and_raw_identity(self):
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.response_custody import (
+            _TypedResponseCell,
+        )
+
+        _, _, _, _, binding = self.typed_custody()
+        for changed in ("expired issuer", "changed raw"):
+            with self.subTest(changed=changed):
+                cell = _TypedResponseCell(binding)
+                raw = object()
+                cell.bind_raw(raw)
+                prepared = cell.prepare(raw, DIGEST, False)
+                if changed == "expired issuer":
+                    del cell
+                else:
+                    cell._raw = object()
+                with self.assertRaises(CredentialResponseUnavailable):
+                    prepared.consume(expected_binding=binding)
+
+    def test_prepared_response_refuses_changed_binding_closed_owner_foreign_raw_and_thread(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        for field in (
+            "operation_id",
+            "source_binding_digest",
+            "recipient_confidentiality_acceptance_digest",
+            "dispatch_fence_digest",
+            "credential_revision",
+            "credential_use_fence_digest",
+            "access_token_release_seal_digest",
+            "protected_resource_dispatch_digest",
+        ):
+            with self.subTest(field=field):
+                custody, _, _, _, binding = self.typed_custody()
+                custody.release_oauth_access_token()
+                raw = custody.admit_raw(b"safe")
+                prepared = custody.prepare_normalized(b"safe", raw_admission=raw)
+                with self.assertRaises(CredentialResponseUnavailable):
+                    prepared.consume(expected_binding=binding | {field: None})
+                with self.assertRaises(CredentialResponseUnavailable):
+                    prepared.consume(expected_binding=binding)
+        for misuse in ("closed", "thread", "foreign raw"):
+            with self.subTest(misuse=misuse):
+                custody, _, _, _, binding = self.typed_custody()
+                custody.release_oauth_access_token()
+                raw = custody.admit_raw(b"safe")
+                if misuse == "foreign raw":
+                    with self.assertRaises(CredentialResponseUnavailable):
+                        custody.prepare_normalized(b"safe", raw_admission=object())
+                    continue
+                prepared = custody.prepare_normalized(b"safe", raw_admission=raw)
+                if misuse == "closed":
+                    custody.close()
+                    with self.assertRaises(CredentialResponseUnavailable):
+                        prepared.consume(expected_binding=binding)
+                else:
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        future = executor.submit(prepared.consume, expected_binding=binding)
+                        with self.assertRaises(CredentialResponseUnavailable):
+                            future.result()
+
+    def test_host_release_continuation_is_typed_only_and_retains_post_vault_local_check(self):
+        custody, vault, current, _, _ = self.typed_custody()
+        current.side_effect = AssertionError("nested release reacquired authority")
+        self.assertEqual(custody._release_oauth_access_token_from_host_continuation(), PRIVATE)
+        self.assertEqual(len(vault.read_refs), 1)
+        with self.assertRaises(CredentialResponseUnavailable):
+            custody._release_oauth_access_token_from_host_continuation()
+        for fields in (
+            {},
+            dict(
+                credential_revision=1,
+                credential_use_fence_digest=DIGEST,
+                access_token_release_seal_digest=DIGEST,
+            ),
+        ):
+            custody, vault, _, _ = self.make(**fields)
+            with self.assertRaises(CredentialResponseUnavailable):
+                custody._release_oauth_access_token_from_host_continuation()
+            self.assertEqual(vault.read_refs, [])
+
+    def test_local_scan_guard_cannot_be_selected_for_static_or_oauth_mcp_custody(self):
+        for changes in (
+            {},
+            dict(
+                credential_revision=1,
+                credential_use_fence_digest=DIGEST,
+                access_token_release_seal_digest=DIGEST,
+            ),
+        ):
+            with (
+                self.subTest(fields=tuple(changes)),
+                self.assertRaises(CredentialResponseUnavailable),
+            ):
+                self.make(require_local=lambda: None, **changes)
+
+    def test_typed_scan_closure_after_local_work_cannot_publish_an_admission(self):
+        from branespace.app.services.governance.secrets import mcp_bearer_response as guards
+
+        alive = True
+
+        def local():
+            if not alive:
+                raise RuntimeError("typed operation closed")
+
+        original = guards.require_unreflected_credential_response
+
+        def scan(**values):
+            nonlocal alive
+            original(**values)
+            alive = False
+
+        for stage in ("raw", "normalized"):
+            alive = True
+            custody, _, current, invalidated = self.make(
+                credential_revision=1,
+                credential_use_fence_digest=DIGEST,
+                access_token_release_seal_digest=DIGEST,
+                protected_resource_dispatch_digest=DIGEST,
+                require_local=local,
+            )
+            custody.release_oauth_access_token()
+            raw = custody.admit_raw(b"safe") if stage == "normalized" else None
+            with (
+                self.subTest(stage=stage),
+                patch.object(guards, "require_unreflected_credential_response", side_effect=scan),
+                self.assertRaises(CredentialResponseUnavailable),
+            ):
+                if stage == "raw":
+                    custody.admit_raw(b"safe")
+                else:
+                    custody.admit_normalized(b"safe", raw_admission=raw)
+            self.assertEqual(current.call_count, 2)
+            invalidated.assert_not_called()
+            self.assertIsNone(custody._private)
+            self.assertIsNone(custody._local)
 
     def test_exact_vault_read_waits_for_acknowledged_marker_and_is_not_repeated(self):
         custody, vault, current, _ = self.make()

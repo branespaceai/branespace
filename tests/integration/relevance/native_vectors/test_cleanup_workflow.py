@@ -33,7 +33,7 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 class NativeCleanupWorkflowContract:
     retired_native = NativeCleanupContract.retired_native
-    drop_fault = NativeCleanupContract.drop_fault
+    retirement_fault = NativeCleanupContract.retirement_fault
 
     def maintenance_owner(self):
         from branespace.app.services.governance.identity.local import (
@@ -68,12 +68,12 @@ class NativeCleanupWorkflowContract:
     def test_http_cleanup_after_interruption_and_read_only_status(self):
         _, _, frozen, _, _ = self.retired_native()
         owner = self.maintenance_owner()
-        with self.drop_fault(refuse=True):
+        with self.retirement_fault(refuse=True):
             self.assertTrue(native_cleanup.reconcile_native_cleanup(owner))
         endpoint = self.endpoint(owner)
         with (
             _client(endpoint) as client,
-            self.drop_fault(refuse=True),
+            self.retirement_fault(refuse=True),
             patch.object(
                 self.provisioner,
                 "inspect_message_retirement",
@@ -105,7 +105,7 @@ class NativeCleanupWorkflowContract:
             result = client.post(path, headers=AUTHORIZATION, json=command)
             self.assertEqual(result.status_code, 200, result.text)
             self.assertTrue(result.json()["resolved"], result.text)
-            with self.drop_fault(refuse=True):
+            with self.retirement_fault(refuse=True):
                 duplicate = client.post(path, headers=AUTHORIZATION, json=command)
                 self.assertTrue(duplicate.json()["resolved"], duplicate.text)
             self.assertEqual(client.get(STATUS, headers=AUTHORIZATION).json()["mode"], "normal")
@@ -122,7 +122,7 @@ class NativeCleanupWorkflowContract:
                 "branespace.app.services.relevance.maintenance.abandonment.abandon_frozen_index",
                 return_value=event,
             ),
-            self.drop_fault(after=True),
+            self.retirement_fault(after=True),
         ):
             status, resolved, _ = indexing.execute_indexing_action(owner, failure, action)
         self.assertEqual(status, "succeeded")
@@ -131,7 +131,7 @@ class NativeCleanupWorkflowContract:
         self.assertEqual(cleanup.operation, native_cleanup.OPERATION)
         self.assertEqual(cleanup.outcome, "outcome_unknown")
         self.assertEqual(cleanup.actions[0].action_id, "check_index_cleanup")
-        with self.drop_fault(refuse=True):
+        with self.retirement_fault(refuse=True):
             self.assertTrue(native_cleanup.reconcile_native_cleanup(owner))
         self.assertEqual(self.endpoint(owner).status()["mode"], "normal")
         self.assertIsNotNone(
@@ -139,38 +139,43 @@ class NativeCleanupWorkflowContract:
         )
         self.assertEqual(owner.read_recovery_record(request.job_id), frozen)
 
-    def test_unexecuted_drop_intent_is_never_replayed_by_recovery(self):
-        _, _, frozen, event, _ = self.retired_native()
+    def test_rolled_back_cleanup_is_not_replayed_by_read_only_recovery(self):
+        _, retirement, frozen, event, _ = self.retired_native()
         owner = self.maintenance_owner()
-        with self.drop_fault():
+        with self.retirement_fault():
             native_cleanup.cleanup_after_abandonment(owner, frozen, event)
-        with self.drop_fault(refuse=True):
+        with self.retirement_fault(refuse=True) as calls:
             self.assertTrue(native_cleanup.reconcile_native_cleanup(owner))
             failure = self.failure(owner)
-            endpoint = self.endpoint(owner)
-            outcome = endpoint.recover(
-                failure_id=failure.failure_id,
-                action_id="check_index_cleanup",
-                expected_revision=failure.revision,
-                request_id=str(uuid4()),
-            )
-        self.assertFalse(outcome["resolved"])
-        self.assertEqual(self.failure(owner).outcome, "outcome_unknown")
+            self.assertEqual(failure.outcome, "failed")
+            self.assertEqual(failure.actions[0].action_id, "clean_unused_index")
+            state = self.provisioner.inspect_message_retirement(retirement)
+            self.assertTrue(state.binding_present)
+            self.assertIsNone(state.completion_event_id)
+        self.assertEqual(calls, [])
+        outcome = self.endpoint(owner).recover(
+            failure_id=failure.failure_id,
+            action_id="clean_unused_index",
+            expected_revision=failure.revision,
+            request_id=str(uuid4()),
+        )
+        self.assertTrue(outcome["resolved"])
+        self.assertEqual(owner.read_recovery_record(frozen.job_id), frozen)
 
     def test_startup_publishes_missed_cleanup_resolution(self):
         _, retirement, _, _, _ = self.retired_native()
         owner = self.maintenance_owner()
         self.assertTrue(native_cleanup.reconcile_native_cleanup(owner))
         captured = self.failure(owner)
-        self.provisioner.retire_message_layout(retirement)
+        self.provisioner.retire_message_binding(retirement)
         self.assertEqual(self.provisioner.list_pending_message_retirements(), ())
-        with self.drop_fault(refuse=True):
+        with self.retirement_fault(refuse=True):
             self.assertTrue(native_cleanup.reconcile_native_cleanup(owner))
         with owner.recovery_snapshot() as storage:
             _, _, store = storage.operational_failure_services()
             self.assertFalse(store.get(captured.failure_id).active)
 
-    def test_repeated_http_request_reconciles_lost_reply_without_another_drop(self):
+    def test_repeated_http_request_reconciles_lost_commit_without_another_mutation(self):
         _, _, _, _, _ = self.retired_native()
         owner = self.maintenance_owner()
         self.assertTrue(native_cleanup.reconcile_native_cleanup(owner))
@@ -183,11 +188,11 @@ class NativeCleanupWorkflowContract:
         )
         path = "/api/v1/operational-failures/" + failure.failure_id + "/actions"
         with _client(endpoint) as client:
-            with self.drop_fault(after=True):
+            with self.retirement_fault(after=True):
                 result = client.post(path, headers=AUTHORIZATION, json=command)
             self.assertEqual(result.status_code, 200, result.text)
             self.assertFalse(result.json()["resolved"], result.text)
-            with self.drop_fault(refuse=True):
+            with self.retirement_fault(refuse=True):
                 result = client.post(path, headers=AUTHORIZATION, json=command)
             self.assertEqual(result.status_code, 200, result.text)
             self.assertTrue(result.json()["resolved"], result.text)
@@ -198,7 +203,7 @@ class NativeCleanupWorkflowContract:
         self.assertTrue(native_cleanup.reconcile_native_cleanup(owner))
         captured = self.failure(owner)
         action = captured.actions[0]
-        receipt = self.provisioner.retire_message_layout(retirement)
+        receipt = self.provisioner.retire_message_binding(retirement)
         for bad in (
             replace(receipt, job_id=str(uuid4())),
             replace(receipt, request_digest="sha256:" + "e" * 64),
@@ -224,16 +229,16 @@ class NativeCleanupWorkflowContract:
         request, retirement, _, _, _ = self.retired_native()
         previous = self.steps(request)
         self.assertEqual(self.provisioner.list_pending_message_retirements(), (retirement,))
-        with self.drop_fault(refuse=True):
+        with self.retirement_fault(refuse=True):
             state = self.provisioner.inspect_message_retirement(retirement)
-            self.assertTrue(state.object_present)
+            self.assertTrue(state.binding_present)
             self.assertIsNone(state.intent_event_id)
             with self.assertRaises(NativeVectorLayoutUnavailable):
-                self.provisioner.retire_message_layout(retirement, reconcile_only=True)
+                self.provisioner.retire_message_binding(retirement, reconcile_only=True)
         self.assertEqual(self.steps(request), previous)
-        receipt = self.provisioner.retire_message_layout(retirement)
+        receipt = self.provisioner.retire_message_binding(retirement)
         state = self.provisioner.inspect_message_retirement(retirement)
-        self.assertFalse(state.object_present)
+        self.assertFalse(state.binding_present)
         self.assertEqual(state.completion_event_id, receipt.completion_event_id)
         self.assertEqual(self.provisioner.list_pending_message_retirements(), ())
 

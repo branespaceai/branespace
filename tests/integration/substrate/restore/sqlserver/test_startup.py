@@ -54,7 +54,10 @@ class SQLServerFreshStartupTests(unittest.TestCase):
         bootstrap = SQLServerPersonalCoreStorageBootstrap(self.operator, self.runtime)
         self.assertGreater(bootstrap.initialize(self.identity), 0)
         provider = SQLServerConversationProofProvider(
-            self.runtime, self.identity.store_id, expected_revision=revision
+            self.runtime,
+            self.identity.store_id,
+            expected_revision=revision,
+            connections=self.native.connections,
         )
         with provider.session() as session, session.transaction() as scope:
             initialize_local_identity_in_session(session, scope=scope)
@@ -117,13 +120,37 @@ class SQLServerFreshStartupTests(unittest.TestCase):
 
 
 class SQLServerLocalAuthorityTests(SQLServerRestoreFixture):
+    def test_shared_permission_and_embedding_reads_withhold_false_cleanup(self):
+        from tests.integration.models.provider_options.test_selected_storage import (
+            assert_shared_authority_read_cleanup,
+        )
+
+        assert_shared_authority_read_cleanup(self, self.provider())
+
+    def test_preparation_cursor_row_reuses_only_current_read_phase(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            assert_preparation_cursor_row_owned_reuse,
+        )
+
+        assert_preparation_cursor_row_owned_reuse(self, self.provider())
+
+    def test_unconfirmed_read_cleanup_withholds_browser_binding(self):
+        from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
+            assert_unconfirmed_binding_read_withheld,
+        )
+
+        assert_unconfirmed_binding_read_withheld(self, self.store())
+
     def store(self):
         from branespace.data_layer.sqlserver.governance.identity.browser_bindings import (
             SQLServerLocalShellBrowserBindingStore,
         )
 
         return SQLServerLocalShellBrowserBindingStore(
-            self.runtime, self.identity.store_id, expected_revision=self.revision
+            self.runtime,
+            self.identity.store_id,
+            expected_revision=self.revision,
+            connections=self.native.connections,
         )
 
     def test_browser_registration_reopen_observation_revocation_and_rebuild(self):

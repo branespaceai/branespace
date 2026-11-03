@@ -489,22 +489,13 @@ class NativeBrowserBindingContract:
                     raise RuntimeError("injected lost commit acknowledgement")
                 return result
 
-        if self.engine == "sqlite":
-            original = adapter.connect_existing_database
+        target = "ordinary_connection" if self.engine == "sqlite" else "runtime_connection"
+        original = getattr(adapter, target)
 
-            def mocked(*args, **kwargs):
-                return LostAck(original(*args, **kwargs))
-
-            target = "connect_existing_database"
-        else:
-            original = adapter.open_connection
-
-            @contextmanager
-            def mocked(*args, **kwargs):
-                with original(*args, **kwargs) as connection:
-                    yield LostAck(connection)
-
-            target = "open_connection"
+        @contextmanager
+        def mocked(*args, **kwargs):
+            with original(*args, **kwargs) as connection:
+                yield LostAck(connection)
         with (
             patch.object(adapter, target, mocked),
             self.assertRaises(TransactionCommitOutcomeUnknownError),
@@ -750,6 +741,27 @@ class PostgreSQLNativeBrowserBindingTests(
     engine = "postgresql"
     adapter_module = "branespace.data_layer.postgresql.governance.identity.browser_bindings"
 
+    def test_unconfirmed_read_cleanup_withholds_browser_binding(self):
+        assert_unconfirmed_binding_read_withheld(self, self.store)
+
+    def test_selected_current_read_keeps_exact_revision_and_canonical_binding(self):
+        from dataclasses import replace
+
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+        from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
+
+        binding = self.store.register(self.registration(), active_binding_limit=16).binding
+        self.store._expected_revision = CoreStorageRevision(
+            self.identity, 1, "2" * 64, self.identity.bootstrap_digest
+        )
+        self.assertEqual(self.store.get(binding.binding_id), binding)
+        self.assertEqual(
+            self.store.get_by_registration_request(binding.registration_request_id), binding
+        )
+        self.store._expected_revision = replace(self.store._expected_revision, revision=2)
+        with self.assertRaises(BindingStoreError):
+            self.store.get(binding.binding_id)
+
     def setUp(self):
         super().setUp()
         self.store = self.reopen()
@@ -844,6 +856,35 @@ class PostgreSQLNativeBrowserBindingTests(
             self.runtime, self.identity.store_id, expected_history=history
         )
         self.assertEqual(pinned.get(binding.binding_id), binding)
+
+
+def assert_unconfirmed_binding_read_withheld(case, store):
+    """Lose only the acknowledgement after successful physical native cleanup."""
+    from contextlib import contextmanager
+    from importlib import import_module
+    from unittest.mock import patch
+
+    from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
+
+    binding = store.register(_registration(), active_binding_limit=16).binding
+    adapter = import_module(type(store).__module__)
+    if ".sqlserver." in adapter.__name__:
+        target, name = type(store._connections), "borrow"
+    else:
+        target = adapter
+        name = ("runtime_session" if ".mysql." in adapter.__name__ else
+                "open_connection" if ".oracle." in adapter.__name__ else "runtime_connection")
+    original = getattr(target, name)
+
+    @contextmanager
+    def lose_release(*args, **kwargs):
+        with original(*args, **kwargs) as value:
+            yield value
+        case.assertTrue(kwargs["cleanup_receipt"].confirmed)
+        kwargs["cleanup_receipt"].confirmed = False
+
+    with patch.object(target, name, lose_release), case.assertRaises(BindingStoreError):
+        store.get(binding.binding_id)
 
 
 if __name__ == "__main__":

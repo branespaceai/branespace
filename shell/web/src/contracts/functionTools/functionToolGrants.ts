@@ -88,7 +88,7 @@ export class FunctionToolProfileToolsChangedError extends Error {
 type Request = { readonly signal?: AbortSignal; readonly presetId: string };
 export class FunctionToolCatalogReadinessError extends Error {
   constructor(
-    readonly state: "unavailable" | "authorization_required" | "client_selection_required" | "oauth_reauthorization_required" | "catalog_caller_unavailable" | "conflict" | "outcome_unknown",
+    readonly state: "unavailable" | "authorization_required" | "client_selection_required" | "oauth_reauthorization_required" | "oauth_recovery_required" | "catalog_caller_unavailable" | "conflict" | "outcome_unknown",
     readonly idempotencyKey?: string,
     readonly target?: { readonly sourceId: string; readonly connectionId: string },
   ) {
@@ -97,6 +97,7 @@ export class FunctionToolCatalogReadinessError extends Error {
       authorization_required: "Catalog access is required. Review access in the connection's Tools setup before continuing.",
       client_selection_required: "The connection changed. Open its Tools setup and confirm the connection method, then review profile permissions again.",
       oauth_reauthorization_required: "The connection changed since this account was authorized. Open its Tools setup and sign in again, then review profile permissions again.",
+      oauth_recovery_required: "The connection’s sign-in renewal could not be confirmed, so its tools were not refreshed. Open connection setup and choose “Check sign-in result”, then review profile permissions again.",
       catalog_caller_unavailable: "Catalog access needs an active, current Core Remote Tool Catalog Caller plugin. Open System → Settings → Plugins to review its installation, enable it, and activate its release. Then review profile permissions again.",
       conflict: "The profile or connection changed. Review the current selection before continuing.",
       outcome_unknown: "The tool refresh result is unknown. Inspect the connection's Tools setup before continuing.",

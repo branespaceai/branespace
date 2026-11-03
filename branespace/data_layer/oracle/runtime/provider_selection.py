@@ -10,10 +10,12 @@ from branespace.data_layer.oracle.database.statements import row, rows
 from branespace.data_layer.oracle.runtime.history import (
     _require_history_admission,
     inspect_current_history,
+    read_current_admission,
 )
 from branespace.data_layer.oracle.runtime.identity import inspect_core_identity
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.fact_retention import remember_event_prefix
 from branespace.kernel.domain.substrate.storage import (
     CORE_HISTORY_TRANSITION_EVENT,
     CORE_PROVIDER_ADMITTED_EVENT,
@@ -84,6 +86,28 @@ def require_selected_revision(
             current_schema=current_schema,
             admission_migration_digest=admission_migration_digest,
         )
+
+
+def require_current_session_admission(
+    connection,
+    *,
+    expected_store_id,
+    expected_revision=None,
+    expected_history=None,
+    transactions=None,
+):
+    """Check ordinary current pins and schema witnesses; full audits remain separate."""
+    owner = transactions if transactions is not None else OracleUnitOfWork(connection)
+    with owner.coherent_read():
+        observation = read_current_admission(
+            connection,
+            owner,
+            expected_store_id=expected_store_id,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+        )
+        remember_event_prefix(owner, observation)
+        return observation.history
 
 
 def require_session_admission(
@@ -159,12 +183,12 @@ def _maintain_selection(connection, *, before, after, migration_digest, require_
             connection, before, transactions=transactions, current_schema=False
         )
     applied = run_forward_migrations(connection, require_custody=require_custody)
-    with transactions.transaction():
+    with transactions.transaction() as scope:
         require_custody()
         require_selected_revision(
             connection, before, transactions=transactions, current_schema=False
         )
-        events.append(
+        event = events.append(
             event_type=CORE_PROVIDER_ADMITTED_EVENT,
             source=CORE_STORE_EVENT_SOURCE,
             actor_id="local.node.operator",
@@ -173,6 +197,16 @@ def _maintain_selection(connection, *, before, after, migration_digest, require_
                 "previous_binding_digest": before.binding_digest,
                 "migration_digest": migration_digest,
             },
+        )
+        from branespace.data_layer.transactions.schema_maintenance import complete
+
+        complete(
+            connection,
+            dialect="oracle",
+            identity=after.identity,
+            source_event_id=event.id,
+            transactions=transactions,
+            scope=scope,
         )
         require_selected_revision(connection, after, transactions=transactions)
     return applied

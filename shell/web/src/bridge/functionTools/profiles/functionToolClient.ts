@@ -1,5 +1,6 @@
 import {
   FunctionToolProfileMutationError,
+  FunctionToolOptionsReadError,
   TEXT_FUNCTION_TOOLS,
   CONTEXTUAL_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
@@ -42,11 +43,13 @@ export function createFunctionToolProfileOperations(
     path: string,
     options: Request,
     parse: (value: unknown) => T,
+    errorDetails?: Readonly<Record<number, readonly string[]>>,
   ): Promise<T> {
     return client
       .get(path, {
         signal: options.signal,
         maxResponseBytes: MAX_RESPONSE_BYTES,
+        ...(errorDetails ? { errorDetails } : {}),
       })
       .then(parse);
   }
@@ -300,7 +303,13 @@ export function createFunctionToolProfileOperations(
             return invalidFunctionToolResponse();
           return result;
         },
-      );
+        { 409: ["connection_tools_review_required"] },
+      ).catch((error: unknown) => {
+        if (error instanceof ApiClientError && error.kind === "http" && error.status === 409 &&
+            error.detailCode === "connection_tools_review_required")
+          throw new FunctionToolOptionsReadError("connections_changed");
+        throw error;
+      });
     },
   });
 }

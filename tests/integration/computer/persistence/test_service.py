@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.computer_executions import (

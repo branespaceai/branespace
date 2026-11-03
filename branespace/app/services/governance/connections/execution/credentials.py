@@ -52,9 +52,9 @@ def require_tool_bearer_current(context):
     if current.reservation.approval.payload["authentication_class"] == "oauth_bearer":
         journal = context._owner._journal
         storage = journal._storage
-        with storage.read_snapshot():
-            journal._require_storage()
-            journal._store.require_oauth_fence(current.reservation)
+        with storage.read("remote_tool_oauth_fence") as phase:
+            journal._require_storage(phase)
+            phase.session.tool_invocations.require_oauth_fence(current.reservation)
     context._require_live()
 
 
@@ -78,9 +78,9 @@ def _read_bearer(context, selected):
             material.close()
     journal = context._owner._journal
     storage = journal._storage
-    with storage.read_snapshot():
-        journal._require_storage()
-        connections = storage.connections
+    with storage.read("remote_tool_bearer_binding") as phase:
+        journal._require_storage(phase)
+        connections = phase.session.connections
         connection, revision = connections.get_active_with_event_revision(selected.connection_id)
     if (
         revision != selected.connection_revision
@@ -98,11 +98,13 @@ def _invalidate(context, expected):
     """Fence the exact recipient without manufacturing a known tool settlement."""
     journal = context._owner._journal
     storage = journal._storage
-    recipients = storage.recipient_acceptance
     try:
-        with journal._transaction() as scope:
+        with journal._transaction("remote_tool_recipient_rejection") as phase:
+            scope = phase.scope
             expected_operation = journal.inspect(context._seal)
-            current = journal._store.get(expected_operation.reservation.payload["invocation_id"])
+            current = journal._read_record(
+                expected_operation.reservation.payload["invocation_id"], phase=phase
+            )
             if (
                 current != expected_operation
                 or current.dispatch is None
@@ -119,18 +121,20 @@ def _invalidate(context, expected):
                     ):
                         raise ValueError("tool_bearer_unavailable")
 
-                invalidated = journal._store.invalidate_oauth_recipient(
+                invalidated = phase.session.tool_invocations.invalidate_oauth_recipient(
                     scope=scope,
                     expected=current,
                     require_evidence=proved,
                 )
             else:
-                invalidated = recipients.invalidate(scope=scope, expected=expected)
-        with storage.read_snapshot():
-            journal._require_storage()
+                invalidated = phase.session.recipient_acceptance.invalidate(
+                    scope=scope, expected=expected
+                )
+        with storage.read("remote_tool_recipient_rejection_readback") as phase:
+            journal._require_storage(phase)
             if (
                 expected is None
-                and journal._store.inspect_oauth_recipient_rejection(
+                and phase.session.tool_invocations.inspect_oauth_recipient_rejection(
                     current.reservation.payload["invocation_id"]
                 )
                 != invalidated
@@ -138,7 +142,8 @@ def _invalidate(context, expected):
                 raise ValueError("tool_bearer_invalidation_unknown")
             if (
                 expected is not None
-                and recipients.get(expected.payload["acceptance_id"]) != invalidated
+                and phase.session.recipient_acceptance.get(expected.payload["acceptance_id"])
+                != invalidated
             ):
                 raise ValueError("tool_bearer_invalidation_unknown")
     except Exception:

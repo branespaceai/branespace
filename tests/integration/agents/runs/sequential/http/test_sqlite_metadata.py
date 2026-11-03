@@ -3,11 +3,12 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
     SequentialHttpCancellationDurablePreflightState,
@@ -88,8 +89,8 @@ _AFTER_CHALLENGE_EXPIRY = "2026-08-01T12:05:01Z"
 
 class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
     def test_start_preflight_authenticates_prepared_approved_and_consumed(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             prepared, packet = _http_prepared_challenge(fixture)
             prepared_adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
 
@@ -109,7 +110,7 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
                 idempotency_key="approved-start-key",
             )
 
-            arranged = _http_running_lifecycle(Path(temporary) / "consumed")
+            arranged = _http_running_lifecycle(Path(temporary) / "consumed", resources=resources)
             consumed_input = SQLiteSequentialHttpDurableMetadataAdapter(
                 app_home=arranged.app_home
             ).preflight_start(
@@ -123,8 +124,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(consumed_input, _start_input(arranged.challenge))
 
     def test_start_preflight_authenticates_expired_and_invalidated_challenges(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            expired_fixture = _prepared_fixture(Path(temporary) / "expired")
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            expired_fixture = _prepared_fixture(Path(temporary) / "expired", resources=resources)
             expired_prepared, expired_packet = _http_prepared_challenge(expired_fixture)
             expired = expire_sequential_run_challenge(
                 expired_prepared,
@@ -135,7 +136,9 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
                 expired_prepared,
                 expired,
             )
-            invalidated_fixture = _prepared_fixture(Path(temporary) / "invalidated")
+            invalidated_fixture = _prepared_fixture(
+                Path(temporary) / "invalidated", resources=resources
+            )
             invalidated_prepared, invalidated_packet = _http_prepared_challenge(invalidated_fixture)
             invalidated = invalidate_sequential_run_challenge(
                 invalidated_prepared,
@@ -169,8 +172,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(invalidated_input, _start_input(invalidated))
 
     def test_start_preflight_rejects_idempotency_token_namespace_before_database(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge, packet = _http_prepared_challenge(fixture)
             command = SequentialHttpStartCommand(challenge_packet=packet)
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
@@ -196,8 +199,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             read_challenge.assert_not_called()
 
     def test_start_preflight_rejects_substituted_token_request_and_descriptor(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge, packet = _http_prepared_challenge(fixture)
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
             authority_scope = challenge.payload["authority_scope"]
@@ -236,8 +239,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
                     )
 
     def test_start_preflight_wrong_identity_or_authority_fails_without_writes(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge, packet = _http_prepared_challenge(fixture)
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
             wrong_identity = _packet_with(
@@ -262,8 +265,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(before, _sha256(database_path(fixture.app_home)))
 
     def test_start_preflight_rejects_a_non_http_durable_origin(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge = fixture.prepared.challenge
             packet = fixture.prepared.token_custody.prepare_result.challenge_packet
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
@@ -276,8 +279,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
                 )
 
     def test_start_preflight_uses_one_challenge_only_readonly_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge, packet = _http_prepared_challenge(fixture)
             statements: list[str] = []
 
@@ -320,8 +323,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(before, after)
 
     def test_pre_lifecycle_start_is_proven_or_expired_without_writes(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge, _packet = _http_prepared_challenge(fixture)
             value = _start_input(challenge)
             before = _sha256(database_path(fixture.app_home))
@@ -349,8 +352,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(before, _sha256(database_path(fixture.app_home)))
 
     def test_fresh_metadata_never_promotes_durable_running_rows_to_live_custody(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = _http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = _http_running_lifecycle(Path(temporary), resources=resources)
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(
                 app_home=arranged.app_home,
                 timestamp_now=lambda: _READ_AT,
@@ -391,10 +394,10 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(preflight.idempotency_input, cancellation_value)
 
     def test_cancellation_classifies_revision_conflict_and_revoked_progress_exactly(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            active = _http_running_lifecycle(Path(temporary) / "active")
-            expired = _http_running_lifecycle(Path(temporary) / "expired")
-            revoked = _http_running_lifecycle(Path(temporary) / "revoked")
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            active = _http_running_lifecycle(Path(temporary) / "active", resources=resources)
+            expired = _http_running_lifecycle(Path(temporary) / "expired", resources=resources)
+            revoked = _http_running_lifecycle(Path(temporary) / "revoked", resources=resources)
             _expire_delegation(expired)
             _revoke_delegation(revoked)
 
@@ -430,8 +433,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(revoked_evidence.delegation_id, revoked.delegation_id)
 
     def test_exhausted_running_revision_conflict_rule_is_explicit(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = _http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = _http_running_lifecycle(Path(temporary), resources=resources)
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=arranged.app_home)
             rows = adapter._reader.read_cancellation(
                 job_id=arranged.job_id,
@@ -461,8 +464,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertIs(state, SequentialHttpDurableMetadataState.REVISION_CONFLICT)
 
     def test_revision_and_authority_correlation_fail_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = _http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = _http_running_lifecycle(Path(temporary), resources=resources)
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=arranged.app_home)
             stale = adapter.classify_cancellation(
                 value=_cancel_input(arranged, expected_revision=2),
@@ -520,8 +523,8 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertFalse(wrong_binding.lifecycle_present)
 
     def test_each_public_call_uses_one_read_only_begin_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = _http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = _http_running_lifecycle(Path(temporary), resources=resources)
             statements: list[str] = []
 
             def traced_connection(path: Path):
@@ -583,65 +586,67 @@ class _RunningLifecycle:
         self.delegation_id = delegation_id
 
 
-def _http_running_lifecycle(root: Path) -> _RunningLifecycle:
-    fixture = _prepared_fixture(root)
+def _http_running_lifecycle(root: Path, *, resources: ExitStack) -> _RunningLifecycle:
+    fixture = _prepared_fixture(root, resources=resources)
     prepared, packet = _http_prepared_challenge(fixture)
     binding = fixture.binding
     challenge_payload = prepared.payload
     authority_scope = challenge_payload["authority_scope"]
     initiator = AgentRunInitiator.for_local_operator(command_origin="local.http")
-    initialized = _initialize_sequential_agent_session_for_test_fixture(
-        app_home=fixture.app_home,
-        initiator=initiator,
-        binding=binding,
-        authority_scope=sequential_agent_run_authority_scope(
+    with select_core_storage(fixture.app_home) as selected:
+        initialized = _initialize_sequential_agent_session_for_test_fixture(
+            app_home=fixture.app_home,
+            storage_provider=selected.conversation_storage(),
             initiator=initiator,
             binding=binding,
-            plan_commitment=challenge_payload["plan_commitment"],
-        ),
-        delegation_scope_seed=SequentialRunDelegationScopeSeed(
-            challenge_id=prepared.challenge_id,
-            invocation_id=challenge_payload["invocation_id"],
-            command_origin="local.http",
+            authority_scope=sequential_agent_run_authority_scope(
+                initiator=initiator,
+                binding=binding,
+                plan_commitment=challenge_payload["plan_commitment"],
+            ),
+            delegation_scope_seed=SequentialRunDelegationScopeSeed(
+                challenge_id=prepared.challenge_id,
+                invocation_id=challenge_payload["invocation_id"],
+                command_origin="local.http",
+                authority_scope=authority_scope,
+                agent_binding_digest=binding.digest,
+                computer_binding_digest=binding.computer_binding_digest,
+                physical_resource_lock_id=challenge_payload["physical_resource_lock_id"],
+                principal_digest=binding.computer_binding["principal_digest"],
+                policy_digest=challenge_payload["policy_digest"],
+                limits_digest=challenge_payload["limits_digest"],
+                predicate_count=challenge_payload["predicate_count"],
+                plan_commitment=challenge_payload["plan_commitment"],
+                allowance_total=challenge_payload["computer_allowance"],
+                issued_at=challenge_payload["issued_at"],
+                approved_at=_APPROVED_AT,
+                consumed_at=_CONSUMED_AT,
+                expires_at=_DELEGATION_EXPIRES_AT,
+            ),
+            computer_policy=fixture.policy,
+            computer_limits=fixture.limits,
+        )
+        if initialized.custody is None:
+            raise AssertionError("HTTP lifecycle fixture did not initialize.")
+        claim = initialized.custody.claim_for_worker_launch()
+        challenge = _replace_challenge_state(
+            fixture.app_home,
+            prepared,
+            state=SequentialRunSupervisedChallengeState.CONSUMED,
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            delegation_id=claim.delegation.delegation_id,
+        )
+        return _RunningLifecycle(
+            app_home=fixture.app_home,
+            challenge=challenge,
+            start_command=SequentialHttpStartCommand(challenge_packet=packet),
             authority_scope=authority_scope,
-            agent_binding_digest=binding.digest,
-            computer_binding_digest=binding.computer_binding_digest,
-            physical_resource_lock_id=challenge_payload["physical_resource_lock_id"],
-            principal_digest=binding.computer_binding["principal_digest"],
-            policy_digest=challenge_payload["policy_digest"],
-            limits_digest=challenge_payload["limits_digest"],
-            predicate_count=challenge_payload["predicate_count"],
-            plan_commitment=challenge_payload["plan_commitment"],
-            allowance_total=challenge_payload["computer_allowance"],
-            issued_at=challenge_payload["issued_at"],
-            approved_at=_APPROVED_AT,
-            consumed_at=_CONSUMED_AT,
-            expires_at=_DELEGATION_EXPIRES_AT,
-        ),
-        computer_policy=fixture.policy,
-        computer_limits=fixture.limits,
-    )
-    if initialized.custody is None:
-        raise AssertionError("HTTP lifecycle fixture did not initialize.")
-    claim = initialized.custody.claim_for_worker_launch()
-    challenge = _replace_challenge_state(
-        fixture.app_home,
-        prepared,
-        state=SequentialRunSupervisedChallengeState.CONSUMED,
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        delegation_id=claim.delegation.delegation_id,
-    )
-    return _RunningLifecycle(
-        app_home=fixture.app_home,
-        challenge=challenge,
-        start_command=SequentialHttpStartCommand(challenge_packet=packet),
-        authority_scope=authority_scope,
-        invocation_id=challenge_payload["invocation_id"],
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        delegation_id=claim.delegation.delegation_id,
-    )
+            invocation_id=challenge_payload["invocation_id"],
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            delegation_id=claim.delegation.delegation_id,
+        )
 
 
 def _expire_delegation(arranged: _RunningLifecycle) -> None:

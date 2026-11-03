@@ -67,6 +67,7 @@ class CrmSupabaseRelevanceAdapter:
 
 class SelectedExternalRelevanceContract:
     arrange = external.SelectedExternalAuthorityContract.arrange
+    prepare_record_schema = external.SelectedExternalAuthorityContract.prepare_record_schema
     prepare_external = external.SelectedExternalAuthorityContract.prepare_external
     create_account = external.SelectedExternalAuthorityContract.create_account
     select_external = external.SelectedExternalAuthorityContract.select_external

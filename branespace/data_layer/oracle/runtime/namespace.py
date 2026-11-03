@@ -623,8 +623,21 @@ class OracleManagedService:
                 raise NamespaceAdmissionError("Managed owner handle is no longer active.")
             self._worker.submit(self._lease.require_held).result()
 
-    @contextmanager
     def admission(self, session):
+        return self._admission(session)
+
+    def _fixed_admission(self, session, acquisition):
+        return self._admission(session, acquisition)
+
+    def _admission_state(self, session, acquisition):
+        if acquisition is not None:
+            from branespace.data_layer.agent_custody.managed.namespace import fixed_namespace_state
+
+            return fixed_namespace_state(acquisition, self, session)
+        return self._namespace._state(session._connection, transactions=session.transactions)
+
+    @contextmanager
+    def _admission(self, session, acquisition=None):
         connection = _require_oracle_session(session, self._namespace._runtime)
         self._require_owner()
         if id(connection) in self._admitted_connections:
@@ -632,7 +645,7 @@ class OracleManagedService:
         with self._namespace._lock(connection, "barrier", shared=True):
             self._require_owner()
             self._namespace._require_runtime_privileges(connection)
-            current, phase = self._namespace._state(connection, transactions=session.transactions)
+            current, phase = self._admission_state(session, acquisition)
             require_admission(current=current, expected=self.stamp, phase=phase)
             self._admitted_connections.add(id(connection))
             try:
@@ -641,13 +654,21 @@ class OracleManagedService:
                 self._admitted_connections.discard(id(connection))
 
     def validate_transaction(self, session, scope):
+        self._validate_transaction(session, scope)
+
+    def _fixed_validate_transaction(self, session, scope, acquisition):
+        self._validate_transaction(session, scope, acquisition)
+
+    def _validate_transaction(self, session, scope, acquisition=None):
         if id(session._connection) not in self._admitted_connections:
             raise NamespaceAdmissionError("Current authority requires active managed admission.")
-        session.require_participants(scope)
+        if acquisition is None:
+            session.require_participants(scope)
+        else:
+            session._require_read_participants()
+            session.transactions.require_active_for_connection(scope, connection=session._connection)
         self._require_owner()
-        current, phase = self._namespace._state(
-            session._connection, transactions=session.transactions
-        )
+        current, phase = self._admission_state(session, acquisition)
         require_admission(current=current, expected=self.stamp, phase=phase)
 
     def close(self):

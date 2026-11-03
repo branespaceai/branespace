@@ -1,0 +1,158 @@
+"""Actual sequential model facts use explicit phases around one mounted effect."""
+
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.sequential.callbacks.model import facts
+from branespace.app.services.agents.runs.sequential.callbacks.model.callback import (
+    SequentialAgentModelCallback,
+)
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
+    SequentialAgentModelCallbackUnavailable,
+)
+from branespace.app.services.agents.runs.sequential.callbacks.model.ledger import (
+    SequentialAgentModelFactLedgerAdapter,
+)
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
+    SequentialAgentMoveLifecycleOwner,
+)
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveOutcomeUnknown,
+)
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.integration.agents.runs.sequential.execution.test_model_callback import (
+    _layout,
+    _model_harness,
+)
+
+
+class _PhasePredicate:
+    """Authority fixture; each callback still proves its actual storage custody."""
+
+    def __init__(self, storage):
+        self.storage = storage
+
+    def require_callback_delegation_revision(self, *, storage_phase, **_values):
+        self.storage.require_phase(storage_phase, scope=None)
+        return 1
+
+    def require_callback_admission_in_current_transaction(self, *, scope, storage_phase, **_values):
+        self.storage.require_phase(storage_phase, scope=scope)
+        return 1
+
+    def callback_delivery_is_current(self, *, storage_phase, **_values):
+        self.storage.require_phase(storage_phase, scope=None)
+        return True
+
+    def model_effect_currentness(self, *, storage_phase, **_values):
+        self.storage.require_phase(storage_phase, scope=None)
+        return None
+
+
+class SequentialModelStorageTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.h = self.enterContext(_model_harness(root))
+        selected = self.enterContext(select_core_storage(self.h.app_home))
+        self.provider = selected.conversation_storage()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+            run = session.runtime.get_run(self.h.run_id)
+            job = session.runtime.get_job(run.job_id)
+        self.storage = RunStorage(self.provider, history)
+        self.addCleanup(self.storage.close)
+        predicate = _PhasePredicate(self.storage)
+        self.owner = SequentialAgentMoveLifecycleOwner(
+            job=job,
+            run=run,
+            actor_id=self.h.callback._identity.agent_provider_plugin_id,
+            storage=self.storage,
+            session=predicate,
+        )
+        self.ledgers = []
+        self.callback = SequentialAgentModelCallback(
+            identity=self.h.callback._identity,
+            custody=self.h.callback._custody,
+            session=predicate,
+            lifecycle=self.owner,
+            storage=self.storage,
+            ledger_for_phase=self.ledger,
+        )
+
+    def ledger(self, phase):
+        session = phase.session
+        ledger = SequentialAgentModelFactLedgerAdapter(
+            storage_phase=phase,
+            transactions=session,
+            events=session.events,
+            relation_store=session.relations,
+            relation_writer=BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session,
+            ),
+        )
+        self.ledgers.append((phase, ledger))
+        return ledger
+
+    def assert_released(self):
+        self.assertIsNone(self.storage._phase)
+        self.assertEqual(self.provider.connection_owner.state().active, 0)
+        for phase, ledger in self.ledgers:
+            with self.assertRaises(TransactionScopeError):
+                ledger.get_event("retired")
+            with self.assertRaises(TransactionScopeError):
+                phase.require()
+
+    def test_actual_model_dispatch_has_no_lease_and_all_four_fact_phases_retire(self):
+        invoke = facts._invoke_typed_model_inference_provider
+        observed = []
+
+        def effect(*args, **kwargs):
+            self.assert_released()
+            observed.append(True)
+            return invoke(*args, **kwargs)
+
+        with patch.object(facts, "_invoke_typed_model_inference_provider", side_effect=effect):
+            self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(observed, [True])
+        self.assertIs(self.callback.terminal_move.state, MoveState.COMPLETED)
+        self.assertEqual(
+            [phase.operation for phase, _ in self.ledgers],
+            ["move.intent", "move.intent.readback", "move.terminal", "move.terminal.readback"],
+        )
+        self.assert_released()
+
+    def test_retired_ledger_cannot_be_rebound_to_another_native_phase(self):
+        with self.storage.read("test_old_ledger") as phase:
+            old = self.ledger(phase)
+        self.callback._ledger_for_phase = lambda _: old
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(self.h.provider_call_count, 0)
+        self.assertEqual(self.h.runtime_store.list_moves_for_run(self.h.run_id), ())
+        self.assert_released()
+
+    def test_unavailable_terminal_readback_preserves_completed_move_and_suppresses_replay(self):
+        def fail(phase):
+            if phase.operation == "move.terminal.readback":
+                raise RuntimeError("terminal observation unavailable")
+            return self.ledger(phase)
+
+        self.callback._ledger_for_phase = fail
+        with self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(self.h.provider_call_count, 1)
+        (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
+        self.assertIs(move.state, MoveState.COMPLETED)
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            self.callback.invoke(layout=_layout(), generation={})
+        self.assertEqual(self.h.provider_call_count, 1)
+        self.assert_released()

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStoragePhase
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -10,6 +15,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session.contract
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
+    SequentialRunDelegationScope,
     SequentialRunDelegationState,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
@@ -18,6 +24,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
     validate_sequential_agent_run_job_metadata,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -43,10 +50,28 @@ _LIVE_DELEGATION_STATES = frozenset(
 )
 
 
+@contextmanager
+def _currentness_snapshot(storage_provider, expected_history, *, storage_phase=None):
+    if storage_phase is not None:
+        if type(storage_phase) is not RunStoragePhase:
+            raise TypeError("Sequential currentness storage phase is invalid.")
+        owner = storage_phase.owner
+        if owner.provider is not storage_provider or owner.history != expected_history:
+            raise TypeError("Sequential currentness storage phase belongs to another selection.")
+        owner.require_phase(storage_phase)
+        yield storage_phase.session
+    else:
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.history.require_current(expected_history)
+            yield storage
+
+
 def _inspect_callback_durable_currentness(
     *,
+    lineage,
     storage_provider,
     expected_history,
+    storage_phase=None,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -79,7 +104,7 @@ def _inspect_callback_durable_currentness(
             )
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        if not _lineage_matches(
+        if not lineage.matches(
             captured_job=captured_job,
             captured_run=captured_run,
             captured_delegation=captured_delegation,
@@ -90,8 +115,9 @@ def _inspect_callback_durable_currentness(
             delegation=delegation,
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            storage.history.require_current(expected_history)
+        with _currentness_snapshot(
+            storage_provider, expected_history, storage_phase=storage_phase
+        ) as storage:
             runtime = storage.runtime
             delegations = storage.sequential_delegations
             durable_job = runtime.get_job(job.id)
@@ -117,8 +143,10 @@ def _inspect_callback_durable_currentness(
 
 def _inspect_model_effect_durable_currentness(
     *,
+    lineage,
     storage_provider,
     expected_history,
+    storage_phase=None,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -129,8 +157,10 @@ def _inspect_model_effect_durable_currentness(
     callback_ordinal: int,
 ) -> SequentialExecutionCurrentnessResult:
     return _inspect_effect_durable_currentness(
+        lineage=lineage,
         storage_provider=storage_provider,
         expected_history=expected_history,
+        storage_phase=storage_phase,
         captured_job=captured_job,
         captured_run=captured_run,
         captured_delegation=captured_delegation,
@@ -145,8 +175,10 @@ def _inspect_model_effect_durable_currentness(
 
 def _inspect_native_tool_effect_durable_currentness(
     *,
+    lineage,
     storage_provider,
     expected_history,
+    storage_phase=None,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -160,8 +192,10 @@ def _inspect_native_tool_effect_durable_currentness(
     if role not in {SequentialMoveRole.IMAGE_GENERATION, SequentialMoveRole.WEB_SEARCH}:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
     return _inspect_effect_durable_currentness(
+        lineage=lineage,
         storage_provider=storage_provider,
         expected_history=expected_history,
+        storage_phase=storage_phase,
         captured_job=captured_job,
         captured_run=captured_run,
         captured_delegation=captured_delegation,
@@ -176,8 +210,10 @@ def _inspect_native_tool_effect_durable_currentness(
 
 def _inspect_effect_durable_currentness(
     *,
+    lineage,
     storage_provider,
     expected_history,
+    storage_phase=None,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -197,8 +233,9 @@ def _inspect_effect_durable_currentness(
             or run_id != captured_run.id
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            storage.history.require_current(expected_history)
+        with _currentness_snapshot(
+            storage_provider, expected_history, storage_phase=storage_phase
+        ) as storage:
             runtime = storage.runtime
             delegations = storage.sequential_delegations
             job = runtime.get_job(captured_job.id)
@@ -217,7 +254,7 @@ def _inspect_effect_durable_currentness(
                 or move.sequence != callback_ordinal
                 or move.move_type != role.move_type
                 or move.state is not MoveState.RUNNING
-                or not _lineage_matches(
+                or not lineage.matches(
                     captured_job=captured_job,
                     captured_run=captured_run,
                     captured_delegation=captured_delegation,
@@ -236,8 +273,10 @@ def _inspect_effect_durable_currentness(
 
 def _inspect_lifecycle_durable_currentness(
     *,
+    lineage,
     storage_provider,
     expected_history,
+    storage_phase=None,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -260,7 +299,7 @@ def _inspect_lifecycle_durable_currentness(
                 run=run,
                 delegation=delegation,
             )
-            or not _lineage_matches(
+            or not lineage.matches(
                 captured_job=captured_job,
                 captured_run=captured_run,
                 captured_delegation=captured_delegation,
@@ -272,8 +311,9 @@ def _inspect_lifecycle_durable_currentness(
             )
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-            storage.history.require_current(expected_history)
+        with _currentness_snapshot(
+            storage_provider, expected_history, storage_phase=storage_phase
+        ) as storage:
             runtime = storage.runtime
             delegations = storage.sequential_delegations
             if (
@@ -287,46 +327,49 @@ def _inspect_lifecycle_durable_currentness(
     return SEQUENTIAL_EXECUTION_CURRENT
 
 
-def _lineage_matches(
-    *,
-    captured_job: Job,
-    captured_run: Run,
-    captured_delegation: SequentialRunDelegation,
-    binding: SequentialAgentRunBinding,
-    authority_scope: SequentialAgentRunAuthorityScope,
-    job: Job,
-    run: Run,
-    delegation: SequentialRunDelegation,
-) -> bool:
-    try:
-        metadata = validate_sequential_agent_run_job_metadata(job.payload)
-        computer = binding.computer_binding
-        scope = delegation.scope.payload
+@dataclass(frozen=True, slots=True, init=False, repr=False)
+class SequentialRunLineage:
+    """Validated fixed Run coordinates, never a current authority decision.
+
+    Capture owned bytes once. Every use still compares both the current records
+    and the owner's captured DTOs, including mutable nested array backing. State,
+    grants, revision monotonicity and effect admission remain with their callers.
+    """
+
+    _encoded: bytes
+
+    def __init__(self, job, run, delegation, binding, authority_scope):
+        encoded = _lineage_bytes(
+            job=job, run=run, delegation=delegation,
+            binding=binding, authority_scope=authority_scope,
+        )
+        # Validate the same private snapshot retained below, without rereading
+        # caller containers during the joins or retaining any mutable DTO.
+        value = json.loads(encoded)
+        metadata = validate_sequential_agent_run_job_metadata(value["job"]["payload"])
+        binding = SequentialAgentRunBinding(value["binding"])
+        authority_scope = SequentialAgentRunAuthorityScope(value["authority_scope"])
+        delegated = SequentialRunDelegationScope(value["delegation"]["scope"])
+        computer, scope = binding.computer_binding, delegated.payload
         binding_digest = binding.digest
-        return (
-            job.id == captured_job.id
-            and job.job_type == SEQUENTIAL_AGENT_RUN_JOB_TYPE
-            and job.payload == captured_job.payload
-            and job.created_at == captured_job.created_at
-            and run.id == captured_run.id
-            and run.job_id == job.id
-            and run.created_at == captured_run.created_at
-            and delegation.scope == captured_delegation.scope
-            and delegation.delegation_scope_digest == captured_delegation.delegation_scope_digest
+        if not (
+            value["job"]["job_type"] == SEQUENTIAL_AGENT_RUN_JOB_TYPE
+            and value["run"]["job_id"] == value["job"]["id"]
+            and value["delegation"]["digest"] == delegated.digest
             and metadata["binding"] == binding.payload
             and metadata["binding_digest"] == binding_digest
             and metadata["authority_scope_schema_id"] == authority_scope.payload["schema_id"]
             and metadata["authority_scope_digest"] == authority_scope.digest
-            and metadata["delegation_id"] == delegation.delegation_id
-            and metadata["delegation_scope_digest"] == delegation.delegation_scope_digest
+            and metadata["delegation_id"] == delegated.delegation_id
+            and metadata["delegation_scope_digest"] == value["delegation"]["digest"]
             and metadata["plan_commitment"] == authority_scope.payload["plan_commitment"]
             and metadata["initiator"] == authority_scope.payload["initiator"]
             and authority_scope.payload["binding_digest"] == binding_digest
             and authority_scope.payload["computer_output_flow_id"]
             == binding.payload["computer_output_flow_id"]
             and scope["invocation_id"] == metadata["invocation_id"]
-            and scope["job_id"] == job.id
-            and scope["run_id"] == run.id
+            and scope["job_id"] == value["job"]["id"]
+            and scope["run_id"] == value["run"]["id"]
             and scope["agent_binding_digest"] == binding_digest
             and scope["computer_binding_digest"] == binding.computer_binding_digest
             and scope["physical_resource_lock_id"] == computer["physical_resource_lock_id"]
@@ -336,9 +379,45 @@ def _lineage_matches(
             and scope["plan_commitment"] == metadata["plan_commitment"]
             and scope["computer_output_flow_id"] == binding.payload["computer_output_flow_id"]
             and scope["command_origin"] == metadata["initiator"]["command_origin"]
-        )
-    except Exception:
-        return False
+        ):
+            raise ValueError("Sequential Run lineage is inconsistent.")
+        object.__setattr__(self, "_encoded", encoded)
+
+    def matches(
+        self, *, captured_job, captured_run, captured_delegation,
+        binding, authority_scope, job, run, delegation,
+    ):
+        try:
+            if _lineage_bytes(
+                job=job, run=run, delegation=delegation,
+                binding=binding, authority_scope=authority_scope,
+            ) != self._encoded:
+                return False
+            if job is captured_job and run is captured_run and delegation is captured_delegation:
+                return True
+            return _lineage_bytes(
+                job=captured_job, run=captured_run, delegation=captured_delegation,
+                binding=binding, authority_scope=authority_scope,
+            ) == self._encoded
+        except Exception:
+            return False
+
+
+def _lineage_bytes(*, job, run, delegation, binding, authority_scope):
+    if (type(job) is not Job or type(run) is not Run
+            or type(delegation) is not SequentialRunDelegation
+            or type(delegation.scope) is not SequentialRunDelegationScope
+            or type(binding) is not SequentialAgentRunBinding
+            or type(authority_scope) is not SequentialAgentRunAuthorityScope):
+        raise ValueError("Sequential Run lineage requires exact domain values.")
+    return canonical_json_bytes({
+        "job": {"id": job.id, "job_type": job.job_type,
+                "created_at": job.created_at, "payload": job.payload},
+        "run": {"id": run.id, "job_id": run.job_id, "created_at": run.created_at},
+        "delegation": {"scope": delegation.scope.payload, "digest": delegation.delegation_scope_digest},
+        "binding": binding.payload,
+        "authority_scope": authority_scope.payload,
+    })
 
 
 def _phase_states_match(

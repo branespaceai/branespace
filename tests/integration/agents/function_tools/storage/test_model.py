@@ -9,11 +9,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution.coordinator import _identity
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackUnavailable,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
@@ -34,7 +32,10 @@ from branespace.app.services.agents.tools.execution.model_moves import FunctionT
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.agent_run_policy import AgentRunPolicy
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionScopeError,
+)
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.storage import (
     fixture,
@@ -88,10 +89,10 @@ class SelectedModelFixture(fixture.ProfileFixture):
         self.addCleanup(result.custody.close)
         self.prepared, _, self.claim, self.computer_plan = result.custody._claim_for_worker_launch()
         self.profile = self.prepared.profile
-        self.storage = self.enterContext(self.provider.session())
-        self.store, self.events = self.storage.runtime, self.storage.events
-        with self.storage.read_snapshot():
-            self.history = self.storage.history.current()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.history = session.history.current()
+        self.storage = RunStorage(self.provider, self.history)
+        self.addCleanup(self.storage.close)
         self.worker, self.outer = self.worker_session()
         self.admission = FunctionToolRunAdmission(
             storage=self.storage,
@@ -107,8 +108,8 @@ class SelectedModelFixture(fixture.ProfileFixture):
             read_current_boundary=self.current_boundary,
         )
         self.addCleanup(self.admission.close)
-        with runtime_currentness_transaction(self.storage) as scope:
-            self.requirements = self.admission.derive_requirements(scope=scope)
+        with self.storage.write("fixture_requirements") as phase:
+            self.requirements = self.admission.derive_requirements(phase=phase, scope=phase.scope)
         self.deadline = self.claim.delegation.scope.expires_at
         self.custody = RunToolCustody(
             bindings=self.profile.record.document.function_tool_bindings,
@@ -134,9 +135,11 @@ class SelectedModelFixture(fixture.ProfileFixture):
             session=self.outer,
             configured_profile=self.profile,
         )
-        self.moves = FunctionToolModelMoves(
-            bound=self.bound, deadline=self.deadline, model_policy=self.prepared.model_policy
-        )
+        with self.bound._storage.read("test.run.initialize") as phase:
+            self.moves = FunctionToolModelMoves(
+                phase=phase,
+                bound=self.bound, deadline=self.deadline, model_policy=self.prepared.model_policy
+            )
         self.addCleanup(self.moves.close)
         self.control = self.source.control
 
@@ -175,15 +178,22 @@ class SelectedModelFixture(fixture.ProfileFixture):
 
     @contextmanager
     def lost_commit_ack(self):
-        original = self.storage.transaction
+        original, claim = RunStorage.write, RunStorage.model_start_writer
 
         @contextmanager
-        def lost_ack():
-            with original() as scope:
-                yield scope
+        def lost_claim(owner):
+            with claim(owner) as phase:
+                yield phase
             raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
-        with patch.object(self.storage, "transaction", lost_ack):
+        @contextmanager
+        def lost_ack(owner, operation):
+            with original(owner, operation) as phase:
+                yield phase
+            raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
+
+        with (patch.object(RunStorage, "write", lost_ack),
+              patch.object(RunStorage, "model_start_writer", lost_claim)):
             yield
 
     def inputs(self):
@@ -198,9 +208,8 @@ class SelectedModelFixture(fixture.ProfileFixture):
             command={"family": "steer", "submission": {"text": text}},
         )
 
-    def current_boundary(self, scope, selected):
-        self.storage.require_participants(scope)
-        self.storage.history.require_current(self.history, scope=scope)
+    def current_boundary(self, scope, selected, *, phase):
+        self.storage.require_phase(phase, scope=scope)
         if not self.outer.current:
             raise ValueError("fixture outer worker unavailable")
         self.profile.require_current()
@@ -214,6 +223,20 @@ class SelectedModelFixture(fixture.ProfileFixture):
 
 
 class SelectedModelContract(SelectedModelFixture):
+    def test_model_capture_refuses_expired_or_foreign_initialization_phase(self):
+        self.arrange()
+        with self.storage.read("expired.initialize") as expired:
+            pass
+        other = RunStorage(self.provider, self.history)
+        self.addCleanup(other.close)
+        with other.read("foreign.initialize") as foreign:
+            for phase in (expired, foreign):
+                with self.subTest(phase=phase.operation), self.assertRaises(TransactionScopeError):
+                    FunctionToolModelMoves(
+                        phase=phase, bound=self.bound, deadline=self.deadline,
+                        model_policy=self.prepared.model_policy,
+                    )
+
     def test_actual_initial_consent_and_mounted_model_complete_one_selected_move(self):
         self.arrange()
         self.assertEqual(self.requests(), [])
@@ -259,33 +282,35 @@ class SelectedModelContract(SelectedModelFixture):
         self.assertEqual([m.state for m in self.durable_moves()], [MoveState.FAILED])
         self.assert_closed(0)
 
-    def test_lost_intent_readback_retains_running_move_without_dispatch(self):
+    def test_lost_intent_result_retains_running_move_without_dispatch(self):
         self.arrange()
-        self.assert_missing_readback("kernel.agent.move.model_inference.intent_recorded")
+        self.assert_invalid_start_result("intent", missing=True)
 
-    def test_lost_started_readback_retains_running_move_without_dispatch(self):
+    def test_lost_started_result_retains_running_move_without_dispatch(self):
         self.arrange()
-        self.assert_missing_readback("kernel.model.invocation.started")
+        self.assert_invalid_start_result("started", missing=True)
 
-    def assert_missing_readback(self, event_type):
-        original = self.moves._snapshot
-        read = self.events.get_event
+    def test_duplicate_started_result_identity_prevents_dispatch(self):
+        self.arrange()
+        self.assert_invalid_start_result("started", missing=False)
 
-        def missing(key):
-            event = read(key)
-            return None if event is not None and event.event_type == event_type else event
+    def test_duplicate_intent_result_identity_prevents_dispatch(self):
+        self.arrange()
+        self.assert_invalid_start_result("intent", missing=False)
 
-        @contextmanager
-        def snapshot():
-            with original(), patch.object(self.events, "get_event", missing):
-                yield
+    def assert_invalid_start_result(self, field, *, missing):
+        original = self.moves._acknowledge_start
 
-        with (
-            patch.object(self.moves, "_snapshot", snapshot),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
+        def changed(result, prefix, parents):
+            replacement = None if missing else replace(
+                getattr(result, field), id=result.selection.id,
+            )
+            return original(replace(result, **{field: replacement}), prefix, parents)
+
+        with (patch.object(self.moves, "_acknowledge_start", changed),
+              self.assertRaises(SequentialMoveOutcomeUnknown)):
             self.invoke()
-        self.assertEqual([m.state for m in self.durable_moves()], [MoveState.RUNNING])
+        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
         self.assert_closed(0)
 
     def test_unknown_intent_commit_does_not_retry_or_dispatch(self):
@@ -295,20 +320,39 @@ class SelectedModelContract(SelectedModelFixture):
         self.assertEqual([m.state for m in self.durable_moves()], [MoveState.RUNNING])
         self.assert_closed(0)
 
-    def test_unknown_started_commit_does_not_retry_or_dispatch(self):
-        self.arrange()
-        original = self.moves._record_started
+    def test_started_append_failure_rolls_back_the_entire_start(self):
+        from branespace.kernel.domain.models.model_invocations import (
+            MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        )
 
-        def start(context):
-            with self.lost_commit_ack():
-                return original(context)
+        self.arrange()
+        original = RunStorage.model_start_writer
+        inserted = []
+
+        @contextmanager
+        def fail_started(owner):
+            with original(owner) as phase:
+                append = phase.session.events.append
+
+                def fail(**values):
+                    event = append(**values)
+                    if values["event_type"] == MODEL_INVOCATION_STARTED_EVENT_TYPE:
+                        inserted.append(event)
+                        raise OSError("synthetic started append failure")
+                    return event
+
+                with patch.object(phase.session.events, "append", fail):
+                    yield phase
 
         with (
-            patch.object(self.moves, "_record_started", start),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
+            patch.object(RunStorage, "model_start_writer", fail_started),
+            self.assertRaises(SequentialAgentModelCallbackUnavailable),
         ):
             self.invoke()
-        self.assertEqual([m.state for m in self.durable_moves()], [MoveState.RUNNING])
+        self.assertEqual(len(inserted), 1)
+        self.assertEqual(self.durable_moves(), ())
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIsNone(reader.events.get_event(inserted[0].id))
         self.assert_closed(0)
 
     def test_unknown_settlement_commit_withholds_response_and_prohibits_retry(self):
@@ -329,18 +373,14 @@ class SelectedModelContract(SelectedModelFixture):
 
     def test_lost_terminal_relation_readback_withholds_response(self):
         self.arrange()
-        original = self.moves._snapshot
+        original = self.moves._read_receipt
 
-        @contextmanager
-        def snapshot():
-            with (
-                original(),
-                patch.object(self.storage.relations, "get_relation", return_value=None),
-            ):
-                yield
+        def missing(*args, **kwargs):
+            facts = original(*args, **kwargs)
+            return replace(facts, relations=tuple((kind, target, ()) for kind, target, _ in facts.relations))
 
         with (
-            patch.object(self.moves, "_snapshot", snapshot),
+            patch.object(self.moves, "_read_receipt", missing),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
@@ -357,9 +397,19 @@ class SelectedModelContract(SelectedModelFixture):
 
     def test_replaced_participant_cannot_create_move(self):
         self.arrange()
+        original = RunStorage.model_start_writer
+
+        @contextmanager
+        def changed(owner):
+            with (
+                original(owner) as phase,
+                self.provider.session(readonly=True) as other,
+                patch.object(phase.session, "tool_invocations", other.tool_invocations),
+            ):
+                yield phase
+
         with (
-            self.reopen().session() as other,
-            patch.object(self.storage, "tool_invocations", other.tool_invocations),
+            patch.object(RunStorage, "model_start_writer", changed),
             self.assertRaises(SequentialAgentModelCallbackUnavailable),
         ):
             self.invoke()
@@ -460,7 +510,7 @@ class SelectedModelContract(SelectedModelFixture):
         with self.reopen().session() as other:
             for changes in (
                 {"storage": other},
-                {"transactions": self.storage.transactions},
+                {"transactions": other.transactions},
                 {
                     "expected_history": replace(
                         self.history, identity=replace(self.history.identity, store_id=str(uuid4()))

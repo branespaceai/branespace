@@ -27,7 +27,7 @@ from branespace.app.services.agents.runs.memory_aware.selection import (
     _write_agent_run_memory_selection,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database import manager as sqlite_manager

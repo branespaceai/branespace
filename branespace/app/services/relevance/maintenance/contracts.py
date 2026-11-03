@@ -13,6 +13,7 @@ from branespace.app.services.extensions.domain_records.authority import (
 )
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.runtime.facets.relevance_projection_worker_facets import (
+    RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID,
     RelevanceProjectionWorkerRuntimeFacet,
 )
 from branespace.app.services.models.embedding.bound_invocations import (
@@ -49,7 +50,9 @@ from ..sources.routes import ActivatedRelevanceSource, SealedRelevanceRoute
 from .planner_protocol import RelevanceHostProjectionEmbeddingTarget
 
 if TYPE_CHECKING:
+    from ..persistence.projections import ProjectionStorageSession
     from ..sources.compatibility import RelevancePromotedSourceCompatibility
+    from .authorization import MaintenanceAuthorizationRead
 
 RELEVANCE_HOST_PROJECTION_WORKER_REQUEST_SCHEMA_ID = (
     "relevance.projection.host_local.worker.request.v1"
@@ -290,6 +293,8 @@ class RelevanceHostProjectionEmbeddingPreplan:
 
 
 class RelevanceHostProjectionEmbeddingPreplanResolver(Protocol):
+    """A supplied observation permits retained inputs only, never provider calls."""
+
     def __call__(
         self,
         *,
@@ -299,7 +304,8 @@ class RelevanceHostProjectionEmbeddingPreplanResolver(Protocol):
         generation: int,
         reuse_record: RelevanceHostProjectionCoordinationRecord | None = None,
         reuse_source_proof: RelevancePromotedSourceCompatibility | None = None,
-    ) -> RelevanceHostProjectionEmbeddingPreplan: ...
+        configuration: RelevanceHostProjectionPlanningObservation | None = None,
+    ) -> RelevanceHostProjectionEmbeddingPreplan | None: ...
 
 
 def embedding_plan_reuses_promoted_generation(
@@ -349,7 +355,20 @@ def matches_promoted_vector_generation(record, *, base_generation, vector_space_
     )
 
 
+class RelevanceHostProjectionMaintenanceAuthorizer(Protocol):
+    """Check the exact grant; canonical checks may return read-release evidence."""
+
+    def __call__(
+        self,
+        authority_scope: RelevanceHostProjectionMaintenanceAuthorityScope,
+        *,
+        storage: ProjectionStorageSession | None = None,
+    ) -> MaintenanceAuthorizationRead | None: ...
+
+
 class RelevanceHostProjectionProviderPlanCompleter(Protocol):
+    """Host completion checks the supplied grant before reading source cardinality."""
+
     def __call__(
         self,
         *,
@@ -359,8 +378,52 @@ class RelevanceHostProjectionProviderPlanCompleter(Protocol):
         source_coordinate: RelevanceHostLocalSourceCoordinate,
         generation: int,
         embedding_preplan: RelevanceHostProjectionEmbeddingPreplan,
-        require_maintenance_authorization: Callable[[], None],
+        require_maintenance_authorization: Callable[
+            [ProjectionStorageSession | None], MaintenanceAuthorizationRead | None
+        ],
     ) -> RelevanceHostProjectionProviderPlan: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RelevanceHostProjectionPlanningObservation:
+    """Host facts owned by one current read phase; never supplied to a provider."""
+
+    storage: ProjectionStorageSession
+    _configuration_reader: Callable = field(repr=False, compare=False)
+    _settings_reader: Callable = field(repr=False, compare=False)
+
+    @property
+    def session(self):
+        return self.storage.source.session
+
+    def read_configuration(self, plugin_ids):
+        return self._configuration_reader(plugin_ids)
+
+    def read_settings(self, plugin_id):
+        return self._settings_reader(plugin_id)
+
+
+class RelevanceHostProjectionPlanRevalidator(Protocol):
+    """Revalidate retained pure planning output through one host observation.
+
+    None requests ordinary preparation outside that observation. A provider
+    callback, compatibility proof or cold model lookup cannot run inside it.
+    """
+
+    def __call__(
+        self,
+        *,
+        read_authorization: Callable[
+            [RelevanceHostProjectionPlanningObservation],
+            PreparedRelevanceHostProjectionAuthorization | None,
+        ],
+        require_maintenance_authorization: RelevanceHostProjectionMaintenanceAuthorizer,
+        current_request=None,
+        consume_retained: Callable | None = None,
+    ) -> (
+        tuple[PreparedRelevanceHostProjectionAuthorization, RelevanceHostProjectionProviderPlan]
+        | None
+    ): ...
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -405,6 +468,7 @@ class PreparedRelevanceHostProjection:
     maintenance_authority_scope: RelevanceHostProjectionMaintenanceAuthorityScope = field(
         repr=False
     )
+    embedding_preplan: RelevanceHostProjectionEmbeddingPreplan = field(repr=False)
     provider_plan: RelevanceHostProjectionProviderPlan = field(repr=False)
     worker: RelevanceProjectionWorkerRuntimeFacet = field(repr=False)
 
@@ -523,6 +587,7 @@ __all__ = (
     "PreparedRelevanceHostProjectionRecovery",
     "RelevanceHostProjectionBatch",
     "RelevanceHostProjectionMaintenanceAttempt",
+    "RelevanceHostProjectionMaintenanceAuthorizer",
     "RelevanceHostProjectionMaintenanceState",
     "RelevanceHostProjectionMaintenanceUnavailable",
     "RelevanceHostProjectionPermissionUnavailable",
@@ -534,3 +599,133 @@ __all__ = (
     "RelevanceHostProjectionRouteDrifted",
     "RelevanceHostProjectionSourceAdvanced",
 )
+
+
+def same_prepared_execution(
+    left: PreparedRelevanceHostProjection,
+    right: PreparedRelevanceHostProjection,
+) -> bool:
+    return (
+        left.source == right.source
+        and left.activated_records == right.activated_records
+        and left.selected_authority == right.selected_authority
+        and left.sealed_route == right.sealed_route
+        and left.source_coordinate.stable_identity_digest
+        == right.source_coordinate.stable_identity_digest
+        and left.provider_plan == right.provider_plan
+        and left.worker is right.worker
+    )
+
+
+def same_prepared_recovery_execution(
+    left: PreparedRelevanceHostProjectionRecovery,
+    right: PreparedRelevanceHostProjectionRecovery,
+) -> bool:
+    """Compare recovery custody while ignoring the mutable corpus watermark."""
+
+    return (
+        left.source == right.source
+        and left.selected_authority == right.selected_authority
+        and left.sealed_route == right.sealed_route
+        and left.source_coordinate.stable_identity_digest
+        == right.source_coordinate.stable_identity_digest
+        and left.activated_provider == right.activated_provider
+        and left.worker is right.worker
+    )
+
+
+def record_matches_prepared(
+    record: RelevanceHostProjectionCoordinationRecord,
+    prepared: PreparedRelevanceHostProjection,
+) -> bool:
+    authorization = record.authorization.payload
+    coordinate = prepared.source_coordinate
+    route = prepared.sealed_route
+    plan = prepared.provider_plan
+    return (
+        record.operation_route_digest == route.operation_route_digest
+        and record.maintenance_route_digest == coordinate.maintenance_route_digest(route)
+        and authorization["source_authority_id"] == coordinate.source_authority_id
+        and authorization["source_corpus_id"] == coordinate.source_corpus_id
+        and authorization["privacy_scope_digest"] == coordinate.privacy_scope_digest
+        and authorization["tenant_scope_digest"] == coordinate.tenant_scope_digest
+        and authorization["maintenance_authority_scope_digest"]
+        == coordinate.maintenance_authority_scope_digest
+        and record.facet_set == coordinate.facet_set
+        and authorization["source_plugin_id"] == prepared.source.source_plugin_id
+        and authorization["provider_id"] == route.provider.provider_id
+        and authorization["provider_plugin_id"] == route.provider.provider_plugin_id
+        and authorization["provider_runtime_artifact_digest"]
+        == route.provider.provider_runtime_artifact_digest
+        and authorization["embedding_target_digest"] == plan.embedding_target_digest
+        and authorization["embedding_binding_digest"] == plan.embedding_binding_digest
+        and record.ranking_descriptor == plan.ranking_descriptor
+        and record.authorization.target_generation.maintenance_route_digest
+        == record.maintenance_route_digest
+        and record.authorization.target_generation.projection_space_digest
+        == plan.ranking_descriptor.projection_space_digest
+        and record.authorization.target_generation.base_generation_digest
+        == (None if record.base_generation is None else record.base_generation.digest)
+    )
+
+
+def record_matches_recovery(
+    record: RelevanceHostProjectionCoordinationRecord,
+    prepared: PreparedRelevanceHostProjectionRecovery,
+    *,
+    retirement: bool = False,
+) -> bool:
+    """Match only durable/content-free facts needed to recover one exact operation."""
+
+    authorization = record.authorization.payload
+    coordinate = prepared.source_coordinate
+    route = prepared.sealed_route
+    provider = prepared.activated_provider
+    worker = prepared.worker
+    return (
+        (retirement or record.operation_route_digest == route.operation_route_digest)
+        and (
+            retirement
+            or record.maintenance_route_digest == coordinate.maintenance_route_digest(route)
+        )
+        and authorization["source_authority_id"] == coordinate.source_authority_id
+        and authorization["source_corpus_id"] == coordinate.source_corpus_id
+        and authorization["privacy_scope_digest"] == coordinate.privacy_scope_digest
+        and authorization["tenant_scope_digest"] == coordinate.tenant_scope_digest
+        and record.facet_set == coordinate.facet_set
+        and authorization["source_plugin_id"] == prepared.source.source_plugin_id
+        and authorization["provider_id"] == route.provider.provider_id
+        and authorization["provider_plugin_id"] == route.provider.provider_plugin_id
+        and (
+            retirement
+            or authorization["provider_runtime_artifact_digest"]
+            == route.provider.provider_runtime_artifact_digest
+        )
+        and provider.plugin_id == route.provider.provider_plugin_id
+        and provider.version == route.provider.provider_plugin_version
+        and provider.manifest_digest == route.provider.provider_manifest_digest
+        and provider.runtime_artifact_revision == route.provider.provider_runtime_artifact_revision
+        and worker.provider_id == route.provider.provider_id
+        and worker.provider_plugin_id == route.provider.provider_plugin_id
+        and worker.worker_facet_id == RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID
+        and record.authorization.target_generation.maintenance_route_digest
+        == record.maintenance_route_digest
+    )
+
+
+def same_relevance_host_projection_ranking_recipe(
+    left: RelevanceHostProjectionRankingDescriptor,
+    right: RelevanceHostProjectionRankingDescriptor,
+) -> bool:
+    """Compare provider ranking semantics without the new generation number."""
+
+    if (
+        type(left) is not RelevanceHostProjectionRankingDescriptor
+        or type(right) is not RelevanceHostProjectionRankingDescriptor
+    ):
+        return False
+    left_payload = dict(left.payload)
+    right_payload = dict(right.payload)
+    left_payload.pop("index_generation")
+    right_payload.pop("index_generation")
+    return left_payload == right_payload

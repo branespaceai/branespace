@@ -16,7 +16,7 @@ from branespace.app.services.computer_executions.persistence.operations import (
     read_durable_challenge,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database

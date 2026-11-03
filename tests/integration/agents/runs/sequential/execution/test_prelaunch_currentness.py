@@ -286,6 +286,7 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             )
             initialized = _initialize_sequential_agent_session_for_test_fixture(
                 app_home=harness.app_home,
+                storage_provider=harness.claim._storage_provider,
                 initiator=initiator,
                 binding=binding,
                 authority_scope=authority,

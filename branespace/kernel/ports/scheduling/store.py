@@ -2,11 +2,36 @@
 
 from typing import Protocol
 
+from branespace.kernel.domain.agents.scheduling.claims import (
+    ScheduleClaimFacts,
+    ScheduleClaimPlan,
+    ScheduleClaimRequest,
+)
+from branespace.kernel.domain.agents.scheduling.collections import (
+    ScheduleCollectionFacts,
+    ScheduleCollectionRequest,
+)
 from branespace.kernel.domain.agents.scheduling.records import Occurrence, Schedule
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 class ScheduleStore(Protocol):
+    def read_claim_facts(
+        self, request: ScheduleClaimRequest, *, scope: TransactionScope
+    ) -> ScheduleClaimFacts:
+        """Raw facts issued only inside the exact admitted individual claim writer."""
+        ...
+
+    def apply_claim(
+        self, facts: ScheduleClaimFacts, plan: ScheduleClaimPlan, *, scope: TransactionScope
+    ) -> Occurrence:
+        """Consume this writer's original unchanged acquisition once and publish its plan."""
+        ...
+
+    def read_collection(self, request: ScheduleCollectionRequest) -> ScheduleCollectionFacts:
+        """Complete detached private schedule/definition/occurrence facts in one snapshot."""
+        ...
+
     def definition(self, definition_id: str) -> dict[str, str]: ...
     def definition_content(self, definition_id: str) -> dict:
         """Read typed schedule metadata and its exact captured execution command."""
@@ -31,7 +56,7 @@ class ScheduleStore(Protocol):
 
     def get(self, schedule_id: str) -> Schedule | None: ...
     def occurrence(self, occurrence_id: str) -> Occurrence | None: ...
-    def list(self) -> tuple[Schedule, ...]: ...
+    def list(self, *, due_at: str | None = None) -> tuple[Schedule, ...]: ...
     def occurrences(
         self,
         schedule_id: str | None = None,

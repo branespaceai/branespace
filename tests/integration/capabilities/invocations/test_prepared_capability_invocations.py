@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -79,7 +80,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
     def test_prepared_invocation_uses_one_supplied_runtime_generation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -95,10 +96,10 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
                 CAPTURING_CALLER_PLUGIN_ID,
                 plugin_source_root,
             )
-            runtime_generation = load_plugin_runtime_providers(
+            runtime_generation = resources.enter_context(load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(plugin_source_root,),
-            )
+            ))
             call_log_path = root / "provider-calls.log"
             prepared = prepare_capability_provider_invocation(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -126,7 +127,13 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
     def test_prepared_invocation_revalidates_permission_before_provider_call(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        self._assert_permission_revalidation()
+
+    def test_supplied_runtime_distinct_owner_rechecks_revocation_in_same_history(self):
+        self._assert_permission_revalidation(supplied_runtime=True)
+
+    def _assert_permission_revalidation(self, *, supplied_runtime=False):
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -150,9 +157,19 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             call_log_path = root / "provider-calls.log"
+            selected = sqlite_storage_provider(app_home)
+            runtime_generation = None
+            if supplied_runtime:
+                runtime_generation = resources.enter_context(load_plugin_runtime_providers(
+                    home=app_home, plugin_source_roots=(plugin_source_root,),
+                ))
+                publication = runtime_generation._publication_metadata
+                self.assertIsNot(selected, publication.storage_provider)
+                with selected.session(readonly=True) as session, session.read_snapshot():
+                    self.assertEqual(session.history.current(), publication.history)
 
             prepared = prepare_capability_provider_invocation(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=selected,
                 home=app_home,
                 caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
                 capability_name=CAPTURING_CAPABILITY_NAME,
@@ -162,6 +179,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
                     "nested": {"items": [1]},
                 },
                 plugin_source_roots=(plugin_source_root,),
+                runtime_loading_result=runtime_generation,
             )
 
             self.assertEqual(prepared.preparation.preparation_state, "ready")

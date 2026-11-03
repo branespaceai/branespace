@@ -25,10 +25,10 @@ class LegacyAuthorizedMaintenanceHarness:
         # Synthetic state-machine fixtures always exercise full planning.
         return False
 
-    def _authority_scope_for_record(self, record):
+    def _authority_scope_for_record(self, record, *, storage=None):
         return SimpleNamespace(record=record)
 
-    def _active_authority_scopes(self):
+    def _active_authority_scopes(self, *, storage=None):
         return (SimpleNamespace(),)
 
     def _require_authorization(self, authority_scope, *, storage=None) -> None:

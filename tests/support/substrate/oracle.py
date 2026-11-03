@@ -90,8 +90,9 @@ class OracleFixture:
                 cursor.execute(f"GRANT CREATE SESSION TO {name}")
                 cls.grant_session_lock(cursor, name)
             cursor.execute(
-                f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW TO {owner}"
+                f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW, CREATE PROCEDURE TO {owner}"
             )
+            cls.grant_sys_package(cursor, owner, "DBMS_CRYPTO")
         backup_directory = os.environ.get("BRANESPACE_TEST_ORACLE_PUMP_DIRECTORY", "")
         if backup_directory:
             import re
@@ -123,9 +124,15 @@ class OracleFixture:
 
     @classmethod
     def grant_session_lock(cls, cursor, name):
+        cls.grant_sys_package(cursor, name, "DBMS_LOCK")
+
+    @classmethod
+    def grant_sys_package(cls, cursor, name, package):
+        if package not in {"DBMS_LOCK", "DBMS_CRYPTO"} or name not in cls.created_users:
+            raise RuntimeError("Disposable Oracle package grant is outside fixture custody.")
         container = os.environ.get("BRANESPACE_TEST_ORACLE_SYSDBA_CONTAINER")
         if container is None:
-            cursor.execute(f"GRANT EXECUTE ON SYS.DBMS_LOCK TO {name}")
+            cursor.execute(f"GRANT EXECUTE ON SYS.{package} TO {name}")
             return
         # A local SYSTEM fixture cannot grant SYS-owned package privileges.
         # This explicit test-only hook grants only a user this fixture created.
@@ -135,7 +142,7 @@ class OracleFixture:
             ["docker", "exec", "-i", container, "sqlplus", "-s", "/", "as", "sysdba"],
             input=(
                 "whenever sqlerror exit failure\nalter session set container=FREEPDB1;\n"
-                f"GRANT EXECUTE ON SYS.DBMS_LOCK TO {name};\nexit\n"
+                f"GRANT EXECUTE ON SYS.{package} TO {name};\nexit\n"
             ),
             text=True,
             capture_output=True,
@@ -143,7 +150,7 @@ class OracleFixture:
             check=False,
         )
         if result.returncode:
-            raise RuntimeError("Disposable Oracle DBMS_LOCK grant failed.")
+            raise RuntimeError("Disposable Oracle package grant failed.")
 
     @classmethod
     def admin(cls):

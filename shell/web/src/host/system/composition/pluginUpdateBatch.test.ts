@@ -118,6 +118,33 @@ describe("reviewed local plugin update batches", () => {
     expect(h.batch.state()?.phase).toBe("stopped");
     expect(h.batch.state()?.items[0]?.status).toBe("Updated · enabling pending");
     expect(h.batch.state()?.items[1]?.status).toBe("Stopped · inspect current state");
+    expect(h.batch.state()?.interruptedPluginId).toBe("second");
+    expect(h.onVerified).toHaveBeenCalledExactlyOnceWith("first");
+    h.batch.close();
+    expect(h.onSettled).toHaveBeenCalledExactlyOnceWith(["first"]);
+  });
+
+  test("verification updates the interrupted row without resuming the batch", async () => {
+    const h = harness([plugin("interrupted")]);
+    h.execute.mockResolvedValue(undefined);
+    await h.batch.start();
+    h.batch.recordVerified("interrupted");
+    expect(h.batch.state()?.phase).toBe("stopped");
+    expect(h.batch.state()?.items[0]?.status).toBe("Operation verified · review remaining steps");
+    expect(h.batch.state()?.message).toContain("Remaining updates are still stopped");
+    expect(h.batch.state()?.interruptedPluginId).toBeUndefined();
+    expect(h.onSettled).not.toHaveBeenCalled();
+    expect(h.execute).toHaveBeenCalledOnce();
+  });
+
+  test("inspection retains verified changes without opening setup", async () => {
+    const h = harness([plugin("first"), plugin("second")]);
+    const apply = h.execute.getMockImplementation()!;
+    h.execute.mockImplementation(async (p, op) => p.pluginId === "second" ? undefined : apply(p, op));
+    await h.batch.start();
+    h.batch.closeForInspection();
+    expect(h.batch.state()).toBeUndefined();
+    expect(h.onSettled).not.toHaveBeenCalled();
     expect(h.onVerified).toHaveBeenCalledExactlyOnceWith("first");
     h.batch.close();
     expect(h.onSettled).toHaveBeenCalledExactlyOnceWith(["first"]);

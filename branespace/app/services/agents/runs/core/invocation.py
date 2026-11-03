@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,6 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.governance.permissions.storage import (
     permission_read_session,
-    select_permission_storage,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
@@ -145,6 +145,7 @@ def _prepare_agent_run_invocation(
     runtime_loading_result: PluginRuntimeLoadingResult | None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     storage_provider=None,
+    native_stats_repository=None,
 ) -> _PreparedAgentRunInvocation | AgentRunInvocationResult:
     command_policy = (
         AGENT_RUN_DIRECT_COMMAND_POLICY
@@ -200,115 +201,120 @@ def _prepare_agent_run_invocation(
 
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     app_home = resolve_home(home)
-    try:
-        storage_provider = select_permission_storage(app_home, storage_provider)
-        runtime = runtime_loading_result
-        if runtime is None:
-            runtime = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=source_roots,
-                storage_provider=storage_provider,
-            )
-        if direct_operator:
-            prepared = prepare_agent_run_surface_binding(
-                runtime_snapshot=runtime,
-                command_origin=decision.origin,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
-                execution_profile=execution_profile,
-            )
-        else:
-            assert caller_plugin_id is not None
-            prepared = prepare_agent_run_binding(
-                runtime_snapshot=runtime,
+    with ExitStack() as owners:
+        try:
+            runtime = runtime_loading_result
+            if runtime is None:
+                runtime = owners.enter_context(load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    storage_provider=storage_provider,
+                    native_stats_repository=native_stats_repository,
+                ))
+            if storage_provider is None and runtime._publication_metadata is not None:
+                storage_provider = runtime._publication_metadata.storage_provider
+            if direct_operator:
+                prepared = prepare_agent_run_surface_binding(
+                    runtime_snapshot=runtime,
+                    command_origin=decision.origin,
+                    agent_provider_id=agent_provider_id,
+                    model_provider_id=model_provider_id,
+                    model_id=model_id,
+                    execution_profile=execution_profile,
+                )
+            else:
+                assert caller_plugin_id is not None
+                prepared = prepare_agent_run_binding(
+                    runtime_snapshot=runtime,
+                    caller_plugin_id=caller_plugin_id,
+                    agent_provider_id=agent_provider_id,
+                    model_provider_id=model_provider_id,
+                    model_id=model_id,
+                    execution_profile=execution_profile,
+                )
+        except AgentRunHandlerMissingError:
+            return invocation_result(
+                app_home=app_home,
+                decision=decision,
                 caller_plugin_id=caller_plugin_id,
                 agent_provider_id=agent_provider_id,
                 model_provider_id=model_provider_id,
                 model_id=model_id,
-                execution_profile=execution_profile,
+                state="handler_missing",
+                reason=HANDLER_MISSING_REASON,
             )
-    except AgentRunHandlerMissingError:
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
-            state="handler_missing",
-            reason=HANDLER_MISSING_REASON,
-        )
-    except AgentRunBindingError, OSError, RuntimeError, ValueError:
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
-            state="not_routed",
-            reason=NOT_ROUTED_REASON,
+        except AgentRunBindingError, OSError, RuntimeError, ValueError:
+            return invocation_result(
+                app_home=app_home,
+                decision=decision,
+                caller_plugin_id=caller_plugin_id,
+                agent_provider_id=agent_provider_id,
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+                state="not_routed",
+                reason=NOT_ROUTED_REASON,
+            )
+
+        from .model_authority import (
+            AUTHORITY_SERVICE_UNAVAILABLE_REASON,
+            AgentRunModelAuthorityRejected,
+            AgentRunModelAuthorityUnavailable,
+            require_prepared_agent_run_conversation_history_authority,
         )
 
-    from .model_authority import (
-        AUTHORITY_SERVICE_UNAVAILABLE_REASON,
-        AgentRunModelAuthorityRejected,
-        AgentRunModelAuthorityUnavailable,
-        require_prepared_agent_run_conversation_history_authority,
-    )
-
-    try:
-        require_exact_agent_run_grants(
-            app_home=app_home,
-            prepared=prepared,
-            runtime_loading_result=runtime,
-            storage_provider=storage_provider,
-        )
-        if agent_run_execution_profile_uses_conversation_history(execution_profile):
-            require_prepared_agent_run_conversation_history_authority(
-                home=app_home,
-                runtime_snapshot=runtime,
+        try:
+            require_exact_agent_run_grants(
+                app_home=app_home,
                 prepared=prepared,
+                runtime_loading_result=runtime,
                 storage_provider=storage_provider,
             )
-    except AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected:
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
-            state="admission_denied",
-            reason=ADMISSION_DENIED_REASON,
-        )
-    except AgentRunModelAuthorityUnavailable:
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
-            state="unavailable",
-            reason=AUTHORITY_SERVICE_UNAVAILABLE_REASON,
-        )
+            if agent_run_execution_profile_uses_conversation_history(execution_profile):
+                require_prepared_agent_run_conversation_history_authority(
+                    home=app_home,
+                    runtime_snapshot=runtime,
+                    prepared=prepared,
+                    storage_provider=storage_provider,
+                )
+        except AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected:
+            return invocation_result(
+                app_home=app_home,
+                decision=decision,
+                caller_plugin_id=caller_plugin_id,
+                agent_provider_id=agent_provider_id,
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+                state="admission_denied",
+                reason=ADMISSION_DENIED_REASON,
+            )
+        except AgentRunModelAuthorityUnavailable:
+            return invocation_result(
+                app_home=app_home,
+                decision=decision,
+                caller_plugin_id=caller_plugin_id,
+                agent_provider_id=agent_provider_id,
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+                state="unavailable",
+                reason=AUTHORITY_SERVICE_UNAVAILABLE_REASON,
+            )
 
-    return _PreparedAgentRunInvocation(
-        app_home=app_home,
-        decision=decision,
-        request=request,
-        binding=prepared,
-        source_roots=source_roots,
-        vault=vault,
-        runtime_loading_result=runtime,
-        requested_agent_provider_id=agent_provider_id,
-        requested_model_provider_id=model_provider_id,
-        selected_model_id=model_id,
-        execution_profile=execution_profile,
-        _storage_provider=storage_provider,
-    )
+        result = _PreparedAgentRunInvocation(
+            app_home=app_home,
+            decision=decision,
+            request=request,
+            binding=prepared,
+            source_roots=source_roots,
+            vault=vault,
+            runtime_loading_result=runtime,
+            requested_agent_provider_id=agent_provider_id,
+            requested_model_provider_id=model_provider_id,
+            selected_model_id=model_id,
+            execution_profile=execution_profile,
+            _storage_provider=storage_provider,
+        )
+        owners.pop_all()
+        return result
 
 
 def revalidate_agent_run_operation(

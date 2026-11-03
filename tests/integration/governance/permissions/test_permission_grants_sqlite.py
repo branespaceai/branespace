@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.bootstrap.home.paths import ensure_home
@@ -658,6 +659,58 @@ class _CurrentPermissionReaderContract:
         with self.assertRaises(ValueError):
             self.store.read_audit_after(after_sequence=True, limit=1)
 
+    def test_batched_lists_do_not_reenter_get_and_preserve_revoked_provenance(self):
+        for caller in ("A", "B", "C"):
+            self.grant(caller_plugin_id=caller)
+        self.service.revoke(**dict(self.key, caller_plugin_id="B"), actor_id="revoker")
+        self.service.revoke(**dict(self.key, caller_plugin_id="C"), actor_id="first-revoker")
+        self.grant(caller_plugin_id="C", actor_id="replacement-owner")
+        expected = tuple(
+            self.store.get(**dict(self.key, caller_plugin_id=c)) for c in ("A", "B", "C")
+        )
+        with patch.object(self.store, "get", side_effect=AssertionError("per-candidate read")):
+            self.assertEqual(self.store.list_grants(), expected)
+            self.assertEqual(self.store.list_active_grants(), (expected[0], expected[2]))
+            self.assertEqual(self.store.list_filtered_grants(status="revoked"), (expected[1],))
+            self.assertEqual(self.store.list_filtered_grants(limit=2), expected[:2])
+
+    def test_batch_preserves_unselected_malformed_candidate_limit(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        expected = self.grant(caller_plugin_id="A")
+        self.append_fact(payload=dict(self.key, caller_plugin_id="Z", unexpected=True))
+        self.assertEqual(self.store.list_filtered_grants(limit=1), (expected,))
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.list_filtered_grants(limit=2)
+
+    def test_batch_rejects_malformed_canonical_only_coordinate(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        self.append_fact(payload={k: v for k, v in self.key.items() if k != "risk_class"})
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.list_filtered_grants(
+                caller_plugin_id=self.key["caller_plugin_id"],
+                capability_name=self.key["capability_name"],
+                status="active",
+            )
+
+    def test_batch_revoked_record_requires_latest_grant_actor(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        self.grant()
+        self.service.revoke(**self.key, actor_id="revoker")
+        self.append_fact(actor_id="different-grant-owner")
+        self.append_fact(event_type="kernel.permission.revoked", actor_id="revoker")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.list_filtered_grants(status="revoked")
+
+    def test_batch_preserves_full_unicode_key_and_exact_filter(self):
+        caller = "fixture." + "é😀" * 2100
+        expected = self.grant(caller_plugin_id=caller)
+        self.grant(caller_plugin_id=caller + ".different")
+        self.assertEqual(self.store.list_filtered_grants(caller_plugin_id=caller), (expected,))
+        self.assertEqual(self.store.list_filtered_grants(caller_plugin_id=caller[:-1]), ())
+
 
 class SQLiteCurrentPermissionReaderTests(_CurrentPermissionReaderContract, unittest.TestCase):
     def setUp(self):
@@ -673,6 +726,20 @@ class SQLiteCurrentPermissionReaderTests(_CurrentPermissionReaderContract, unitt
         self.service = PermissionGrantService(
             grants=self.store, events=self.events, transactions=self.transactions
         )
+
+    def test_permission_listing_uses_one_sql_read_for_many_candidates(self):
+        for caller in ("A", "B", "C"):
+            self.grant(caller_plugin_id=caller)
+        self.service.revoke(**dict(self.key, caller_plugin_id="B"), actor_id="revoker")
+        statements = []
+        self.connection.set_trace_callback(statements.append)
+        try:
+            records = self.store.list_grants()
+        finally:
+            self.connection.set_trace_callback(None)
+        self.assertEqual(len(records), 3)
+        reads = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
+        self.assertEqual(len(reads), 1)
 
 
 @unittest.skipUnless(

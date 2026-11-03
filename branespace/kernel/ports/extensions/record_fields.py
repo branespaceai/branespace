@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 
 from branespace.kernel.domain.domain_records.storage import (
+    RecordSchemaPreparationInputs,
     RecordSchemaReceipt,
     RecordSchemaRequest,
     RecordVersion,
@@ -69,11 +70,27 @@ class RecordSchemaMaintenance(Protocol):
     their own drain/barrier. Construction grants no authority or runtime eligibility.
     """
 
-    def prepare(self, request: RecordSchemaRequest) -> RecordSchemaReceipt:
+    def inspect_preparation_inputs(self, plugin_id: str) -> RecordSchemaPreparationInputs:
+        """Read only closed input facts under explicit maintenance custody.
+
+        Full canonical selected revision/history admission is required even when
+        ordinary readiness is absent. No callback, runtime session, or effect is
+        exposed; prepare independently rechecks its exact maintenance admission.
+        """
+        ...
+
+    def prepare(
+        self,
+        request: RecordSchemaRequest,
+        *,
+        expected_inputs: RecordSchemaPreparationInputs | None = None,
+    ) -> RecordSchemaReceipt:
         """Reuse exact verified objects or prepare missing objects under retained intent.
 
         Existing unexplained or changed objects are conflicts. Uncertain outcomes
         are reconciled from exact durable intent and native definitions, never
         assumed successful or automatically dropped/rebuilt.
+        Supplied preparation facts are reacquired and compared under the same
+        native maintenance custody before DDL; they are not an authority token.
         """
         ...

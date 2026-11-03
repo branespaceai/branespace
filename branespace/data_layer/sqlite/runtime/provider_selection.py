@@ -21,6 +21,7 @@ from branespace.data_layer.sqlite.runtime.initialization import require_core_sto
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.fact_retention import remember_event_prefix
 from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_ENROLLED_EVENT,
     CORE_HISTORY_TRANSITION_EVENT,
@@ -85,6 +86,11 @@ def require_selected_revision(
         SQLiteHistoryReader(connection, SQLiteUnitOfWork(connection)).require_current(
             expected_history
         )
+    require_admission_chain(connection, revision, migration_digest=migration_digest)
+
+
+def require_admission_chain(connection, revision, *, migration_digest=None):
+    """Check the revision in a snapshot whose identity/history the caller admitted."""
     rows = connection.execute(
         "SELECT * FROM events WHERE event_type IN (?, ?) ORDER BY sequence",
         (CORE_PROVIDER_ADMITTED_EVENT, CORE_HISTORY_TRANSITION_EVENT),
@@ -100,10 +106,50 @@ def require_selected_revision(
     )
 
 
+def require_current_session_admission(
+    connection,
+    *,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    transactions=None,
+    scope=None,
+):
+    """Ordinary boundary evidence; full provider-chain audits remain explicit above.
+
+    This performs a fresh bounded query at every boundary. It retains no allowed
+    bit or observation across a snapshot, callback, writer or connection lease.
+    """
+    from branespace.data_layer.sqlite.runtime.history import (
+        history_snapshot,
+        read_current_admission,
+    )
+
+    if scope is not None:
+        transactions.require_active_for_connection(scope, connection=connection)
+    with history_snapshot(connection, transactions=transactions):
+        observation = read_current_admission(
+            connection,
+            expected_identity=expected_identity,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+        )
+        remember_event_prefix(transactions, observation)
+        return observation.history
+
+
 def require_current_selection(
-    path: Path, revision: CoreStorageRevision, *, expected_history=None
+    path: Path, revision: CoreStorageRevision, *, expected_history=None, connection_owner=None
 ) -> None:
-    with closing(connect_readonly_database(path)) as connection, sqlite_read_snapshot(connection):
+    from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
+
+    with (
+        ordinary_connection(
+            path, owner=connection_owner, readonly=True, expected_identity=revision.identity,
+            expected_revision=revision, expected_history=expected_history,
+        ) as connection,
+        sqlite_read_snapshot(connection),
+    ):
         require_selected_revision(
             connection,
             revision,
@@ -242,9 +288,9 @@ def maintain_personal_selection(
         connection.execute("COMMIT")
         applied_count = run_migrations(connection, load_migrations())
         transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction():
+        with transactions.transaction() as scope:
             require_selected_revision(connection, before, expected_history=expected_history)
-            SQLiteEventStore(connection).append(
+            event = SQLiteEventStore(connection).append(
                 event_type=CORE_PROVIDER_ADMITTED_EVENT,
                 source=CORE_STORE_EVENT_SOURCE,
                 actor_id="local.node.operator",
@@ -253,6 +299,16 @@ def maintain_personal_selection(
                     "previous_binding_digest": before.binding_digest,
                     "migration_digest": migration_digest,
                 },
+            )
+            from branespace.data_layer.transactions.schema_maintenance import complete
+
+            complete(
+                connection,
+                dialect="sqlite",
+                identity=after.identity,
+                source_event_id=event.id,
+                transactions=transactions,
+                scope=scope,
             )
             require_selected_revision(
                 connection,

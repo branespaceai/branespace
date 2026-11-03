@@ -13,6 +13,7 @@ from branespace.app.cli.presenters.rendering_memory import (
     print_memory_revectorization_start_result,
     print_memory_revectorization_status_result,
 )
+from branespace.app.cli.storage.lifetime import run_storage_command
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.revectorizations import (
     MemoryRevectorizationCancelResult,
@@ -22,7 +23,6 @@ from branespace.app.services.memory.revectorizations import (
     get_memory_revectorization_status,
     start_and_drive_memory_revectorization_from_local_operator,
 )
-from branespace.bootstrap.home.paths import resolve_home
 
 CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
@@ -122,10 +122,21 @@ def register_memory_parsers(
     memory_revectorize_status_parser.set_defaults(func=run_memory_revectorize_status)
 
 
-def run_memory_revectorize_start(args: argparse.Namespace) -> int:
-    source_roots = plugin_source_roots_from_args(args)
+def run_memory_revectorize_start(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run_memory_revectorize_start,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_memory_revectorize_start(args, *, selected_storage):
+    source_roots = plugin_source_roots_from_args(
+        args, storage_provider=selected_storage.plugin_configuration_storage()
+    )
     try:
-        selected = select_core_storage(resolve_home(args.home))
+        selected = selected_storage
         result, status = start_and_drive_memory_revectorization_from_local_operator(
             storage_provider=selected.conversation_storage(),
             native_vector_layouts=selected.memory_native_vector_layouts(),
@@ -163,10 +174,21 @@ def run_memory_revectorize_start(args: argparse.Namespace) -> int:
     )
 
 
-def run_memory_revectorize_cancel(args: argparse.Namespace) -> int:
-    source_roots = plugin_source_roots_from_args(args)
+def run_memory_revectorize_cancel(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run_memory_revectorize_cancel,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_memory_revectorize_cancel(args, *, selected_storage):
+    source_roots = plugin_source_roots_from_args(
+        args, storage_provider=selected_storage.plugin_configuration_storage()
+    )
     try:
-        selected = select_core_storage(resolve_home(args.home))
+        selected = selected_storage
         result, status = cancel_and_drive_memory_revectorization_from_local_operator(
             storage_provider=selected.conversation_storage(),
             native_vector_layouts=selected.memory_native_vector_layouts(),
@@ -191,10 +213,19 @@ def run_memory_revectorize_cancel(args: argparse.Namespace) -> int:
     return 0 if memory_revectorization_cancel_cli_succeeded(result, status=status) else 1
 
 
-def run_memory_revectorize_status(args: argparse.Namespace) -> int:
+def run_memory_revectorize_status(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run_memory_revectorize_status,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_memory_revectorize_status(args, *, selected_storage):
     try:
         result = get_memory_revectorization_status(
-            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
+            storage_provider=selected_storage.conversation_storage(),
             app_home=args.home,
             job_id=args.job_id,
         )

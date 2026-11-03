@@ -32,6 +32,9 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => host.textContent?.includes("estimated tokens") === true);
     expect(() => emit(3, { operation_id: "operation", phase: "completed", summary: "private" })).toThrow();
     expect(host.textContent).not.toContain("private");
+    emit(4, { operation_id: "next-operation", phase: "measuring", input_tokens: 1500, count_kind: "estimated" });
+    emit(5, { operation_id: "next-operation", phase: "completed", input_tokens: 1500, prepared_tokens: 1500, count_kind: "estimated" });
+    await waitFor(() => host.textContent?.includes("Context is ready (no compaction needed).") === true);
   });
 
   test("context compaction snapshots advance and stale live events cannot regress them", async () => {
@@ -63,16 +66,26 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).not.toContain("Checking context size…");
   });
 
-  test("restores completed compaction from the durable turn after reopening", async () => {
+  test.each([
+    [{ input_tokens: 32000, prepared_tokens: 12000, count_kind: "measured" }, "Context compacted:"],
+    [{ input_tokens: 1500, prepared_tokens: 1500, count_kind: "measured" }, "Context is ready (no compaction needed)."],
+    [{ input_tokens: 1500, prepared_tokens: 1500, count_kind: "estimated" }, "Context is ready (no compaction needed)."],
+    [{ input_tokens: 0, prepared_tokens: 0, count_kind: "measured" }, "Context is ready (no compaction needed)."],
+    [{ prepared_tokens: 1500, count_kind: "measured" }, "Context is ready."],
+    [{ input_tokens: 1500, count_kind: "measured" }, "Context is ready."],
+    [{ count_kind: "unsupported" }, "Context is ready."],
+    [{ input_tokens: 1500, prepared_tokens: 1600, count_kind: "measured" }, "Context is ready."],
+  ])("restores the completed context preparation outcome after reopening (%#)", async (counts, label) => {
     const completed: AgentSessionTurn = {
       ...completedSessionTurn(["Continue."], completedSubmission()),
       contextCompaction: {
         timestamp: "2026-10-25T10:00:00Z",
-        progress: { operation_id: "operation", phase: "completed", input_tokens: 32000, prepared_tokens: 12000, count_kind: "measured" },
+        progress: { operation_id: "operation", phase: "completed", ...counts },
       },
     };
     const { host, operations } = await renderAgentic({ durableSession: sessionWithTurn(emptySession(), completed) });
-    expect(host.textContent).toContain("Context compacted:");
+    const activity = host.querySelector(".agentic-session-activity__item--context_compaction .agentic-session-activity__text");
+    expect(activity?.textContent).toContain(label);
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
   });
 

@@ -16,6 +16,7 @@ from branespace.app.cli.commands.common.administration import (
     plugin_source_roots_from_args,
     reject_json_constant,
 )
+from branespace.app.cli.storage.lifetime import runtime_storage_arguments
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.construction_flows.exact_subject_operation import (
     EXACT_CONSTRUCTION_SUBJECT_CLI_ACTOR_ID,
@@ -88,7 +89,7 @@ def has_malformed_construction_leaf(argv: Sequence[str]) -> bool:
     return argv[1] not in {_CONSTRUCTION_APPLY_COMMAND, "-h", "--help"}
 
 
-def run_construction_apply(args: argparse.Namespace) -> int:
+def run_construction_apply(args: argparse.Namespace, *, selected_storage=None) -> int:
     try:
         request = _exact_construction_request_from_stdin(sys.stdin)
     except BaseException:
@@ -106,8 +107,16 @@ def run_construction_apply(args: argparse.Namespace) -> int:
             result, shutdown_clean = _execute_admitted_construction(
                 request=request,
                 home=args.home,
-                plugin_source_roots=plugin_source_roots_from_args(args),
+                plugin_source_roots=plugin_source_roots_from_args(
+                    args,
+                    storage_provider=(
+                        None
+                        if selected_storage is None
+                        else selected_storage.plugin_configuration_storage()
+                    ),
+                ),
                 command_origin=command_origin,
+                selected_storage=selected_storage,
             )
     except ExactConstructionSubjectCommandError:
         _print_content_free_error(_CONSTRUCTION_COMMAND_ERROR)
@@ -136,6 +145,7 @@ def _execute_admitted_construction(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     command_origin: str,
+    selected_storage=None,
 ) -> tuple[ExactConstructionSubjectResult, bool]:
     mounted_runtime = None
     result = ExactConstructionSubjectResult.inapplicable()
@@ -147,6 +157,7 @@ def _execute_admitted_construction(
         mounted_runtime = load_and_mount_plugin_runtime(
             home=app_home,
             plugin_source_roots=source_roots,
+            **runtime_storage_arguments(selected_storage),
         )
         asyncio.run(mounted_runtime.start())
         result = construct_exact_subject(

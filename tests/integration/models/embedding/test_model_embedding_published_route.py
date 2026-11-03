@@ -142,6 +142,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             bindings._resolve_model_provider_option_with_captured_resolver.__code__: "options",
             bindings._resolve_model_embedding_static_evidence.__code__: "static",
             binding_evidence._contract_package_integrity_matches.__code__: "package_integrity",
+            binding_evidence.manifest_contract_digest.__code__: "manifest_digest",
         }
         counts = Counter()
         previous = sys.getprofile()
@@ -175,7 +176,8 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertEqual(warm["static"], 2)
         self.assertEqual(warm["catalog_compilation"], 0)
         self.assertEqual(warm["catalog_lookup"], 0)
-        self.assertGreaterEqual(warm["package_integrity"], 2)
+        self.assertEqual(warm["package_integrity"], 0)
+        self.assertEqual(warm["manifest_digest"], 0)
         for key in (
             "discovery",
             "stage",
@@ -206,6 +208,9 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         changes = (
             (retained_required, "_values", (*retained_required._values, "changed_output")),
             (route._static.caller_reference, "reference_resolved", False),
+            (route._static.caller_reference, "reference_resolved", 1),
+            (route, "_definition", None),
+            (route._static.package, "request_schema", dict(route._static.package.request_schema)),
             (route._static.provider_reference, "manifest_path", "changed-reference-path"),
             (route._static.source_records[0].manifest, "name", "changed-source-name"),
             (required, "_values", (*required._values, "unexpected_required_field")),

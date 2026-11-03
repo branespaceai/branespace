@@ -23,6 +23,7 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
@@ -36,6 +37,7 @@ from branespace.kernel.domain.substrate.connections import (
 )
 from branespace.kernel.domain.tools.remote.catalog import McpCatalogReadResponse
 from branespace.kernel.domain.tools.remote.operations import CatalogOperationRecord
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.support.connections.fixtures import last_event_sequence
 
 from . import test_catalog_operations as fixture
@@ -45,6 +47,80 @@ from .test_catalog_parent_reads import (
 
 
 class CatalogReadMemoTests(unittest.TestCase):
+    def selected_provider(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
+            SQLiteConversationStorageProvider,
+        )
+
+        provider = SQLiteConversationStorageProvider(database_path(self.home))
+        with provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.current()
+        return replace(provider, expected_identity=history.identity, expected_history=history)
+
+    def test_owned_snapshot_reuses_complete_graph_and_detaches_each_result(self):
+        expected = self.observed()
+        provider = self.selected_provider()
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            native = native_sqlite_connection(session._connection)
+            statements = []
+            native.set_trace_callback(statements.append)
+            try:
+                first = session.catalog_operations.get(self.identity)
+                self.assertEqual(first, expected)
+                self.assertTrue(statements)
+                statements.clear()
+                second = session.catalog_operations.get(self.identity)
+                self.assertEqual(second, first)
+                self.assertIsNot(second, first)
+                self.assertEqual(statements, [])
+            finally:
+                native.set_trace_callback(None)
+
+    def test_owned_writer_mutation_invalidates_graph_reuse(self):
+        expected = self.observed()
+        provider = self.selected_provider()
+        with (
+            self.assertRaises(TransactionScopeError), provider.phase_session() as owner,
+            owner.admitted_transaction() as (session, _, _),
+        ):
+            self.assertEqual(session.catalog_operations.get(self.identity), expected)
+            session.events.append(event_type="fixture.graph_observation.changed",
+                                  source="fixture", actor_id=None, payload={})
+            native = native_sqlite_connection(session._connection)
+            statements = []
+            native.set_trace_callback(statements.append)
+            try:
+                self.assertEqual(session.catalog_operations.get(self.identity), expected)
+                self.assertTrue(statements)
+            finally:
+                native.set_trace_callback(None)
+
+    def test_historical_observation_is_one_acquisition_and_reuses_only_its_owned_snapshot(self):
+        expected = self.observed()
+        revision = last_event_sequence(self.home)
+        provider = self.selected_provider()
+        for _ in range(2):
+            with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                native = native_sqlite_connection(session._connection)
+                statements = []
+                native.set_trace_callback(statements.append)
+                try:
+                    first = session.catalog_operations.historical_observation_at(revision)
+                    self.assertEqual(first, expected)
+                    reads = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
+                    self.assertEqual(len(reads), 1)
+                    statements.clear()
+                    second = session.catalog_operations.historical_observation_at(revision)
+                    self.assertEqual(second, first)
+                    self.assertIsNot(second, first)
+                    self.assertEqual(statements, [])
+                    plan = tuple(native.execute("EXPLAIN QUERY PLAN " + reads[0]))
+                    self.assertTrue(any("agent_tool_catalog_operation_lineage" in row[3] for row in plan))
+                finally:
+                    native.set_trace_callback(None)
+
     @classmethod
     def setUpClass(cls):
         # Prepare real authority once, then isolate every test with a database
@@ -96,14 +172,14 @@ class CatalogReadMemoTests(unittest.TestCase):
 
     @contextmanager
     def count_lineage(self):
-        original = SQLiteCatalogOperationStore._lineage
+        original = SQLiteCatalogOperationStore._replay_lineage
         calls = []
 
-        def lineage(store, identity):
+        def lineage(store, identity, rows, **options):
             calls.append(identity)
-            return original(store, identity)
+            return original(store, identity, rows, **options)
 
-        with patch.object(SQLiteCatalogOperationStore, "_lineage", lineage):
+        with patch.object(SQLiteCatalogOperationStore, "_replay_lineage", lineage):
             yield calls
 
     def observed(self):
@@ -455,9 +531,20 @@ class CatalogReadMemoTests(unittest.TestCase):
                     self.assertEqual(store.get_many(chosen), expected[:size])
                 finally:
                     database.set_trace_callback(None)
-                selects = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT ")]
-                self.assertLessEqual(len(selects), 6)
+                selects = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT ", "WITH "))]
+                self.assertEqual(len(selects), 1)
+                plan = tuple(database.execute("EXPLAIN QUERY PLAN " + selects[0]))
+                self.assertTrue(any("agent_tool_catalog_operation_lineage" in row[3] for row in plan))
                 self.assertFalse(database.in_transaction)
+
+    def test_batch_graph_overflow_uses_the_complete_reader(self):
+        from branespace.data_layer.agent_custody.graph_sets import catalogs
+
+        expected = self.observed()
+        revision = last_event_sequence(self.home)
+        with self.store() as (_, _, store), patch.object(catalogs, "_GRAPH_BOUND", 1):
+            self.assertEqual(store.get_many((self.identity,)), (expected,))
+            self.assertEqual(store.historical_observation_at(revision), expected)
 
     def test_batch_observes_transition_and_rollback_without_retaining_new_authority(self):
         reserved = self.reserve()
@@ -522,24 +609,21 @@ class CatalogReadMemoTests(unittest.TestCase):
             self.assertEqual(store.get_many((self.identity, self.identity)), (expected, expected))
             self.assertEqual(participants.call_count, 2)
 
-    def test_batch_rejects_oversized_lineage_before_it_can_hide_later_identity(self):
-        from branespace.kernel.domain.tools.remote.operations import (
-            CATALOG_EVENT_SOURCE,
-            CATALOG_EVENTS,
-            catalog_reservation_fact,
-        )
-
-        (broken,) = self.reserve_many(1)
+    def test_batch_rejects_oversized_lineage_without_losing_valid_sibling(self):
+        broken, later = self.reserve_many(2)
         broken_id = broken.record.payload["operation_id"]
         with self.store() as (database, _, _):
+            source_id = database.execute(
+                "SELECT source_event_id FROM branes WHERE id=?", (broken_id,),
+            ).fetchone()[0]
+            # Corruption fixture: the normal event writer now rejects a repeated
+            # reservation before it can enter canonical history.
             for _ in range(12):
-                SQLiteEventStore(database).append(
-                    event_type=CATALOG_EVENTS[0],
-                    source=CATALOG_EVENT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=catalog_reservation_fact(broken.record),
+                database.execute(
+                    "INSERT INTO events(id,event_type,actor_id,source,payload_json,created_at) "
+                    "SELECT ?,event_type,actor_id,source,payload_json,created_at FROM events "
+                    "WHERE id=?", (str(uuid.uuid4()), source_id),
                 )
-        (later,) = self.reserve_many(1)
         later_id, missing = later.record.payload["operation_id"], str(uuid.uuid4())
         with self.store() as (_, _, store):
             self.assertEqual(store.get(later_id), later)

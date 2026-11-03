@@ -196,6 +196,12 @@ export function createFunctionToolCatalogReadiness(
             });
           } catch (error) {
             if (!dispatched) throw error;
+            if (error instanceof RemoteToolMutationError && error.reason === "oauth_recovery_required") {
+              // Core proved no catalog operation was issued. Preserve the
+              // credential uncertainty with its owner, without latching a
+              // fictitious unknown catalog dispatch after sign-in recovery.
+              throw new FunctionToolCatalogReadinessError("oauth_recovery_required");
+            }
             if (reviewAttempt === 0 && error instanceof RemoteToolMutationError &&
               error.outcome === "conflict" && error.reason === "review_expired_after_refresh") {
               // Core proved OAuth renewal settled and no catalog operation was

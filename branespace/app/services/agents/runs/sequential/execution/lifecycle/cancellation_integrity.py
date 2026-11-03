@@ -77,7 +77,7 @@ class SequentialAgentRunCancellationIntegrityFence:
     is already terminal and belongs to the active-operation path instead.
     """
 
-    __slots__ = ("_approvals", "_currentness", "_transactions")
+    __slots__ = ("_approvals", "_currentness", "_transactions", "_storage_phase")
 
     def __init__(
         self,
@@ -85,6 +85,7 @@ class SequentialAgentRunCancellationIntegrityFence:
         transactions: SequentialCancellationTransactionVerifier,
         currentness: SequentialAgentExecutionCurrentnessCustody | FunctionToolRunCurrentness,
         approvals: SequentialComputerOperationApprovalStore,
+        storage_phase=None,
     ) -> None:
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
@@ -115,6 +116,7 @@ class SequentialAgentRunCancellationIntegrityFence:
         self._transactions = transactions
         self._currentness = currentness
         self._approvals = approvals
+        self._storage_phase = storage_phase
 
     def require_cancellation_current_in_transaction(
         self,
@@ -128,6 +130,8 @@ class SequentialAgentRunCancellationIntegrityFence:
         """Admit only the exact currentness state implied by the reason."""
 
         self._transactions.require_active(scope)
+        if self._storage_phase is not None:
+            self._storage_phase.require(scope=scope)
         _require_live_sequential_root(job, run, delegation)
         try:
             from branespace.app.services.agents.runs.function_tools.execution.currentness import (
@@ -142,7 +146,11 @@ class SequentialAgentRunCancellationIntegrityFence:
                 run=run,
                 delegation=delegation,
                 **(
-                    {"transaction_scope": scope}
+                    {"transaction_scope": scope, "storage_phase": self._storage_phase}
+                    if self._storage_phase is not None
+                    else {
+                        "transaction_scope": scope,
+                    }
                     if type(self._currentness)
                     in {FunctionToolRunCurrentness, _FunctionToolLiveCancellationCurrentness}
                     and self._currentness._selected is not None
@@ -171,6 +179,8 @@ class SequentialAgentRunCancellationIntegrityFence:
         """Invalidate one exact nonterminal T0 approval before revocation."""
 
         self._transactions.require_active(scope)
+        if self._storage_phase is not None:
+            self._storage_phase.require(scope=scope)
         if reason != "run_cancelled":
             raise SequentialCancellationIntegrityError(
                 "computer approval invalidation reason is invalid."

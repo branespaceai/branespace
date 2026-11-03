@@ -50,6 +50,14 @@ def claim_next_turn(service, *, generation_id):
             )
 
 
+def poll_next_turn(service, *, generation_id):
+    """Only the local worker may skip an empty ledger before personal admission."""
+    with personal_operation("next durable turn could not be claimed."):
+        if service._execution.provider.queued_turn_work_available() is False:
+            return None
+        return claim_next_turn(service, generation_id=generation_id)
+
+
 def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs):
     if _remote_control is not None or kwargs["origin"] == "remote.channel":
         from branespace.app.services.governance.remote_channels.control import (

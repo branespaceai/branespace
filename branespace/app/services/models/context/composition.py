@@ -24,25 +24,26 @@ def prepare_conversation_request(
     request,
     model_scope,
     require_model_current,
+    read_model_context_current=None,
     activity_sink=None,
     vault=None,
     retain_sources=None,
     usage_scope=None,
 ):
     owner = layout.owner
-    record = owner.require_current()
-    document = record.document
-    mode = getattr(document, "context_strategy", "compact")
-    if document.compaction_provider_id is None:
-        raise ContextBudgetError("select a context compaction provider in this Profile")
     if request is None:
         raise ContextBudgetError("model invocation authority unavailable")
 
-    def current():
-        owner.require_current()
+    def current(context_request):
+        # One model boundary may return the requested Context facts with its
+        # own acquisition. Otherwise the Context owner acquires them after this
+        # callback. Neither path exposes storage custody to model/plugin code.
+        if context_request is not None and read_model_context_current is not None:
+            return read_model_context_current(context_request)
         reason = require_model_current()
         if reason is not None:
             raise ContextBudgetError("model authority changed")
+        return None
 
     compactor = BoundCompactionProvider(
         home=home,
@@ -50,19 +51,18 @@ def prepare_conversation_request(
         runtime=runtime,
         storage_provider=owner.storage_provider,
         caller_plugin_id=request.caller_plugin_id,
-        provider_id=document.compaction_provider_id,
-        plugin_id=document.compaction_provider_plugin_id,
         command_origin=request.command_origin,
-        require_current=current,
-        profile_record=record,
-        require_profile_current=owner.require_in_session,
+        read_model_current=current,
+        context_owner=owner,
         vault=vault,
     )
+    record = compactor.profile_record
+    document = record.document
+    mode = getattr(document, "context_strategy", "compact")
     if retain_sources is not None:
         # Retention is itself a separately granted effect. Model admission does
         # not authorize it, and no source is saved before exact compactor admission.
         retained = retain_sources(compactor.require_in_session)
-        compactor.require_current()
         layout = replace(layout, units=(*layout.units, *retained))
     activation = next(
         (

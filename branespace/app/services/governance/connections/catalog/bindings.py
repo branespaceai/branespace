@@ -15,6 +15,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 )
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
+    RemoteCatalogDiscoveryUnavailable,
     RemoteCatalogObservationChanged,
     RemoteCatalogReadinessExpired,
 )
@@ -62,6 +63,20 @@ def remote_catalog_bindings(
         model_options_observation_digest=model_options_observation_digest,
         maximum_options=maximum_options,
     ).bindings
+
+
+def require_catalog_contents(catalog, operation_ids):
+    """Reject expired transient lists before expensive model/tool preparation.
+
+    Presence is only a negative precheck. The normal binding observation still
+    validates current authorization, source, route and canonical journal later.
+    """
+    if type(catalog) is not RemoteCatalogDiscovery:
+        raise RemoteCatalogDiscoveryUnavailable("remote_catalog_observation_unavailable")
+    with catalog._lock:
+        catalog._expire()
+        if any(identity not in catalog._observations for identity in operation_ids):
+            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_observation_unavailable")
 
 
 def remote_catalog_binding_choices(
@@ -273,11 +288,17 @@ class PreparedRemoteFunctionTool:
                         admitted_run,
                     )
                     if key not in observations:
+                        from branespace.app.services.agents.tools.authority.binding_observation import (
+                            borrowed_source_inputs,
+                        )
+
+                        sources = borrowed_source_inputs(observations, self._catalog)
                         observations[key] = self._binding_observation(
                             maintenance=True,
                             result_release=result_release,
                             admitted_run=admitted_run,
                             _storage_session=_storage_session,
+                            **({} if sources is None else {"_source_inputs": sources}),
                         )
                     self._require_binding_observation_current(
                         observations[key], result_release=result_release, admitted_run=admitted_run
@@ -289,7 +310,8 @@ class PreparedRemoteFunctionTool:
             raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 
     def _binding_observation(
-        self, *, maintenance=False, result_release=False, admitted_run=False, _storage_session=None
+        self, *, maintenance=False, result_release=False, admitted_run=False,
+        _storage_session=None, _source_inputs=None,
     ):
         value = self.binding.payload
         arguments = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
@@ -298,6 +320,7 @@ class PreparedRemoteFunctionTool:
                 *arguments,
                 readiness_revision=self._readiness_revision,
                 _storage_session=_storage_session,
+                **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
             )
         elif admitted_run:
             item = self._catalog._saved_run_source_observation_at(
@@ -305,6 +328,7 @@ class PreparedRemoteFunctionTool:
                 maintenance=maintenance,
                 readiness_revision=self._readiness_revision,
                 _storage_session=_storage_session,
+                **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
             )
         else:
             item = self._catalog._saved_binding_observation_at(
@@ -312,6 +336,7 @@ class PreparedRemoteFunctionTool:
                 maintenance=maintenance,
                 readiness_revision=self._readiness_revision,
                 _storage_session=_storage_session,
+                **({} if _source_inputs is None else {"_source_inputs": _source_inputs}),
             )
         self._require_binding_observation_current(
             item, result_release=result_release, admitted_run=admitted_run
@@ -559,3 +584,9 @@ def _require_saved_binding_metadata(binding, observation):
     }
     if any(value[name] != item for name, item in expected.items()):
         raise ValueError
+
+
+_TRANSFER_IMPLEMENTATIONS = tuple((name, getattr(PreparedRemoteFunctionTool, name)) for name in (
+    "_require_admitted_run_current_with_observations", "_require_source_current",
+    "_binding_observation", "_require_binding_observation_current", "_require_route_current",
+))

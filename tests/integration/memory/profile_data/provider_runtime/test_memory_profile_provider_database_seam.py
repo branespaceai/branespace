@@ -45,7 +45,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_task_7")
             mounted, route = _mount_with_unrelated_sidecar(fixture, provider)
             currentness = _profile_currentness(fixture, mounted, provider, route)
@@ -118,7 +118,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_types")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
@@ -157,7 +157,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
 
     def test_published_contract_survives_source_drift_but_reference_drift_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_contract_drift")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
@@ -173,7 +173,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             self.assertEqual(prepared.binding.contract_digest, route[2].contract_digest)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_reference_drift")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
@@ -202,7 +202,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_steward_disable")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
@@ -233,7 +233,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
 
     def test_both_entry_points_require_explicit_typed_corpus_coordinates(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("required_corpus")
             mounted = fixture.mount()
             generic = fixture.prepare(mounted, provider)

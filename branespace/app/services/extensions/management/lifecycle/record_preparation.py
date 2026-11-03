@@ -12,6 +12,7 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.bootstrap.storage.runtime import require_storage_maintenance
 from branespace.kernel.domain.domain_records.storage import (
+    RecordSchemaPreparationInputs,
     RecordSchemaRequest,
     RecordSchemaUnavailable,
 )
@@ -36,18 +37,29 @@ def prepare_record_schema_under_maintenance(
 ):
     home = resolve_home(home)
     require_storage_maintenance(custody, home)
-    selected = select_core_storage(home, vault=vault)
-    request = _preparation_request(home, plugin_id, plugin_source_roots, selected)
-    if expected_request is not None and request != expected_request:
-        raise RecordSchemaUnavailable("The plugin changed before record schema preparation.")
-    if request is None:
-        return None
-    port = selected.record_schema_maintenance()
-    if port is None:
-        raise RecordSchemaUnavailable("The selected adapter cannot prepare native record schemas.")
-    # This receipt is not activation. Activation repeats current candidate and
-    # artifact admission and verifies this exact native receipt in its writer.
-    return port.prepare(request)
+    with select_core_storage(home, vault=vault) as selected:
+        port = selected.record_schema_maintenance()
+        if port is None:
+            raise RecordSchemaUnavailable(
+                "The selected adapter cannot prepare native record schemas."
+            )
+        inputs = port.inspect_preparation_inputs(plugin_id)
+        if (
+            type(inputs) is not RecordSchemaPreparationInputs
+            or inputs.plugin_id != plugin_id
+            or inputs.revision != selected.binding.admitted_revision
+        ):
+            raise RecordSchemaUnavailable("Record preparation input selection differs.")
+        request = _preparation_request(
+            home, plugin_id, plugin_source_roots, selected, maintenance_inputs=inputs
+        )
+        if expected_request is not None and request != expected_request:
+            raise RecordSchemaUnavailable("The plugin changed before record schema preparation.")
+        if request is None:
+            return None
+        # This receipt is not activation. Activation repeats current candidate and
+        # artifact admission and verifies this exact native receipt in its writer.
+        return port.prepare(request, expected_inputs=inputs)
 
 
 def inspect_record_schema_preparation(*, home, plugin_id, plugin_source_roots, selected):
@@ -59,7 +71,9 @@ def inspect_record_schema_preparation(*, home, plugin_id, plugin_source_roots, s
     return _preparation_request(resolve_home(home), plugin_id, plugin_source_roots, selected)
 
 
-def _preparation_request(home, plugin_id, plugin_source_roots, selected):
+def _preparation_request(
+    home, plugin_id, plugin_source_roots, selected, *, maintenance_inputs=None
+):
     from .commands import (
         activation_runtime_artifact_phase_is_current,
         activation_runtime_artifact_phase_result,
@@ -73,23 +87,33 @@ def _preparation_request(home, plugin_id, plugin_source_roots, selected):
     manifest = candidate.manifest
     if not manifest.domain_record_types:
         return None
-    with (
-        selected.conversation_storage().runtime_session(readonly=True) as session,
-        session.read_snapshot(),
-    ):
-        preflight = preflight_record_for(
-            plugin_id,
-            build_activation_preflight_report(
-                lifecycle_records=session.lifecycle.list_records(),
-                activation_candidates=candidates,
-                source_conflicts=discovery.conflicts,
-            ),
+    if maintenance_inputs is None:
+        with (
+            selected.conversation_storage().runtime_session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            lifecycle = session.lifecycle.list_records()
+            pending = session.plugin_activity.has_pending_agent_activity()
+    else:
+        lifecycle = (
+            ()
+            if maintenance_inputs.lifecycle_record is None
+            else (maintenance_inputs.lifecycle_record,)
         )
-        if not preflight.eligible or preflight.skipped:
-            raise RecordSchemaUnavailable("The plugin is not eligible for record preparation.")
-        # Active work is never stopped implicitly by preparing a schema.
-        if session.plugin_activity.has_pending_agent_activity():
-            raise RecordSchemaUnavailable("Active work postpones record schema preparation.")
+        pending = maintenance_inputs.has_pending_agent_activity
+    preflight = preflight_record_for(
+        plugin_id,
+        build_activation_preflight_report(
+            lifecycle_records=lifecycle,
+            activation_candidates=candidates,
+            source_conflicts=discovery.conflicts,
+        ),
+    )
+    if not preflight.eligible or preflight.skipped:
+        raise RecordSchemaUnavailable("The plugin is not eligible for record preparation.")
+    # Active work is never stopped implicitly by preparing a schema.
+    if pending:
+        raise RecordSchemaUnavailable("Active work postpones record schema preparation.")
     port = selected.record_schema_maintenance()
     if port is None:
         raise RecordSchemaUnavailable("The selected adapter cannot prepare native record schemas.")

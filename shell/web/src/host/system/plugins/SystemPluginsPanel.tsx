@@ -491,7 +491,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             <Button variant="quiet" type="button" disabled={!props.authorityAvailable || props.updateBatchRunning
               || props.busyPluginId !== undefined} onClick={props.onCheckAllSetup}>Check all setup</Button>
           </Show>
-          <UiTooltip label="Installed shows plugins with a Branespace lifecycle record. Available shows plugins not currently installed from Branespace's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Supervised installed and development launches reconnect automatically after a changed enable, disable, activation, or replacement command. An unsupervised development server may require a restart.">
+          <UiTooltip label="Installed shows plugins added to Branespace. Available shows plugins you can install from configured sources. Enable and activate a plugin to use it. Plugin changes may require Branespace to reconnect or restart. Follow the instructions shown after each change.">
             {(descriptionId) => (
               <Button variant="quiet"
                 size="small" class="br-icon-button plugin-help"

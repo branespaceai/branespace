@@ -71,7 +71,6 @@ class PostgreSQLPersonalCoreStorageBootstrap:
         with (
             open_connection(self._operator) as connection,
             _initialization_lock(connection, self._operator.namespace),
-            connection.transaction(),
         ):
             _require_personal_namespace(connection)
             if inspect_core_identity(connection, expected_store_id=identity.store_id) != identity:
@@ -151,8 +150,7 @@ class PostgreSQLPersonalCoreStorageBootstrap:
             count = _maintain_selection(
                 connection, before=before, after=after, migration_digest=migration_digest
             )
-            with connection.transaction():
-                grant_runtime_access(connection, self._runtime)
+            grant_runtime_access(connection, self._runtime)
         return count
 
 

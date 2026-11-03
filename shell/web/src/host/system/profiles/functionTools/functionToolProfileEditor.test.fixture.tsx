@@ -1,5 +1,6 @@
 import { profileButton, profileStep, profileOptions, profileValue, changeProfileControl } from "../configuration/profileTestControls";
 export { profileOptions, profileValue } from "../configuration/profileTestControls";
+import { createRemoteCatalogLoading } from "../../../../bridge/connections/remoteCatalogLoading";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, vi } from "vitest";
@@ -166,7 +167,7 @@ export function fixture(preset?: FunctionToolProfile, oauth = false) {
   };
   const initial: FunctionToolProfileServices = {
     profiles,
-    remoteTools: remote as unknown as RemoteToolOperations,
+    remoteTools: Object.assign(remote, createRemoteCatalogLoading(remote as unknown as RemoteToolOperations)) as unknown as RemoteToolOperations,
     connections: connections as unknown as ConnectionOperations,
   };
   const [services, setServices] = createSignal<
@@ -251,7 +252,7 @@ export function toolLoadButton(host: HTMLElement) {
 }
 
 export async function loadConnection(host: HTMLElement) {
-  button(host, "Load connection tools").click();
+  button(host, "Load tools").click();
   await vi.waitFor(() => expect(input(host, "Select tool Remote lookup")).not.toBeNull());
   await vi.waitFor(() => expect(host.querySelector('.function-tool-selection')?.getAttribute("aria-busy")).toBe("false"));
 }
@@ -263,4 +264,14 @@ export async function loadTools(host: HTMLElement) {
     expect(input(host, "Select tool Read notes")).not.toBeNull(),
   );
   await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
+}
+
+export function connectionRows(host: HTMLElement) {
+  return [...host.querySelectorAll<HTMLTableRowElement>('table[aria-label="MCP connections"] tbody tr')];
+}
+export function chooseConnection(host: HTMLElement, sourceId = SOURCE, connectionId = CONNECTION) {
+  const row = connectionRows(host).find(row => row.dataset.sourceId === sourceId && row.dataset.connectionId === connectionId);
+  const checkbox = row?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  if (!checkbox) throw new Error("Connection row unavailable");
+  if (!checkbox.checked) checkbox.click();
 }

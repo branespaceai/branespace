@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import threading
+from inspect import getattr_static
 
+from branespace.kernel.domain.governance.http_command_authority import LocalShellBrowserBinding
 from branespace.kernel.ports.governance.browser_bindings import (
     LocalShellBrowserBindingStore,
+    canonical_binding_is_active,
 )
 
 
@@ -42,6 +45,30 @@ class BrowserBindingAuthorityGate:
         except Exception:
             return False
 
+    def _allows_observed(self, binding_id, binding, *, store):
+        """Consume the coordinator's fresh same-store record, without retaining it.
+
+        This is only the pure half of that already-performed canonical read.
+        Presenter issuance and use continue through ``allows`` and acquire their
+        own current binding. A separately composed gate keeps its original read.
+        """
+        if (
+            store is not self._store
+            or getattr_static(self, "allows") is not _CANONICAL_GATE_ALLOWS
+            or getattr_static(store, "is_active") is not canonical_binding_is_active
+        ):
+            return self.allows(binding_id)
+        with self._lock:
+            return (
+                self._healthy and type(binding) is LocalShellBrowserBinding
+                and binding.binding_id == binding_id and binding.active
+                and binding.installation_id == self._installation_id
+                and binding.shell_origin == self._shell_origin
+            )
+
     def disable(self) -> None:
         with self._lock:
             self._healthy = False
+
+
+_CANONICAL_GATE_ALLOWS = BrowserBindingAuthorityGate.allows

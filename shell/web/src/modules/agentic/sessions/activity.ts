@@ -338,9 +338,13 @@ function compactionMessage(payload: Readonly<Record<string, unknown>>): string {
     case "selecting": return "Selecting recent context…";
     case "completed": {
       const before = payload.input_tokens, after = payload.prepared_tokens;
-      return typeof before === "number" && typeof after === "number" && before > after
-        ? `Context compacted: ${before.toLocaleString()} → ${after.toLocaleString()} ${payload.count_kind === "estimated" ? "estimated " : ""}tokens.`
-        : "Context is ready.";
+      if (typeof before === "number" && typeof after === "number") {
+        if (before > after) {
+          return `Context compacted: ${before.toLocaleString()} → ${after.toLocaleString()} ${payload.count_kind === "estimated" ? "estimated " : ""}tokens.`;
+        }
+        if (before === after) return "Context is ready (no compaction needed).";
+      }
+      return "Context is ready.";
     }
     case "cancelled": return "Context compaction cancelled.";
     case "interrupted": return "Context compaction was interrupted. Review the turn before continuing.";

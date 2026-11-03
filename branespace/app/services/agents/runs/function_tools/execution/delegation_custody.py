@@ -36,10 +36,10 @@ def publish_function_tool_delegations(custody, *, prepared, claim, storage):
         raise RuntimeError("tool_delegation_initial_custody_unavailable")
     bindings = prepared.profile.record.document.function_tool_bindings
     by_id = {binding.payload["binding_id"]: binding for binding in bindings.bindings}
-    store, published = storage.tool_approvals.delegations, {}
-    with storage.transaction() as scope:
-        storage.require_participants(scope)
-        storage.history.require_current(claim._history, scope=scope)
+    published = {}
+    with storage.write("run.delegations.publish") as phase:
+        scope = phase.scope
+        store = phase.session.tool_approvals.delegations
         for entry in entries:
             binding = by_id[entry["binding_id"]]
             allowance = ToolDelegationAllowance(
@@ -84,9 +84,8 @@ def publish_function_tool_delegations(custody, *, prepared, claim, storage):
                 }
             )
             published[binding.digest] = store.publish(scope=scope, publication=publication)
-        storage.history.require_current(claim._history, scope=scope)
-    with storage.read_snapshot():
-        storage.history.require_current(claim._history)
+    with storage.read("run.delegations.readback") as phase:
+        store = phase.session.tool_approvals.delegations
         for publication in published.values():
             if store.get(publication.payload["allowance_id"]) != publication:
                 raise RuntimeError("tool_delegation_publication_unconfirmed")

@@ -6,6 +6,7 @@ from pyodbc import DatabaseError
 
 from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
 from branespace.data_layer.sqlserver.relevance.projection_records import COLUMN_NAMES, COLUMNS
+from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionValidationError,
 )
@@ -16,7 +17,10 @@ def projection_write(method):
     def mutate(store, *args, **kwargs):
         store._transactions.require_writable(store._connection)
         try:
-            with store._transactions.savepoint():
+            with (
+                repository_write(store, store._transactions._scope),
+                store._transactions.savepoint(),
+            ):
                 return method(store, *args, **kwargs)
         except DatabaseError as error:
             if native_error_number(error) == 50030:

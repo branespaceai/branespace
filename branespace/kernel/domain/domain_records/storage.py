@@ -16,11 +16,16 @@ from branespace.kernel.domain.extensions.domain_records import (
     validate_domain_record_uuid,
 )
 from branespace.kernel.domain.extensions.plugins import (
+    PluginLifecycleRecord,
     validate_lifecycle_identifier,
     validate_lifecycle_version,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_digest
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+)
 
 
 class RecordFieldsIntegrityError(RuntimeError):
@@ -29,6 +34,32 @@ class RecordFieldsIntegrityError(RuntimeError):
 
 class RecordSchemaUnavailable(CoreStorageUnavailable):
     """Exact native preparation is absent, unsupported, unsettled or inconsistent."""
+
+
+@dataclass(frozen=True, slots=True)
+class RecordSchemaPreparationInputs:
+    """Closed operator observation; neither runtime readiness nor DDL authority."""
+
+    plugin_id: str
+    revision: CoreStorageRevision
+    history: CoreHistoryAdmission
+    lifecycle_record: PluginLifecycleRecord | None
+    has_pending_agent_activity: bool
+
+    def __post_init__(self):
+        validate_lifecycle_identifier("plugin_id", self.plugin_id)
+        if (
+            type(self.revision) is not CoreStorageRevision
+            or type(self.history) is not CoreHistoryAdmission
+            or self.history.identity != self.revision.identity
+            or type(self.has_pending_agent_activity) is not bool
+            or self.lifecycle_record is not None
+            and (
+                type(self.lifecycle_record) is not PluginLifecycleRecord
+                or self.lifecycle_record.plugin_id != self.plugin_id
+            )
+        ):
+            raise RecordSchemaUnavailable("Record preparation input identity is invalid.")
 
 
 @dataclass(frozen=True, slots=True)

@@ -239,8 +239,17 @@ class MemoryAuthorityStorageContract:
                     _publication_metadata=replace(publication, **change),
                 )
                 self.assertEqual(inspect(foreign).value, "unavailable")
+                if change.get("history", foreign_history) is None or "home" in change:
+                    with self.assertRaises(RuntimeError):
+                        invocation_events._capture_event_storage(derived.app_home, foreign)
                 with self.assertRaises(RuntimeError):
-                    invocation_events._capture_event_storage(derived.app_home, foreign)
+                    invocation_events._record_memory_operation_intent(
+                        app_home=derived.app_home,
+                        operation_id=str(uuid4()),
+                        parent_operation_id=str(uuid4()),
+                        participant=derived.prepared,
+                        runtime_snapshot=foreign,
+                    )
                 self.assertEqual(self.events(), before)
         owner.revoke_memory_observe_authority(**args)
         self.assertEqual(inspect(derived.runtime).value, "denied")

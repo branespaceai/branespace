@@ -13,6 +13,7 @@ import {
   wireOptions,
 } from "../../../../test-support/functionTools";
 import {
+  FunctionToolOptionsReadError,
   CONTEXTUAL_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   UNIFIED_FUNCTION_TOOLS,
@@ -359,4 +360,17 @@ describe("function-tool Profile bridge", () => {
       operations.inspectFunctionToolProfile({ presetId: PRESET_ID }),
     ).rejects.toThrow();
   });
+});
+
+test("tool-list reads expose only the allowlisted connection-review error", async () => {
+  const { client, operations } = bridge();
+  const query = { executionProfile: TEXT_FUNCTION_TOOLS, modelProviderId: DRAFT.modelProviderId,
+    modelId: DRAFT.modelId, remoteCatalogOperationIds: [UUID("9")] } as const;
+  client.get.mockRejectedValueOnce(new ApiClientError("unavailable", "http", 409, "connection_tools_review_required"));
+  await expect(operations.listFunctionToolOptions(query)).rejects.toBeInstanceOf(FunctionToolOptionsReadError);
+  expect(client.get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ errorDetails: { 409: ["connection_tools_review_required"] } }));
+  const unrelated = new ApiClientError("unavailable", "http", 503);
+  client.get.mockRejectedValueOnce(unrelated);
+  await expect(operations.listFunctionToolOptions(query)).rejects.toBe(unrelated);
+  expect(client.post).not.toHaveBeenCalled();
 });

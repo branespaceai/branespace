@@ -38,6 +38,10 @@ class RemoteToolEndpointOutcomeUnknown(RuntimeError):
     pass
 
 
+class RemoteToolEndpointOAuthRecoveryRequired(RemoteToolEndpointOutcomeUnknown):
+    """OAuth renewal is uncertain, while catalog dispatch is known not to have started."""
+
+
 @dataclass(frozen=True, slots=True)
 class RemoteClientOptionProjection:
     option_id: str

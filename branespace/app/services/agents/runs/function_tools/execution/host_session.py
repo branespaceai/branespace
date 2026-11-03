@@ -23,14 +23,12 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
     FunctionToolRunCurrentness,
 )
 from branespace.app.services.agents.runs.function_tools.execution.lifecycle import (
+    acknowledged_function_tool_lifecycle_records,
     freeze_function_tool_lifecycle,
     function_tool_lifecycle_readback,
 )
 from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _require_sequential_agent_activity_sink,
@@ -539,13 +537,16 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     self._unified.require_operation(operation, value)
             result = invoke(value)
             try:
-                with function_tool_lifecycle_readback(
-                    model=self._callbacks._model, journal=self._callbacks._executor._journal
-                ):
-                    prefix = self._callbacks._model._completed_prefix()
+                records = acknowledged_function_tool_lifecycle_records(
+                    model=self._callbacks._model, journal=self._callbacks._executor._journal,
+                    retained=() if self._native is None else tuple(self._native._lifecycle._records),
+                )
+                prefix = tuple(record.move for record in records)
+                if any(move.state is not MoveState.COMPLETED for move in prefix):
+                    raise ValueError("function_tool_callback_prefix_incomplete")
             except Exception:
-                # A post-callback read failure cannot prove the durable prefix
-                # or the absence of an unresolved effect.
+                # Only acknowledged records may stage a response. Delivery owns
+                # the fresh durable comparison before any frame can escape.
                 with self._lock:
                     self._outcome_unknown = True
                 raise
@@ -603,9 +604,13 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             if current:
                 try:
                     self._callbacks._model._clock()
-                    with runtime_currentness_transaction(self._currentness._transactions) as scope:
-                        self._currentness.read_current_boundary(scope, ())
-                        current = self._callbacks._model._completed_prefix() == pending[2]
+                    self._currentness._require_live_worker(allow_ready=False)
+                    # Sealing acknowledges only the worker's own bounded text.
+                    # It discloses no stored result and grants no later effect.
+                    if operation not in {"seal_base", "seal_transient"}:
+                        with self._currentness._storage.read("run.callback.delivery") as phase:
+                            self._currentness.read_current_boundary(phase.scope, (), phase=phase)
+                            current = self._callbacks._model._completed_prefix(phase) == pending[2]
                 except Exception:
                     current = False
             sent = False
@@ -697,8 +702,8 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         try:
             with function_tool_lifecycle_readback(
                 model=self._callbacks._model, journal=self._callbacks._executor._journal
-            ):
-                if self._callbacks._model._completed_prefix() != self._pending_frame[2]:
+            ) as phase:
+                if self._callbacks._model._completed_prefix(phase) != self._pending_frame[2]:
                     self._outcome_unknown = True
         except Exception:
             self._outcome_unknown = True

@@ -47,12 +47,13 @@ def session_lock(connection, database, purpose, *, shared=False):
     if facts["acquired"] != 1:
         raise CoreStorageUnavailable("MySQL namespace operation is busy.")
     lease = _SessionLock(connection, key, facts["current"])
+    primary = None
     try:
         yield lease
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        import sys
-
-        primary = sys.exception()
         if not lease.closed:
             try:
                 lease.require_held()

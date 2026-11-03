@@ -23,6 +23,7 @@ from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections im
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore, run_from_row
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
@@ -172,6 +173,6 @@ class SQLiteFunctionToolReceiptReader:
     def read_in_transaction(self, connection, job_id):
         """Retain the complete SQLite reader inside a selected session snapshot."""
         require_correlation_id(job_id)
-        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+        if not isinstance(native_sqlite_connection(connection), sqlite3.Connection) or not connection.in_transaction:
             raise FunctionToolReceiptReadError("function_tool_receipt_snapshot_required")
         return self._read(connection, job_id)

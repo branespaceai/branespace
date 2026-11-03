@@ -26,6 +26,26 @@ _SOURCES = (
     "baseline/0010_vectors_records",
     "baseline/0011_mutation_clock",
     "context/0012_context_compaction",
+    "oauth/0013_oauth_registration_current",
+    "oauth/0014_oauth_recipient_index",
+    "oauth/0015_remote_source_current",
+    "oauth/0016_oauth_ceremony_current",
+    "substrate/0017_current_admission",
+    "lifecycle/0018_plugin_activation_current",
+    "oauth/0019_oauth_refresh_grant_current",
+    "oauth/0020_oauth_resource_current",
+    "agents/0021_routing_profile_current",
+    "substrate/0022_schema_current",
+    "substrate/0023_identity_space_index",
+    "relevance/0024_message_source_state",
+    "substrate/0025_identity_grant_fact_state",
+    "substrate/0026_settings_fact_state",
+    "context/0027_context_operation_lookup",
+    "agents/0028_schedule_current_heads",
+    "relevance/0029_vector_artifacts",
+    "agents/0030_current_intake_heads",
+    "substrate/0031_notification_projection_state",
+    "relevance/0032_projection_plugin_latest",
 )
 
 
@@ -108,7 +128,12 @@ def _require_operator_scope(connection, require_custody):
 
 def run_forward_migrations(connection, *, require_custody, migrations=None):
     _require_operator_scope(connection, require_custody)
+    migrations = load_migrations() if migrations is None else tuple(migrations)
     pending = require_migration_history(connection, complete=False, migrations=migrations)
+    if pending:
+        from branespace.data_layer.transactions.schema_maintenance import invalidate
+
+        invalidate(connection, "mysql")
     for item in pending:
         _require_operator_scope(connection, require_custody)
         execute(
@@ -134,6 +159,28 @@ def run_forward_migrations(connection, *, require_custody, migrations=None):
         ):
             raise CoreStorageUnavailable("MySQL DDL receipt is unavailable.")
     require_migration_history(connection, complete=True, migrations=migrations)
+    if any(item.name.endswith("plugin_activation_current") for item in migrations):
+        from branespace.data_layer.mysql.extensions.plugins import complete_activation_projection
+
+        complete_activation_projection(connection, require_custody=require_custody)
+    if any(item.name.endswith("oauth_ceremony_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+            complete_projection,
+        )
+
+        complete_projection(connection, dialect="mysql", require_custody=require_custody)
+    if any(item.name.endswith("oauth_resource_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.resource.current_projection import (
+            complete_projection as complete_resource_projection,
+        )
+
+        complete_resource_projection(connection, dialect="mysql", require_custody=require_custody)
+    if any(item.name.endswith("routing_profile_current") for item in migrations):
+        from branespace.data_layer.agent_custody.routing_profiles.maintenance import (
+            complete_projection as complete_routing_projection,
+        )
+
+        complete_routing_projection(connection, dialect="mysql", require_custody=require_custody)
     return len(pending)
 
 

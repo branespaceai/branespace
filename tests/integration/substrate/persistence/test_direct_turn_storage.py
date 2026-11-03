@@ -689,8 +689,11 @@ class DirectTurnContract:
                 session.intake.require_direct_submission_available(
                     conversation, "direct", scope=scope
                 )
-                self.assertEqual(len(validate.call_args.kwargs["events"]), 1)
-                self.assertEqual(validate.call_args.kwargs["events"][0].id, event.id)
+                self.assertEqual(validate.call_args.kwargs["events"], [])
+                inspected, _ = session.intake._facts(
+                    conversation, claims={"pending": payload["input_id"]}
+                )
+                self.assertEqual(tuple(value.id for value in inspected), (event.id,))
 
     def test_terminal_projection_cannot_hide_active_canonical_intake(self):
         conversation = self.conversation()

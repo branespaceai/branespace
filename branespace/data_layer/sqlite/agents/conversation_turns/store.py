@@ -838,7 +838,7 @@ SELECT
 FROM conversation_agent_turns
 """
 
-_SESSION_SELECT = f"""
+_SESSION_COLUMNS = f"""
 SELECT
     b.id AS conversation_id,
     b.source_event_id AS source_event_id,
@@ -870,14 +870,14 @@ SELECT
      ORDER BY t.accepted_event_sequence DESC
      LIMIT 1) AS latest_turn_state,
     (SELECT t.turn_id
-     FROM conversation_agent_turns AS t
+     FROM conversation_agent_turns AS t INDEXED BY conversation_agent_turns_conversation_sequence_idx
      WHERE t.conversation_id = b.id
        AND t.history_transition_id IS {CURRENT_TRANSITION}
        AND t.state IN ('queued', 'running', 'cancellation_requested')
      ORDER BY t.accepted_event_sequence
      LIMIT 1) AS active_turn_id,
     (SELECT t.state
-     FROM conversation_agent_turns AS t
+     FROM conversation_agent_turns AS t INDEXED BY conversation_agent_turns_conversation_sequence_idx
      WHERE t.conversation_id = b.id
        AND t.history_transition_id IS {CURRENT_TRANSITION}
        AND t.state IN ('queued', 'running', 'cancellation_requested')
@@ -887,11 +887,22 @@ SELECT
     s.archived AS archived,
     s.revision AS session_revision,
     s.latest_event_id AS metadata_event_id,
-    s.latest_event_sequence AS metadata_event_sequence
+    s.latest_event_sequence AS metadata_event_sequence"""
+_SESSION_FROM = """
 FROM branes AS b
-JOIN conversation_agent_sessions AS s ON s.conversation_id = b.id
+JOIN conversation_agent_sessions AS s ON s.conversation_id = b.id"""
+_SESSION_WHERE = """
 WHERE b.brane_type = 'core.conversation'
 """
+
+_SESSION_SELECT = _SESSION_COLUMNS + _SESSION_FROM + _SESSION_WHERE
+_PRIVATE_SESSION_SELECT = (
+    _SESSION_COLUMNS
+    + ", own.ownership_relation_id AS owner_relation_id, own.source_event_id AS owner_event_id"
+    + _SESSION_FROM
+    + "\nJOIN resource_ownerships own ON own.resource_id = b.id"
+    + _SESSION_WHERE
+)
 
 
 def _record_from_row(

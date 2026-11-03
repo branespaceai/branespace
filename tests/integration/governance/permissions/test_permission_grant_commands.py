@@ -30,11 +30,45 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 HTTP_ORIGIN = "local.http"
 
 
 class PermissionGrantCommandTests(unittest.TestCase):
+    def test_acknowledged_grant_survives_standalone_owner_close_failure(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = initialized_home(Path(tmpdir))
+            selected = select_core_storage(home)
+            self.addCleanup(selected.close)
+
+            def failed_close():
+                selected.close()
+                raise CoreStorageUnavailable("private native cleanup detail")
+
+            failing = replace(selected, _services=replace(selected._services, close=failed_close))
+            with (
+                patch(
+                    "branespace.app.runtime.storage.selection.select_core_storage",
+                    return_value=failing,
+                ),
+                self.assertLogs(
+                    "branespace.app.runtime.storage.selection", level="WARNING"
+                ) as logs,
+            ):
+                result = grant_permission(
+                    home=home,
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class="high",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    actor_id="local-user",
+                )
+            self.assertEqual(result.status, "active")
+            self.assertFalse(result.already_granted)
+            self.assertEqual(event_types(home), ("kernel.permission.granted",))
+            self.assertNotIn("private native cleanup detail", "".join(logs.output))
+
     def test_permission_grant_command_constant_is_defined_in_command_module(self) -> None:
         self.assertEqual(
             PERMISSION_GRANTS_GRANT_COMMAND,
@@ -615,7 +649,7 @@ class SelectedPostgreSQLPermissionApplicationTests(
     def setUp(self):
         import psycopg
 
-        from branespace.data_layer.postgresql.agents.composition.session import (
+        from branespace.data_layer.postgresql.agents.composition.provider import (
             PostgreSQLConversationProofProvider,
         )
         from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination

@@ -22,6 +22,7 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             self.run_cli(["init", "--home", str(app_home)])
+            _, initial_event_types = permission_grants_and_event_types(app_home)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -53,7 +54,9 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(grants[0].capability_name, "filesystem.write")
             self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
             self.assertEqual(grants[0].granted_by, "local-user")
-            self.assertEqual(event_types, ("kernel.permission.granted",))
+            self.assertEqual(
+                event_types[len(initial_event_types) :], ("kernel.permission.granted",)
+            )
 
     def test_permission_grants_grant_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -188,6 +191,7 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             self.run_cli(["init", "--home", str(app_home)])
+            _, initial_event_types = permission_grants_and_event_types(app_home)
             grant_code, grant_stdout, grant_stderr = self.run_cli(
                 [
                     "permission-grants",
@@ -234,7 +238,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(len(grants), 1)
             self.assertEqual(grants[0].status.value, "revoked")
             self.assertEqual(
-                event_types,
+                event_types[len(initial_event_types) :],
                 (
                     "kernel.permission.granted",
                     "kernel.permission.revoked",

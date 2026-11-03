@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import (
     dataclass,
     field,
@@ -20,6 +21,7 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _inspect_current_memory_recall_authority,
+    _MemoryAuthorityRead,
     _MemoryOperationAuthorityInspectionState,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
@@ -42,6 +44,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
+from branespace.app.services.models.embedding.bound_storage import _EmbeddingParentRead
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -284,6 +287,7 @@ class _MemoryRecallContextController:
         "_mounted_runtime",
         "_outer_revalidation",
         "_owner_thread_id",
+        "_input_owner",
         "_participant",
         "_plugin_source_roots",
         "_profile_revalidation",
@@ -309,6 +313,7 @@ class _MemoryRecallContextController:
         vault: SecretVault | None,
         outer_revalidation: Callable[[], str | None],
         profile_revalidation: Callable[[], str | None] | None = None,
+        input_owner=None,
     ) -> None:
         if profile_revalidation is not None and not callable(profile_revalidation):
             raise ValueError(_RECALL_CONTEXT_UNAVAILABLE_REASON)
@@ -330,6 +335,7 @@ class _MemoryRecallContextController:
         self._outer_revalidation = outer_revalidation
         self._owner_thread_id = get_ident()
         self._participant = participant
+        self._input_owner = input_owner
         self._plugin_source_roots = plugin_source_roots
         self._profile_revalidation = profile_revalidation
         self._provider_database = provider_database
@@ -546,6 +552,7 @@ class _MemoryRecallContextController:
             plugin_source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
             participant=self._participant,
+            input_owner=self._input_owner,
         )
         if current.state is _CurrentMemoryRecallState.DENIED:
             return "authority_denied"
@@ -598,7 +605,16 @@ class _MemoryRecallContextController:
                 text_inputs=self._text_inputs,
                 command_origin=self._command_origin,
                 vault=self._vault,
-                pre_provider_revalidation=self._revalidate_before_embedding_provider,
+                pre_provider_revalidation=(
+                    _EmbeddingParentRead(
+                        self._acquire_embedding_inputs,
+                        before_read=lambda: self._revalidate_before_embedding_provider(
+                            _defer_final_read=True
+                        ),
+                    )
+                    if self._input_owner is not None
+                    else self._revalidate_before_embedding_provider
+                ),
                 _mounted_runtime=self._mounted_runtime,
             )
         except BaseException as exc:
@@ -624,7 +640,30 @@ class _MemoryRecallContextController:
             raise _context_unavailable() from None
         return result.response
 
-    def _revalidate_before_embedding_provider(self) -> str | None:
+    @contextmanager
+    def _acquire_embedding_inputs(self):
+        with self._input_owner.acquire() as (session, state):
+            try:
+                self._runtime_scope.ensure_active()
+                with self._lock:
+                    valid = (
+                        self._active
+                        and get_ident() == self._owner_thread_id
+                        and self._failure_state is None
+                        and not self._database_in_flight
+                        and self._embedding_in_flight
+                        and (
+                            self._active_generation_pin is None
+                            or self._active_generation_confirmation_bound_to_embedding
+                        )
+                    )
+                    if not valid:
+                        self._mark_failure_locked("unavailable")
+            except Exception:
+                valid = False
+            yield session, state if state is not None else (None if valid else "unavailable")
+
+    def _revalidate_before_embedding_provider(self, *, _defer_final_read=False) -> str | None:
         try:
             self._runtime_scope.ensure_active()
         except Exception:
@@ -679,6 +718,7 @@ class _MemoryRecallContextController:
             plugin_source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
             participant=self._participant,
+            input_owner=self._input_owner,
         )
         if current.state is not _CurrentMemoryRecallState.READY:
             return (
@@ -699,17 +739,18 @@ class _MemoryRecallContextController:
             with self._lock:
                 self._mark_failure_locked("unavailable")
             return "unavailable"
-        final_grant = _inspect_current_memory_recall_authority(
-            app_home=self._app_home,
-            participant=current.participant,
-            runtime_snapshot=self._mounted_runtime.loading_result,
-        )
-        if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
-            return (
-                _OUTER_AUTHORITY_DENIED
-                if final_grant is _MemoryOperationAuthorityInspectionState.DENIED
-                else "unavailable"
+        if not _defer_final_read:
+            final_grant = _inspect_current_memory_recall_authority(
+                app_home=self._app_home,
+                participant=current.participant,
+                runtime_snapshot=self._mounted_runtime.loading_result,
             )
+            if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
+                return (
+                    _OUTER_AUTHORITY_DENIED
+                    if final_grant is _MemoryOperationAuthorityInspectionState.DENIED
+                    else "unavailable"
+                )
         with self._lock:
             if (
                 not self._active
@@ -761,26 +802,52 @@ def _inspect_current_participant(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryRecallParticipant,
+    input_owner=None,
 ) -> _CurrentMemoryRecallParticipant:
     try:
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise ValueError
+        if input_owner is not None:
+            from branespace.app.services.memory.operation_coordination.plans.participant_read import (
+                _MemoryParticipantRead,
+            )
+
+            if type(input_owner) is not _MemoryParticipantRead:
+                raise ValueError
+            state = input_owner.inspect(
+                participant,
+                home=app_home,
+                roots=plugin_source_roots,
+                runtime=mounted_runtime.loading_result_for_host(
+                    app_home=app_home, source_roots=plugin_source_roots
+                ),
+            )
+            _resolve_memory_recall_execution_profile(participant=participant)
+            if state is None:
+                return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.READY, participant)
+            return _CurrentMemoryRecallParticipant(
+                _CurrentMemoryRecallState.DENIED
+                if state == "authority_denied"
+                else _CurrentMemoryRecallState.UNAVAILABLE
+            )
+        authority = _MemoryAuthorityRead(
+            app_home=app_home,
+            runtime_snapshot=mounted_runtime.loading_result,
+            participant=participant,
+        )
         current = rederive_prepared_memory_recall_participant(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             runtime_snapshot=mounted_runtime.loading_result,
             prepared=participant,
+            _read_current_facts=authority.acquire,
         )
         _resolve_memory_recall_execution_profile(participant=current)
     except Exception:
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.UNAVAILABLE)
     if not _same_prepared_recall_participant(current, participant):
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.DENIED)
-    grant_state = _inspect_current_memory_recall_authority(
-        app_home=app_home,
-        participant=current,
-        runtime_snapshot=mounted_runtime.loading_result,
-    )
+    grant_state = authority.inspect(current)
     if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.DENIED)
     if grant_state is not _MemoryOperationAuthorityInspectionState.READY:

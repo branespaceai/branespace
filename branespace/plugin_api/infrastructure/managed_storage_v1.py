@@ -6,7 +6,8 @@ destinations and return ports without opening storage or resolving credentials.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from inspect import iscoroutinefunction
 
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
@@ -33,6 +34,12 @@ class ManagedCoreStorageContext(CoreStorageContext):
 
 @dataclass(frozen=True, slots=True)
 class ManagedCoreStorageServices:
+    """One retained factory result with the same mandatory closure as personal Core.
+
+    The host settles runtime and operator consumers before closing this owner.
+    Exact API digest admission rejects packages predating this lifecycle field.
+    """
+
     bootstrap: CoreStorageBootstrap
     runtime: ConversationStorageProvider
     operator: ConversationStorageProvider
@@ -41,6 +48,15 @@ class ManagedCoreStorageServices:
     restoration: ManagedStorageRestoration
     probe_initialization: Callable[[], None]
     location: str
+    close: Callable[[], None] = field(repr=False, compare=False)
+
+    def __post_init__(self):
+        if (
+            not callable(self.close)
+            or iscoroutinefunction(self.close)
+            or iscoroutinefunction(type(self.close).__call__)
+        ):
+            raise CoreStorageUnavailable("Managed storage lifecycle is unavailable.")
 
 
 ManagedCoreStorageFactory = Callable[[ManagedCoreStorageContext], ManagedCoreStorageServices]

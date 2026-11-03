@@ -12,7 +12,7 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
 )
 from branespace.app.services.artifacts import import_artifact
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path

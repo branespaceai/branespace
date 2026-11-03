@@ -295,6 +295,7 @@ class SequentialMemoryRecallSessionCustody(Protocol):
         delegation_scope_digest: str,
         binding_digest: str,
         worker_generation_id: str,
+        storage_phase=None,
     ) -> int: ...
 
 

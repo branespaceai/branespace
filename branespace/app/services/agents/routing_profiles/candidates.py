@@ -50,7 +50,7 @@ def resolve_routing_candidates(candidates, *, session):
                 AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE
                 if basic
                 else sequential_preset_execution_profile(record.document),
-                _conversation_companion(record, session.presets)
+                resolve_conversation_companion(record, session.presets)
                 if candidate.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
                 else None,
             )
@@ -58,7 +58,7 @@ def resolve_routing_candidates(candidates, *, session):
     return tuple(result)
 
 
-def _conversation_companion(agent, store):
+def resolve_conversation_companion(agent, store):
     """Match the ordinary Shell's conversation-authority companion selection.
 
     This does not select an inference destination: the Agent's saved model and

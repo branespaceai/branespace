@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import close_selected_storage, select_core_storage
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -27,7 +28,6 @@ from branespace.app.services.models.embedding_presets import (
     replace_model_embedding_target_preset,
     set_default_model_embedding_target_preset,
 )
-from branespace.app.services.models.embedding_presets.storage import select_embedding_preset_storage
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.model_embedding_target_presets.contracts import (
     ModelEmbeddingTargetPresetDefaultMutationProjection,
@@ -54,10 +54,28 @@ class AppModelEmbeddingTargetPresetEndpoint:
         runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
         storage_provider=None,
     ) -> None:
-        self._storage_provider = select_embedding_preset_storage(app_home, storage_provider)
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_snapshot = runtime_snapshot
+        self._owned_storage = None
+        if storage_provider is None:
+            self._owned_storage = select_core_storage(app_home)
+            try:
+                storage_provider = self._owned_storage.conversation_storage()
+            except BaseException as error:
+                close_selected_storage(self._owned_storage, error=error)
+                raise
+        self._storage_provider = storage_provider
+
+    def close(self):
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        close_selected_storage(self, error=error)
 
     def list_presets(
         self,

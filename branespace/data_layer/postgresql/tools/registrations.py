@@ -10,7 +10,6 @@ from __future__ import annotations
 import uuid
 from contextlib import contextmanager, nullcontext
 
-from psycopg import Error
 from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
@@ -18,6 +17,7 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
+from branespace.data_layer.postgresql.tools.authorization_graph import read_registration_graph
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
@@ -54,6 +54,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     REGISTRATION_PUBLISHED_EVENT,
     REGISTRATION_RETIRED_EVENT,
     publication_event,
+    registration_head,
+    registration_publication,
     replay_registration_event,
     retirement_event,
 )
@@ -94,8 +96,13 @@ class PostgreSQLAuthorizationRegistrationStore:
             event = self._publication(registration_id)
             if event is None:
                 return None
-            _, records, _ = self._checked_slot(event.payload["slot_digest"])
-            return records[registration_id][0]
+            _, record = registration_publication(event.payload)
+            self._require_actor(record, event.actor_id)
+            graph = read_registration_graph(
+                self, {registration_id: (record, event)}, "registration_id"
+            )
+            self._require_graph(record, event, graph=graph)
+            return record
 
     def publish(self, *, scope, expected, registration, actor_id):
         """Idempotency returns historical metadata; it never makes a retired record current."""
@@ -158,6 +165,116 @@ class PostgreSQLAuthorizationRegistrationStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        observations = getattr(self._transactions, "observations", None)
+        if (
+            observations is not None
+            and self._transactions._connection is self._connection
+            and type(self) is PostgreSQLAuthorizationRegistrationStore
+            and not any(
+                name in vars(self)
+                for name in (
+                    "_lineage",
+                    "_require_graph",
+                    "_publication",
+                    "_head",
+                    "_read_checked_slot",
+                )
+            )
+            and all(
+                type(participant) is expected_type
+                and vars(participant)
+                == {"_connection": self._connection, "_transactions": self._transactions}
+                for participant, expected_type in (
+                    (self._branes, PostgreSQLBraneStore),
+                    (self._relations, PostgreSQLRelationStore),
+                    (self._events, PostgreSQLEventStore),
+                )
+            )
+        ):
+            return observations.read(
+                (PostgreSQLAuthorizationRegistrationStore, slot_digest),
+                lambda: self._read_checked_slot(slot_digest),
+            )
+        return self._read_checked_slot(slot_digest)
+
+    def audit(self, slot_digest):
+        """Explicit full historical integrity check, separate from current-state reads."""
+        with self._snapshot():
+            return self._audit_slot(slot_digest)[0]
+
+    def _head(self, slot_digest):
+        rows = self._connection.execute(
+            "SELECT * FROM events WHERE oauth_slot_digest = %s "
+            "AND event_type IN (%s, %s) ORDER BY sequence DESC LIMIT 3",
+            (slot_digest, *REGISTRATION_EVENTS),
+        ).fetchall()
+        return tuple(_event(row) for row in rows)
+
+    def _read_checked_slot(self, slot_digest):
+        heads = self._head(slot_digest)
+        row = self._connection.execute(
+            "SELECT slot_digest, revision, registration_id, record_digest, last_event_id "
+            "FROM external_authorization_registration_slots WHERE slot_digest = %s",
+            (slot_digest,),
+        ).fetchone()
+        if not heads:
+            if row is not None:
+                raise RegistrationPersistenceUnavailable
+            return ExternalRegistrationSlot(slot_digest), {}, None
+        head = heads[0]
+        if head.source != REGISTRATION_EVENT_SOURCE:
+            raise RegistrationPersistenceUnavailable
+        slot, record = registration_head(
+            head.event_type,
+            head.payload,
+            None if len(heads) < 2 else (heads[1].event_type, heads[1].payload),
+        )
+        previous = ExternalRegistrationSlot(slot_digest)
+        if len(heads) > 1:
+            prior = heads[1]
+            if prior.source != REGISTRATION_EVENT_SOURCE:
+                raise RegistrationPersistenceUnavailable
+            previous, prior_record = registration_head(
+                prior.event_type,
+                prior.payload,
+                None if len(heads) < 3 else (heads[2].event_type, heads[2].payload),
+            )
+            if prior_record is not None:
+                self._require_actor(prior_record, prior.actor_id)
+            else:
+                if prior.actor_id != "local.node.operator" or len(heads) < 3:
+                    raise RegistrationPersistenceUnavailable
+                before_prior = heads[2]
+                if before_prior.source != REGISTRATION_EVENT_SOURCE:
+                    raise RegistrationPersistenceUnavailable
+                self._require_actor(
+                    registration_publication(before_prior.payload)[1], before_prior.actor_id
+                )
+        try:
+            observed = replay_registration_event(previous, head.event_type, head.payload)
+        except ExternalRegistrationConflict:
+            raise RegistrationPersistenceUnavailable from None
+        if observed != (slot, record):
+            raise RegistrationPersistenceUnavailable
+        if row is None or tuple(row.values()) != self._pointer(slot, head.id):
+            raise RegistrationPersistenceUnavailable
+        publication = head
+        if record is None:
+            if head.actor_id != "local.node.operator" or len(heads) < 2:
+                raise RegistrationPersistenceUnavailable
+            publication = heads[1]
+            _, record = registration_publication(publication.payload)
+        if publication.source != REGISTRATION_EVENT_SOURCE:
+            raise RegistrationPersistenceUnavailable
+        self._require_actor(record, publication.actor_id)
+        if self._publication(record.payload["registration_id"]) != publication:
+            raise RegistrationPersistenceUnavailable
+        records = {record.payload["registration_id"]: (record, publication)}
+        graph = read_registration_graph(self, records, "registration_id")
+        self._require_graph(record, publication, graph=graph)
+        return slot, records, head
+
+    def _audit_slot(self, slot_digest):
         slot, records, last = self._lineage(slot_digest)
         row = self._connection.execute(
             "SELECT slot_digest, revision, registration_id, record_digest, last_event_id "
@@ -169,8 +286,9 @@ class PostgreSQLAuthorizationRegistrationStore:
                 raise RegistrationPersistenceUnavailable
         elif row is None or tuple(row.values()) != self._pointer(slot, last.id):
             raise RegistrationPersistenceUnavailable
+        graph = read_registration_graph(self, records, "registration_id") if records else None
         for registration, event in records.values():
-            self._require_graph(registration, event)
+            self._require_graph(registration, event, graph=graph)
         return slot, records, last
 
     def _lineage(self, slot_digest):
@@ -200,9 +318,8 @@ class PostgreSQLAuthorizationRegistrationStore:
 
     def _publication(self, registration_id):
         rows = self._connection.execute(
-            "SELECT * FROM events WHERE event_type = %s "
-            "AND (payload_json::jsonb ->> 'registration_id') COLLATE \"C\" = %s ORDER BY sequence LIMIT 2",
-            (REGISTRATION_PUBLISHED_EVENT, registration_id),
+            "SELECT * FROM events WHERE oauth_registration_id = %s ORDER BY sequence LIMIT 2",
+            (registration_id,),
         ).fetchall()
         if len(rows) > 1:
             raise RegistrationPersistenceUnavailable
@@ -210,6 +327,8 @@ class PostgreSQLAuthorizationRegistrationStore:
             return None
         event = _event(rows[0])
         if event.source != REGISTRATION_EVENT_SOURCE:
+            raise RegistrationPersistenceUnavailable
+        if event.event_type != REGISTRATION_PUBLISHED_EVENT:
             raise RegistrationPersistenceUnavailable
         return event
 
@@ -260,9 +379,10 @@ class PostgreSQLAuthorizationRegistrationStore:
         )
         self._require_graph(registration, event)
 
-    def _require_graph(self, registration, event):
+    def _require_graph(self, registration, event, *, graph=None):
+        branes, relations = (self._branes, self._relations) if graph is None else (graph, graph)
         identity = registration.payload["registration_id"]
-        brane = self._branes.get_brane(identity)
+        brane = branes.get_brane(identity)
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
             event.id,
@@ -271,17 +391,17 @@ class PostgreSQLAuthorizationRegistrationStore:
         relation_id, participants = self._relation(registration)
         related = tuple(
             item
-            for item in self._relations.list_relations_for_brane(identity)
+            for item in relations.list_relations_for_brane(identity)
             if item.relation_type == OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION
         )
         if participants is None:
             if related:
                 raise RegistrationPersistenceUnavailable
             return
-        source = self._branes.get_brane(participants[1].target_id)
+        source = branes.get_brane(participants[1].target_id)
         if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
             raise RegistrationPersistenceUnavailable
-        relation = self._relations.get_relation(relation_id)
+        relation = relations.get_relation(relation_id)
         if (
             relation is None
             or related != (relation,)
@@ -375,7 +495,12 @@ class PostgreSQLAuthorizationRegistrationStore:
                     self._connection.execute(
                         "RELEASE SAVEPOINT authorization_registration_mutation"
                     )
-                except Error:
+                except BaseException:
+                    from branespace.data_layer.postgresql.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
                     raise TransactionRollbackOutcomeUnknownError(
                         "registration_rollback_unknown"
                     ) from None

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from threading import RLock, get_ident
-from typing import Any, NoReturn
+from typing import Any
 
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
@@ -22,9 +22,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
     SequentialComputerOperationApprovalOwnerIdentity,
     SequentialComputerOperationApprovalUnavailable,
     SequentialComputerOperationDelegationExpired,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleUnavailable,
@@ -45,33 +42,22 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SequentialRunDelegationState,
     expire_sequential_run_delegation_at_access,
 )
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SequentialRunComputerOperationRecord,
-    SequentialRunComputerOperationState,
-)
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalInvalidationCode,
     SequentialComputerOperationApprovalState,
     invalidate_sequential_computer_operation_approval,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.computer.resources.computer_resources import (
-    ComputerExecutionResponse,
-)
 from branespace.kernel.domain.computer.resources.execution_limits_policies import (
     revalidate_computer_execution_request_against_limits,
 )
 from branespace.kernel.domain.extensions.runtime import Move
-from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
 
 from .contracts import (
-    SEQUENTIAL_COMPUTER_CALLBACK_RESULT_MAX_CANONICAL_BYTES,
-    SEQUENTIAL_COMPUTER_CALLBACK_RESULT_SCHEMA_ID,
     SequentialComputerCallbackIdentity,
     SequentialComputerCallbackPersistence,
     SequentialComputerCallbackUnavailable,
@@ -82,6 +68,7 @@ from .contracts import (
     require_delegation_matches_identity,
     validate_run_delegated_request,
 )
+from .delivery import SequentialComputerDeferredResult as SequentialComputerDeferredResult
 from .facts import (
     SequentialComputerMoveFacts,
 )
@@ -109,116 +96,6 @@ from .validation import (
 from .validation import (
     utc_timestamp as _utc_timestamp,
 )
-
-
-class SequentialComputerDeferredResult:
-    """One-use response custody materialized only under delivery currentness."""
-
-    __slots__ = (
-        "_delegation",
-        "_operation",
-        "_owner_thread_id",
-        "_persistence",
-        "_response",
-        "_used",
-        "_delivery_observer",
-    )
-
-    def __init__(
-        self,
-        *,
-        persistence: SequentialComputerCallbackPersistence,
-        delegation: SequentialRunDelegation,
-        operation: SequentialRunComputerOperationRecord,
-        response: ComputerExecutionResponse,
-    ) -> None:
-        if (
-            type(persistence) is not SequentialComputerCallbackPersistence
-            or type(delegation) is not SequentialRunDelegation
-            or type(operation) is not SequentialRunComputerOperationRecord
-            or operation.state is not SequentialRunComputerOperationState.TERMINAL_RECORDED
-            or type(response) is not ComputerExecutionResponse
-            or operation.provider_outcome != response.outcome
-            or operation.payload["delegation_id"] != delegation.delegation_id
-            or operation.payload["delegation_scope_digest"] != delegation.delegation_scope_digest
-        ):
-            raise TypeError("sequential computer delivery custody is invalid.")
-        self._persistence = persistence
-        self._delegation = delegation
-        self._operation = operation
-        self._response = response
-        self._owner_thread_id = get_ident()
-        self._used = False
-        self._delivery_observer = None
-
-    def observe_delivery(self, observer):
-        if self._used or self._delivery_observer is not None or not callable(observer):
-            raise RuntimeError("Computer delivery observer is unavailable.")
-        self._delivery_observer = observer
-
-    def materialize_for_callback_delivery(self) -> Mapping[str, Any]:
-        """Strictly reread T2 facts and create the sole worker-visible copy."""
-
-        if get_ident() != self._owner_thread_id or self._used:
-            raise RuntimeError("sequential computer result custody is unavailable.")
-        self._used = True
-        operation = self._persistence.operations.get_operation(self._operation.operation_id)
-        delegation = self._persistence.delegations.get(self._delegation.delegation_id)
-        if operation != self._operation or delegation != self._delegation:
-            raise RuntimeError("sequential computer result currentness is unavailable.")
-        allowance_ordinal = operation.payload["allowance_ordinal"]
-        allowance_total = delegation.scope.allowance_total
-        allowance_remaining = allowance_total - allowance_ordinal
-        if (
-            delegation.active_operation_id is not None
-            or delegation.allowance_reserved != allowance_ordinal
-            or delegation.next_allowance_ordinal != allowance_ordinal + 1
-            or allowance_remaining < 0
-            or delegation.state
-            not in {
-                SequentialRunDelegationState.ACTIVE,
-                SequentialRunDelegationState.EXHAUSTED,
-                SequentialRunDelegationState.EXPIRED,
-            }
-            or (delegation.state is SequentialRunDelegationState.EXHAUSTED)
-            != (allowance_remaining == 0)
-        ):
-            raise RuntimeError("sequential computer delivery allowance is invalid.")
-        value = freeze_json_like(
-            {
-                "schema_id": SEQUENTIAL_COMPUTER_CALLBACK_RESULT_SCHEMA_ID,
-                "schema_version": 1,
-                "allowance_ordinal": allowance_ordinal,
-                "allowance_remaining": allowance_remaining,
-                "delegation_state": delegation.state.value,
-                "response": self._response.payload,
-            }
-        )
-        if len(canonical_json_bytes(value)) > (
-            SEQUENTIAL_COMPUTER_CALLBACK_RESULT_MAX_CANONICAL_BYTES
-        ):
-            raise RuntimeError("sequential computer callback result exceeds its limit.")
-        if self._delivery_observer is not None:
-            self._delivery_observer(value)
-            self._delivery_observer = None
-        return value
-
-    def __repr__(self) -> str:
-        return "<SequentialComputerDeferredResult redacted>"
-
-    def __copy__(self) -> NoReturn:
-        raise TypeError("sequential computer delivery custody is noncopyable.")
-
-    def __deepcopy__(self, memo: object) -> NoReturn:
-        del memo
-        raise TypeError("sequential computer delivery custody is noncopyable.")
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError("sequential computer delivery custody is nonserializable.")
-
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
-        del protocol
-        raise TypeError("sequential computer delivery custody is nonserializable.")
 
 
 class SequentialAgentComputerCallback:
@@ -732,7 +609,8 @@ class SequentialAgentComputerCallback:
         *,
         approval_custody: SequentialComputerOperationApprovalCustody | None = None,
     ) -> SequentialRunDelegation:
-        current = self._persistence.delegations.get(self._identity.delegation_id)
+        with self._persistence.read("computer_delegation_at_access") as persistence:
+            current = persistence.delegations.get(self._identity.delegation_id)
         if current is None:
             raise SequentialComputerCallbackUnavailable(
                 "binding_changed", "binding_or_authority_changed"
@@ -784,17 +662,18 @@ class SequentialAgentComputerCallback:
             expected_revision=current.revision,
             observed_at=observed_at,
         )
-        scope = None
+        scope = phase = None
         terminal_approval: SequentialComputerOperationApproval | None = None
         try:
-            with runtime_currentness_transaction(self._persistence.transactions) as scope:
+            with self._persistence.write("computer_delegation_expiry") as (phase, scope, persistence):
                 terminal_approval = self._invalidate_pending_approval_for_expiry(
                     scope=scope,
+                    persistence=persistence,
                     current=current,
                     approval_custody=approval_custody,
                     transitioned_at=observed_at,
                 )
-                persisted = self._persistence.delegations.compare_and_set(
+                persisted = persistence.delegations.compare_and_set(
                     scope=scope,
                     expected_revision=current.revision,
                     expected_state=current.state,
@@ -808,7 +687,7 @@ class SequentialAgentComputerCallback:
             ) from exc
         except Exception as exc:
             try:
-                self._persistence.transactions.require_rolled_back(scope)
+                self._persistence.require_rolled_back(phase, scope)
             except Exception as rollback_error:
                 raise SequentialMoveOutcomeUnknown(
                     "sequential computer expiry outcome is uncertain."
@@ -816,26 +695,35 @@ class SequentialAgentComputerCallback:
             raise SequentialComputerCallbackUnavailable(
                 "unavailable", "binding_or_authority_changed"
             ) from exc
-        if self._persistence.delegations.get(current.delegation_id) != replacement:
-            raise SequentialMoveOutcomeUnknown("sequential computer expiry readback is uncertain.")
-        if terminal_approval is not None and (
-            self._persistence.approvals.get_by_id(terminal_approval.approval_id)
-            != terminal_approval
-        ):
+        try:
+            with self._persistence.read("computer_delegation_expiry_readback") as persistence:
+                if persistence.delegations.get(current.delegation_id) != replacement:
+                    raise SequentialMoveOutcomeUnknown("sequential computer expiry readback is uncertain.")
+                if terminal_approval is not None and (
+                    persistence.approvals.get_by_id(terminal_approval.approval_id)
+                    != terminal_approval
+                ):
+                    raise SequentialMoveOutcomeUnknown(
+                        "sequential computer approval expiry readback is uncertain."
+                    )
+        except SequentialMoveOutcomeUnknown:
+            raise
+        except Exception as exc:
             raise SequentialMoveOutcomeUnknown(
-                "sequential computer approval expiry readback is uncertain."
-            )
+                "sequential computer expiry readback is uncertain."
+            ) from exc
         return replacement
 
     def _invalidate_pending_approval_for_expiry(
         self,
         *,
         scope: TransactionScope,
+        persistence,
         current: SequentialRunDelegation,
         approval_custody: SequentialComputerOperationApprovalCustody | None,
         transitioned_at: str,
     ) -> SequentialComputerOperationApproval | None:
-        pending = self._persistence.approvals.get_nonterminal_for_run(self._identity.run_id)
+        pending = persistence.approvals.get_nonterminal_for_run(self._identity.run_id)
         if pending is None:
             if approval_custody is not None:
                 raise ValueError("approved computer operation disappeared before expiry.")
@@ -868,7 +756,7 @@ class SequentialAgentComputerCallback:
             ),
             transitioned_at=transitioned_at,
         )
-        persisted = self._persistence.approvals.compare_and_set(
+        persisted = persistence.approvals.compare_and_set(
             scope=scope,
             expected=pending,
             replacement=replacement,

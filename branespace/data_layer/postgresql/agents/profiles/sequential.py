@@ -96,6 +96,9 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
         ).fetchone()
         if row is None:
             return None
+        return self._projection_from_row(row)
+
+    def _projection_from_row(self, row, *, binding_rows=None):
         constructor = _DOCUMENT_TYPES.get(row["family"])
         if constructor is None:
             raise SequentialAgentRunCompositionPresetValidationError(
@@ -113,7 +116,7 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
         }:
             values["computer_selection_id"] = ComputerSelectionId(row["computer_selection_id"])
         if constructor is SequentialAgentRunFunctionToolPresetDocument:
-            values["function_tool_bindings"] = self._bindings(row)
+            values["function_tool_bindings"] = self._bindings(row, binding_rows=binding_rows)
             values["execution_profile"] = row["function_tool_execution_profile"]
         return SequentialAgentRunCompositionPresetRecord(
             preset_id=row["preset_id"],
@@ -137,11 +140,13 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
             )
         return record
 
-    def _bindings(self, row):
-        rows = self._connection.execute(
-            "SELECT * FROM agent_run_function_tool_preset_bindings WHERE preset_id=%s ORDER BY ordinal LIMIT 33",
-            (row["preset_id"],),
-        ).fetchall()
+    def _bindings(self, row, *, binding_rows=None):
+        rows = binding_rows
+        if rows is None:
+            rows = self._connection.execute(
+                "SELECT * FROM agent_run_function_tool_preset_bindings WHERE preset_id=%s ORDER BY ordinal LIMIT 33",
+                (row["preset_id"],),
+            ).fetchall()
         bindings = []
         for child in rows:
             binding = SavedToolBinding(

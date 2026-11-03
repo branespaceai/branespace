@@ -74,7 +74,9 @@ class SQLiteScheduleStore:
             self._connection.execute("RELEASE scheduled_definition")
 
     def _snapshot(self):
-        return nullcontext() if self.db.in_transaction else sqlite_read_snapshot(self.db)
+        return nullcontext() if self.db.in_transaction else sqlite_read_snapshot(
+            self.db, transactions=self._transactions
+        )
 
     def _writer(self, scope):
         if self._transactions is not None:
@@ -92,6 +94,22 @@ class SQLiteScheduleStore:
         ):
             raise ScheduleConflict("Schedule canonical authority is invalid.")
         return event
+
+    def read_claim_facts(self, request, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_reads import read_claim
+
+        return read_claim(self, request, scope=scope, engine="sqlite")
+
+    def apply_claim(self, facts, plan, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_writes import apply_claim
+
+        return apply_claim(self, facts, plan, scope=scope, engine="sqlite")
+
+    def read_collection(self, request):
+        from branespace.data_layer.agent_custody.scheduling.collection import read_collection
+
+        with self._snapshot():
+            return read_collection(self, request, "sqlite")
 
     def definition(self, definition_id):
         identity(definition_id)
@@ -208,10 +226,9 @@ class SQLiteScheduleStore:
         with self._snapshot():
             row = self.db.execute(f"SELECT * FROM {table} WHERE {key} = ?", (value_id,)).fetchone()
             latest = self.db.execute(
-                f"""SELECT id FROM events WHERE event_type = ?
-                AND json_extract(payload_json, '$.{key}') = ?
-                ORDER BY sequence DESC LIMIT 1""",
-                (SOURCE + "." + kind, value_id),
+                """SELECT latest_event_id AS id FROM scheduled_current_events
+                WHERE kind=? AND record_key=json_quote(?)""",
+                (kind, value_id),
             ).fetchone()
             brane = self._branes.get_brane(value_id)
             if row is None and latest is None and brane is None:
@@ -270,27 +287,31 @@ class SQLiteScheduleStore:
             else (key, order_key, "state")
         )
         columns = ", ".join(
-            f"json_extract(payload_json, '$.{field}') AS {field}" for field in fields
+            f"record_id AS {field}"
+            if field == key
+            else f"ordering AS {field}"
+            if field == order_key
+            else field
+            for field in fields
         )
-        query = f"""WITH ranked AS (
-            SELECT {columns},
-                ROW_NUMBER() OVER (PARTITION BY json_extract(payload_json, '$.{key}')
-                    ORDER BY sequence DESC) AS rank
-            FROM events WHERE event_type = ?
+        query = f"""WITH canonical AS (
+            SELECT {columns} FROM scheduled_current_events WHERE kind=?
         ), candidates AS (
-            SELECT {", ".join(fields)} FROM ranked WHERE rank = 1
-            UNION SELECT {", ".join(fields)} FROM {table}
+            SELECT {", ".join(fields)} FROM canonical WHERE {predicate}
+            UNION SELECT {", ".join(fields)} FROM {table} WHERE {predicate}
         ) SELECT {key} AS identity, MIN({order_key}) AS ordering FROM candidates
-        WHERE {predicate} GROUP BY {key}
+        GROUP BY {key}
         ORDER BY ordering {direction} NULLS FIRST, {key}"""
-        values = (SOURCE + "." + kind, *args)
+        values = (kind, *args, *args)
         if limit is not None:
             query += " LIMIT ?"
             values += (limit,)
         with closing(self.db.execute(query, values)) as cursor:
             yield from cursor
 
-    def list(self):
+    def list(self, *, due_at=None):
+        if due_at is not None:
+            utc_time(due_at)
         with self._snapshot():
             rows = tuple(
                 self._inventory(
@@ -298,8 +319,10 @@ class SQLiteScheduleStore:
                     key="schedule_id",
                     table="scheduled_tasks",
                     order_key="next_at",
-                    predicate="state != 'deleted'",
-                    args=(),
+                    predicate=(
+                        "state != 'deleted'" if due_at is None else "state='active' AND next_at<=?"
+                    ),
+                    args=() if due_at is None else (due_at,),
                     limit=MAX_SCHEDULES + 1,
                 )
             )

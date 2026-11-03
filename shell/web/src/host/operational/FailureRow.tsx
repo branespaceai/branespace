@@ -1,4 +1,4 @@
-import { Button } from "@brane-uikit";
+import { Badge, Button } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId } from "solid-js";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations } from "../../bridge/operational/types";
 import { FailureHistory, formatObservationTime } from "./FailureHistory";
@@ -11,28 +11,27 @@ export function FailureRow(props: {
   busy: boolean;
   requesting: boolean;
   message: string | undefined;
+  dismissed: boolean;
   onAction(action: OperationalAction): void;
   onCheckRecovery(): void;
+  onDismiss(): void;
+  onRestore(): void;
 }) {
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const [confirmRebuild, setConfirmRebuild] = createSignal<OperationalAction>();
   const historyId = `operational-history-${createUniqueId()}`;
   return (
-    <article class="operational-failure" data-operational-failure={props.failure.id}>
-      <header>
-        <h5>{props.failure.title}</h5>
-        <Show when={props.failure.status === "outcome_unknown"}>
-          <span class="operational-failure__state">Outcome unconfirmed</span>
-        </Show>
-      </header>
-      <p>{props.failure.detail}</p>
-      <dl class="operational-failure__details">
-        <div><dt>Plugin</dt><dd>{props.failure.pluginId}</dd></div>
-        <div><dt>Operation</dt><dd>{props.failure.operation}</dd></div>
-        <div><dt>Scope</dt><dd>{props.failure.scopeLabel}</dd></div>
-        <div><dt>First observed</dt><dd><time dateTime={props.failure.firstObservedAt}>{formatObservationTime(props.failure.firstObservedAt)}</time></dd></div>
-        <div><dt>Last changed</dt><dd><time dateTime={props.failure.lastObservedAt}>{formatObservationTime(props.failure.lastObservedAt)}</time></dd></div>
-      </dl>
+    <>
+    <tr class="operational-failure" data-operational-failure={props.failure.id} data-dismissed={props.dismissed || undefined}>
+      <th scope="row"><strong>{props.failure.title}</strong><p>{props.failure.detail}</p>
+        <small>Scope: {props.failure.scopeLabel}</small></th>
+      <td><code>{props.failure.pluginId}</code><p>{props.failure.operation}</p></td>
+      <td><Badge class="br-badge" data-tone={props.failure.status === "resolved" ? "success" : "warning"}>
+        {props.failure.status === "outcome_unknown" ? "Outcome unconfirmed" : props.failure.status === "recovering" ? "Recovering" : props.failure.status === "resolved" ? "Resolved" : "Needs attention"}
+      </Badge><Show when={props.dismissed}><small>Dismissed in this tab</small></Show></td>
+      <td><time dateTime={props.failure.lastObservedAt}>{formatObservationTime(props.failure.lastObservedAt)}</time>
+        <small>First observed <time dateTime={props.failure.firstObservedAt}>{formatObservationTime(props.failure.firstObservedAt)}</time></small></td>
+      <td>
       <Show when={props.busy || props.failure.status === "recovering"}>
         <p role="status">Recovery requested. Its outcome has not yet been confirmed.</p>
       </Show>
@@ -58,18 +57,24 @@ export function FailureRow(props: {
             </Show>
           </span>
         )}</For>
-        <Button variant="quiet"
+        <Button variant="secondary"
           type="button"
-          class="system-action system-action--quiet"
+          class="system-action"
           aria-expanded={historyOpen()}
           aria-controls={historyId}
           disabled={props.operations === undefined}
           onClick={() => setHistoryOpen((value) => !value)}
         >{historyOpen() ? "Hide history" : "View history"}</Button>
+        <Button variant="secondary" type="button" class="system-action"
+          aria-label={`${props.dismissed ? "Restore" : "Dismiss"} warning: ${props.failure.title}`}
+          onClick={() => props.dismissed ? props.onRestore() : props.onDismiss()}
+        >{props.dismissed ? "Restore warning" : "Dismiss"}</Button>
       </div>
-      <Show when={historyOpen() && props.operations}>{(operations) => (
-        <div id={historyId}><FailureHistory id={props.failure.id} operations={operations()} /></div>
-      )}</Show>
+      </td>
+    </tr>
+    <Show when={historyOpen() && props.operations}>{(operations) => (
+      <tr class="operational-failure-history"><td colSpan={5} id={historyId}><FailureHistory id={props.failure.id} operations={operations()} /></td></tr>
+    )}</Show>
       <Show when={confirmRebuild()}>{action => (
         <SystemAgendaDialog title="Rebuild unfinished index?" size="small"
           description="Discard the unfinished index and allow indexing to start again."
@@ -86,6 +91,6 @@ export function FailureRow(props: {
           </div>
         </SystemAgendaDialog>
       )}</Show>
-    </article>
+    </>
   );
 }

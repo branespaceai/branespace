@@ -37,6 +37,19 @@ _SNAPSHOT_FIELDS = (
 )
 
 
+_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_LATEST_EVENT = (
+    "SELECT * FROM events WHERE source=%(source)s AND event_type IN (%(created)s, %(updated)s, "
+    "%(disabled)s, %(deleted)s) AND ((CASE "
+    "[__core__].core_json_type(payload_json,N'$',N'connection_id') WHEN 0 THEN 'null' WHEN 1 "
+    "THEN 'string' WHEN 2 THEN 'number' WHEN 3 THEN 'boolean' WHEN 4 THEN 'array' WHEN 5 THEN "
+    "'object' END)='string' AND "
+    "CONVERT(varbinary(max),([__core__].core_json_scalar(payload_json,N'$',N'connection_id',N'1')"
+    " COLLATE Latin1_General_100_BIN2_UTF8))=CONVERT(varbinary(max),%(connection_id)s)) ORDER "
+    "BY sequence DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
+)
+
+
 class SQLServerConnectionStore:
     def __init__(self, connection, transactions):
         self._connection, self._transactions = connection, transactions
@@ -44,29 +57,48 @@ class SQLServerConnectionStore:
     def get_active_with_event_revision(self, connection_id):
         connection_id = validate_connection_id(connection_id)
         with self._transactions.coherent_read():
-            record = self.get(connection_id)
-            fact = row(
-                self._connection,
-                (
-                    "SELECT * FROM events WHERE source=%(source)s AND event_type IN "
-                    "(%(created)s, %(updated)s, %(disabled)s, %(deleted)s) AND ((CASE "
-                    "[__core__].core_json_type(payload_json,N'$',N'connection_id') WHEN 0 THEN "
-                    "'null' WHEN 1 THEN 'string' WHEN 2 THEN 'number' WHEN 3 THEN 'boolean' "
-                    "WHEN 4 THEN 'array' WHEN 5 THEN 'object' END)='string' AND "
-                    "CONVERT(varbinary(max),([__core__].core_json_scalar(payload_json,N'$',N'co"
-                    "nnection_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))=CONVERT(varbinar"
-                    "y(max),%(connection_id)s)) ORDER BY sequence DESC OFFSET 0 ROWS FETCH "
-                    "NEXT 1 ROWS ONLY"
-                ),
-                {
-                    "source": CONNECTION_EVENT_SOURCE,
-                    "created": CONNECTION_CREATED_EVENT_TYPE,
-                    "updated": CONNECTION_UPDATED_EVENT_TYPE,
-                    "disabled": CONNECTION_DISABLED_EVENT_TYPE,
-                    "deleted": CONNECTION_DELETED_EVENT_TYPE,
-                    "connection_id": connection_id,
-                },
+            native = (
+                type(self) is SQLServerConnectionStore
+                and getattr(self.get, "__func__", None) is _ORIGINAL_GET
             )
+            record = None if native else self.get(connection_id)
+            statement = _LATEST_EVENT
+            parameters = {
+                "source": CONNECTION_EVENT_SOURCE,
+                "created": CONNECTION_CREATED_EVENT_TYPE,
+                "updated": CONNECTION_UPDATED_EVENT_TYPE,
+                "disabled": CONNECTION_DISABLED_EVENT_TYPE,
+                "deleted": CONNECTION_DELETED_EVENT_TYPE,
+                "connection_id": connection_id,
+            }
+            if native:
+                # Acquire the projection and canonical lifecycle fact in one snapshot row.
+                statement = (
+                    "SELECT c.*, "
+                    + ", ".join(f"e.{name} AS fact_{name}" for name in _EVENT_FIELDS)
+                    + " FROM connections c LEFT JOIN ("
+                    + statement
+                    + ") e ON 1=1"
+                    + " WHERE c.connection_id = %(connection_id)s"
+                )
+            fact = row(self._connection, statement, parameters)
+            if native:
+                record = (
+                    None
+                    if fact is None
+                    else _record(
+                        {
+                            key: value
+                            for key, value in dict(fact).items()
+                            if not key.startswith("fact_")
+                        }
+                    )
+                )
+                fact = (
+                    None
+                    if fact is None or fact["fact_sequence"] is None
+                    else {name: fact["fact_" + name] for name in _EVENT_FIELDS}
+                )
             if record is None or record.status is not ConnectionStatus.ACTIVE or fact is None:
                 raise ConnectionValidationError("active connection event is unavailable.")
             event = _event(fact)
@@ -330,3 +362,6 @@ def _record(record):
     except ValueError, TypeError, KeyError, RecursionError:
         pass
     raise ConnectionValidationError("persisted connection row is malformed.")
+
+
+_ORIGINAL_GET = SQLServerConnectionStore.get

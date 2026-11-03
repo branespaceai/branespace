@@ -684,6 +684,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 raise _unavailable()
             facts = read_agent_run_facts(
                 app_home=app_home,
+                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 job_id=lifecycle.job_id,
             )
             if not agent_run_terminal_readback_matches(

@@ -1,6 +1,7 @@
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { startRequestDeadline } from "../../../../bridge/transport/apiClient";
 import {
-  TEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS,
+  TEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS, FunctionToolOptionsReadError,
   type AgentToolSelection, type FunctionToolExecutionProfile, type FunctionToolOptions,
 } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
@@ -82,7 +83,7 @@ export function AgentToolsFields(props: {
       item.option.sourceClass === "remote_mcp" && item.option.sourceId === catalog.sourceId &&
       (item.option.connectionId === null || item.option.connectionId === catalog.connectionId)));
     const active = (read = new AbortController());
-    const timer = window.setTimeout(() => active.abort(), 8_000);
+    let clearDeadline = startRequestDeadline(active, 8_000);
     setLoading(true); setExpires(0); setError(undefined);
     try {
       const choices = await operations.listFunctionToolCompositionOptions({
@@ -94,6 +95,9 @@ export function AgentToolsFields(props: {
         setError("The selected engine or model does not support these tools and conversation inputs. Choose a compatible engine and model in Agent & model.");
         return;
       }
+      // Each read gets its own deadline; model discovery must not consume the tool list's time.
+      clearDeadline();
+      clearDeadline = startRequestDeadline(active, 8_000);
       const result = await operations.listFunctionToolOptions({
         executionProfile: profile(), modelProviderId: props.modelProviderId, modelId: props.modelId,
         presetId: props.presetId, presetRevision: props.presetRevision,
@@ -107,10 +111,14 @@ export function AgentToolsFields(props: {
       setOptions(result); setExpires(Date.now() + result.expiresInSeconds * 1_000); setNow(Date.now());
       setSelected((items) => reconcileFunctionToolSelection(items, result.options));
       return true;
-    } catch {
-      if (read === active) setError("Tool options could not be loaded. Check the selected model and connections, then try again.");
+    } catch (failure) {
+      if (read === active) setError(active.signal.aborted
+        ? "Loading tool options timed out. Try again."
+        : failure instanceof FunctionToolOptionsReadError
+        ? "A selected connection’s tool list has expired or changed. Load that connection’s tools below, then review your selections."
+        : "Tool options could not be loaded. Check the selected model and connections, then try again.");
     } finally {
-      window.clearTimeout(timer);
+      clearDeadline();
       if (read === active) {
         if (active.signal.aborted && !error()) setError("Loading tool options timed out. Try again.");
         read = undefined; setLoading(false);

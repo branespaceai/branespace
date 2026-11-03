@@ -829,3 +829,20 @@ def _static_profile_identity(value: object, fields: tuple[str, ...]) -> tuple[st
             return None
         identity.append(field_value)
     return tuple(identity)
+
+def _runtime_publications(custodies):
+    from branespace.app.services.models.embedding.currentness import (
+        _ProfileScopedModelEmbeddingRouteCurrentness,
+    )
+
+    publications = []
+    for custody in custodies:
+        admission = custody.admission
+        published = admission.provider_currentness._published
+        publications.append(None if published is None else published[0])
+        for seal in admission.embedding_currentness:
+            if type(seal._route) is not _ProfileScopedModelEmbeddingRouteCurrentness:
+                raise _plan_unavailable()
+            publications.append(seal._route._publication)
+    return tuple(publications)
+

@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Thread, get_ident
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,6 +15,7 @@ from branespace.app.services.agents.tools.preparation.changes import (
     ProfilePreparationChangesUnavailable,
     ProfilePreparationChangeTracker,
 )
+from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events import profile_preparation_changes as changes
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -358,13 +359,13 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                 uri=True,
                 isolation_level=None,
                 factory=CommitAfterFirstEventRead,
-                **options,
+                check_same_thread=options.get("check_same_thread", True),
             )
             connection.row_factory = sqlite3.Row
             return connection
 
         tracker = self.new_tracker()
-        with patch.object(changes, "connect_readonly_database", readonly):
+        with patch.object(manager, "connect_readonly_database", readonly):
             first = tracker.changes_since(cursor)
         self.assertEqual(committed, [True])
         self.assertFalse(first.invalidate_all)
@@ -378,29 +379,54 @@ class ProfilePreparationChangeTests(unittest.TestCase):
             if not empty:
                 self.run_created()
             cursor = self.tracker.acquire_snapshot()
-            connection = self.tracker._reader._connection
-            queries = []
-            connection.set_trace_callback(queries.append)
-            try:
-                for _ in range(3):
-                    self.assertEqual(self.tracker.changes_since(cursor).cursor, cursor)
-                    self.assertFalse(connection.in_transaction)
-            finally:
-                connection.set_trace_callback(None)
-            self.assertEqual(sum(sql.startswith("SELECT ") for sql in queries), 6)
-            self.assertEqual(connection.total_changes, 0)
+            queries, closed = [], []
 
-    def test_reader_reuses_one_handle_across_threads_and_closes_permanently(self):
-        with patch.object(
-            changes, "connect_readonly_database", wraps=changes.connect_readonly_database
-        ) as opened:
+            class ObservedRead(sqlite3.Connection):
+                def close(self, closed=closed):
+                    closed.append((self.in_transaction, self.total_changes))
+                    super().close()
+
+            def readonly(path, queries=queries, **options):
+                connection = sqlite3.connect(
+                    f"{path.as_uri()}?mode=ro",
+                    uri=True,
+                    isolation_level=None,
+                    factory=ObservedRead,
+                )
+                connection.row_factory = sqlite3.Row
+                connection.set_trace_callback(queries.append)
+                return connection
+
+            with patch.object(manager, "connect_readonly_database", readonly):
+                for index in range(3):
+                    self.assertEqual(self.tracker.changes_since(cursor).cursor, cursor)
+                    self.assertEqual(closed, [(False, 0)] * (index + 1))
+            self.assertEqual(sum(sql.startswith("SELECT ") for sql in queries), 6)
+
+    def test_reader_borrows_per_call_across_threads_and_closes_permanently(self):
+        original = manager.connect_readonly_database
+        opened, returned, local = [], [], {}
+
+        def readonly(path, **options):
+            connection = original(path, **options)
+            opened.append(connection)
+            local[get_ident()] = connection
+            return connection
+
+        def assert_returned(connection):
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute("SELECT 1")
+            returned.append(connection)
+
+        with patch.object(manager, "connect_readonly_database", readonly):
             cursor = self.tracker.acquire_snapshot()
-            connection = self.tracker._reader._connection
+            assert_returned(local[get_ident()])
             results, errors = [], []
 
             def read():
                 try:
                     results.append(self.tracker.changes_since(cursor))
+                    assert_returned(local[get_ident()])
                 except Exception as error:
                     errors.append(error)
 
@@ -416,13 +442,12 @@ class ProfilePreparationChangeTests(unittest.TestCase):
             self.assertFalse(closer.is_alive())
             self.assertEqual(errors, [])
             self.assertEqual(len(results), 4)
-            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(len(opened), 5)
+            self.assertEqual(len(returned), 5)
             self.tracker.close()
             with self.assertRaises(ProfilePreparationChangesUnavailable):
                 self.tracker.changes_since(cursor)
-            self.assertEqual(opened.call_count, 1)
-            with self.assertRaises(sqlite3.ProgrammingError):
-                connection.execute("SELECT 1")
+            self.assertEqual(len(opened), 5)
 
     def test_close_waits_for_active_read_before_discarding_handle(self):
         cursor = self.tracker.acquire_snapshot()
@@ -477,18 +502,17 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                 uri=True,
                 isolation_level=None,
                 factory=FailedRollback,
-                **options,
+                check_same_thread=options.get("check_same_thread", True),
             )
             connection.row_factory = sqlite3.Row
             opened.append(connection)
             return connection
 
         with (
-            patch.object(changes, "connect_readonly_database", readonly),
+            patch.object(manager, "connect_readonly_database", readonly),
             self.assertRaises(ProfilePreparationChangesUnavailable),
         ):
             self.tracker.acquire_snapshot()
-        self.assertIsNone(self.tracker._reader._connection)
         with self.assertRaises(sqlite3.ProgrammingError):
             opened[0].execute("SELECT 1")
         cursor = self.tracker.acquire_snapshot()
@@ -513,7 +537,7 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                 uri=True,
                 isolation_level=None,
                 factory=InterruptedControl,
-                **options,
+                check_same_thread=options.get("check_same_thread", True),
             )
             connection.row_factory = sqlite3.Row
             opened.append(connection)
@@ -523,19 +547,29 @@ class ProfilePreparationChangeTests(unittest.TestCase):
             tracker = self.new_tracker()
             with (
                 self.subTest(sql=interrupted_sql),
-                patch.object(changes, "connect_readonly_database", readonly),
+                patch.object(manager, "connect_readonly_database", readonly),
                 self.assertRaises(KeyboardInterrupt),
             ):
                 tracker.acquire_snapshot()
-            self.assertIsNone(tracker._reader._connection)
             with self.assertRaises(sqlite3.ProgrammingError):
                 opened[-1].execute("SELECT 1")
             self.assertEqual(tracker.acquire_snapshot().sequence, 0)
 
     def test_replacement_discards_old_handle_before_observing_replacement_commits(self):
         self.profile_changed()
-        cursor = self.tracker.acquire_snapshot()
-        previous = self.tracker._reader._connection
+        opened = []
+        original = manager.connect_readonly_database
+
+        def readonly(path, **options):
+            connection = original(path, **options)
+            opened.append(connection)
+            return connection
+
+        with patch.object(manager, "connect_readonly_database", readonly):
+            cursor = self.tracker.acquire_snapshot()
+        previous = opened[-1]
+        with self.assertRaises(sqlite3.ProgrammingError):
+            previous.execute("SELECT 1")
         replacement = self.path.with_name("replacement.sqlite3")
         target = sqlite3.connect(replacement)
         try:
@@ -544,11 +578,12 @@ class ProfilePreparationChangeTests(unittest.TestCase):
             target.close()
         self.database.close()
         replacement.replace(self.path)
-        changed = self.tracker.changes_since(cursor)
-        self.assertEqual(changed.reason, "database_changed")
-        self.assertIsNot(self.tracker._reader._connection, previous)
+        with patch.object(manager, "connect_readonly_database", readonly):
+            changed = self.tracker.changes_since(cursor)
+        self.assertIsNot(opened[-1], previous)
         with self.assertRaises(sqlite3.ProgrammingError):
-            previous.execute("SELECT 1")
+            opened[-1].execute("SELECT 1")
+        self.assertEqual(changed.reason, "database_changed")
         self.database = self.open_writer()
         self.profile_changed()
         self.assertEqual(self.tracker.changes_since(changed.cursor).changed_keys, _PROFILE_KEYS)

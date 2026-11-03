@@ -4,10 +4,10 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing
 from typing import Any
 
-from branespace.data_layer.sqlserver.database.statements import iter_rows
+from branespace.data_layer.sqlserver.database.statements import iter_rows, row
 from branespace.data_layer.sqlserver.extensions.plugins import SQLServerPluginLifecycleStore
-from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
-from branespace.data_layer.sqlserver.substrate.settings import _SettingRows, decode, encode
+from branespace.data_layer.sqlserver.substrate.events import _event
+from branespace.data_layer.sqlserver.substrate.settings import _key, _SettingRows, decode, encode
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_EVENT_SOURCE,
@@ -17,10 +17,6 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSnapshot,
     PluginSettingsValidationError,
     validate_plugin_settings_plugin_id,
-)
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.ports.extensions.plugin_settings import (
@@ -41,7 +37,34 @@ class SQLServerPluginSettingsStore:
         self._rows = _SettingRows(connection, transactions)
 
     def get(self, *, plugin_id: str) -> PluginSettingsSnapshot | None:
-        record = self._rows.get(_coordinate(plugin_id))
+        from branespace.data_layer.transactions.fact_readers import read_retained_settings
+
+        coordinate = _coordinate(plugin_id)
+        return read_retained_settings(
+            self,
+            coordinate[1],
+            read_head=lambda: self._head(coordinate),
+            read=lambda: self._read(coordinate),
+        )
+
+    def _head(self, coordinate):
+        found = row(
+            self._connection,
+            "SELECT (SELECT revision FROM settings_fact_state WHERE coordinate_key=%(key)s) "
+            "AS revision,CASE WHEN EXISTS (SELECT 1 FROM settings WHERE coordinate_key=%(key)s) "
+            "THEN 1 ELSE 0 END AS source_present",
+            {"key": _key(coordinate)},
+        )
+        if (
+            found is None
+            or type(found["source_present"]) is not int
+            or found["source_present"] not in (0, 1)
+        ):
+            raise PluginSettingsStorageError("plugin settings head is unavailable.")
+        return found["revision"], bool(found["source_present"])
+
+    def _read(self, coordinate):
+        record = self._rows.get(coordinate)
         return None if record is None else _snapshot(record)
 
     def list(self, *, limit: int) -> tuple[PluginSettingsSnapshot, ...]:
@@ -136,17 +159,13 @@ class SQLServerPluginSettingsSchemaCurrentReader:
     def __call__(self) -> PluginSettingsSchemaArtifact | None:
         try:
             self._transactions.require_readable(self._connection)
+            facts = SQLServerPluginLifecycleStore(
+                self._connection, self._transactions
+            ).current_activation_facts()
             return self._resolver(
-                lifecycle_records=SQLServerPluginLifecycleStore(
-                    self._connection, self._transactions
-                ).list_records(),
-                activation_events=SQLServerEventStore(
-                    self._connection, self._transactions
-                ).list_events_by_type(
-                    event_types=(
-                        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                    )
+                lifecycle_records=tuple(item.lifecycle for item in facts),
+                activation_events=tuple(
+                    item.activation_event for item in facts if item.activation_event is not None
                 ),
             )
         except Exception:

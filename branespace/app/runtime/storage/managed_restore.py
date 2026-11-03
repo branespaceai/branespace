@@ -42,6 +42,7 @@ from .backup_archive import (
 )
 from .backup_objects import restore_objects
 from .managed import _compose, _managed_selection
+from .selection import close_selected_storage
 
 
 @contextmanager
@@ -59,7 +60,8 @@ def _captain(home, configuration_file, vault):
         selected = _compose(
             home, binding, default_secret_vault_registry() if vault is None else vault
         )
-        yield selected, custody
+        with selected:
+            yield selected, custody
 
 
 def _drained(namespace):
@@ -72,41 +74,47 @@ def _drained(namespace):
 
 
 def _enroll(selected, custody, admission_directory):
-    binding = selected.history_binding
-    if binding is None:
-        if admission_directory is None:
-            raise CoreStorageUnavailable(
-                "First backup requires an independent admission directory."
+    try:
+        binding = selected.history_binding
+        if binding is None:
+            if admission_directory is None:
+                raise CoreStorageUnavailable(
+                    "First backup requires an independent admission directory."
+                )
+            _drained(selected.restoration_storage())
+            binding = stage_history_anchor(
+                selected.home,
+                custody=custody,
+                identity=selected.identity,
+                directory=admission_directory,
             )
-        _drained(selected.restoration_storage())
-        binding = stage_history_anchor(
-            selected.home,
-            custody=custody,
-            identity=selected.identity,
-            directory=admission_directory,
-        )
-        selected = replace(selected, history_binding=binding)
-    elif (
-        admission_directory is not None and str(admission_directory) != binding.descriptor.directory
-    ):
-        raise CoreStorageUnavailable("Backup must use the enrolled admission directory.")
-    with exclusive_history(selected.home, custody=custody, binding=binding) as anchor:
-        state = anchor.inspect()
-        if state.phase == "enrolling":
-            # Only these two predetermined initial pins are eligible for first
-            # enrollment/readback; native state cannot choose a new identity.
-            try:
-                departed = _drained(replace(selected, history_binding=None).restoration_storage())
-            except CoreStorageUnavailable, NamespaceAdmissionError:
-                departed = _drained(selected.restoration_storage())
-            admission = selected.restoration_storage().enroll_anchor(
-                binding.descriptor.enrollment, departed=departed
-            )
-            binding = anchor.publish_admission(admission)
-            selected = replace(selected, history_binding=binding)
-        elif state.phase != "ready":
-            raise CoreStorageUnavailable("An unresolved restore must be reconciled first.")
-    return selected
+            selected = selected.with_history(binding)
+        elif (
+            admission_directory is not None
+            and str(admission_directory) != binding.descriptor.directory
+        ):
+            raise CoreStorageUnavailable("Backup must use the enrolled admission directory.")
+        with exclusive_history(selected.home, custody=custody, binding=binding) as anchor:
+            state = anchor.inspect()
+            if state.phase == "enrolling":
+                # Only these two predetermined initial pins are eligible for first
+                # enrollment/readback; native state cannot choose a new identity.
+                with replace(selected, history_binding=None) as initial:
+                    try:
+                        departed = _drained(initial.restoration_storage())
+                    except CoreStorageUnavailable, NamespaceAdmissionError:
+                        departed = _drained(selected.restoration_storage())
+                admission = selected.restoration_storage().enroll_anchor(
+                    binding.descriptor.enrollment, departed=departed
+                )
+                binding = anchor.publish_admission(admission)
+                selected = selected.with_history(binding)
+            elif state.phase != "ready":
+                raise CoreStorageUnavailable("An unresolved restore must be reconciled first.")
+        return selected
+    except BaseException as error:
+        close_selected_storage(selected, error=error)
+        raise
 
 
 def _capture_archive(selected, captured, directory, *, boundary=None):
@@ -131,8 +139,10 @@ def create_managed_backup(
     admission_directory: Path | None = None,
     vault=None,
 ):
-    with _captain(home, configuration_file, vault) as (selected, custody):
-        selected = _enroll(selected, custody, admission_directory)
+    with (
+        _captain(home, configuration_file, vault) as (selected, custody),
+        _enroll(selected, custody, admission_directory) as selected,
+    ):
         binding = selected.history_binding
         with exclusive_history(selected.home, custody=custody, binding=binding) as anchor:
             namespace = selected.restoration_storage()
@@ -299,10 +309,13 @@ def _candidate(selected, intent):
     raise CoreStorageUnavailable("Native history is outside the exact restore intent.")
 
 
+@contextmanager
 def _with_history(selected, history):
-    return replace(
+    replacement = replace(
         selected, history_binding=CoreHistoryBinding(selected.history_binding.descriptor, history)
     )
+    with replacement:
+        yield replacement
 
 
 def _publish_restore(lease, anchor, intent, retention):
@@ -324,8 +337,8 @@ def _finish(selected, anchor, intent, admission, backup, retention):
     binding = anchor.publish_admission(
         admission, restore_id=intent.restore_id, intent_digest=intent.digest
     )
-    selected = replace(selected, history_binding=binding)
-    selected.restoration_storage().finish_restoration(intent.transition(), admission)
+    with selected.with_history(binding) as current:
+        current.restoration_storage().finish_restoration(intent.transition(), admission)
     return settle_restore_record(anchor, intent, admission)
 
 
@@ -361,28 +374,33 @@ def apply_managed_restore(
                 or _candidate(selected, intent) != intent.departed
             ):
                 raise CoreStorageUnavailable("Restore target changed before replacement entry.")
-            namespace = _with_history(selected, intent.departed).restoration_storage()
-            stamp, phase = namespace.inspect()
-            departed = NamespaceStamp(
-                intent.departed.identity.store_id,
-                intent.departed.history_id,
-                intent.departed_generation,
-            )
-            if stamp != departed or phase not in {"draining", "migrating", "recovery"}:
-                raise CoreStorageUnavailable("Restore generation changed before replacement entry.")
-            with namespace.restoration(
-                expected_history=intent.departed, departed=departed, recovery=phase != "draining"
-            ) as lease:
-                with lease.prepare_replacement(
-                    native_tool_directory=native_tool_directory,
-                    archive_path=Path(intent.backup_directory) / "core.dump",
-                    archive_digest=backup.archive_digest,
-                    fingerprint=backup.fingerprint,
-                    tool_version=backup.tool_version,
-                ) as prepared:
-                    enter_restore_replacement(anchor, intent)
-                    prepared.replace()
-                admission = _publish_restore(lease, anchor, intent, retention)
+            with _with_history(selected, intent.departed) as recovery:
+                namespace = recovery.restoration_storage()
+                stamp, phase = namespace.inspect()
+                departed = NamespaceStamp(
+                    intent.departed.identity.store_id,
+                    intent.departed.history_id,
+                    intent.departed_generation,
+                )
+                if stamp != departed or phase not in {"draining", "migrating", "recovery"}:
+                    raise CoreStorageUnavailable(
+                        "Restore generation changed before replacement entry."
+                    )
+                with namespace.restoration(
+                    expected_history=intent.departed,
+                    departed=departed,
+                    recovery=phase != "draining",
+                ) as lease:
+                    with lease.prepare_replacement(
+                        native_tool_directory=native_tool_directory,
+                        archive_path=Path(intent.backup_directory) / "core.dump",
+                        archive_digest=backup.archive_digest,
+                        fingerprint=backup.fingerprint,
+                        tool_version=backup.tool_version,
+                    ) as prepared:
+                        enter_restore_replacement(anchor, intent)
+                        prepared.replace()
+                    admission = _publish_restore(lease, anchor, intent, retention)
             return _finish(selected, anchor, intent, admission, backup, retention)
 
 
@@ -405,17 +423,18 @@ def reconcile_managed_restore(*, home: Path, configuration_file: Path, restore_i
                 raise CoreStorageUnavailable("Restore provider artifact changed.")
             current = _candidate(selected, intent)
             if current == intent.backup.admission and record.phase == "entered":
-                namespace = _with_history(selected, current).restoration_storage()
-                departed = NamespaceStamp(
-                    intent.departed.identity.store_id,
-                    intent.departed.history_id,
-                    intent.departed_generation,
-                )
-                with namespace.restoration(
-                    expected_history=current, departed=departed, recovery=True
-                ) as lease:
-                    lease.confirm_replacement(backup.fingerprint)
-                    current = _publish_restore(lease, anchor, intent, retention)
+                with _with_history(selected, current) as recovery:
+                    namespace = recovery.restoration_storage()
+                    departed = NamespaceStamp(
+                        intent.departed.identity.store_id,
+                        intent.departed.history_id,
+                        intent.departed_generation,
+                    )
+                    with namespace.restoration(
+                        expected_history=current, departed=departed, recovery=True
+                    ) as lease:
+                        lease.confirm_replacement(backup.fingerprint)
+                        current = _publish_restore(lease, anchor, intent, retention)
             elif current.transition_digest == intent.transition().digest:
                 selected.restoration_storage().verify_publication(current, retention)
                 if anchor.inspect().phase == "closed":

@@ -272,7 +272,7 @@ describe("inference provider table", () => {
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
     nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
-    await waitFor(() => document.body.textContent?.includes("Restart branespace serve"));
+    await waitFor(() => document.body.textContent?.includes("Restart Branespace"));
     expect(document.body.textContent).not.toContain("test-only-secret");
     expect(operations.applyOnboarding).not.toHaveBeenCalled();
     expect(prepareProvider).toHaveBeenCalledOnce();

@@ -3,7 +3,7 @@
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
-from .storage import relevance_source_storage, runtime_relevance_storage_binding
+from .storage import relevance_source_read, runtime_relevance_storage_binding
 
 
 def bind_relevance_connection(mounted_runtime, home, *, expected_digest, require_authority):
@@ -16,8 +16,8 @@ def bind_relevance_connection(mounted_runtime, home, *, expected_digest, require
     if provider is None or expected_digest is None:
         return provider, None
     with (
-        relevance_source_storage(
-            provider=provider, readonly=True, expected_history=history
+        relevance_source_read(
+            provider=provider, expected_history=history
         ) as source,
         source.snapshot(),
     ):
@@ -27,8 +27,8 @@ def bind_relevance_connection(mounted_runtime, home, *, expected_digest, require
         if require_authority() is not True or connection_binding_digest(record) != expected_digest:
             raise CoreStorageUnavailable("Relevance connection binding changed.")
         with (
-            relevance_source_storage(
-                provider=provider, readonly=True, expected_history=history
+            relevance_source_read(
+                provider=provider, expected_history=history
             ) as source,
             source.snapshot(),
         ):

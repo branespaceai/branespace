@@ -3,7 +3,13 @@
 import asyncio
 import json
 import os
+import tempfile
+import threading
 import unittest
+from contextlib import ExitStack, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -23,6 +29,7 @@ from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.onboarding import test_first_run_runtime_expansion as fixture
 from tests.integration.substrate.status import test_selected_notifications as native
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 
 class SelectedProviderPreparationContract:
@@ -210,3 +217,187 @@ class PostgreSQLProviderPreparationTests(SelectedProviderPreparationContract, un
     setUp = native.PostgreSQLInboxTests.setUp
     initialize = native.SelectedInboxContract.initialize
     reopen = native.PostgreSQLInboxTests.reopen
+
+
+class VllmFirstRunTests(unittest.TestCase):
+    def test_authenticated_local_catalog_and_fresh_profiles_survive_restart(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            vllm_fixture() as (url, requests),
+            fixture.ollama_fixture() as embedding_url,
+            ExitStack() as stack,
+        ):
+            root = Path(directory)
+            home = fixture.ensure_home(root / "home")
+            fixture.initialize_database(home)
+            sources = fixture.stage_first_run_bundle_catalogs(root / "bundle")
+            vllm_source = Path(
+                os.environ.get(
+                    "BRANESPACE_TEST_VLLM_ROOT",
+                    fixture.EXTERNAL_PLUGIN_SOURCE_ROOT / "provider.vllm",
+                )
+            )
+            vllm_catalog = root / "vllm"
+            fixture.stage_manifest_plugin(vllm_source, vllm_catalog / "provider.vllm")
+            sources = (*sources, vllm_catalog)
+            vault = RecordingReadWriteVault()
+            for owner in (
+                "branespace.app.server.application.main",
+                "branespace.app.services.governance.connections.lifecycle.onboarding",
+                "branespace.app.services.models.provider_account_catalog.queries",
+            ):
+                stack.enter_context(
+                    patch(f"{owner}.default_secret_vault_registry", return_value=vault)
+                )
+            stack.enter_context(
+                patch(
+                    "branespace.app.server.application.main._generate_http_command_authority_secret",
+                    return_value="local-secret",
+                )
+            )
+            with TestClient(
+                fixture.create_server_app(app_home=home, plugin_source_roots=sources)
+            ) as client:
+                status = client.get("/api/v1/onboarding", headers=fixture.AUTHORIZATION)
+                self.assertEqual(status.status_code, 200, status.text)
+                provider = fixture.provider(status.json(), "vllm")
+                self.assertEqual(provider["kind"], "local")
+                schema = provider["connection_settings_schema"]
+                self.assertEqual(schema["properties"]["authentication_required"]["type"], "boolean")
+                self.assertFalse(schema["properties"]["authentication_required"]["default"])
+                self.assertFalse(provider["connection_secret_requirements"]["api_key"]["required"])
+                prepared = client.post(
+                    "/api/v1/onboarding/prepare-provider",
+                    headers=fixture.AUTHORIZATION,
+                    json={
+                        "provider_key": "vllm",
+                        "settings": {
+                            "base_url": url,
+                            "authentication_required": True,
+                        },
+                        "secret_values": {"api_key": VLLM_TEST_KEY},
+                    },
+                )
+                self.assertEqual(prepared.status_code, 200, prepared.text)
+                self.assertFalse(prepared.json()["restart_required"])
+                self.assertIn(
+                    "runtime:ai.branespace.provider.vllm:loaded", prepared.json()["completed_steps"]
+                )
+                self.assertEqual(requests, [])
+                self.assertNotIn(VLLM_TEST_KEY, prepared.text)
+                self.assertEqual(vault.read_refs, [])
+                options = client.get(
+                    "/api/v1/model-provider-options/ai.branespace.provider.vllm.local",
+                    headers=fixture.AUTHORIZATION,
+                )
+                self.assertEqual(options.status_code, 200, options.text)
+                self.assertEqual(options.json()["options"], [])
+                self.assertEqual(requests, [])
+                self.assertEqual(vault.read_refs, [])
+                self.assert_catalog(client)
+                self.assertEqual(requests, [("GET", "/v1/models", True)])
+                self.assertTrue(vault.read_refs)
+                applied = client.post(
+                    "/api/v1/onboarding/apply",
+                    headers=fixture.AUTHORIZATION,
+                    json={
+                        "inference": {
+                            "provider_key": "vllm",
+                            "model_id": VLLM_TEST_MODEL,
+                            "settings": {},
+                            "secret_values": {},
+                        },
+                        "embedding": {
+                            "provider_key": "ollama",
+                            "model_id": fixture.MODEL_ID,
+                            "settings": {"base_url": embedding_url},
+                            "secret_values": {},
+                        },
+                    },
+                )
+                self.assertEqual(applied.status_code, 200, applied.text)
+                self.assertFalse(applied.json()["restart_required"])
+                fixture.assert_compaction_foundation(self, client)
+            with TestClient(
+                fixture.create_server_app(app_home=home, plugin_source_roots=sources)
+            ) as client:
+                status = client.get("/api/v1/onboarding", headers=fixture.AUTHORIZATION)
+                self.assertEqual(status.status_code, 200, status.text)
+                self.assertEqual(status.json()["readiness_state"], "ready")
+                self.assertEqual(status.json()["default_inference"]["provider_key"], "vllm")
+                fixture.assert_compaction_foundation(self, client)
+                self.assert_catalog(client)
+            self.assertTrue(
+                all(
+                    method == "GET" and path == "/v1/models" and authenticated
+                    for method, path, authenticated in requests
+                )
+            )
+
+    def assert_catalog(self, client):
+        response = client.post(
+            "/api/v1/model-provider-account-catalog/ai.branespace.provider.vllm.local/query",
+            headers=fixture.AUTHORIZATION,
+            json={"max_models": 100},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["provider_class"], "local_runtime")
+        self.assertEqual(response.json()["data_egress_class"], "local_process")
+        self.assertEqual(response.json()["models"][0]["model_id"], VLLM_TEST_MODEL)
+        self.assertEqual(response.json()["models"][0]["classification"], "account_available")
+        self.assertEqual(
+            response.json()["models"][0]["context_facts"]["context_window_tokens"], 65536
+        )
+        self.assertNotIn(VLLM_TEST_KEY, response.text)
+
+
+VLLM_TEST_KEY = "disposable-vllm-fixture-key"
+VLLM_TEST_MODEL = "served/model"
+
+
+@contextmanager
+def vllm_fixture():
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            authenticated = self.headers.get("Authorization") == f"Bearer {VLLM_TEST_KEY}"
+            requests.append(("GET", self.path, authenticated))
+            if self.path != "/v1/models" or not authenticated:
+                self.send_error(401)
+                return
+            payload = json.dumps(
+                {
+                    "object": "list",
+                    "data": [
+                        {
+                            "id": VLLM_TEST_MODEL,
+                            "object": "model",
+                            "owned_by": "vllm",
+                            "max_model_len": 65536,
+                        }
+                    ],
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self):
+            requests.append(("POST", self.path, False))
+            self.send_error(405)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

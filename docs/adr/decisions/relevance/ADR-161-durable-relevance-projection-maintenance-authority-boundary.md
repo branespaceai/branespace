@@ -6,6 +6,11 @@ Date: 2026-09-04
 
 Accepted
 
+Owner-approved 2026-10-31, coordinated with ADR-175: exact immutable logical base
+inheritance replaces physical seed copying in the unreleased v1 storage API.
+Bounded serving-slot reuse preserves current-only query authority, callback
+custody and unresolved effects; no legacy compatibility layer is required.
+
 Amended by ADR-175 on 2026-10-16: instance-owned projection vectors, generations,
 tombstones, receipts and recovery records use the selected database with logical
 owner isolation. Separate private SQLite files are no longer the storage boundary.
@@ -150,13 +155,35 @@ Its recovery context exposes no usable source accessor, embedding callback, conn
 A validated completed receipt may advance the exact checkpoint because it records an effect completed under the already-open authority; Core then stops without opening another operation. Revocation still forbids source materialization, model dispatch, ordinary provider execution, a checkpoint not backed by that recovered receipt, reservation, promotion, and query-result release.
 If the exact grant remains revoked, the next poll atomically invalidates and fails that now non-in-flight Job; a later regrant starts a fresh monotonically increasing generation rather than resuming it.
 If Core cannot construct that narrow context or prove the sealed operation identity, it freezes the generation. This exception settles uncertain prior authority; it neither revives the grant nor authorizes new work.
-The provider builds a shadow generation from zero or atomically seeds it from the exact Core-
-selected promoted base, then applies only later revisions. Core may promote it only after every
+The provider builds a shadow generation from zero or atomically inherits exact immutable logical
+membership from the Core-selected compatible promoted base, then applies only later revisions.
+Inheritance may share immutable output artifacts; it does not require reading or copying the
+base payload corpus. Its bounded selected-storage operation returns a content-free receipt bound
+to the exact base, target Job and reserved SEED operation. Logical inheritance completion and
+serving readiness are distinct facts. The unreleased v1 `inherit_base` operation replaces the
+physical-copy seed contract directly; no v2 protocol negotiation or legacy compatibility layer
+is introduced. Core may promote a generation only after every
 declared facet for every eligible source mutation through the sealed canonical corpus revision is
 applied or proved ineligible, no unresolved work remains, and route, release, facet set, recipe,
 privacy, ranking descriptor, and authority still match. Provider-private data cannot select or
 relabel the active host generation. Queries accept only the exact Core-promoted generation and
 ranking facts and revalidate every returned identity against current source truth.
+
+The selected adapter may retain at most two serving slots for one exact source/provider, corpus,
+facet set, vector/index semantics, privacy and tenant scope. Each serving revision binds an exact
+logical generation; immutable artifact membership and unfinished-operation custody remain
+independent of slot reuse. Preparing a successor cannot change the promoted view. Historical
+membership or retained generation facts do not authorize a new query against a superseded index.
+
+Every query callback acquires selected-database shared custody before its coherent snapshot,
+verifies the exact promoted generation and serving revision, and retains custody through native
+cleanup. Reuse requires exclusive custody across all processes using that object set. Existing
+readers may finish coherently, while fresh release checks still reject changed promotion or
+authority. A timeout is not proof that native work stopped. Failed cleanup or unresolved effects
+block reuse; no third slot, forced reader eviction or automatic replay supplies progress.
+Resource exhaustion defers maintenance through the existing worker/status path without blocking
+canonical source mutation. Authority-local applications retain their own maintenance and query
+contracts; this host-local representation does not restrict their historical-query features.
 
 Ordinary source mutation never waits for embedding, index construction, or promotion. It may
 only advance canonical revision and coalesce bounded derived work. A tombstone, permission loss,

@@ -32,7 +32,7 @@ import {
 
 import { createProviderSelection, type ProviderSelection } from "./providerSelection";
 import { applyProviderSetup, ProviderPreparationNeedsRestart } from "./applyProviderSetup";
-import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, validateApiKey, message, messageWithoutSecrets } from "./onboardingHelpers";
+import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, message, messageWithoutSecrets } from "./onboardingHelpers";
 
 interface OnboardingWizardProps {
   managedContexts?: ManagedContextOperations;
@@ -275,36 +275,33 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     signal: AbortSignal,
   ): Promise<void> {
     if (provider.modelProviderId === null) return;
-    if (provider.kind === "cloud") {
-      let accountFailure: string | undefined;
-      try {
-        const catalog = await view.listProviderAccountModels(
-          provider.modelProviderId,
-          { signal },
-        );
-        if (catalog.state === "ready") {
-          if (inference.selected(provider.providerKey)) {
-            inference.applyOptions(provider.providerKey,
-              catalog.models.map((option) => ({
-                modelId: option.modelId,
-                availability: option.classification,
-              })),
-            );
-          }
-          return;
+    let accountFailure: string | undefined;
+    try {
+      // Local runtimes can also expose an authenticated catalog. Credentials
+      // remain in Core's scoped catalog operation, never in model options.
+      const catalog = await view.listProviderAccountModels(
+        provider.modelProviderId,
+        { signal },
+      );
+      if (catalog.state === "ready") {
+        if (inference.selected(provider.providerKey)) {
+          inference.applyOptions(provider.providerKey,
+            catalog.models.map((option) => ({
+              modelId: option.modelId,
+              availability: option.classification,
+            })),
+          );
         }
-        accountFailure =
-          catalog.reason ?? "Provider account model discovery is unavailable.";
-      } catch (caught) {
-        if (signal.aborted) throw caught;
-        accountFailure = message(caught);
+        return;
       }
-      const fallback = await view.listModelOptions(provider.modelProviderId, {
-        signal,
-      });
-      if (fallback.state !== "ready") {
-        throw new Error(accountFailure);
-      }
+      accountFailure = catalog.reason ?? "Provider account model discovery is unavailable.";
+    } catch (caught) {
+      if (signal.aborted) throw caught;
+      accountFailure = message(caught);
+    }
+    const fallback = await view.listModelOptions(provider.modelProviderId, { signal });
+    if (provider.kind === "cloud") {
+      if (fallback.state !== "ready") throw new Error(accountFailure);
       if (inference.selected(provider.providerKey)) {
         inference.applyOptions(provider.providerKey,
           fallback.options.map((option) => ({
@@ -320,19 +317,18 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         `${accountFailure} Showing adapter-supported models; account availability is unconfirmed.`,
       );
     }
-    const catalog = await view.listModelOptions(provider.modelProviderId, { signal });
-    if (catalog.state !== "ready") {
+    if (fallback.state !== "ready") {
       throw new Error(
         `${provider.label} model discovery is unavailable. Ensure its local service is running.`,
       );
     }
-    if (catalog.options.length === 0) {
+    if (fallback.options.length === 0) {
       throw new Error(
         `${provider.label} reported no installed models with inference capability.`,
       );
     }
     if (inference.selected(provider.providerKey)) {
-      inference.applyOptions(provider.providerKey, catalog.options);
+      inference.applyOptions(provider.providerKey, fallback.options);
     }
   }
 
@@ -361,16 +357,6 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       // password field is cleared before validation can return or any command
       // can settle ambiguously.
       owner.clearSecret(provider.providerKey);
-      const validation = validateApiKey(
-        role === "inference" ? "Inference" : "Embedding",
-        provider,
-        draft.settings,
-        draft.apiKey,
-      );
-      if (validation !== undefined) {
-        setError(validation);
-        return;
-      }
       setBusy(true);
       setError(undefined);
       setProgress(undefined);
@@ -385,19 +371,19 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         const result = await operations.prepareProvider({
           providerKey: provider.providerKey,
           settings: draft.settings,
-          secretValues: draft.apiKey ? { api_key: draft.apiKey } : {},
+          secretValues: draft.secrets,
         });
-        clearConnectionDraft(role, provider);
+        acknowledgeConnection(provider.providerKey, draft.settings, draft.hasChanges);
         automaticDiscoveryKeys[`${role}:${provider.providerKey}`] = "explicit";
         await refresh({ preserveExpanded: true, preserveSelections: true });
         shouldDiscover = !result.restartRequired;
         if (result.restartRequired) {
           setProgress(
-            `${provider.label} is saved, but Core could not safely expand this runtime generation. Restart branespace serve as a recovery step.`,
+            `${provider.label} is saved, but could not be loaded. Restart Branespace, then review setup before continuing.`,
           );
         }
       } catch (caught) {
-        const failure = messageWithoutSecrets(caught, [draft.apiKey]);
+        const failure = messageWithoutSecrets(caught, Object.values(draft.secrets));
         await refresh({ preserveExpanded: true, preserveSelections: true });
         if (caught instanceof OnboardingCommandRejectedError) setRepairPluginIds(caught.repairPluginIds);
         setError(failure);
@@ -442,17 +428,17 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     role: DiscoveryRole,
     provider: OnboardingSnapshot["providers"][number],
   ): {
-    settings: Readonly<Record<string, string>>;
-    apiKey: string;
+    settings: Readonly<Record<string, import("../../contracts/plugins/pluginSettings").JsonValue>>;
+    secrets: Readonly<Record<string, string>>;
     hasChanges: boolean;
   } {
     const owner = connectionOwner(role, provider.providerKey);
-    const key = owner.draft(provider.providerKey).apiKey;
-    const settings = owner.settings(provider.providerKey);
+    const secrets = owner.secretValues(provider.providerKey);
+    const settings = owner.pendingSettings(provider.providerKey);
     return {
       settings,
-      apiKey: key,
-      hasChanges: Boolean(key) || Object.keys(settings).length > 0,
+      secrets,
+      hasChanges: Object.keys(secrets).length > 0 || Object.keys(settings).length > 0,
     };
   }
 
@@ -460,8 +446,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     return role === "inference" || embedding.sharesConnection(key) ? inference : embedding;
   }
 
-  function clearConnectionDraft(role: DiscoveryRole, provider: OnboardingSnapshot["providers"][number]): void {
-    connectionOwner(role, provider.providerKey).clearConnection(provider.providerKey);
+  function acknowledgeConnection(key: string, settings: ReturnType<ProviderSelection["settings"]>, changed: boolean): void {
+    if (!changed) return; // An empty request reuses the existing connection.
+    // Both roles use one durable connection. Update its baseline without
+    // overwriting either role's visible draft or acknowledging its other edits.
+    inference.acknowledgeSettings(key, settings);
+    embedding.acknowledgeSettings(key, settings);
   }
 
   function clearSecretDrafts(): void {
@@ -548,9 +538,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     const roleInputs = (selection: ProviderSelection) => selection.providers().map((item): OnboardingRoleInput => ({
       providerKey: item.providerKey,
       modelId: selection.draft(item.providerKey).modelId.trim(),
-      settings: selection.sharesConnection(item.providerKey) ? {} : selection.settings(item.providerKey),
-      secretValues: !selection.sharesConnection(item.providerKey) && selection.draft(item.providerKey).apiKey
-        ? { api_key: selection.draft(item.providerKey).apiKey } : {},
+      settings: selection.sharesConnection(item.providerKey) ? {} : selection.pendingSettings(item.providerKey),
+      secretValues: selection.sharesConnection(item.providerKey) ? {} : selection.secretValues(item.providerKey),
     }));
     const inferenceInputs = roleInputs(inference);
     const embeddingInputs = roleInputs(embedding);
@@ -570,14 +559,16 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         operations, snapshot: current, inference: inferenceInputs, embedding: embeddingInputs,
         inferenceDefault: inference.defaultKey(), embeddingDefault: embedding.defaultKey(),
         signal: controller.signal, prepared: (key) => {
-          inference.clearConnection(key);
-          embedding.clearConnection(key);
+          const inferenceInput = inferenceInputs.find((row) => row.providerKey === key);
+          const submitted = inferenceInput ?? embeddingInputs.find((row) => row.providerKey === key)!;
+          acknowledgeConnection(key, submitted.settings,
+            Object.keys(submitted.settings).length > 0 || Object.keys(submitted.secretValues).length > 0);
         },
         defaultsApplied: () => { defaultsApplied = true; },
       });
       setProgress(
         result.restartRequired
-          ? "Setup is saved, but Core could not safely expand this runtime generation. Restart branespace serve as a recovery step."
+          ? "Setup is saved, but the selected providers could not be loaded. Restart Branespace, then review setup before continuing."
           : "Defaults are saved. Review and authorize their permissions before finishing setup.",
       );
       await refresh({ preserveExpanded: true });
@@ -585,7 +576,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       props.onConfigured?.(result);
     } catch (caught) {
       const failure = caught instanceof ProviderPreparationNeedsRestart ? caught.message : messageWithoutSecrets(caught, [
-        ...[...inferenceInputs, ...embeddingInputs].map((row) => row.secretValues.api_key ?? ""),
+        ...[...inferenceInputs, ...embeddingInputs].flatMap((row) => Object.values(row.secretValues)),
       ]);
       setProgress(undefined);
       await refresh({ preserveExpanded: true, preserveSelections: true });
@@ -641,6 +632,21 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const viewModel = {
     snapshot,
     operationsAvailable: () => props.operations !== undefined,
+    runtimeSetup: props.operations?.runtimeSetup,
+    prepareOllamaSetup: async () => {
+      if (!props.operations) throw new Error("Onboarding is unavailable.");
+      const result = await props.operations.prepareProvider({ providerKey: "ollama",
+        settings: inference.provider("ollama")?.defaultConnectionAvailable ? {} : { base_url: "http://127.0.0.1:11434" }, secretValues: {} });
+      if (result.restartRequired) throw new Error("Restart Branespace to use the activated Ollama provider.");
+    },
+    useOllamaModels: (inferenceModel: string, embeddingModel: string) => {
+      inference.patch("ollama", { settings: { ...inference.settings("ollama"), base_url: "http://127.0.0.1:11434" } });
+      inference.setField("ollama", "modelId", inferenceModel);
+      embedding.toggle("ollama", true);
+      embedding.setField("ollama", "modelId", embeddingModel);
+      if (!embedding.defaultKey()) embedding.setDefault("ollama");
+      void configureAndDiscover("inference", "ollama");
+    },
     registryOperations: props.registryOperations,
     expanded,
     activeStep,

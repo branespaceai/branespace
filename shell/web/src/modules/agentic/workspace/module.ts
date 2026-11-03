@@ -358,6 +358,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     });
     if (this.#operations?.pendingInputs) this.#queue = new PromptQueueController({
       operations: this.#operations.pendingInputs, sessionId: this.#sessionId, elements,
+      active: this.#active,
       capture: (text, signal) => captureQueuedPrompt({ profiles: this.#profiles, artifacts: this.#artifacts,
         runControls: this.bindings.runControls, text, signal }),
       onChange: () => this.updateCommandAvailability(),
@@ -553,6 +554,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#functionToolRun?.setActive(true);
     this.#functionToolReceipts?.setActive(true);
     this.#projection?.setActive(true);
+    this.#queue?.setActive(true);
     if (this.#elements?.operationApproval.dataset.approvalId !== undefined) {
       queueMicrotask(() => {
         if (this.#active && !this.#disposed && this.#elements?.operationApproval.hidden === false) this.#elements.operationApproval.focus({ preventScroll: true });
@@ -571,6 +573,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#functionToolRun?.setActive(false);
     this.#functionToolReceipts?.setActive(false);
     this.#projection?.setActive(false);
+    this.#queue?.setActive(false);
     this.#session.deactivate();
     this.#neighborhood.release();
     this.#elements?.root.setAttribute("aria-hidden", "true");

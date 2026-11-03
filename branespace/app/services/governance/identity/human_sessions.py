@@ -26,7 +26,7 @@ from .session_arms import (
     ManagedQueueClaim,
 )
 from .settlement import ManagedUpdateCustody, await_owned
-from .storage import origin_identity_session, select_origin_storage
+from .storage import capture_origin_storage, origin_identity_session
 
 _TERMINAL = frozenset({"completed", "cancelled", "failed"})
 
@@ -92,7 +92,6 @@ class ManagedHumanSessions:
 
     def __init__(self, *, home, opener=webbrowser.open, storage_provider=None):
         self._home, self._opener = home, opener
-        self._storage_provider = select_origin_storage(home, storage_provider)
         self._sessions: dict[str, _Session] = {}
         self._attempts: dict[str, _Attempt] = {}
         self._gate = asyncio.Lock()
@@ -104,6 +103,7 @@ class ManagedHumanSessions:
         )
         self._queue_arms: dict[tuple[str, str], _ArmedQueue] = {}
         self._queue_claims: set[tuple[str, str]] = set()
+        self._storage_provider, self._owned_storage = capture_origin_storage(home, storage_provider)
 
     def pause_for_update(self) -> object:
         return self._updates.pause_for_update()
@@ -573,3 +573,6 @@ class ManagedHumanSessions:
         for attempt in attempts:
             await self._settle_cancel(attempt)
         await self._updates.close()
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+            self._owned_storage = None

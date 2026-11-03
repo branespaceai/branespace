@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.services.governance.capabilities.admissions.observations import (
+    PermissionAdmissionObservation,
+)
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     decide_capability_invocation_command,
@@ -35,6 +38,7 @@ def prepare_capability_invocation_envelope(
     plugin_source_roots: Iterable[Path] = (),
     runtime_loading_result: Any | None = None,
     storage_provider=None,
+    _permission_observation: PermissionAdmissionObservation | None = None,
 ) -> CapabilityInvocationEnvelopePreparationResult:
     command_decision = decide_capability_invocation_command(
         command_origin=command_origin,
@@ -112,6 +116,7 @@ def prepare_capability_invocation_envelope(
         plugin_source_roots=plugin_source_roots,
         runtime_loading_result=runtime_loading_result,
         storage_provider=storage_provider,
+        _permission_observation=_permission_observation,
     )
 
     if preflight.preflight_state != "ready":

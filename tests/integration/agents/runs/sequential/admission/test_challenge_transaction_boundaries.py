@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -13,28 +13,28 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as persistence,
 )
-from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
     sequential_run_cli_approval_phrase,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _AFTER_APPROVAL,
     _EXPIRES,
     _ISSUED,
     _prepared_fixture,
 )
-from tests.support.computer.persistence.execution import _CloseFailingConnection
 
 
 class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
     def test_prepare_crossing_expiry_under_write_lock_rolls_back_without_row(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge = fixture.prepared.challenge
             assert challenge is not None
             _delete_challenge(fixture.app_home, challenge.challenge_id)
@@ -71,8 +71,8 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             )
 
     def test_access_crossing_expiry_uses_transaction_time_and_commits_expiry(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge = fixture.prepared.challenge
             assert challenge is not None
             observed_in_transaction: list[bool] = []
@@ -105,30 +105,36 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             )
 
     def test_approval_waiting_for_write_lock_cannot_use_stale_prelock_time(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge = fixture.prepared.challenge
             custody = fixture.prepared.token_custody
             assert challenge is not None and custody is not None
             attempted_begin = Event()
-            provider = select_core_storage(fixture.app_home).conversation_storage()
-            real_connect = manager.connect_existing_database
+            selected = resources.enter_context(select_core_storage(fixture.app_home))
+            provider = selected.conversation_storage()
+            with provider.session() as warmed, warmed.transaction():
+                native = warmed._connection.native_for_validation()
+            execute = SQLiteUnitOfWork._execute_owned_transaction
 
-            def observed_connect(path: Path) -> _BeginObservedConnection:
-                return _BeginObservedConnection(real_connect(path), attempted_begin)
+            def observed_begin(transactions, statement):
+                if statement == "BEGIN IMMEDIATE":
+                    self.assertIs(transactions._connection.native_for_validation(), native)
+                    attempted_begin.set()
+                return execute(transactions, statement)
 
             def expired_after_lock(session, scope) -> str:
                 session.require_participants(scope)
                 return _EXPIRES
 
-            with closing(real_connect(database_path(fixture.app_home))) as blocker:
+            with closing(connect_existing_database(database_path(fixture.app_home))) as blocker:
                 blocker.execute("BEGIN IMMEDIATE")
                 try:
                     with (
                         patch.object(
-                            manager,
-                            "connect_existing_database",
-                            side_effect=observed_connect,
+                            SQLiteUnitOfWork,
+                            "_execute_owned_transaction",
+                            observed_begin,
                         ),
                         patch.object(
                             persistence,
@@ -167,22 +173,45 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             )
 
     def test_approval_postcommit_close_failure_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge = fixture.prepared.challenge
             custody = fixture.prepared.token_custody
             assert challenge is not None and custody is not None
-            provider = select_core_storage(fixture.app_home).conversation_storage()
-            real_connect = manager.connect_existing_database
+            selected = select_core_storage(fixture.app_home)
+            provider = selected.conversation_storage()
+            owner = provider.connection_owner._owner
+            closed = []
 
-            def close_failing_connect(path: Path) -> _CloseFailingConnection:
-                return _CloseFailingConnection(real_connect(path))
+            def close_selection():
+                if closed:
+                    with self.assertRaises(CoreStorageUnavailable):
+                        selected.close()
+                else:
+                    selected.close()
+
+            resources.callback(close_selection)
+            # Exercise cleanup of the actual retained physical object, not a
+            # constructor that a warmed selected owner can legitimately skip.
+            with provider.session() as warmed, warmed.transaction():
+                native = warmed._connection.native_for_validation()
+            returning = owner._return
+
+            def fail_close_after_commit(lease, *, body_failed):
+                if not lease._transport.profile.readonly and not body_failed:
+                    self.assertIs(lease.connection, native)
+                    self.assertFalse(native.in_transaction)
+                    lease.discard()
+                    lease._transport.manager = _CloseFailureAfterExit(
+                        lease._transport.manager, closed
+                    )
+                returning(lease, body_failed=body_failed)
 
             with (
                 patch.object(
-                    manager,
-                    "connect_existing_database",
-                    side_effect=close_failing_connect,
+                    owner,
+                    "_return",
+                    fail_close_after_commit,
                 ),
                 patch.object(
                     persistence,
@@ -204,17 +233,26 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
                     transitioned_at=_AFTER_APPROVAL,
                 )
 
+            self.assertEqual(closed, [True])
+            self.assertEqual(owner.state().active, 0)
+            self.assertEqual(owner.state().cleanup_failures, 1)
+            self.assertEqual(owner.state().failed_closures, 1)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                native.execute("SELECT 1")
+            # The faulted owner stays fenced; a separately owned observer can
+            # establish what durably happened without replaying the decision.
+            observer = resources.enter_context(select_core_storage(fixture.app_home))
             durable = persistence.read_durable_sequential_run_challenge(
                 app_home=fixture.app_home,
-                storage_provider=provider,
+                storage_provider=observer.conversation_storage(),
                 challenge_id=challenge.challenge_id,
             )
             assert durable is not None
             self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
 
     def test_approval_strict_readback_failure_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _prepared_fixture(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(temporary), resources=resources)
             challenge = fixture.prepared.challenge
             custody = fixture.prepared.token_custody
             assert challenge is not None and custody is not None
@@ -254,21 +292,14 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
 
 
-class _BeginObservedConnection:
-    def __init__(self, connection: sqlite3.Connection, attempted_begin: Event) -> None:
-        self._connection = connection
-        self._attempted_begin = attempted_begin
+class _CloseFailureAfterExit:
+    def __init__(self, manager, closed):
+        self.manager, self.closed = manager, closed
 
-    def execute(self, statement: str, *args: object):
-        if statement == "BEGIN IMMEDIATE":
-            self._attempted_begin.set()
-        return self._connection.execute(statement, *args)
-
-    def __getattr__(self, name: str):
-        return getattr(self._connection, name)
-
-    def close(self) -> None:
-        self._connection.close()
+    def __exit__(self, *arguments):
+        self.manager.__exit__(*arguments)
+        self.closed.append(True)
+        raise RuntimeError("injected lost native close acknowledgement")
 
 
 def _delete_challenge(app_home: Path, challenge_id: str) -> None:

@@ -148,7 +148,7 @@ def _semantic_space_changed(*, resolver, selected, record, source_proof):
     if source_proof is not None:
         previous = source_proof.previous_scope
     else:
-        with resolver._storage.open(readonly=True) as storage, storage.snapshot():
+        with resolver._storage.read() as storage:
             previous = read_promoted_maintenance_scope(
                 app_home=resolver._app_home, promoted_record=record, storage=storage
             )

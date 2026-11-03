@@ -21,7 +21,10 @@ from tests.integration.domain_records.selected_tool_fixture import (
     SelectedRecordToolFixture,
     insert_contact,
 )
-from tests.integration.domain_records.test_domain_record_tool_service import _open
+from tests.integration.domain_records.test_domain_record_tool_service import (
+    GenericApplicationContract,
+    _open,
+)
 from tests.integration.substrate.persistence.test_conversation_storage import (
     ConversationStorageContract,
 )
@@ -258,6 +261,9 @@ class SelectedRecordToolContract(SelectedRecordToolFixture):
             def session(self, **values):
                 return provider.session(**values)
 
+            def phase_session(self, **values):
+                return provider.phase_session(**values)
+
         selected = Provider()
         prepared = self.prepare_record_service(provider=selected)
         self.assertIs(prepared._storage.provider, selected)
@@ -300,6 +306,33 @@ class SelectedRecordToolContract(SelectedRecordToolFixture):
                         ),
                     ):
                         yield session
+
+            @contextmanager
+            def phase_session(self, **values):
+                with provider.phase_session(**values) as owner:
+
+                    class ChangedPhase:
+                        @contextmanager
+                        def admitted_read(self):
+                            with owner.admitted_read() as (session, history):
+                                identity = replace(
+                                    session.local_identity.read(),
+                                    principal_id=foreign.principal_id,
+                                    private_space_id=foreign.private_space_id,
+                                )
+                                with (
+                                    patch.object(
+                                        session.local_identity, "read", return_value=identity
+                                    ),
+                                    patch.object(
+                                        session.structured_content,
+                                        "read",
+                                        side_effect=AssertionError("Private content read"),
+                                    ),
+                                ):
+                                    yield session, history
+
+                    yield ChangedPhase()
 
         with patch.object(prepared._storage, "provider", ChangedIdentity()):
             with self.assertRaises(DomainRecordServiceUnavailable):
@@ -618,3 +651,139 @@ class MySQLRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
 
     def reopen(self):
         return self.native_records.provider()
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_MYSQL_FIXTURE"), "disposable MySQL required")
+class MySQLGenericApplicationTests(GenericApplicationContract, unittest.TestCase):
+    """Actual selected native owner running the unfamiliar public app contract."""
+
+    def prepare_generic_apps(self, *, collide_declarations=False):
+        from branespace.bootstrap.home.paths import ensure_home
+        from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+        from tests.integration.domain_records.selected_tool_fixture import GenericApplicationFixture
+        from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+
+        native = MySQLRestoreFixture()
+        self.addCleanup(native.doCleanups)
+        native.setUp()
+        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        resources = MySQLRuntimeConnections(native.runtime, expected_revision=native.revision)
+        self.addCleanup(resources.close)
+        provider = replace(native.provider(), resources=resources)
+
+        def prepare(request):
+            native.namespace.drain()
+            with native.namespace.maintenance() as custody:
+                return custody.prepare_record_schema(request)
+
+        return GenericApplicationFixture(
+            self,
+            home=home,
+            provider=provider,
+            prepare_schema=prepare,
+            collide_declarations=collide_declarations,
+        )
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_SQLSERVER_FIXTURE"), "disposable SQL Server required"
+)
+class SQLServerGenericApplicationTests(GenericApplicationContract, unittest.TestCase):
+    def prepare_generic_apps(self, *, collide_declarations=False):
+        from branespace.bootstrap.home.paths import ensure_home
+        from tests.integration.domain_records.selected_tool_fixture import GenericApplicationFixture
+        from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+        from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
+
+        native = SQLServerRestoreFixture()
+        self.addCleanup(native.doCleanups)
+        native.setUp()
+        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())) / "home")
+        self.addCleanup(restore_fixture_runtime_artifact_acls, home)
+
+        def prepare(request):
+            native.namespace.drain()
+            with native.namespace.maintenance() as custody:
+                return custody.prepare_record_schema(request)
+
+        return GenericApplicationFixture(
+            self,
+            home=home,
+            provider=native.provider(),
+            prepare_schema=prepare,
+            collide_declarations=collide_declarations,
+        )
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL required",
+)
+class PostgreSQLGenericApplicationTests(GenericApplicationContract, unittest.TestCase):
+    """Unfamiliar public apps share one pinned native owner across callbacks."""
+
+    def prepare_generic_apps(self, *, collide_declarations=False):
+        from branespace.bootstrap.home.paths import ensure_home
+        from branespace.data_layer.postgresql.database.connection import PostgreSQLConnectionOwner
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+        from tests.integration.domain_records.selected_tool_fixture import GenericApplicationFixture
+        from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+        native = PostgreSQLRestoreFixture()
+        self.addCleanup(native.doCleanups)
+        native.setUp()
+        history = native.enroll()
+        revision = CoreStorageRevision(
+            native.identity, 1, "2" * 64, native.identity.bootstrap_digest
+        )
+        resources = PostgreSQLConnectionOwner(
+            native.runtime, expected_revision=revision, expected_history=history
+        )
+        self.addCleanup(resources.close)
+        provider = replace(
+            native.provider(history), expected_revision=revision, connection_owner=resources
+        )
+        namespace = native.bound_namespace(history)
+        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
+
+        def prepare(request):
+            namespace.drain()
+            with namespace.maintenance() as custody:
+                return custody.prepare_record_schema(request)
+
+        return GenericApplicationFixture(
+            self,
+            home=home,
+            provider=provider,
+            prepare_schema=prepare,
+            collide_declarations=collide_declarations,
+        )
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_ORACLE_FIXTURE"), "disposable Oracle required")
+class OracleGenericApplicationTests(GenericApplicationContract, unittest.TestCase):
+    """Unfamiliar apps use one retained selected Oracle owner and public SDK."""
+
+    def prepare_generic_apps(self, *, collide_declarations=False):
+        from branespace.bootstrap.home.paths import ensure_home
+        from tests.integration.domain_records.selected_tool_fixture import GenericApplicationFixture
+        from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+
+        native = OracleRestoreFixture()
+        self.addCleanup(native.doCleanups)
+        native.setUp()
+        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
+
+        def prepare(request):
+            native.namespace.drain()
+            with native.namespace.maintenance() as custody:
+                return custody.prepare_record_schema(request)
+
+        return GenericApplicationFixture(
+            self,
+            home=home,
+            provider=native.provider(),
+            prepare_schema=prepare,
+            collide_declarations=collide_declarations,
+        )

@@ -135,6 +135,30 @@ class SchedulerUpdatePauseTests(unittest.TestCase):
     setUp = scheduling.ScheduledTaskTests.setUp
     save = scheduling.ScheduledTaskTests.save
 
+    def test_definition_schedule_joins_one_get_and_keeps_writer_changes_and_private_authority(self):
+        first = self.save()
+        with self.service.transaction() as store:
+            with patch.object(store.store, "get", wraps=store.store.get) as acquired:
+                task = store.schedule_for_definition(first["definition_id"])
+            self.assertEqual(acquired.call_args_list, [unittest.mock.call(self.schedule)])
+            self.assertEqual(task, store.get(self.schedule))
+            changed = store.put(task.advance(state="paused"), previous=task)
+            self.assertEqual(store.schedule_for_definition(first["definition_id"]), changed)
+            self.assertEqual(store.definition(first["definition_id"])["schedule_id"], self.schedule)
+        for mutation in (
+            "UPDATE scheduled_tasks SET state='active' WHERE schedule_id=?",
+            "DELETE FROM resource_ownerships WHERE resource_id=?",
+        ):
+            class RollbackProbe(Exception):
+                pass
+
+            with (self.subTest(mutation=mutation), self.assertRaises(RollbackProbe),
+                    self.service.transaction() as store):
+                store.context.session._connection.execute(mutation, (self.schedule,)).close()
+                with self.assertRaises(scheduling.ScheduleConflict):
+                    store.schedule_for_definition(first["definition_id"])
+                raise RollbackProbe
+
     def scheduler(self):
         endpoint = AppSchedulerEndpoint(
             home=self.sessions.app_home,
@@ -147,6 +171,90 @@ class SchedulerUpdatePauseTests(unittest.TestCase):
         endpoint.service = self.service
         self.addCleanup(endpoint.stop)
         return endpoint
+
+    def test_idle_probe_uses_selected_storage_and_preserves_due_work(self):
+        provider = scheduling.selected_availability_provider(self.service)
+        scheduler = self.scheduler()
+
+        def availability():
+            return provider.agent_work_availability(due_at=scheduling.timestamp(self.now)).schedules
+
+        with patch.object(self.service, "work_availability", side_effect=availability):
+            scheduler._missed_pending = True
+            self.assertTrue(scheduler._idle_work_absent())
+            self.assertFalse(scheduler._missed_pending)
+            self.save()
+            self.now += timedelta(hours=1)
+            scheduler._missed_pending = True
+            self.assertFalse(scheduler._idle_work_absent())
+            self.assertTrue(scheduler._missed_pending)
+
+    def test_ordinary_empty_tick_skips_full_scans_and_consumes_only_observed_jump(self):
+        from dataclasses import replace
+
+        self.service.execution = replace(
+            self.service.execution,
+            provider=scheduling.selected_availability_provider(self.service),
+        )
+        scheduler = self.scheduler()
+        with (
+            patch.object(self.service, "reconcile", side_effect=AssertionError("idle reconcile")),
+            patch.object(self.service, "claim_due", side_effect=AssertionError("idle claims")),
+            patch.object(
+                self.service, "advance_missed", side_effect=AssertionError("idle advance")
+            ),
+        ):
+            self.assertTrue(scheduler.tick(advance_missed=True))
+            self.assertFalse(scheduler._missed_pending)
+            self.assertTrue(scheduler.tick())
+
+    def test_idle_probe_keeps_a_clock_jump_arriving_during_observation(self):
+        from branespace.kernel.domain.agents.scheduling.collections import (
+            ScheduleWorkAvailability,
+        )
+
+        scheduler = self.scheduler()
+        entered, release = threading.Event(), threading.Event()
+
+        def availability():
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("idle observation was not released")
+            return ScheduleWorkAvailability(False, False)
+
+        scheduler._tick_active = True
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(self.service, "work_availability", side_effect=availability),
+        ):
+            observed = pool.submit(scheduler._idle_work_absent)
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertFalse(scheduler.tick(advance_missed=True))
+                release.set()
+                self.assertTrue(observed.result(timeout=2))
+                self.assertTrue(scheduler._missed_pending)
+            finally:
+                release.set()
+                scheduler._tick_active = False
+
+    def test_idle_probe_preserves_failed_observation_and_local_work(self):
+        scheduler = self.scheduler()
+        scheduler._missed_pending = True
+        with (
+            patch.object(
+                self.service, "work_availability", side_effect=RuntimeError("unavailable")
+            ),
+            self.assertRaisesRegex(RuntimeError, "unavailable"),
+        ):
+            scheduler._idle_work_absent()
+        self.assertTrue(scheduler._missed_pending)
+        scheduler._futures["local"] = object()
+        try:
+            with patch.object(self.service, "work_availability", side_effect=AssertionError("I/O")):
+                self.assertFalse(scheduler._idle_work_absent())
+        finally:
+            scheduler._futures.clear()
 
     def test_idle_update_pause_leaves_due_occurrences_and_storage_untouched(self):
         self.save(once=True)

@@ -156,9 +156,9 @@ describe("saved Agent model selection", () => {
   test.each(["supported", "unverified"] as const)("saves %s image tools through the existing profile mutation only after explicit compatibility consent", async compatibility => {
     const preset = sequentialCompositionPreset();
     const replacement = vi.fn().mockResolvedValue(preset);
-    const listNativeToolOptions = vi.fn().mockResolvedValue([
+    const listNativeToolOptions = vi.fn().mockResolvedValue({ options: [
       { capabilityName: "image.generate", providerId: "fixture.image", providerPluginId: "fixture.provider", modelId: "fixture-image-target", compatibility, checkScopeDigest: `sha256:${"a".repeat(64)}` },
-    ]);
+    ], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
     const checkNativeToolCompatibility = vi.fn<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>()
       .mockImplementation(async input => ({ operationId: input.operationId, state: "supported" }));
     fetchMock.mockImplementation(async input => jsonResponse(readProjection(String(input))));

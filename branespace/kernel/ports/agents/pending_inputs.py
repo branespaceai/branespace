@@ -9,10 +9,30 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     PendingInputControl,
     PendingInputFact,
 )
-from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    PendingInput,
+    PendingInputConflict,
+)
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+
+@dataclass(frozen=True, slots=True)
+class PendingInputInspection:
+    """The input and origin validated together, never permission for later work."""
+
+    input: PendingInputFact
+    capture: ManagedPendingInputCapture
+
+    def __post_init__(self):
+        if (
+            type(self.input) is not PendingInputFact
+            or type(self.capture) is not ManagedPendingInputCapture
+            or (self.input.record.input_id, self.input.record.session_id)
+            != (self.capture.input_id, self.capture.session_id)
+        ):
+            raise PendingInputConflict("Managed input inspection has mismatched canonical facts.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +55,12 @@ class ManagedInputContentStore(Protocol):
 
 
 class PendingInputStore(Protocol):
+    def inspect(
+        self, session_id: str, input_id: str, *, scope: TransactionScope
+    ) -> PendingInputInspection | None: ...
+    def list_active_inspections(
+        self, session_id: str, *, scope: TransactionScope
+    ) -> tuple[PendingInputInspection, ...]: ...
     def get(
         self, session_id: str, input_id: str, *, scope: TransactionScope
     ) -> PendingInputFact | None: ...

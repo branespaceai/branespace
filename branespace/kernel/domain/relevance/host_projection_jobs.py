@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from branespace.kernel.domain.extensions.runtime import Job, JobState
 from branespace.kernel.domain.relevance._host_projection_common import (
     MAX_RELEVANCE_HOST_PROJECTION_DIMENSIONS,
     MAX_RELEVANCE_HOST_PROJECTION_FACETS,
@@ -670,6 +671,19 @@ def _optional_base_generation(
     return value
 
 
+def require_projection_job_authorization(authorization, job):
+    """Validate the exact ordinary Job underlying projection coordination."""
+    if (type(authorization) is not RelevanceHostProjectionJobAuthorization
+            or type(job) is not Job or job.id != authorization.job_id
+            or job.job_type != RELEVANCE_HOST_PROJECTION_JOB_TYPE
+            or job.state not in (JobState.QUEUED, JobState.RUNNING)):
+        raise RelevanceHostProjectionValidationError("Projection Job is no longer live.")
+    metadata = RelevanceHostProjectionJobMetadata.from_payload(job.payload)
+    actual = RelevanceHostProjectionJobAuthorization.from_metadata(job_id=job.id, metadata=metadata)
+    if actual.payload != authorization.payload:
+        raise RelevanceHostProjectionValidationError("Projection Job changed its authorization.")
+
+
 __all__ = (
     "MAX_RELEVANCE_HOST_PROJECTION_DIMENSIONS",
     "MAX_RELEVANCE_HOST_PROJECTION_FACETS",
@@ -703,6 +717,7 @@ __all__ = (
     "RelevanceHostProjectionSpaceKind",
     "RelevanceHostProjectionValidationError",
     "derive_relevance_host_projection_maintenance_route_digest",
+    "require_projection_job_authorization",
     "validate_relevance_host_projection_coverage_state",
     "validate_relevance_host_projection_job_authorization",
     "validate_relevance_host_projection_job_metadata",

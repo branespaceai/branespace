@@ -2,15 +2,23 @@
 
 import json
 
+from branespace.data_layer.agent_custody.inputs.context_operations import (
+    context_operation_parameters,
+)
+from branespace.data_layer.agent_custody.turns.submission_sources import (
+    read_first_submission_content,
+)
 from branespace.data_layer.mysql.agents.conversations.queries import (
     CANONICAL_UNARCHIVED,
     MESSAGE_RELATIONS,
     OWNERSHIP,
+    SELECT_PRIVATE_SESSION,
     SELECT_SESSION,
 )
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.extensions.runtime import _type_key
 from branespace.data_layer.mysql.runtime.exclusions import excluded_conversation_ids
+from branespace.data_layer.mysql.runtime.history import MySQLHistoryReader
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
@@ -19,13 +27,68 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_timestamp,
     validate_uuid,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
+from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
 from branespace.kernel.domain.substrate.events import require_non_empty
 
 
 class MySQLConversationMetadataStore:
     def __init__(self, connection, transactions, ownership):
         self._connection, self._transactions, self._ownership = connection, transactions, ownership
+
+    def read_first_submission_content(self, principal_scope, *, conversation_ids, max_bytes):
+        with self._transactions.coherent_read():
+            return read_first_submission_content(
+                dialect="mysql",
+                read=lambda statement, values: rows(self._connection, statement, values),
+                event=_event,
+                history=MySQLHistoryReader(self._connection, self._transactions),
+                ownership=self._ownership,
+                principal_scope=principal_scope,
+                conversation_ids=conversation_ids,
+                excluded=excluded_conversation_ids(self._connection, self._transactions),
+                max_bytes=max_bytes,
+            )
+
+    def read_context_operation_candidates(self, **values):
+        parameters = context_operation_parameters(**values)
+        fields = (
+            ("conversation_id", "context_conversation"),
+            ("model_target.provider_id", "context_provider"),
+            ("model_target.connection_id", "context_connection"),
+            ("model_target.model_id", "context_model"),
+            ("model_target.revision", "context_revision"),
+            ("compaction_provider_id", "context_compactor"),
+            ("compaction_revision", "context_compaction_revision"),
+            ("profile_revision", "context_profile"),
+        )
+        framed = [
+            f"CASE WHEN %({name})s IS NULL THEN 'N' "
+            f"ELSE CONCAT('S',OCTET_LENGTH(%({name})s),':',%({name})s) END"
+            for _, name in fields
+        ]
+        predicates = [
+            "event_type='kernel.context.operation.started'",
+            "context_operation_key=UNHEX(SHA2(CONCAT(" + ",".join(framed) + "),256))",
+        ]
+        for path, name in fields:
+            value = f"JSON_EXTRACT(payload_json,'$.{path}')"
+            kind = f"(JSON_TYPE({value}) COLLATE utf8mb4_0900_bin)"
+            if parameters[name] is None:
+                predicates.append(f"({value} IS NULL OR {kind}='NULL')")
+            else:
+                predicates.append(
+                    f"{kind}='STRING' AND BINARY JSON_UNQUOTE({value})=BINARY %({name})s"
+                )
+        if parameters["context_before"] is not None:
+            predicates.append("sequence < %(context_before)s")
+        records = rows(
+            self._connection,
+            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events WHERE "
+            + " AND ".join(predicates)
+            + " ORDER BY sequence DESC LIMIT %(context_limit)s",
+            parameters,
+        )
+        return tuple(_event(record) for record in records)
 
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
@@ -207,7 +270,7 @@ class MySQLConversationMetadataStore:
             values = self._private_values(principal_scope) | {"conversation_id": conversation_id}
             result = row(
                 self._connection,
-                f"{SELECT_SESSION}{OWNERSHIP} AND b.id=%(conversation_id)s",
+                f"{SELECT_PRIVATE_SESSION}{OWNERSHIP} AND b.id=%(conversation_id)s",
                 values,
             )
             return None if result is None else self._private_record(result, principal_scope)
@@ -222,8 +285,14 @@ class MySQLConversationMetadataStore:
     ):
         _list_arguments(limit, include_archived)
         orders = {
-            "updated_desc": "updated_at COLLATE utf8mb4_0900_bin DESC, conversation_id COLLATE utf8mb4_0900_bin DESC",
-            "created_asc": "b.created_at COLLATE utf8mb4_0900_bin, b.id COLLATE utf8mb4_0900_bin",
+            "updated_desc": (
+                "visible.updated_at COLLATE utf8mb4_0900_bin DESC, "
+                "visible.conversation_id COLLATE utf8mb4_0900_bin DESC"
+            ),
+            "created_asc": (
+                "visible.created_at COLLATE utf8mb4_0900_bin, "
+                "visible.conversation_id COLLATE utf8mb4_0900_bin"
+            ),
         }
         if type(order_by) is not str or order_by not in orders:
             raise AgentSessionTurnValidationError("session order is invalid.")
@@ -232,16 +301,19 @@ class MySQLConversationMetadataStore:
             records = rows(
                 self._connection,
                 (
-                    f"{SELECT_SESSION}"
+                    f"SELECT visible.* FROM ({SELECT_PRIVATE_SESSION}"
                     f"{OWNERSHIP}"
                     f"{('' if include_archived else CANONICAL_UNARCHIVED)}"
-                    f" ORDER BY "
+                    f") visible ORDER BY "
                     f"{orders[order_by]}"
                     f" LIMIT %(limit)s"
                 ),
                 values,
             )
-            return tuple(self._private_record(record, principal_scope) for record in records)
+            self._ownership._require_ownership_facts(
+                tuple(self._ownership_record(record, principal_scope) for record in records)
+            )
+            return tuple(self._session_record(record) for record in records)
 
     def _private_values(self, principal_scope):
         self._ownership.require_private_scope(principal_scope)
@@ -252,9 +324,28 @@ class MySQLConversationMetadataStore:
         }
 
     def _private_record(self, record, principal_scope):
-        if self._ownership.get_owned(record["conversation_id"], principal_scope) is None:
-            raise ResourceAuthorityError("Conversation ownership is unavailable.")
-        return _record(record)
+        self._ownership._require_ownership_fact(self._ownership_record(record, principal_scope))
+        return self._session_record(record)
+
+    @staticmethod
+    def _ownership_record(record, principal_scope):
+        return ResourceOwnership(
+            resource_id=record["conversation_id"],
+            principal_id=principal_scope.principal_id,
+            private_space_id=principal_scope.private_space_id,
+            ownership_relation_id=record["owner_relation_id"],
+            source_event_id=record["owner_event_id"],
+        )
+
+    @staticmethod
+    def _session_record(record):
+        return _record(
+            {
+                key: record[key]
+                for key in dict(record)
+                if key not in {"owner_relation_id", "owner_event_id"}
+            }
+        )
 
     def _required(self, conversation_id):
         result = self.get_session(conversation_id)

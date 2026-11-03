@@ -34,6 +34,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_environment import (
+    require_resource_credential,
+    require_resource_state,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
     recipient_acceptance,
     resource_commitments,
@@ -272,6 +276,72 @@ def resolve_oauth_typed_authorization(
         return runtime_scope._run_while_active(read)
 
 
+def resolve_oauth_typed_authorization_from_facts(
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    provider_id,
+    facts,
+    source_inputs,
+    admission=True,
+    maintenance=False,
+):
+    """Apply the ordinary typed joins to one freshly acquired closed observation."""
+    from branespace.app.services.governance.authorizations.registration.observation import (
+        _observe_oauth_sources,
+    )
+    from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+        _resolve_connection_type_from_activated,
+        validate_connection_settings_against_schema,
+    )
+    from branespace.kernel.domain.substrate.connections import (
+        ConnectionRecord,
+        ConnectionStatus,
+        validate_secret_ref_map,
+    )
+
+    facts.require_issued()
+    observed = _observe_oauth_sources(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        storage_session=None,
+        _source_inputs=source_inputs,
+        _activation_facts=facts.activations,
+    )
+    declaration = _resolve_connection_type_from_activated(
+        observed.activated_plugins, facts.connection_type_id
+    )
+    connection = facts.inputs.connection
+    if (
+        type(connection) is not ConnectionRecord
+        or connection.status is not ConnectionStatus.ACTIVE
+        or connection.connection_type_id != facts.connection_type_id
+        or connection.declaring_plugin_id != declaration.plugin_id
+        or connection.connection_type_digest != declaration.digest
+    ):
+        raise ValueError("oauth_resource_authorization_unavailable")
+    validate_connection_settings_against_schema(connection.settings, declaration.settings_schema)
+    validate_secret_ref_map(
+        connection.secret_refs,
+        required_names=declaration.required_secret_names,
+        allowed_names=declaration.allowed_secret_names,
+    )
+    return _resolve_resource_inputs(
+        storage=None,
+        home=home,
+        roots=plugin_source_roots,
+        mounted=mounted_runtime,
+        selection=None,
+        snapshot=facts.current,
+        admission=admission,
+        maintenance=maintenance,
+        source_inputs=source_inputs,
+        resource_facts=facts,
+        typed_provider_id=provider_id,
+    )
+
+
 def _resolve(
     *,
     storage,
@@ -291,7 +361,7 @@ def _resolve(
     ):
         raise ValueError("oauth_resource_authorization_unavailable")
     connection_id = (selection if typed_origin is None else typed_origin).connection_id
-    snapshot = store.get_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
+    snapshot = store.get_current_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
     return _resolve_snapshot(
         storage=storage,
         home=home,
@@ -450,42 +520,35 @@ def _resolve_resource_inputs(
     source_inputs,
     maintenance=False,
     typed_origin=None,
+    resource_facts=None,
+    typed_provider_id=None,
 ):
     """Join source/runtime/credential inputs; the owning reader checks recipient history."""
-    storage.require_coherent_read()
-    if (
-        snapshot is None
-        or snapshot.lifecycle.state not in (("ready", "refreshing") if maintenance else ("ready",))
-        or (
-            snapshot.lease.operation_id is not None
-            and not (
-                maintenance
-                and snapshot.lifecycle.state == "refreshing"
-                and any(
-                    o.record.payload["operation_id"] == snapshot.lease.operation_id
-                    and o.state.kind == "refresh"
-                    and o.state.stage == "refreshing"
-                    for o in snapshot.operations
-                )
-            )
-        )
-        or snapshot.lease.unresolved
-        or snapshot.binding is None
-        or snapshot.pointer is None
-    ):
+    if resource_facts is None:
+        storage.require_coherent_read()
+    else:
+        resource_facts.require_issued()
+        if (
+            storage is not None
+            or snapshot is not resource_facts.current
+            or typed_provider_id is None
+        ):
+            raise ValueError("oauth_resource_authorization_unavailable")
+    if snapshot is None:
         raise ValueError("oauth_resource_authorization_unavailable")
+    require_resource_state(
+        lifecycle=snapshot.lifecycle, lease=snapshot.lease, binding=snapshot.binding,
+        pointer=snapshot.pointer, operations=snapshot.operations, maintenance=maintenance,
+    )
     pointer, binding = snapshot.pointer, snapshot.binding
     validation = next(
         v for v in snapshot.validations if v.digest == pointer["validation_fact_digest"]
     )
     metadata = OAuthCredentialBundleMetadata(validation.payload["candidate_metadata"])
     now = time.time_ns() // 1_000_000
-    if not maintenance and (
-        not metadata.payload["issued_at_epoch_ms"]
-        <= now
-        < metadata.payload["expires_at_epoch_ms"] - (60000 if admission else 0)
-    ):
-        raise ValueError("oauth_resource_authorization_expired")
+    require_resource_credential(
+        metadata=metadata, now_epoch_ms=now, admission=admission, maintenance=maintenance,
+    )
     approval = next(
         a for a in snapshot.approvals if a.digest == binding["ceremony_approval_digest"]
     )
@@ -525,11 +588,34 @@ def _resolve_resource_inputs(
     ):
         raise ValueError("oauth_resource_provider_stale")
     _revalidate_exact_provider_runtime_route(runtime_snapshot=runtime, seal=route)
-    source = saved_source(
-        storage.registration_selection_store(require_choice_current=_inspection_only),
-        approval,
-    )
-    _require_consumed_source_current(storage, approval, source)
+    if resource_facts is None:
+        source = saved_source(
+            storage.registration_selection_store(require_choice_current=_inspection_only),
+            approval,
+        )
+        _require_consumed_source_current(storage, approval, source)
+        observed = {}
+    else:
+        choice = resource_facts.inputs.selection
+        if (
+            choice.payload["selection_id"]
+            != approval.payload["parents"]["registration_selection_id"]
+            or choice.digest != approval.payload["parents"]["registration_selection_digest"]
+            or choice.payload["consumer_class"] != "typed_capability"
+            or resource_facts.inputs.connection.connection_type_id
+            != resource_facts.connection_type_id
+        ):
+            raise ValueError("oauth_resource_authorization_unavailable")
+        source = dict(
+            consumer_class="typed_capability",
+            source_revision=None,
+            source_id=choice.payload["consumer_binding"]["provider_id"],
+        )
+        observed = dict(
+            _current_inputs=resource_facts.inputs,
+            _activation_facts=resource_facts.activations,
+            _observed_history=resource_facts.history,
+        )
     inputs = inspect_oauth_discovery_source(
         storage_session=storage,
         home=home,
@@ -541,11 +627,17 @@ def _resolve_resource_inputs(
         consumer_class=source["consumer_class"],
         connection_id=approval.payload["parents"]["connection_id"],
         callback_uri=approval.payload["parents"]["registration_record"]["callback_uri"],
+        **observed,
     )
     require_saved_ceremony_inputs(
         inputs=inputs, operation=operation, approval=approval, pending=pending
     )
-    if typed_origin is not None:
+    if resource_facts is not None:
+        matches = (
+            inputs.origin.consumer_class == "typed_capability"
+            and inputs.origin.consumer_binding["provider_id"] == typed_provider_id
+        )
+    elif typed_origin is not None:
         matches = (
             inputs.origin.consumer_class == "typed_capability" and typed_origin == inputs.origin
         )

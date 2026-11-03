@@ -3,12 +3,13 @@ from __future__ import annotations
 import tempfile
 import unittest
 from collections.abc import Callable, Mapping
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge_persistence as challenge_persistence,
 )
@@ -305,8 +306,10 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
         self.assertIsNone(result.disclosure)
 
     def test_consumed_v2_duplicate_reads_only_content_free_lifecycle_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture, prepare_result, consumed, claim = _consumed_http_v2_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            fixture, prepare_result, consumed, claim = _consumed_http_v2_lifecycle(
+                Path(temporary), resources=resources
+            )
             adapter = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
                 app_home=fixture.app_home,
                 timestamp_now=lambda: consumed.payload["consumed_at"],
@@ -535,8 +538,8 @@ def _http_fixture():
     )
 
 
-def _consumed_http_v2_lifecycle(root: Path):
-    fixture = _prepared_fixture(root)
+def _consumed_http_v2_lifecycle(root: Path, *, resources: ExitStack):
+    fixture = _prepared_fixture(root, resources=resources)
     base = fixture.prepared.token_custody.prepare_result
     display = _display(command_origin="local.http")
     request_payload = dict(base.challenge_packet.prepare_request.payload)
@@ -626,8 +629,10 @@ def _consumed_http_v2_lifecycle(root: Path):
         binding=fixture.binding,
         plan_commitment=prepare_result.plan_commitment,
     )
+    selected = resources.enter_context(select_core_storage(fixture.app_home))
     initialized = _initialize_sequential_agent_session_for_test_fixture(
         app_home=fixture.app_home,
+        storage_provider=selected.conversation_storage(),
         initiator=initiator,
         binding=fixture.binding,
         authority_scope=authority_scope,

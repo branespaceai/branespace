@@ -398,6 +398,7 @@ class SequentialAgentRunTerminalIntegrityFence:
             | SequentialAgentPrelaunchFailureCurrentnessCustody
             | FunctionToolRunCurrentness
         ),
+        storage_phase=None,
     ) -> None:
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
@@ -434,12 +435,14 @@ class SequentialAgentRunTerminalIntegrityFence:
         self._computer_operations = computer_operations
         self._computer_approvals = computer_approvals
         self._currentness = currentness
+        self._storage_phase = storage_phase
         self._function_tools = (
             FunctionToolTerminalFacts(
                 currentness=currentness,
                 transactions=transactions,
                 events=events,
                 relations=relations,
+                storage_phase=storage_phase,
             )
             if type(currentness) is FunctionToolRunCurrentness
             else None
@@ -458,6 +461,8 @@ class SequentialAgentRunTerminalIntegrityFence:
         reason_code: str,
     ) -> None:
         self._transactions.require_active(scope)
+        if self._storage_phase is not None:
+            self._storage_phase.require(scope=scope)
         metadata = _require_root(job, run, delegation, terminal_kind, before_close=True)
         _require_currentness(
             self._currentness,
@@ -468,6 +473,7 @@ class SequentialAgentRunTerminalIntegrityFence:
             delegation=delegation,
             terminal_kind=terminal_kind,
             reason_code=reason_code,
+            storage_phase=self._storage_phase,
         )
         _require_no_pending_computer_approval(self._computer_approvals, run_id=run.id)
         _require_lifecycle_facts(
@@ -497,6 +503,8 @@ class SequentialAgentRunTerminalIntegrityFence:
         terminal_event: Event,
     ) -> None:
         self._transactions.require_active(scope)
+        if self._storage_phase is not None:
+            self._storage_phase.require(scope=scope)
         metadata = _require_root(job, run, delegation, terminal_kind, before_close=False)
         if (
             type(terminal_event) is not Event
@@ -512,6 +520,7 @@ class SequentialAgentRunTerminalIntegrityFence:
             delegation=delegation,
             terminal_kind=terminal_kind,
             reason_code=reason_code,
+            storage_phase=self._storage_phase,
         )
         _require_no_pending_computer_approval(self._computer_approvals, run_id=run.id)
         _require_lifecycle_facts(
@@ -567,6 +576,7 @@ def _require_currentness(
     delegation: SequentialRunDelegation,
     terminal_kind: str,
     reason_code: str,
+    storage_phase=None,
 ) -> None:
     from branespace.app.services.agents.runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
@@ -598,9 +608,12 @@ def _require_currentness(
             run=run,
             delegation=delegation,
             **(
-                {"transaction_scope": scope}
-                if type(currentness) is FunctionToolRunCurrentness
-                and currentness._selected is not None
+                {"transaction_scope": scope, "storage_phase": storage_phase}
+                if storage_phase is not None
+                or (
+                    type(currentness) is FunctionToolRunCurrentness
+                    and currentness._selected is not None
+                )
                 else {}
             ),
         )

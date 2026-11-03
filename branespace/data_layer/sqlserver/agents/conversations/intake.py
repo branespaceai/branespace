@@ -2,10 +2,10 @@
 
 import json
 
+from branespace.data_layer.agent_custody.turns.intake_candidates import read_current_intake
 from branespace.data_layer.sqlserver.agents.inputs.managed import SQLServerPendingInputStore
 from branespace.data_layer.sqlserver.agents.routing.attempts import SQLServerRoutingAttemptStore
 from branespace.data_layer.sqlserver.agents.scheduling.store import SQLServerScheduleStore
-from branespace.data_layer.sqlserver.database.event_queries import identity_key, identity_match
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
 from branespace.data_layer.sqlserver.substrate.events import _event
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
@@ -15,7 +15,6 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.kernel.ports.agents.pending_inputs import PendingInputHead
 from branespace.kernel.services.runtime.direct_intake import (
-    INTAKE_EVENT_TYPES,
     require_direct_intake_available,
     require_pending_intake_available,
     require_routed_intake_available,
@@ -87,7 +86,13 @@ class SQLServerDirectIntakeGuard:
             != route
         ):
             raise PendingInputConflict("Scheduled routing claim changed.")
-        events, rows = self._facts(occurrence.session_id)
+        events, rows = self._facts(
+            occurrence.session_id,
+            claims={
+                "occurrence": occurrence.occurrence_id,
+                **({} if route is None else {"routing": route.attempt_id}),
+            },
+        )
         events, rows, actors = self._current_pending(occurrence.session_id, events, rows, scope)
         require_scheduled_intake_available(
             occurrence=occurrence,
@@ -106,7 +111,7 @@ class SQLServerDirectIntakeGuard:
         )
         if current != route:
             raise PendingInputConflict("Routing intake claim changed.")
-        events, rows = self._facts(route.session_id)
+        events, rows = self._facts(route.session_id, claims={"routing": route.attempt_id})
         events, rows, actors = self._current_pending(route.session_id, events, rows, scope)
         require_routed_intake_available(
             route=route,
@@ -132,7 +137,9 @@ class SQLServerDirectIntakeGuard:
         )
         if current != head:
             raise PendingInputConflict("Managed queue promotion facts changed.")
-        events, rows = self._facts(head.input.record.session_id)
+        events, rows = self._facts(
+            head.input.record.session_id, claims={"pending": head.input.record.input_id}
+        )
         events, rows, actors = self._current_pending(
             head.input.record.session_id, events, rows, scope
         )
@@ -145,58 +152,17 @@ class SQLServerDirectIntakeGuard:
             pending_actor_ids=actors,
         )
 
-    def _facts(self, conversation_id):
-        events, projections = ([], [])
-        for table, key, session_key, event_type in (
-            (
-                "conversation_routing_attempts",
-                "attempt_id",
-                "conversation_id",
-                INTAKE_EVENT_TYPES[0],
-            ),
-            ("conversation_pending_inputs", "input_id", "session_id", INTAKE_EVENT_TYPES[1]),
-            ("scheduled_occurrences", "occurrence_id", "session_id", INTAKE_EVENT_TYPES[2]),
-        ):
-            latest = "WITH ranked AS (SELECT events.*, " + identity_key(key) + " AS owner_key, "
-            latest += (
-                "ROW_NUMBER() OVER (PARTITION BY "
-                + identity_key(key)
-                + " ORDER BY sequence DESC) AS current_rank "
-            )
-            latest += (
-                f"FROM events WHERE event_type=%(kind)s AND "
-                f"{identity_match('session_id')}"
-                f"), latest AS (SELECT * FROM ranked WHERE current_rank=1) "
-            )
-            parameters = {"kind": event_type, "session_id": conversation_id}
-            events.extend(
-                _event(record)
-                for record in native_rows(
-                    self._connection,
-                    latest + "SELECT * FROM latest ORDER BY sequence",
-                    parameters,
-                )
-            )
-            records = native_rows(
-                self._connection,
-                (
-                    f"{latest}"
-                    f"SELECT projection.* FROM "
-                    f"{table}"
-                    f" projection WHERE projection."
-                    f"{session_key}"
-                    f"=%(session_id)s OR EXISTS (SELECT 1 FROM latest WHERE "
-                    f"latest.owner_key=projection."
-                    f"{key}"
-                    f")"
-                ),
-                parameters,
-            )
-            if key == "attempt_id":
-                for record in records:
-                    record["payload_json"] = json.loads(record["payload_json"])
-            projections.append(records)
-        events, projections[2] = SQLServerScheduleStore(
+    def _facts(self, conversation_id, *, claims=None):
+        raw_events, rows = read_current_intake(
+            lambda sql, params: native_rows(self._connection, sql, params),
+            conversation_id,
+            dialect="sqlserver",
+            claims=claims,
+        )
+        events = [_event(row) for row in raw_events]
+        for row in rows[0]:
+            row["payload_json"] = json.loads(row["payload_json"])
+        events, rows[2] = SQLServerScheduleStore(
             self._connection, self._transactions
-        )._current_intake(events, projections[2])
-        return (events, projections)
+        )._current_intake(events, rows[2])
+        return events, rows

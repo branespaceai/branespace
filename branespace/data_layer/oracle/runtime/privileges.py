@@ -12,6 +12,18 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.plugin_api.infrastructure.core_storage_v1 import StorageSetupProbeFailure
 
 CORE_PROTECTED_TABLES = (
+    "NOTIFICATION_PROJECTION_STATE",
+    "SCHEDULED_CURRENT_EVENTS",
+    "CONVERSATION_INTAKE_HEADS",
+    "LOCAL_IDENTITY_FACT_STATE",
+    "SCOPED_GRANT_FACT_STATE",
+    "SCOPED_GRANT_INVALID_STATE",
+    "SETTINGS_FACT_STATE",
+    "CONVERSATION_RELEVANCE_STATE",
+    "OAUTH_CEREMONY_PROJECTION_STATE",
+    "OAUTH_RESOURCE_USE_PROJECTION_STATE",
+    "ROUTING_PROFILE_PROJECTION_STATE",
+    "CORE_SCHEMA_CURRENT",
     *sorted(_RECORD_FIELD_TABLES),
     "CORE_WRITE_SERIALIZATION",
     "MANAGED_NAMESPACE_HISTORY",
@@ -24,6 +36,9 @@ CORE_PROTECTED_TABLES = (
     "ORACLE_STORAGE_CHANGES",
     "RELEVANCE_NATIVE_VECTOR_STEPS",
     "RELEVANCE_NATIVE_VECTOR_LAYOUTS",
+    "RELEVANCE_NATIVE_VECTOR_SLOTS",
+    "RELEVANCE_NATIVE_VECTOR_BINDINGS",
+    "RELEVANCE_NATIVE_BINDING_RETIREMENTS",
     "MEMORY_NATIVE_VECTOR_LAYOUTS",
     "MEMORY_NATIVE_VECTOR_STEPS",
     "MEMORY_INITIAL_VECTOR_ORIGINS",
@@ -32,10 +47,48 @@ CORE_PROTECTED_TABLES = (
 )
 MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
 CORE_READONLY_VIEWS = (
+    "RELEVANCE_VECTOR_MEMBERS",
+    "RELEVANCE_MESSAGE_VECTORS",
+    "RELEVANCE_RECORD_VECTORS",
+    "RELEVANCE_MESSAGE_LEXICAL_TERMS",
+    "RELEVANCE_RECORD_LEXICAL_TERMS",
     "RELEVANCE_VECTOR_INDEX_METADATA",
     "MEMORY_VECTOR_INDEX_METADATA",
     "PLUGIN_RECORD_OBJECT_METADATA",
 )
+CORE_FACT_ROUTINES = frozenset(
+    {
+        ("SCOPED_FACT_COORDINATE", "FUNCTION"),
+        ("SCOPED_FACT_TOUCH", "PROCEDURE"),
+        ("PROJECTION_SOURCE_COORDINATE", "FUNCTION"),
+        ("CONTEXT_OPERATION_COORDINATE", "FUNCTION"),
+        ("INTAKE_RECORD_KEY", "FUNCTION"),
+        ("INTAKE_HEAD_EVENT", "PROCEDURE"),
+    }
+)
+
+
+def fact_routine_inventory(tables, columns):
+    """Exact routines introduced by the represented forward schema slices."""
+    expected = set()
+    if any(item["table_name"] == "CONVERSATION_INTAKE_HEADS" for item in tables):
+        expected.update({("INTAKE_RECORD_KEY", "FUNCTION"), ("INTAKE_HEAD_EVENT", "PROCEDURE")})
+    if any(item["table_name"] == "SCOPED_GRANT_FACT_STATE" for item in tables):
+        expected.update(
+            {("SCOPED_FACT_COORDINATE", "FUNCTION"), ("SCOPED_FACT_TOUCH", "PROCEDURE")}
+        )
+    if any(
+        item["table_name"] == "RELEVANCE_HOST_PROJECTION_COORDINATION"
+        and item["column_name"] == "SOURCE_COORDINATE_KEY"
+        for item in columns
+    ):
+        expected.add(("PROJECTION_SOURCE_COORDINATE", "FUNCTION"))
+    if any(
+        item["table_name"] == "EVENTS" and item["column_name"] == "CONTEXT_OPERATION_KEY"
+        for item in columns
+    ):
+        expected.add(("CONTEXT_OPERATION_COORDINATE", "FUNCTION"))
+    return frozenset(expected)
 
 
 def probe_initialization_credentials(operator, runtime):
@@ -96,6 +149,7 @@ def require_maintenance_privileges(connection, runtime):
             "CREATE TRIGGER",
             "CREATE SEQUENCE",
             "CREATE VIEW",
+            "CREATE PROCEDURE",
         }
         <= privileges
     ):
@@ -111,9 +165,26 @@ def require_maintenance_privileges(connection, runtime):
     )
     if lock_grant is None:
         raise StorageSetupProbeFailure("operator_permissions_required")
+    # The definer-owned full-CLOB index hash needs a direct package grant;
+    # roles do not confer authority inside stored definer-rights code.
+    if (
+        row(
+            connection,
+            "SELECT 1 FROM all_tab_privs WHERE table_schema='SYS' AND "
+            "table_name='DBMS_CRYPTO' AND privilege='EXECUTE' AND grantee=USER",
+        )
+        is None
+    ):
+        raise StorageSetupProbeFailure("operator_permissions_required")
 
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
+    from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+    from branespace.data_layer.transactions.schema_maintenance import (
+        begin_profile_change,
+        complete_profile_change,
+    )
+
     actual = _identity(connection)
     if (
         actual["principal"] != runtime.namespace
@@ -151,6 +222,7 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         )
     if present - _SUBSTRATE_TABLES - protected - native_tables:
         raise CoreStorageUnavailable("Oracle Core namespace contains an unrecognized table.")
+    change = begin_profile_change(connection, "oracle")
     # Native grants have their own retained intent. A static grant refresh must
     # neither broaden them nor grant access to Oracle's private IVF internals.
     for table in sorted(present - native_tables):
@@ -167,12 +239,27 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         privileges = "SELECT"
         if table not in protected:
             privileges = "SELECT, INSERT" if table == "EVENTS" else "SELECT, INSERT, UPDATE, DELETE"
+        if table in {"OAUTH_RESOURCE_USE_GLOBAL", "ROUTING_PROFILE_GLOBAL"}:
+            privileges = "SELECT, UPDATE"
         execute(connection, f'GRANT {privileges} ON "{table}" TO "{runtime.user}"')
     views = {item["view_name"] for item in rows(connection, "SELECT view_name FROM user_views")}
     if views != set(CORE_READONLY_VIEWS):
         raise CoreStorageUnavailable("Oracle Core namespace has an unrecognized view inventory.")
     for view in CORE_READONLY_VIEWS:
         execute(connection, f'GRANT SELECT ON "{view}" TO "{runtime.user}"')
+    for function in (
+        "SCOPED_FACT_COORDINATE",
+        "PROJECTION_SOURCE_COORDINATE",
+        "CONTEXT_OPERATION_COORDINATE",
+    ):
+        execute(connection, f'GRANT EXECUTE ON {function} TO "{runtime.user}"')
+    with open_connection(runtime) as check:
+        require_runtime_privileges(check, runtime, protected_tables=protected_tables)
+    transactions = OracleUnitOfWork(connection)
+    with transactions.transaction() as scope:
+        complete_profile_change(
+            connection, "oracle", change, transactions=transactions, scope=scope
+        )
 
 
 def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
@@ -231,6 +318,18 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         )
         if grant["table_name"] == "EVENTS" or grant["table_name"] in record_tables:
             allowed = {"SELECT", "INSERT"}
+        if grant["table_name"] in {"OAUTH_RESOURCE_USE_GLOBAL", "ROUTING_PROFILE_GLOBAL"}:
+            allowed = {"SELECT", "UPDATE"}
+        if (
+            grant["table_name"]
+            in {
+                "SCOPED_FACT_COORDINATE",
+                "PROJECTION_SOURCE_COORDINATE",
+                "CONTEXT_OPERATION_COORDINATE",
+            }
+            and grant["object_type"] == "FUNCTION"
+        ):
+            allowed = {"EXECUTE"}
         if grant["privilege"] not in allowed or grant["grantable"] != "NO":
             raise StorageSetupProbeFailure("runtime_permissions_excessive")
     columns = rows(
@@ -242,6 +341,8 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
     )
     if any(
         item["table_name"] in protected | record_tables
+        or item["table_name"] in {"OAUTH_RESOURCE_USE_GLOBAL", "ROUTING_PROFILE_GLOBAL"}
+        and item["privilege"] != "UPDATE"
         or item["privilege"] not in {"INSERT", "UPDATE"}
         for item in columns
     ):
@@ -255,3 +356,14 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
     )
     if lock_grant is None:
         raise StorageSetupProbeFailure("runtime_permissions_required")
+    if (
+        row(
+            connection,
+            "SELECT 1 FROM all_tab_privs WHERE table_schema='SYS' AND "
+            "table_name='DBMS_CRYPTO' AND privilege='EXECUTE' AND "
+            "(grantee=USER OR grantee='PUBLIC' OR grantee IN (SELECT role FROM session_roles)) "
+            "FETCH FIRST 1 ROW ONLY",
+        )
+        is not None
+    ):
+        raise StorageSetupProbeFailure("runtime_permissions_excessive")

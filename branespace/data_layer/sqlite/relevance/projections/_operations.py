@@ -330,6 +330,7 @@ def advance_checkpoint(
     ranking_descriptor: RelevanceHostProjectionRankingDescriptor,
     provider_receipt_digest: str,
     now: str,
+    _observed_job=None,
 ) -> RelevanceHostProjectionCoordinationRecord:
     exact_acquisition = _positive_revision(
         "expected_acquisition_generation",
@@ -348,7 +349,7 @@ def advance_checkpoint(
     exact_descriptor = _ranking_descriptor(ranking_descriptor)
     exact_receipt = _digest("provider_receipt_digest", provider_receipt_digest)
     exact_now = _timestamp("now", now)
-    _require_live_active(connection, current)
+    _require_live_active(connection, current, observed_job=_observed_job)
     if exact_descriptor != current.ranking_descriptor:
         raise RelevanceHostProjectionValidationError(
             "provider ranking descriptor does not match the target generation."
@@ -640,11 +641,19 @@ def _same_operation_request(
 def _require_live_active(
     connection: sqlite3.Connection,
     current: RelevanceHostProjectionCoordinationRecord,
+    *, observed_job=None,
 ) -> None:
     if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE:
         raise RelevanceHostProjectionValidationError(
             "only active relevance projection coordination can dispatch work."
         )
+    if observed_job is not None:
+        from branespace.kernel.domain.relevance.host_projection_jobs import (
+            require_projection_job_authorization,
+        )
+
+        require_projection_job_authorization(current.authorization, observed_job)
+        return
     row = connection.execute(
         """
         SELECT 1

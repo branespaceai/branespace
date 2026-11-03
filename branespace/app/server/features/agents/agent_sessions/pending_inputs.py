@@ -19,13 +19,14 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 
 
 class AppPendingInputEndpoint:
-    def __init__(self, *, home, session, function_tools, routing, execution=None):
+    def __init__(self, *, home, session, function_tools, routing, execution=None, work_poll=None):
         if resolve_home(Path(home)) != session._service.app_home:
             raise ValueError("Pending inputs and their turn owner must share one object home.")
         selected = session._service._execution
         if execution is not None and execution is not selected:
             raise ValueError("Pending inputs and their turn owner must share one selection.")
         self.service = PendingInputs(home, execution=selected)
+        self._work_poll = work_poll
         self.session, self.tools, self.routing = session, function_tools, routing
         self._stop = Event()
         self._condition = Condition()
@@ -141,7 +142,11 @@ class AppPendingInputEndpoint:
             with self._condition:
                 if self._stop.is_set() or self._update_pause is not None:
                     return
-            for session_id in self.service.sessions():
+            if self._work_poll is None:
+                sessions = self.service.poll_sessions()
+            else:
+                sessions = self.service.sessions() if self._work_poll.read().pending_inputs else ()
+            for session_id in sessions:
                 with self._condition:
                     if (
                         self._stop.is_set()

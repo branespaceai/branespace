@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from branespace.kernel.domain.extensions.relevance_declarations import (
     MAX_ACTIVATED_RELEVANCE_SOURCES,
     RelevanceRouteKind,
 )
+from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionLifecycleState,
+)
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     RELEVANCE_HOST_PROJECTION_MAINTENANCE_CALLER_PLUGIN_ID,
     RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME,
     RELEVANCE_HOST_PROJECTION_MAINTENANCE_REQUIRED_RISK_CLASS,
     RelevanceHostProjectionMaintenanceAuthorityScope,
     relevance_host_projection_maintenance_grant,
+    require_projection_maintenance_grant,
 )
 from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 
@@ -28,7 +35,42 @@ from .contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionPermissionUnavailable,
     RelevanceHostProjectionProviderPlan,
+    RelevanceHostProjectionRouteDrifted,
 )
+
+
+def require_projection_operation_current(
+    *, record, operation, durable, frozen, job, abandoned, retirement, recovery
+):
+    """Validate facts acquired together by the owning maintenance observation."""
+    if retirement:
+        if (
+            not recovery
+            or record.lifecycle_state is not RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+            or durable != record
+            or frozen != record
+            or abandoned is not None
+            or job is None
+            or job.state is not JobState.RUNNING
+            or record.inflight_operation != operation
+        ):
+            raise RelevanceHostProjectionRouteDrifted("index retirement target changed")
+        return
+    if (
+        durable is None
+        or frozen is not None
+        or job is None
+        or job.state is not JobState.RUNNING
+        or durable.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE
+        or durable.authorization_digest != record.authorization_digest
+        or durable.acquisition_generation != record.acquisition_generation
+        or durable.checkpoint.revision != record.checkpoint.revision
+        or durable.checkpoint.target_revision != record.checkpoint.target_revision
+        or durable.inflight_operation != operation
+    ):
+        raise RelevanceHostProjectionRouteDrifted(
+            "relevance projection durable operation is no longer current"
+        )
 
 
 def build_relevance_host_projection_maintenance_authority_scope(
@@ -245,18 +287,12 @@ def require_relevance_host_projection_maintenance_grant_record(
 ) -> ScopedPermissionGrant:
     """Validate one record already read inside a caller-owned transaction."""
 
-    expected = authority_scope.grant
-    if (
-        type(record) is not ScopedPermissionGrantRecord
-        or record.status is not ScopedPermissionGrantStatus.ACTIVE
-        or record.to_grant() != expected
-        or record.authority_scope != authority_scope.payload
-        or record.authority_scope_digest != authority_scope.digest
-    ):
+    try:
+        return require_projection_maintenance_grant(record, authority_scope)
+    except ValueError as error:
         raise RelevanceHostProjectionPermissionUnavailable(
             "relevance maintenance permission record is inconsistent"
-        )
-    return expected
+        ) from error
 
 
 def require_relevance_host_projection_maintenance_scope_record(
@@ -323,6 +359,45 @@ def require_relevance_host_projection_maintenance_authorization(
             "relevance maintenance permission is needed"
         )
     return grant
+
+
+@dataclass(slots=True)
+class MaintenanceAuthorizationRead:
+    """One canonical grant read, reusable only at its owning read's release."""
+
+    storage: object
+    grant: ScopedPermissionGrant
+    consumed: bool = False
+
+    def confirmed_at_release(self):
+        if self.consumed:
+            return False
+        self.consumed = True
+        current = getattr(self.storage, "current_operation", None)
+        # Generic read completion confirms storage/history, not every domain
+        # dependency read inside its snapshot. Only this closed operation's
+        # exact grant was independently reacquired before physical release.
+        return (
+            current is not None
+            and current.request.grant == self.grant
+            and self.storage.read_completed_unchanged()
+        )
+
+
+def observe_maintenance_authorization(*, authority_scope, storage):
+    require_relevance_host_projection_maintenance_authorization(
+        authority_scope=authority_scope, storage=storage
+    )
+    return MaintenanceAuthorizationRead(storage, authority_scope.grant)
+
+
+def confirm_maintenance_authorization(observation, repeat):
+    """Use confirmed canonical reads; generic authorizers retain their callback."""
+    if (
+        type(observation) is not MaintenanceAuthorizationRead
+        or not observation.confirmed_at_release()
+    ):
+        repeat()
 
 
 __all__ = (

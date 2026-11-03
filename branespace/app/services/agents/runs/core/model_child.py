@@ -17,7 +17,7 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_untyped_prepared_capability_provider,
 )
-from branespace.app.services.governance.permissions.storage import select_permission_storage
+from branespace.app.services.governance.permissions.storage import permission_storage_scope
 from branespace.app.services.models.inference.commands import (
     prepare_model_inference_provider_invocation,
 )
@@ -475,9 +475,14 @@ def append_strict_event(
     payload: Mapping[str, Any],
     storage_provider=None,
 ) -> Event:
-    committed = False
+    committed = confirmed = False
     try:
-        with select_permission_storage(app_home, storage_provider).session() as session:
+        with (
+            permission_storage_scope(
+                app_home, storage_provider, preserve_result=lambda: confirmed
+            ) as provider,
+            provider.session() as session,
+        ):
             with session.transaction() as scope:
                 written = _append_event_in_current_transaction(
                     session=session,
@@ -488,7 +493,9 @@ def append_strict_event(
                     payload=payload,
                 )
             committed = True
-            return _confirm_event(session, written, "strict event")
+            result = _confirm_event(session, written, "strict event")
+            confirmed = True
+            return result
     except TransactionOutcomeUnknownError:
         raise
     except Exception as exc:
@@ -596,9 +603,14 @@ def append_model_terminal_event(
     response_error: str | None,
     storage_provider=None,
 ) -> Event:
-    committed = False
+    committed = confirmed = False
     try:
-        with select_permission_storage(app_home, storage_provider).session() as session:
+        with (
+            permission_storage_scope(
+                app_home, storage_provider, preserve_result=lambda: confirmed
+            ) as provider,
+            provider.session() as session,
+        ):
             with session.transaction() as scope:
                 written = _append_model_terminal_in_current_transaction(
                     session=session,
@@ -611,7 +623,9 @@ def append_model_terminal_event(
                     response_error=response_error,
                 )
             committed = True
-            return _confirm_event(session, written, "strict model terminal")
+            result = _confirm_event(session, written, "strict model terminal")
+            confirmed = True
+            return result
     except TransactionOutcomeUnknownError:
         raise
     except Exception as exc:

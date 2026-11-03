@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from threading import (
     RLock,
@@ -12,10 +13,6 @@ from typing import Any
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeOperationScope,
-)
-from branespace.app.services.memory.operation_authority.authority_checks import (
-    _inspect_current_memory_observe_authority,
-    _MemoryOperationAuthorityInspectionState,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinState,
@@ -48,6 +45,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
+from branespace.app.services.models.embedding.bound_storage import _EmbeddingParentRead
 from branespace.app.services.models.inference.bound_invocations import (
     _BoundModelInferenceInvocationResult,
     _invoke_presealed_model_inference,
@@ -91,6 +89,7 @@ class _MemoryObserveContextController:
         "_mounted_runtime",
         "_outer_revalidation",
         "_owner_thread_id",
+        "_input_owner",
         "_participant",
         "_plugin_source_roots",
         "_profile_revalidation",
@@ -123,6 +122,7 @@ class _MemoryObserveContextController:
         outer_revalidation: Callable[[], str | None],
         profile_revalidation: Callable[[], str | None] | None = None,
         initial_preparation=None,
+        input_owner=None,
     ) -> None:
         if profile_revalidation is not None and not callable(profile_revalidation):
             raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
@@ -150,6 +150,7 @@ class _MemoryObserveContextController:
         self._outer_revalidation = outer_revalidation
         self._owner_thread_id = get_ident()
         self._participant = participant
+        self._input_owner = input_owner
         self._plugin_source_roots = plugin_source_roots
         self._profile_revalidation = profile_revalidation
         self._provider_database = provider_database
@@ -684,7 +685,16 @@ class _MemoryObserveContextController:
                 text_inputs=text_inputs,
                 command_origin=self._command_origin,
                 vault=self._vault,
-                pre_provider_revalidation=self._revalidate_before_embedding_provider,
+                pre_provider_revalidation=(
+                    _EmbeddingParentRead(
+                        self._acquire_embedding_inputs,
+                        before_read=lambda: self._revalidate_current_operation(
+                            expected_activity="document_embedding", _defer_final_read=True
+                        ),
+                    )
+                    if self._input_owner is not None
+                    else self._revalidate_before_embedding_provider
+                ),
                 _mounted_runtime=self._mounted_runtime,
             )
         except BaseException as exc:
@@ -747,10 +757,33 @@ class _MemoryObserveContextController:
     def _revalidate_before_retention_provider(self) -> str | None:
         return self._revalidate_current_operation(expected_activity="retention_inference")
 
+    @contextmanager
+    def _acquire_embedding_inputs(self):
+        with self._input_owner.acquire() as (session, state):
+            try:
+                self._runtime_scope.ensure_active()
+                with self._lock:
+                    valid = (
+                        self._active
+                        and get_ident() == self._owner_thread_id
+                        and self._failure_state is None
+                        and not self._database_in_flight
+                        and self._document_embedding_in_flight
+                        and not self._retention_inference_in_flight
+                        and not self._native_preparation_in_flight
+                    )
+                    if not valid:
+                        self._mark_failure_locked("unavailable")
+            except Exception:
+                valid = False
+            yield session, state if state is not None else (None if valid else "unavailable")
+
     def _revalidate_before_embedding_provider(self) -> str | None:
         return self._revalidate_current_operation(expected_activity="document_embedding")
 
-    def _revalidate_current_operation(self, *, expected_activity: str) -> str | None:
+    def _revalidate_current_operation(
+        self, *, expected_activity: str, _defer_final_read=False
+    ) -> str | None:
         try:
             self._runtime_scope.ensure_active()
         except Exception:
@@ -821,6 +854,7 @@ class _MemoryObserveContextController:
             plugin_source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
             participant=self._participant,
+            input_owner=self._input_owner,
         )
         if current.state is not _CurrentMemoryObserveState.READY:
             return (
@@ -845,18 +879,20 @@ class _MemoryObserveContextController:
                 if outer_state is _CurrentMemoryObserveState.DENIED
                 else "unavailable"
             )
-        current = _inspect_current_participant(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            mounted_runtime=self._mounted_runtime,
-            participant=self._participant,
-        )
-        if current.state is not _CurrentMemoryObserveState.READY:
-            return (
-                _OUTER_AUTHORITY_DENIED
-                if current.state is _CurrentMemoryObserveState.DENIED
-                else "unavailable"
+        if not _defer_final_read:
+            current = _inspect_current_participant(
+                app_home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                mounted_runtime=self._mounted_runtime,
+                participant=self._participant,
+                input_owner=self._input_owner,
             )
+            if current.state is not _CurrentMemoryObserveState.READY:
+                return (
+                    _OUTER_AUTHORITY_DENIED
+                    if current.state is _CurrentMemoryObserveState.DENIED
+                    else "unavailable"
+                )
         try:
             operation_participant = self._database_operation.participant
         except Exception:
@@ -872,17 +908,6 @@ class _MemoryObserveContextController:
             with self._lock:
                 self._mark_failure_locked("unavailable")
             return "unavailable"
-        final_grant = _inspect_current_memory_observe_authority(
-            app_home=self._app_home,
-            participant=current.participant,
-            runtime_snapshot=self._mounted_runtime.loading_result,
-        )
-        if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
-            return (
-                _OUTER_AUTHORITY_DENIED
-                if final_grant is _MemoryOperationAuthorityInspectionState.DENIED
-                else "unavailable"
-            )
         with self._lock:
             if (
                 not self._active
@@ -914,6 +939,7 @@ class _MemoryObserveContextController:
             plugin_source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
             participant=self._participant,
+            input_owner=self._input_owner,
         )
         if current.state is _CurrentMemoryObserveState.DENIED:
             return "authority_denied"
@@ -929,19 +955,11 @@ class _MemoryObserveContextController:
             plugin_source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
             participant=self._participant,
+            input_owner=self._input_owner,
         )
         if current.state is _CurrentMemoryObserveState.DENIED:
             return "authority_denied"
         if current.state is not _CurrentMemoryObserveState.READY:
-            return "unavailable"
-        final_grant = _inspect_current_memory_observe_authority(
-            app_home=self._app_home,
-            participant=current.participant,
-            runtime_snapshot=self._mounted_runtime.loading_result,
-        )
-        if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
-            return "authority_denied"
-        if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
             return "unavailable"
         return "provider_failed" if provider_work_failed else "unavailable"
 

@@ -54,8 +54,9 @@ class _AvailabilityRevision:
 
 
 class SQLiteRelevanceQueryOperationStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
         self._journal = SQLiteQueryJournal(connection)
 
     def capture_availability_revision(self) -> _AvailabilityRevision:
@@ -368,7 +369,7 @@ class SQLiteRelevanceQueryOperationStore:
         return (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         )
 
 

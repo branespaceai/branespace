@@ -25,10 +25,12 @@ class NativeToolOptionsHttpTests(unittest.TestCase):
         support = test_preparation.FunctionToolProfilePreparationTests()
         self.addCleanup(support.doCleanups)
         fixture = support.harness(native=True)
-        reader = AppOnboardingReader(
-            app_home=fixture.home,
-            plugin_source_roots=(fixture.root,),
-            mounted_runtime=fixture.mounted,
+        reader = self.enterContext(
+            AppOnboardingReader(
+                app_home=fixture.home,
+                plugin_source_roots=(fixture.root,),
+                mounted_runtime=fixture.mounted,
+            )
         )
         client = TestClient(_app(reader))
         self.addCleanup(client.close)

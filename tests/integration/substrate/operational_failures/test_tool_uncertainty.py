@@ -41,9 +41,17 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.h = self.fixture.harness
         self.storage = self.fixture.persistence["storage"]
         self.history = self.fixture.persistence["expected_history"]
-        self.service, self.transactions, self.store = service_for_session(
-            self.storage, expected_history=self.history
-        )
+
+    def failures(self):
+        with self.storage.read("fixture_operational_failures") as phase:
+            service, _, _ = service_for_session(phase.session, expected_history=self.history)
+            return service.list_active_failures()
+
+    def inspect(self, failure, action):
+        with self.storage.read("fixture_operational_inspection") as phase:
+            return inspect_tool_outcome(
+                journal=phase.session.tool_invocations, failure=failure, action=action
+            )
 
     def unknown(self):
         command = self.fixture.proposal()
@@ -60,7 +68,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
             self.fixture.executor.invoke(**command)
         self.assertEqual(len(seen), 1)
         self.fixture.assert_unknown_prefix(command)
-        failures = self.service.list_active_failures()
+        failures = self.failures()
         self.assertEqual(len(failures), 1)
         return failures[0]
 
@@ -76,12 +84,11 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.assertIn((RelationTargetType.MOVE, record.move.id), references)
         self.assertNotIn("private-error", repr(self.h.events.list_events()))
 
-        again = report_unknown_tool(
-            home=self.h.home,
-            storage=self.storage,
-            expected_history=self.history,
-            invocation_id=invocation_id,
-        )
+        with self.storage.write("fixture_operational_report") as phase:
+            again = report_unknown_tool(
+                home=self.h.home, storage=phase.session, phase=phase,
+                expected_history=self.history, invocation_id=invocation_id,
+            )
         self.assertEqual(again, failure)
         before = self.h.events.list_events()
         with (
@@ -90,11 +97,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
                 self.fixture.executor, "invoke", side_effect=AssertionError("inspection replayed")
             ),
         ):
-            resolved, evidence = inspect_tool_outcome(
-                journal=self.storage.tool_invocations,
-                failure=failure,
-                action=failure.observation.actions[0],
-            )
+            resolved, evidence = self.inspect(failure, failure.observation.actions[0])
         self.assertFalse(resolved)
         self.assertEqual(evidence, failure.observation.evidence)
         self.assertEqual(self.h.events.list_events(), before)
@@ -127,24 +130,23 @@ class ToolOperationalFailureTests(unittest.TestCase):
         failure = self.unknown()
         action = failure.observation.actions[0]
         provider = self.fixture.invocation().reservation.approval.payload["provider"]
-        self.assertEqual(
-            tool_recovery_binding(journal=self.storage.tool_invocations, action=action),
-            (
-                provider["provider_plugin_id"],
-                provider["activated_manifest_digest"],
-                provider["runtime_artifact_revision"],
-            ),
-        )
+        with self.storage.read("fixture_operational_binding") as phase:
+            self.assertEqual(
+                tool_recovery_binding(journal=phase.session.tool_invocations, action=action),
+                (
+                    provider["provider_plugin_id"],
+                    provider["activated_manifest_digest"],
+                    provider["runtime_artifact_revision"],
+                ),
+            )
         for changed in (
             replace(action, binding_id="f" * 64),
             replace(action, target_id=str(uuid4())),
             replace(action, plugin_id="other.plugin"),
         ):
             with self.subTest(action=changed), self.assertRaises(ValueError):
-                inspect_tool_outcome(
-                    journal=self.storage.tool_invocations, failure=failure, action=changed
-                )
-        self.assertEqual(self.service.list_active_failures(), (failure,))
+                self.inspect(failure, changed)
+        self.assertEqual(self.failures(), (failure,))
         self.assertIsNone(self.fixture.invocation().settlement)
 
     def test_lost_settlement_ack_resolves_from_canonical_proof_without_replay(self):
@@ -155,9 +157,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         with patch(
             "socket.getaddrinfo", side_effect=AssertionError("inspection attempted network")
         ):
-            resolved, evidence = inspect_tool_outcome(
-                journal=self.storage.tool_invocations, failure=failure, action=action
-            )
+            resolved, evidence = self.inspect(failure, action)
         self.assertTrue(resolved)
         self.assertEqual(self.h.events.list_events(), before)
         self.assertNotIn("private-result", repr(before))
@@ -186,7 +186,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.assertEqual(again.resolved, result.resolved)
         self.assertEqual(again.resolution_event_id, result.resolution_event_id)
         self.assertEqual(execute.call_count, 1)
-        self.assertEqual(self.service.list_active_failures(), ())
+        self.assertEqual(self.failures(), ())
         self.assertEqual(self.fixture.invocation(), invocation)
 
     def _lost_settlement_ack(self):
@@ -196,7 +196,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
 
         def lose_ack(identity, **kwargs):
             record = original(identity, **kwargs)
-            if record.settlement is not None and kwargs.get("scope") is None and not lost:
+            if record.settlement is not None and kwargs.get("phase") is None and not lost:
                 lost.append(True)
                 raise RuntimeError("synthetic lost settlement readback")
             return record
@@ -214,7 +214,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
             self.fixture.executor.invoke(**command)
         self.assertEqual(len(seen), 1)
         self.assertEqual(lost, [True])
-        (failure,) = self.service.list_active_failures()
+        (failure,) = self.failures()
         return failure
 
     def _retained_request(self, failure, *, unknown=False):
@@ -224,12 +224,14 @@ class ToolOperationalFailureTests(unittest.TestCase):
             action_id=failure.actions[0].action_id,
             request_id=str(uuid4()),
         )
-        with self.transactions.transaction() as scope:
-            self.service.request_recovery(
+        with self.storage.write("fixture_operational_request") as phase:
+            service, _, _ = service_for_session(phase.session, expected_history=self.history)
+            scope = phase.scope
+            service.request_recovery(
                 **values, operation_id=failure.actions[0].target_id, scope=scope
             )
             if unknown:
-                self.service.record_recovery_result(
+                service.record_recovery_result(
                     request_id=values["request_id"],
                     status="outcome_unknown",
                     evidence=failure.evidence,
@@ -269,9 +271,12 @@ class ToolOperationalFailureTests(unittest.TestCase):
         result = self._check_retained(failure, self._retained_request(failure, unknown=True))
         self.assertTrue(result.resolved)
         self.assertFalse(result.failure.active)
-        with self.transactions.transaction():
-            self.store.rebuild()
-        self.assertEqual(self.store.get(failure.failure_id), result.failure)
+        with self.storage.write("fixture_operational_rebuild") as phase:
+            phase.session.operational_failures.rebuild()
+        with self.storage.read("fixture_operational_rebuilt") as phase:
+            self.assertEqual(
+                phase.session.operational_failures.get(failure.failure_id), result.failure
+            )
 
     def test_pending_recovery_without_proof_stays_pending_without_replay(self):
         failure = self.unknown()
@@ -303,14 +308,15 @@ class CredentialClosureOperationalFailureTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         fixture.require_closed_without_settlement(command)
         storage = fixture.f.persistence["storage"]
-        service, _, _ = service_for_session(
-            storage, expected_history=fixture.f.persistence["expected_history"]
-        )
-        (failure,) = service.list_active_failures()
-        resolved, _ = inspect_tool_outcome(
-            journal=storage.tool_invocations,
-            failure=failure,
-            action=failure.observation.actions[0],
-        )
-        self.assertFalse(resolved)
-        self.assertEqual(service.list_active_failures(), (failure,))
+        with storage.read("fixture_operational_credential_closure") as phase:
+            service, _, _ = service_for_session(
+                phase.session, expected_history=fixture.f.persistence["expected_history"]
+            )
+            (failure,) = service.list_active_failures()
+            resolved, _ = inspect_tool_outcome(
+                journal=phase.session.tool_invocations,
+                failure=failure,
+                action=failure.observation.actions[0],
+            )
+            self.assertFalse(resolved)
+            self.assertEqual(service.list_active_failures(), (failure,))

@@ -319,9 +319,16 @@ class AppRelevanceFederationEndpoint:
         self,
         *,
         caller_coordinate: str,
+        source_plugin_id: str | None = None,
     ) -> RelevanceMaintenanceAuthorizationListProjection:
         del caller_coordinate
-        return self._maintenance_authorization_call(lambda ceremony: ceremony.inspect())
+        return self._maintenance_authorization_call(
+            lambda ceremony: (
+                ceremony.inspect()
+                if source_plugin_id is None
+                else ceremony.inspect(source_plugin_ids=frozenset({source_plugin_id}))
+            )
+        )
 
     def grant_maintenance_authorization(
         self,

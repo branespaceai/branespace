@@ -10,7 +10,7 @@ import tempfile
 import time
 import zipfile
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pyodbc
 
@@ -22,7 +22,10 @@ from branespace.data_layer.sqlserver.database.catalog import (
     require_catalog,
     sequence_states,
 )
-from branespace.data_layer.sqlserver.database.connection import open_connection
+from branespace.data_layer.sqlserver.database.connection import (
+    SQLServerDestination,
+    open_connection,
+)
 from branespace.data_layer.sqlserver.database.snapshot import native_snapshot
 from branespace.data_layer.sqlserver.database.statements import (
     _bind,
@@ -188,13 +191,34 @@ def _restore(connection, database, media, source_files, target_files, deadline):
     media.require_held()
 
 
-def export_core(snapshot, archive_path, *, native_tool_directory=None, database=None):
-    """Capture the whole selected database; no external utility or row reconstruction."""
-    snapshot.require_active()
-    destination, deadline = snapshot._connection.destination, snapshot._deadline
+def _backup_destination(snapshot_destination, database, operator_destination):
+    destination = snapshot_destination
+    if operator_destination is not None:
+        if type(operator_destination) is not SQLServerDestination:
+            raise CoreStorageUnavailable("SQL Server preparation operator is unavailable.")
+        workspace = recovery_database(operator_destination.database)
+        if (
+            snapshot_destination != replace(operator_destination, database=workspace)
+            or snapshot_destination.password is not operator_destination.password
+            or database != workspace
+        ):
+            raise CoreStorageUnavailable("SQL Server preparation workspace differs.")
+        destination = operator_destination
     database = destination.database if database is None else database
     if database not in {destination.database, recovery_database(destination.database)}:
         raise CoreStorageUnavailable("SQL Server backup belongs to an unrelated database.")
+    return destination, database
+
+
+def export_core(
+    snapshot, archive_path, *, native_tool_directory=None, database=None, operator_destination=None
+):
+    """Capture the whole selected database; no external utility or row reconstruction."""
+    snapshot.require_active()
+    destination, database = _backup_destination(
+        snapshot._connection.destination, database, operator_destination
+    )
+    deadline = snapshot._deadline
     with shared_media(destination.backup_media) as shared, shared.create() as media:
         fingerprint = snapshot.fingerprint()
         catalog, sequences = (

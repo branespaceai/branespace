@@ -15,7 +15,7 @@ from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
 from branespace.app.services.governance.connections.lifecycle import storage as provider_selection
-from branespace.data_layer.authorization_journal.resource_custody import (
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     OAuthResourceUseUnavailable,
 )

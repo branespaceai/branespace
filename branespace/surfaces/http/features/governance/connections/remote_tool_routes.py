@@ -28,6 +28,7 @@ from .remote_tool_contracts import (
     RemoteToolEndpointClientSelectionRequired,
     RemoteToolEndpointConflict,
     RemoteToolEndpointOAuthReauthorizationRequired,
+    RemoteToolEndpointOAuthRecoveryRequired,
     RemoteToolEndpointOutcomeUnknown,
     RemoteToolEndpointReviewExpiredAfterRefresh,
     RemoteToolEndpointUnavailable,
@@ -396,6 +397,8 @@ async def _call(operation, **values):
         raise_http_error(409, "remote_catalog_review_expired_after_refresh")
     except RemoteToolEndpointConflict:
         raise_http_error(409, "Remote tool settings changed; inspect the current choice and grant.")
+    except RemoteToolEndpointOAuthRecoveryRequired:
+        raise_http_error(503, "remote_catalog_oauth_recovery_required")
     except RemoteToolEndpointOutcomeUnknown:
         raise_http_error(
             503,

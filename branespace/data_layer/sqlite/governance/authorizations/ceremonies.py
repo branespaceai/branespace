@@ -2,20 +2,32 @@
 
 from __future__ import annotations
 
-import sqlite3
 from contextlib import contextmanager
 from itertools import islice
 
-from branespace.data_layer.authorization_journal.ceremonies import AuthorizationCeremonyJournal
-from branespace.data_layer.authorization_journal.ceremony_replay import (
+from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+    AuthorizationCeremonyJournal,
+)
+from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+    operation_reservation,
+)
+from branespace.data_layer.authorization_journal.ceremony.history.ceremony_replay import (
     replay_ceremony as replay_history,
 )
-from branespace.data_layer.authorization_journal.publications import BINDING_PUBLISHED
+from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+    require_single_identity,
+)
+from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+    current_projection,
+)
 from branespace.data_layer.sqlite.governance.authorizations.ceremony_graph import (
     AuthorizationCeremonyGraph,
 )
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.transactions.unit_of_work import (
+    is_sqlite_unit_of_work,
+)
 from branespace.kernel.domain.substrate.connections import (
     validate_connection_id,
 )
@@ -42,6 +54,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
 from .ceremony_graph import prefetch_graph
 from .ceremony_read_memo import (
     ReplayFold,
+    _ordinary_journal,
     lookup_unchanged,
     replay_for_repair,
     replay_unchanged,
@@ -75,7 +88,7 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
         require_coordinator_start,
     ):
         self._db, self._transactions = connection, transactions
-        self._read_scope = self._read_cache = None
+        self._read_scope = None
         self._parents = require_parents_current
         self._decision, self._start = require_presenter_decision, require_coordinator_start
         if not all(callable(p) for p in (self._parents, self._decision, self._start)):
@@ -84,29 +97,12 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             SQLiteEventStore(connection),
             AuthorizationCeremonyGraph(connection),
         )
+        self._projection = current_projection(self, dialect="sqlite", event=event_from_row)
 
     def get_for_binding_digest(self, binding_digest):
-        """Locate an exact publication, then replay and require its current pointer."""
+        """Read only an exact current binding; superseded generations are absent."""
         digest(binding_digest)
-        with self._snapshot():
-            rows = self._db.execute(
-                "SELECT json_extract(payload_json, '$.authorization_id') AS identity FROM events "
-                "WHERE event_type = ? AND json_extract(payload_json, '$.binding_digest') = ? LIMIT 2",
-                (BINDING_PUBLISHED, binding_digest),
-            ).fetchall()
-            if len(rows) > 1:
-                raise AuthorizationCeremonyUnavailable
-            if not rows:
-                return None
-            snapshot = self._read_snapshot(rows[0]["identity"])
-            if (
-                snapshot is None
-                or snapshot.binding is None
-                or snapshot.pointer is None
-                or snapshot.pointer["binding_digest"] != binding_digest
-            ):
-                return None
-            return snapshot
+        return self._projection.current(binding_digest=binding_digest)
 
     def authorization_id_for_connection(self, connection_id, authorization_profile_id):
         """Read a unique canonical lookup coordinate; this does not prove readiness."""
@@ -185,35 +181,14 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             "json_extract(payload_json, '$.operation_record.connection_id') = ?)",
             (OPERATION_RESERVED_EVENT, value["connection_id"], value["connection_id"]),
         )
-        for row in rows:
-            fact = event_from_row(row)
-            if (fact.source, fact.actor_id) != (
-                OPERATION_EVENT_SOURCE,
-                "ai.branespace.core.connections"
-                if fact.payload.get("operation_kind") == "refresh"
-                else "local.node.operator",
-            ):
-                raise AuthorizationCeremonyUnavailable
-            old = replay_operation_event(
-                None,
-                OPERATION_RESERVED_EVENT,
-                parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
-            ).record.payload
-            if (
-                old["authorization_profile_id"] == value["authorization_profile_id"]
-                and old["authorization_id"] != value["authorization_id"]
-            ):
-                raise AuthorizationCeremonyConflict
+        require_single_identity(operation, rows, event_from_row)
 
     def _reservation(self, operation_id):
         rows = self._db.execute(
-            "SELECT * FROM events WHERE event_type = ? AND (json_extract(payload_json, '$.operation_id') = ? "
-            "OR json_extract(payload_json, '$.operation_record.operation_id') = ?) ORDER BY sequence LIMIT 2",
-            (OPERATION_RESERVED_EVENT, operation_id, operation_id),
+            "SELECT * FROM events WHERE oauth_ceremony_subject_id=? ORDER BY sequence LIMIT 1",
+            (operation_id,),
         ).fetchall()
-        if len(rows) > 1:
-            raise AuthorizationCeremonyUnavailable
-        return None if not rows else event_from_row(rows[0])
+        return operation_reservation(None if not rows else event_from_row(rows[0]), operation_id)
 
     def _facts(self, authorization_id):
         rows = self._db.execute(
@@ -236,30 +211,49 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
         try:
             yield
         finally:
-            self._read_scope = self._read_cache = None
+            self._read_scope = None
+            self._transactions.observations.clear()
 
     def _read_snapshot(self, authorization_id):
-        """Public reads need no detached copy of the retained replay's Event history."""
-        if (
-            self._read_scope is not None
-            or type(self) is not SQLiteAuthorizationCeremonyStore
-            or "_read" in vars(self)
-            or "_replay" in vars(self)
-        ):
-            return self._read(authorization_id)[0]
-        return replay_unchanged(self, authorization_id, replay_ceremony, snapshot_only=True)
+        return self._read(authorization_id)[0]
 
     def _read(self, authorization_id, *, repair=False):
-        key = None
-        if self._read_scope is not None:
-            self._transactions.require_active_for_connection(self._read_scope, connection=self._db)
-            key = (authorization_id, self._db.total_changes)
-            if not repair and self._read_cache is not None and self._read_cache[0] == key:
-                return self._read_cache[1]
-        result = self._replay(authorization_id, repair=repair)
-        if key is not None:
-            self._read_cache = ((authorization_id, self._db.total_changes), result)
-        return result
+        try:
+            if self._read_scope is not None:
+                self._transactions.require_active_for_connection(
+                    self._read_scope, connection=self._db
+                )
+            if (
+                not repair
+                and _ordinary_journal(self)
+                and is_sqlite_unit_of_work(self._transactions)
+            ):
+                return self._transactions.observations.read(
+                    (SQLiteAuthorizationCeremonyStore, authorization_id),
+                    lambda: self._replay(authorization_id),
+                )
+            self._transactions.observations.invalidate()
+            return self._replay(authorization_id, repair=repair)
+        except BaseException:
+            self._transactions.observations.invalidate()
+            raise
+
+    def _audit_state(self, authorization_id, *, repair=False):
+        from branespace.data_layer.authorization_journal.ceremony.history.ceremony_replay import (
+            read_ceremony_state,
+        )
+
+        return read_ceremony_state(
+            self, authorization_id, repair=repair, prefetch=prefetch_graph
+        )
+
+    def _ordinary_reader(self, *, _history=False):
+        return _ordinary_journal(self, _history=_history)
+
+    def _history_dependencies(self, facts):
+        from .ceremony_read_memo import history_dependencies
+
+        return history_dependencies(self, facts)
 
     def _replay(self, authorization_id, *, repair=False):
         if repair or type(self) is not SQLiteAuthorizationCeremonyStore:
@@ -280,17 +274,29 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
 
     @contextmanager
     def _mutation(self, scope):
+        from branespace.data_layer.authorization_journal.phase.closed import owns_whole_command
+
         self._transactions.require_active_for_connection(scope, connection=self._db)
+        if owns_whole_command(self, scope):
+            with self._boundary(), self._projection.mutation(scope):
+                yield
+            return
         with self._boundary():
             self._db.execute("SAVEPOINT authorization_ceremony_mutation")
             try:
-                yield
+                with self._projection.mutation(scope):
+                    yield
                 self._db.execute("RELEASE SAVEPOINT authorization_ceremony_mutation")
             except BaseException:
                 try:
                     self._db.execute("ROLLBACK TO SAVEPOINT authorization_ceremony_mutation")
                     self._db.execute("RELEASE SAVEPOINT authorization_ceremony_mutation")
-                except sqlite3.Error:
+                except BaseException:
+                    from branespace.data_layer.sqlite.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._db, transactions=self._transactions)
                     raise TransactionRollbackOutcomeUnknownError(
                         "authorization_ceremony_rollback_unknown"
                     ) from None
@@ -306,12 +312,26 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
 
         return SQLiteScopedPermissionGrantStore(self._db)
 
+    def observe_current_facts(self, facts):
+        return self._projection.observed_facts(facts)
+
+    def _current_connection(self, connection_id):
+        observed = self._projection.observed_connection(connection_id)
+        if observed is not None:
+            return observed
+        return self._connection_store().get_active_with_event_revision(connection_id)
+
     def _require_refresh_grant(self, **kwargs):
+        observed = self._projection.observed_refresh_grant(**kwargs)
+        if observed is not None:
+            return observed
         from .refresh import require_refresh_grant
 
         return require_refresh_grant(self._db, **kwargs)
 
     def require_recipient_current(self, binding_digest):
+        if self._projection.observed_recipient_current(binding_digest):
+            return
         from .resource_use import require_recipient_current
 
         with self._snapshot():
@@ -329,6 +349,8 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
         from .resource_use import OAuthResourceUseUnavailable, require_no_active_resource_uses
 
         try:
+            if self._projection.observed_resources_idle(binding_digest, replacement=replacement):
+                return
             require_no_active_resource_uses(
                 self._db, self._transactions, binding_digest, replacement=replacement
             )

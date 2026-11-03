@@ -52,6 +52,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
+            ("features/extensions/update_setup/routes.py", "/permissions/review", "post"): 1,
+            ("features/extensions/update_setup/routes.py", "/permissions/authorize", "post"): 1,
             ("features/governance/computer_delegation_policy/routes.py", "", "put"): 1,
             ("features/agents/response_construction_selection/routes.py", "", "put"): 1,
             ("features/feedback/routes.py", "/inspect", "post"): 1,
@@ -316,6 +318,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ): 1,
             ("features/onboarding/routes.py", "/apply", "post"): 1,
             ("features/onboarding/routes.py", "/prepare-provider", "post"): 1,
+            ("features/onboarding/runtime_setup_routes.py", "/review", "post"): 1,
+            ("features/onboarding/runtime_setup_routes.py", "/approve", "post"): 1,
+            ("features/onboarding/runtime_setup_routes.py", "/cancel", "post"): 1,
             ("features/governance/agent_run_policy/routes.py", "", "put"): 1,
             ("features/governance/secrets/routes.py", "/connections/default-credential", "put"): 1,
             ("features/governance/secrets/routes.py", "/connections/onboard", "post"): 1,
@@ -588,6 +593,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "/notifications/{notification_id}/attention",
                     "post",
                 ): 1,
+                ("features/notifications/routes.py", "/notifications/attention", "post"): 1,
                 ("features/onboarding/routes.py", "/native-tool-options/query", "post"): 1,
                 ("features/onboarding/routes.py", "/native-tool-options/check", "post"): 1,
             }
@@ -735,6 +741,28 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         ] = 1
         observed_allowed_routes = {}
+        # Existing authenticated registry, managed-material and setup operations.
+        for owner, paths in (
+            (
+                "extensions/plugin_registry_sources/routes.py",
+                ("/{source_id}/acquisition/{operation}",),
+            ),
+            (
+                "governance/managed_access/artifact_routes.py",
+                ("/artifact-imports", "/artifact-imports/{operation_id}/inspect"),
+            ),
+            (
+                "governance/managed_conversations/artifact_routes.py",
+                (
+                    "/imports/{operation_id}",
+                    "/imports/{operation_id}/inspect",
+                    "/{artifact_id}/versions/{version_id}/content",
+                ),
+            ),
+            ("governance/managed_queue/routes.py", ("/recipient",)),
+            ("governance/storage_setup/routes.py", ("/authority-renew", "/test-connection")),
+        ):
+            allowed_routes.update({(f"features/{owner}", path, "post"): 1 for path in paths})
         observed_optional_allowed_routes = {}
         offenders = []
         for path in http_route_source_paths():
@@ -779,7 +807,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            348,  # Includes closed setup, managed queues and metadata receipt inspection.
+            367,  # Closed setup, managed artifacts/queues, registry and attention/permission review.
         )
         self.assertEqual(
             tuple(
@@ -802,6 +830,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = []
         for path in http_route_source_paths():
             for imported_name in imported_module_names(path):
+                if (
+                    path.relative_to(HTTP_SURFACE_ROOT).as_posix()
+                    == "features/governance/local_access/restart_routes.py"
+                    and imported_name
+                    in {
+                        "branespace.kernel.domain.governance.commands",
+                        "branespace.kernel.domain.governance.commands.LOCAL_HTTP_COMMAND_ORIGIN",
+                    }
+                ):
+                    # A protocol-origin constant is not command-policy behavior.
+                    continue
                 if imports_forbidden_prefix(imported_name, forbidden_prefixes):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
 

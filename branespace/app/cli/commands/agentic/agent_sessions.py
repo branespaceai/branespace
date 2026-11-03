@@ -15,12 +15,17 @@ from branespace.app.cli.sequential.function_tool_inspection import (
     add_page_arguments,
     run_tool_receipts,
 )
+from branespace.app.cli.storage.lifetime import run_storage_command
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.sessions import (
     AgentSessionConflict,
     AgentSessionError,
     AgentSessionService,
     AgentSessionSummary,
     AgentSessionTurnView,
+)
+from branespace.app.services.agents.sessions.personal.storage import (
+    personal_execution_storage_from_selection,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -161,9 +166,18 @@ def register_agent_session_parsers(
     watch_parser.set_defaults(func=run_watch)
 
 
-def run_list(args: argparse.Namespace) -> int:
+def run_list(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_list,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_list(args, *, selected_storage):
     try:
-        sessions = _service(args).list_sessions(
+        sessions = _service(args, selected_storage).list_sessions(
             limit=parse_positive_cli_int("limit", args.limit, max_value=100),
             include_archived=args.include_archived,
         )
@@ -178,8 +192,17 @@ def run_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_create(args: argparse.Namespace) -> int:
-    service = _service(args)
+def run_create(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_create,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_create(args, *, selected_storage):
+    service = _service(args, selected_storage)
     try:
         result = service.create_session(
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -193,14 +216,23 @@ def run_create(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_show(args: argparse.Namespace) -> int:
+def run_show(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_show,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_show(args, *, selected_storage):
     try:
         after_sequence = (
             None
             if args.after_sequence is None
             else _parse_nonnegative_cli_int("after-sequence", args.after_sequence)
         )
-        view = _service(args).get_session(
+        view = _service(args, selected_storage).get_session(
             session_id=args.session_id,
             limit=parse_positive_cli_int("limit", args.limit, max_value=100),
             after_sequence=after_sequence,
@@ -218,9 +250,18 @@ def run_show(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_turn(args: argparse.Namespace) -> int:
+def run_turn(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_turn,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_turn(args, *, selected_storage):
     try:
-        turn = _service(args).get_turn(
+        turn = _service(args, selected_storage).get_turn(
             session_id=args.session_id,
             turn_id=args.turn_id,
         )
@@ -230,8 +271,17 @@ def run_turn(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_submit(args: argparse.Namespace) -> int:
-    service = _service(args)
+def run_submit(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_submit,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_submit(args, *, selected_storage):
+    service = _service(args, selected_storage)
     try:
         result = service.submit_turn(
             session_id=args.session_id,
@@ -251,8 +301,17 @@ def run_submit(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_rename(args: argparse.Namespace) -> int:
-    service = _service(args)
+def run_rename(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_rename,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_rename(args, *, selected_storage):
+    service = _service(args, selected_storage)
     try:
         result = service.rename_session(
             session_id=args.session_id,
@@ -268,16 +327,34 @@ def run_rename(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_archive(args: argparse.Namespace) -> int:
-    return _run_archive_state(args, restore=False)
+def run_archive(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_archive,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
 
 
-def run_restore(args: argparse.Namespace) -> int:
-    return _run_archive_state(args, restore=True)
+def _run_archive(args, *, selected_storage):
+    return _run_archive_state(args, restore=False, selected_storage=selected_storage)
 
 
-def _run_archive_state(args: argparse.Namespace, *, restore: bool) -> int:
-    service = _service(args)
+def run_restore(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_restore,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_restore(args, *, selected_storage):
+    return _run_archive_state(args, restore=True, selected_storage=selected_storage)
+
+
+def _run_archive_state(args: argparse.Namespace, *, restore: bool, selected_storage) -> int:
+    service = _service(args, selected_storage)
     try:
         command = service.restore_session if restore else service.archive_session
         result = command(
@@ -293,8 +370,17 @@ def _run_archive_state(args: argparse.Namespace, *, restore: bool) -> int:
     return 0
 
 
-def run_cancel(args: argparse.Namespace) -> int:
-    service = _service(args)
+def run_cancel(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_cancel,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_cancel(args, *, selected_storage):
+    service = _service(args, selected_storage)
     try:
         result = service.cancel_turn(
             session_id=args.session_id,
@@ -310,7 +396,16 @@ def run_cancel(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_watch(args: argparse.Namespace) -> int:
+def run_watch(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_watch,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_watch(args, *, selected_storage):
     try:
         poll_seconds = _parse_bounded_seconds(
             "poll-seconds",
@@ -324,7 +419,7 @@ def run_watch(args: argparse.Namespace) -> int:
             minimum=0.0,
             maximum=86_400.0,
         )
-        service = _service(args)
+        service = _service(args, selected_storage)
         started = time.monotonic()
         last_revision = 0
         while True:
@@ -394,10 +489,16 @@ def _print_text_blocks(label: str, values: tuple[str, ...], *, prefix: str) -> N
         print(f"{prefix}  {value}")
 
 
-def _service(args: argparse.Namespace) -> AgentSessionService:
+def _service(args: argparse.Namespace, selected_storage) -> AgentSessionService:
+    execution_storage = personal_execution_storage_from_selection(selected_storage)
     return AgentSessionService(
         app_home=resolve_home(args.home),
-        plugin_source_roots=plugin_source_roots_from_args(args),
+        plugin_source_roots=plugin_source_roots_from_args(
+            args, storage_provider=selected_storage.plugin_configuration_storage()
+        ),
+        storage_provider=execution_storage.provider,
+        native_stats_repository=execution_storage.statistics,
+        execution_storage=execution_storage,
     )
 
 
@@ -435,3 +536,17 @@ def _failed(exc: Exception) -> int:
     label = "rejected" if isinstance(exc, AgentSessionConflict) else "unavailable"
     print(f"Agentic session {label}: {exc}", file=sys.stderr)
     return 1
+
+
+STORAGE_COMMANDS = (
+    run_list,
+    run_create,
+    run_show,
+    run_turn,
+    run_submit,
+    run_rename,
+    run_archive,
+    run_restore,
+    run_cancel,
+    run_watch,
+)

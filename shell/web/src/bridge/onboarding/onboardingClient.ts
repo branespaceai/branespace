@@ -1,7 +1,9 @@
+import type { RuntimeSetupPlan, RuntimeSetupStatus, RuntimeSetupOperations } from "../../contracts/onboarding/runtimeSetup";
 import type {
   ConnectionOnboardingInput,
   EmbeddingTargetPresetCreateInput,
   NativeToolOption,
+  NativeToolOptionsPage,
   NativeToolCompatibilityState,
   OnboardingOperations,
   PresetCreateInput,
@@ -51,26 +53,46 @@ function nativeToolOperationId(value: unknown): string {
   return value;
 }
 
+function nativeToolCursor(value: unknown): { value: string; digest: string; offset: number } {
+  const match = typeof value === "string" && /^(sha256:[0-9a-f]{64}):([1-9][0-9]{0,9})$/.exec(value);
+  const offset = match ? Number(match[2]) : 0;
+  if (!match || offset % 256 !== 0 || offset > 2_147_483_392) {
+    throw new TypeError("Native tool page cursor is invalid.");
+  }
+  return { value: value as string, digest: match[1], offset };
+}
+
 export function createOnboardingOperations(
   client: TrustedRouteClient,
 ): OnboardingOperations {
   return Object.freeze({
-    async listNativeToolOptions(options: { signal?: AbortSignal } = {}) {
+    runtimeSetup: runtimeSetupOperations(client),
+    async listNativeToolOptions(options: { signal?: AbortSignal; cursor?: string | null } = {}): Promise<NativeToolOptionsPage> {
+      const requested = options.cursor == null ? null : nativeToolCursor(options.cursor);
       const response = exactRecord(
         await client.post("/api/v1/onboarding/native-tool-options/query", {
-          body: {},
+          body: requested ? { cursor: requested.value } : {},
           signal: options.signal,
           maxResponseBytes: 1_048_576,
         }),
-        ["schema_version", "options"],
+        ["schema_version", "options", "catalog_digest", "next_cursor"],
         "Native tool options response is invalid.",
       );
       if (response.schema_version !== 1) throw new TypeError("Native tool options version is unsupported.");
+      const catalogDigest = response.catalog_digest;
+      if (typeof catalogDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(catalogDigest) ||
+        requested && requested.digest !== catalogDigest) {
+        throw new TypeError("Native tool choices changed. Fetch choices again.");
+      }
+      const next = response.next_cursor === null ? null : nativeToolCursor(response.next_cursor);
+      if (next && (next.digest !== catalogDigest || next.offset !== (requested?.offset ?? 0) + 256)) {
+        throw new TypeError("Native tool continuation is invalid.");
+      }
       const items = array(response.options);
       if (items.length > 512) throw new TypeError("Native tool options exceed their limit.");
       const seen = new Set<string>();
       const counts = { "image.generate": 0, "web.search": 0 };
-      return items.map((item): NativeToolOption => {
+      const parsed = items.map((item): NativeToolOption => {
         const raw = record(item);
         const fields = exactRecord(item,
           ["capability_name", "provider_id", "provider_plugin_id", "model_id", ...(Object.hasOwn(raw, "compatibility") ? ["compatibility"] : []),
@@ -102,6 +124,11 @@ export function createOnboardingOperations(
         seen.add(identity);
         return Object.freeze(option);
       });
+      if (next && Math.max(counts["image.generate"], counts["web.search"]) !== 256) {
+        throw new TypeError("Native tool continuation lacks a complete page.");
+      }
+      if (requested && parsed.length === 0) throw new TypeError("Native tool continuation is empty.");
+      return Object.freeze({ options: Object.freeze(parsed), catalogDigest, nextCursor: next?.value ?? null });
     },
     async checkNativeToolCompatibility(input: Parameters<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>[0]) {
       const operationId = nativeToolOperationId(input.operationId);
@@ -619,4 +646,75 @@ function rejectPresetConflict(value: unknown): unknown {
     throw new TypeError("Local profile conflict response is invalid.");
   }
   throw new ApiClientError(detail, "http", 409);
+}
+
+
+function runtimeSetupOperations(client: TrustedRouteClient): RuntimeSetupOperations {
+  const route = "/api/v1/onboarding/runtime-setup";
+  return {
+    async inspect(options = {}) {
+      return parseRuntimeSetup(await client.get(route, { signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES }));
+    },
+    async review(input) {
+      return parseRuntimeSetup(await client.post(`${route}/review`, {
+        signal: input.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+        body: { inference_model: input.inferenceModel, embedding_model: input.embeddingModel },
+      }));
+    },
+    async approve(input) {
+      const result = parseRuntimeSetup(await client.post(`${route}/approve`, {
+        signal: input.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+        body: { operation_id: input.operationId, plan_digest: input.planDigest, approve: true,
+          acknowledge_interrupted: input.acknowledgeInterrupted },
+      }));
+      if (result.operation_id !== input.operationId) throw new TypeError("Runtime setup operation changed.");
+      return result;
+    },
+    async cancel(input) {
+      const result = parseRuntimeSetup(await client.post(`${route}/cancel`, {
+        signal: input.signal, maxResponseBytes: MAX_RESPONSE_BYTES, body: { operation_id: input.operationId },
+      }));
+      if (result.operation_id !== input.operationId) throw new TypeError("Runtime setup operation changed.");
+      return result;
+    },
+  };
+}
+
+function parseRuntimeSetup(value: unknown): RuntimeSetupStatus {
+  const raw = exactRecord(value, ["schema_version", "operation_id", "state", "plan", "plan_digest", "progress", "interrupted_previous"], "Runtime setup status is invalid.");
+  if (raw.schema_version !== 1 || typeof raw.state !== "string" || !["idle", "review", "review_expired", "running", "cancelling", "ready", "needs_attention", "cancelled", "outcome_unknown"].includes(raw.state)) {
+    throw new TypeError("Runtime setup state is invalid.");
+  }
+  const text = (v: unknown) => {
+    if (typeof v !== "string" || new TextEncoder().encode(v).length > 4096 || /[\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(v)) throw new TypeError("Runtime setup text is invalid.");
+    return v;
+  };
+  const count = (v: unknown, minimum = 0) => {
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < minimum) throw new TypeError("Runtime setup count is invalid.");
+    return v;
+  };
+  let plan: RuntimeSetupPlan | null = null;
+  if (raw.plan !== null) {
+    const strings = ["platform", "architecture", "host_label", "runtime_state", "runtime_version", "runtime_path", "install_path", "asset_name", "asset_url", "asset_sha256", "release_version", "inference_model", "embedding_model"];
+    const booleans = ["native_approval_required", "inference_ready", "embedding_ready"];
+    const counts = ["asset_bytes", "inference_bytes", "embedding_bytes", "free_disk_bytes"];
+    const p = exactRecord(raw.plan, [...strings, ...booleans, ...counts], "Runtime setup plan is invalid.");
+    strings.forEach(k => text(p[k])); booleans.forEach(k => boolean(p[k])); counts.forEach(k => count(p[k], -1));
+    if (!["macos", "windows", "linux", "unsupported"].includes(p.platform as string) || !["ready", "installed", "missing", "needs_attention"].includes(p.runtime_state as string)) throw new TypeError("Runtime setup plan is unsupported.");
+    plan = Object.freeze({ ...p }) as unknown as RuntimeSetupPlan;
+  }
+  let progress: RuntimeSetupStatus["progress"] = null;
+  if (raw.progress !== null) {
+    const p = exactRecord(raw.progress, ["stage", "completed_bytes", "total_bytes", "model"], "Runtime setup progress is invalid.");
+    const stage = text(p.stage);
+    if (!["inspecting", "downloading", "installing", "starting", "pulling", "verifying"].includes(stage)) throw new TypeError("Runtime setup stage is invalid.");
+    progress = { stage, completed_bytes: count(p.completed_bytes), total_bytes: count(p.total_bytes), model: text(p.model) };
+  }
+  const operationId = raw.operation_id === null ? null : nativeToolOperationId(raw.operation_id);
+  const digest = raw.plan_digest === null ? null : text(raw.plan_digest);
+  if (digest !== null && !/^sha256:[0-9a-f]{64}$/.test(digest) || (raw.state === "idle") !== (operationId === null) || (operationId !== null && (plan === null || digest === null)) || (raw.state === "idle" && (plan !== null || digest !== null || progress !== null))) {
+    throw new TypeError("Runtime setup correlation is invalid.");
+  }
+  return Object.freeze({ schema_version: 1, operation_id: operationId, state: raw.state as RuntimeSetupStatus["state"], plan, plan_digest: digest, progress,
+    interrupted_previous: boolean(raw.interrupted_previous) });
 }

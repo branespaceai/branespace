@@ -3,7 +3,9 @@
 import json
 import os
 import unittest
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -16,6 +18,7 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackUnavailable,
 )
@@ -25,9 +28,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.comput
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
     SequentialExecutionLifecycleCurrentnessPhase,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.execution.host.session_values import (
     _resolved_model_layout,
@@ -47,6 +47,9 @@ from tests.integration.agents.function_tool_approval.worker import (
 )
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage import test_model as model_fixture
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
     RecordingHostCallbacks,
 )
@@ -93,7 +96,12 @@ class ModelEnvelope(RecordingHostCallbacks):
 
 class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
     def setup_worker(self, setup):
-        with patch.object(model_fixture.existing, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
+        # This fixture's model has no conversation source; exercise the real
+        # worker/currentness boundary with its declared base text only.
+        source = worker_fixture.WORKER_SOURCE.replace(
+            "layout=(*context.conversation_history_handles, *base)", "layout=base"
+        )
+        with patch.object(model_fixture.existing, "WORKER_SOURCE", source):
             setup(self)
 
     def worker_session(self):
@@ -122,12 +130,13 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
             expected_history=self.history,
             execution_facts=self.prepared.execution_facts,
         )
-        live = FunctionToolRunCurrentness(**self.live_arguments)
+        with self.live_arguments["storage"].read("test.run.initialize") as phase:
+            live = FunctionToolRunCurrentness(phase=phase, **self.live_arguments)
         self.addCleanup(live.close)
         return self.worker, live
 
-    def current_boundary(self, scope, selected):
-        return self.outer.read_current_boundary(scope, selected)
+    def current_boundary(self, scope, selected, *, phase):
+        return self.outer.read_current_boundary(scope, selected, phase=phase)
 
     def execute(self, *, session_id=None):
         self.request = AgentRunRequest.from_sequential_payload(
@@ -148,8 +157,8 @@ class SelectedWorkerFixture(model_fixture.SelectedModelFixture):
 class SelectedWorkerContract(SelectedWorkerFixture):
     def test_actual_worker_ready_checks_selected_turn_and_profile_without_effect(self):
         self.arrange()
-        with runtime_currentness_transaction(self.storage) as scope:
-            evidence = self.outer.read_current_boundary(scope, ())
+        with self.storage.write("fixture_boundary") as phase:
+            evidence = self.outer.read_current_boundary(phase.scope, (), phase=phase)
         self.assertIs(evidence.runtime, self.profile.agent.generation)
         self.assertEqual(self.outer._turn, self.claim_turn())
         self.assertEqual(self.requests(), [])
@@ -180,10 +189,10 @@ class SelectedWorkerContract(SelectedWorkerFixture):
         self.arrange()
         self.worker.terminate()
         with (
-            runtime_currentness_transaction(self.storage) as scope,
+            self.storage.write("fixture_boundary") as phase,
             self.assertRaises(FunctionToolSessionUnavailable),
         ):
-            self.outer.read_current_boundary(scope, ())
+            self.outer.read_current_boundary(phase.scope, (), phase=phase)
         self.assertEqual(self.requests(), [])
 
     def test_wrong_semantic_session_never_admits_a_move(self):
@@ -245,9 +254,22 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_replaced_participant_cannot_join_retained_currentness(self):
         self.arrange()
+
+        def changed(acquire):
+            @contextmanager
+            def phase_with_foreign_participant(owner, operation):
+                with (
+                    acquire(owner, operation) as phase,
+                    patch.object(phase.session, "scoped_permissions", foreign.scoped_permissions),
+                ):
+                    yield phase
+
+            return phase_with_foreign_participant
+
         with (
             self.reopen().session() as foreign,
-            patch.object(self.storage, "scoped_permissions", foreign.scoped_permissions),
+            patch.object(RunStorage, "read", changed(RunStorage.read)),
+            patch.object(RunStorage, "write", changed(RunStorage.write)),
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.execute()
@@ -256,14 +278,14 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_canonical_second_turn_identity_is_not_hidden_by_projection(self):
         self.arrange()
-        with self.storage.transaction():
-            rows = self.storage.function_tool_turns.for_run(
+        with self.storage.write("fixture_second_turn") as phase:
+            rows = phase.session.function_tool_turns.for_run(
                 job_id=self.claim.job.id, run_id=self.claim.run.id
             )
             bound = next(
                 e for e in rows.lifecycle if e.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
             )
-            self.storage.events.append(
+            phase.session.events.append(
                 event_type=bound.event_type,
                 source=bound.source,
                 actor_id=bound.actor_id,
@@ -276,12 +298,15 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_missing_projection_cannot_erase_canonical_turn_custody(self):
         self.arrange()
-        with self.storage.transaction():
+        with self.storage.write("fixture_corrupt_projection") as phase:
+            connection = phase.session._connection
             # Corrupt only this disposable projection; canonical facts remain.
             placeholder = (
-                "?" if self.storage._connection.__class__.__module__ == "sqlite3" else "%s"
+                "?"
+                if getattr(connection, "native_for_validation", lambda: connection)().__class__.__module__ == "sqlite3"
+                else "%s"
             )
-            self.storage._connection.execute(
+            connection.execute(
                 "DELETE FROM conversation_agent_turns WHERE turn_id = " + placeholder,
                 (self.turn.turn_id,),
             )
@@ -292,10 +317,10 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_retained_scope_is_unusable_after_the_admission_writer_ends(self):
         self.arrange()
-        with runtime_currentness_transaction(self.storage) as scope:
-            self.outer.read_current_boundary(scope, ())
+        with self.storage.write("fixture_boundary") as phase:
+            self.outer.read_current_boundary(phase.scope, (), phase=phase)
         with self.assertRaises(TransactionScopeError):
-            self.outer._selected.require()
+            self.outer._selected.require(phase)
         self.assertEqual(self.requests(), [])
 
     def test_selected_constructor_requires_exact_history_and_one_composition(self):
@@ -303,14 +328,26 @@ class SelectedWorkerContract(SelectedWorkerFixture):
         for changes in (
             {"expected_history": None},
             {"connection": object()},
-            {"transactions": self.storage.transactions},
+            {"transactions": object()},
             {"storage": None},
         ):
             with (
                 self.subTest(changes=tuple(changes)),
                 self.assertRaises((TypeError, ValueError, FunctionToolSessionUnavailable)),
+                self.live_arguments["storage"].read("test.run.initialize") as phase,
             ):
-                FunctionToolRunCurrentness(**(self.live_arguments | changes))
+                FunctionToolRunCurrentness(phase=phase, **(self.live_arguments | changes))
+
+    def test_constructor_refuses_expired_or_foreign_initialization_phase(self):
+        self.arrange()
+        with self.storage.read("expired.initialize") as expired:
+            pass
+        other = RunStorage(self.provider, self.history)
+        self.addCleanup(other.close)
+        with other.read("foreign.initialize") as foreign:
+            for phase in (expired, foreign):
+                with self.subTest(phase=phase.operation), self.assertRaises(TransactionScopeError):
+                    FunctionToolRunCurrentness(phase=phase, **self.live_arguments)
 
     def test_computer_preparation_preserves_other_native_and_cancellation_gates(self):
         self.arrange()
@@ -344,6 +381,7 @@ class SelectedWorkerContract(SelectedWorkerFixture):
                     job=self.claim.job,
                     run=self.claim.run,
                     delegation=self.claim.delegation,
+                    storage_phase=None,
                 ),
                 SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
             )
@@ -353,20 +391,269 @@ class SelectedWorkerContract(SelectedWorkerFixture):
 
     def test_run_join_rejects_invalid_ids_and_returns_no_unbound_turn(self):
         self.arrange()
-        with self.storage.read_snapshot():
+        with self.storage.read("fixture_run_join") as phase:
             for bad in (None, False, "", "foreign"):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
-                    self.storage.function_tool_turns.for_run(job_id=bad, run_id=self.claim.run.id)
+                    phase.session.function_tool_turns.for_run(job_id=bad, run_id=self.claim.run.id)
             self.assertIsNone(
-                self.storage.function_tool_turns.for_run(
+                phase.session.function_tool_turns.for_run(
                     job_id=str(uuid4()),
                     run_id=str(uuid4()),
                 )
             )
 
+    def test_read_phase_shares_detached_turn_facts_and_next_phase_sees_cancellation(self):
+        self.arrange()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with self.storage.read("fixture_turn_reuse") as phase:
+            first = self.outer._selected.turn(
+                job_id=self.claim.job.id, run_id=self.claim.run.id, phase=phase
+            )
+            expected = first.turn
+            with meter.enabled(), meter.measure("context_events"):
+                context = phase.session.function_tool_turns.context_events(expected.turn_id)
+            self.assertEqual(len(context), 1)
+            self.assertEqual(context[0].payload["turn_id"], expected.turn_id)
+            # A consumer must not be able to poison another reader's facts.
+            object.__setattr__(first, "turn", replace(expected, reason="consumer copy"))
+            with meter.enabled(), meter.measure("same_phase"):
+                second = self.outer._selected.turn(
+                    job_id=self.claim.job.id, run_id=self.claim.run.id, phase=phase
+                )
+            self.assertEqual(second.turn, expected)
+            self.assertIsNot(second, first)
+        report = meter.report()
+        calls = report["windows"].get("same_phase", {}).get("product", {})
+        self.assertTrue(report["valid"])
+        self.assertEqual(calls.get("execute", 0), 0)
+        self.assertEqual(calls.get("executemany", 0), 0)
+        self.assertEqual(report["windows"]["context_events"]["product"]["execute"], 1)
+
+        self.sessions.cancel_turn(
+            session_id=self.turn.conversation_id,
+            turn_id=self.turn.turn_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+            idempotency_key=str(uuid4()),
+        )
+        with self.storage.read("fixture_turn_after_cancel") as phase:
+            changed = phase.session.function_tool_turns.for_run(
+                job_id=self.claim.job.id, run_id=self.claim.run.id
+            )
+            self.assertEqual(changed.turn.state.value, "cancellation_requested")
+            self.assertNotEqual(changed.turn, expected)
+
     def claim_turn(self):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             return reader.turns.get(self.turn.turn_id)
+
+
+class InvocationRowsContract:
+    def test_invocation_facts_match_original_writer_and_readback_without_reopening(self):
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            invocation_parent_rows,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        self.arrange()
+        request = self.invocation_request()
+        for name, open_phase in (
+            ("writer", lambda: self.storage.write("fixture_invocation")),
+            ("readback", self.storage._tool_revalidation_readback),
+            ("read", lambda: self.storage.read("fixture_invocation")),
+        ):
+            with self.subTest(owner=name), open_phase() as phase:
+                session = phase.session
+                expected = (
+                    session.runtime.get_job(request.job_id),
+                    session.runtime.get_run(request.run_id),
+                    session.sequential_delegations.get(request.delegation_id),
+                    self.outer._selected.turn(
+                        job_id=request.job_id, run_id=request.run_id, phase=phase
+                    ),
+                )
+                with patch.object(
+                    type(self.provider), "session", side_effect=AssertionError("reopened provider")
+                ), patch.object(session, "observe_core_writer_reads",
+                                side_effect=AssertionError("unnecessary reuse clock")):
+                    native_phase = session.transactions._storage_phase
+                    with (nullcontext() if native_phase is None else patch.object(
+                        native_phase, "_observe", wraps=native_phase._observe,
+                    )) as native:
+                        facts = session.read_function_tool_invocation_currentness(
+                            request, scope=phase.scope
+                        )
+                        if native is not None:
+                            self.assertEqual(native.call_count, 2)
+                    self.assertEqual((facts.job, facts.run, facts.delegation, facts.turn), expected)
+                    self.assertEqual(facts.private_turn, facts.turn.turn)
+                    self.assertIsNot(facts.private_turn, facts.turn.turn)
+                    self.assertEqual(facts.revision, session._expected_revision)
+                    self.assertIsNot(facts.revision, session._expected_revision)
+                    with invocation_parent_rows(self.outer, phase) as rows:
+                        self.assertIsNotNone(rows)
+                        observed = []
+                        acquire = session.read_function_tool_invocation_currentness
+
+                        def capture(*args, _acquire=acquire, _observed=observed, **kwargs):
+                            value = _acquire(*args, **kwargs)
+                            _observed.append(value)
+                            return value
+
+                        with (
+                            patch.object(session, "read_function_tool_invocation_currentness", capture),
+                            (nullcontext() if native_phase is None else patch.object(
+                                native_phase, "_observe", wraps=native_phase._observe,
+                            )) as boundary_native,
+                        ):
+                            first = self.outer._rows(phase=phase, row_read=rows)
+                            payload = dict(observed[0].job.payload)
+                            object.__setattr__(observed[0].job, "payload", {"fixture": "discard"})
+                            second = self.outer._rows(phase=phase, row_read=rows)
+                            if boundary_native is not None:
+                                # Each acquisition owns its two native checks;
+                                # host validators must not repeat them.
+                                self.assertEqual(boundary_native.call_count, 4)
+                        self.assertEqual(len(observed), 2)
+                        self.assertEqual(observed[1].job.payload, payload)
+                        self.assertEqual(first, second)
+                        self.assertIsNot(first, second)
+                with self.assertRaises(TransactionScopeError):
+                    session.read_function_tool_invocation_currentness(request, scope=object())
+            with self.assertRaises(TransactionScopeError):
+                rows.read()
+
+    def test_read_invocation_rejects_foreign_and_expired_native_checkpoints(self):
+        from copy import copy
+
+        self.arrange()
+        request = self.invocation_request()
+        with self.storage.read("fixture_read_checkpoint") as phase:
+            session, transactions = phase.session, phase.session.transactions
+            checkpoint = transactions.phase_checkpoint(None)
+            foreign = copy(transactions)
+            with self.assertRaises(TransactionScopeError):
+                foreign.phase_checkpoint(None)
+            with self.assertRaises(TransactionScopeError):
+                foreign.require_phase_unchanged(None, checkpoint)
+            with self.assertRaises(TransactionScopeError):
+                session.read_function_tool_invocation_currentness(
+                    request, scope=None, checkpoint=(object(), checkpoint[1]),
+                )
+            with self.assertRaises(TransactionScopeError):
+                transactions.accept_phase_owned_writes(None)
+        with self.assertRaises(TransactionScopeError):
+            transactions.require_phase_unchanged(None, checkpoint)
+        with (self.storage.read("fixture_fresh_read_checkpoint") as phase,
+              self.assertRaises(TransactionScopeError)):
+            phase.session.read_function_tool_invocation_currentness(
+                request, scope=None, checkpoint=checkpoint,
+            )
+
+    def test_invocation_rows_reject_same_history_revision_rebase(self):
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            invocation_parent_rows,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        self.arrange()
+        with self.storage.write("fixture_revision") as phase:
+            session = phase.session
+            with invocation_parent_rows(self.outer, phase) as rows:
+                first = rows.read()
+                revision = replace(first.revision, revision=first.revision.revision + 1)
+                # A matching history never authorizes a new provider revision.
+                with (patch.object(session, "_expected_revision", revision),
+                      self.assertRaises((CoreStorageUnavailable, TransactionScopeError))):
+                    rows.read()
+                acquire = session.read_function_tool_invocation_currentness
+
+                def rebase(*args, **kwargs):
+                    return replace(acquire(*args, **kwargs), revision=revision)
+
+                with (patch.object(session, "read_function_tool_invocation_currentness", rebase),
+                      self.assertRaisesRegex(TransactionScopeError, "storage revision")):
+                    rows.read()
+                for invalid in (None, replace(revision, identity=replace(
+                    revision.identity, store_id=str(uuid4()),
+                ))):
+                    with self.assertRaises(ValueError):
+                        replace(first, revision=invalid)
+
+    def test_invocation_callback_write_cannot_rebase_the_supplied_checkpoint(self):
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            invocation_parent_rows,
+        )
+
+        self.arrange()
+        with self.storage.read("fixture_before_callback") as phase:
+            before = phase.session.events.head_sequence()
+        with (self.assertRaises(TransactionScopeError),
+              self.storage.write("fixture_changed_callback") as phase,
+              invocation_parent_rows(self.outer, phase) as rows):
+            first = rows.read()
+            phase.session.events.append_in_current_transaction(
+                scope=phase.scope, event_type="fixture.callback_change",
+                source="fixture", actor_id=None, payload={},
+            )
+            # The same original checkpoint reaches the acquisition. A new
+            # checkpoint here would incorrectly admit the callback's mutation.
+            with patch.object(rows, "require_facts", wraps=rows.require_facts) as validate:
+                try:
+                    rows.read()
+                finally:
+                    validate.assert_not_called()
+            self.assertIsNotNone(first)
+        with self.storage.read("fixture_after_callback") as phase:
+            self.assertEqual(phase.session.events.head_sequence(), before)
+
+    def test_invocation_acquisition_rejects_revision_change_during_read(self):
+        from importlib import import_module
+
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        self.arrange()
+        with self.storage.write("fixture_revision_change") as phase:
+            session = phase.session
+            adapter = import_module(type(session).__module__)._INVOCATION_GRAPH
+            acquire, revision = adapter.acquire, session._expected_revision
+
+            def replace_revision(*args, **kwargs):
+                facts = acquire(*args, **kwargs)
+                session._expected_revision = replace(revision, revision=revision.revision + 1)
+                return facts
+
+            try:
+                with (patch.object(adapter, "acquire", replace_revision),
+                      self.assertRaises((CoreStorageUnavailable, TransactionScopeError))):
+                    session.read_function_tool_invocation_currentness(
+                        self.invocation_request(), scope=phase.scope,
+                    )
+            finally:
+                session._expected_revision = revision
+
+    def test_invocation_acquisition_rejects_guard_revision_replacement(self):
+        self.arrange()
+        with self.storage.write("fixture_exit_guard") as phase:
+            session = phase.session
+            require, revision = session.require_participants, session._expected_revision
+            calls = 0
+
+            def replace_after_validation(scope):
+                nonlocal calls
+                require(scope)
+                calls += 1
+                if calls == 2:
+                    session._expected_revision = replace(revision, revision=revision.revision + 1)
+
+            try:
+                with (patch.object(session, "require_participants", replace_after_validation),
+                      self.assertRaisesRegex(TransactionScopeError, "original owner")):
+                    session.read_function_tool_invocation_currentness(
+                        self.invocation_request(), scope=phase.scope,
+                    )
+            finally:
+                session._expected_revision = revision
 
 
 class SQLiteWorkerCurrentnessTests(SelectedWorkerContract, unittest.TestCase):
@@ -391,17 +678,18 @@ class PostgreSQLWorkerCurrentnessTests(SelectedWorkerContract, unittest.TestCase
 
     def test_native_run_join_uses_job_and_run_correlation_indexes(self):
         self.arrange()
-        connection = self.storage._connection
-        original, statements = connection.execute, []
+        statements = []
 
         def record(query, params=None):
             if query.startswith("SELECT DISTINCT (payload_json"):
                 statements.append((query, params))
             return original(query, params)
 
-        with self.storage.read_snapshot():
+        with self.storage.read("fixture_correlation_indexes") as phase:
+            connection = phase.session._connection
+            original = connection.execute
             with patch.object(connection, "execute", side_effect=record):
-                self.storage.function_tool_turns.for_run(
+                phase.session.function_tool_turns.for_run(
                     job_id=self.claim.job.id, run_id=self.claim.run.id
                 )
             # Index eligibility only; no production-scale plan claim.

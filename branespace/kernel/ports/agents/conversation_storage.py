@@ -6,12 +6,21 @@ permission to expose a partially implemented backend through onboarding.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from typing import Literal, Protocol
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
 
+from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionRecord
 from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.model_context.budgets import ModelContextTarget
+from branespace.kernel.domain.model_context.compaction import CompactionProgress
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionBaseGeneration,
+)
+from branespace.kernel.domain.relevance.query_operations import RelevanceQueryOperationRecord
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.agents.agent_run_composition_presets import (
@@ -41,7 +50,11 @@ from branespace.kernel.ports.agents.sequential_computer_operation_approvals impo
     SequentialComputerOperationApprovalStore,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import SequentialRunChallengeStore
-from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunDelegationStore
+from branespace.kernel.ports.agents.sequential_run_delegations import (
+    SequentialRunDelegationStore,
+    SequentialRunTerminalCommand,
+    SequentialRunTerminalResult,
+)
 from branespace.kernel.ports.computer.artifact_approvals import ComputerArtifactApprovalStore
 from branespace.kernel.ports.computer.computer_executions import (
     ComputerExecutionStore,
@@ -58,7 +71,7 @@ from branespace.kernel.ports.extensions.plugins import (
 )
 from branespace.kernel.ports.extensions.preparation_changes import ProfilePreparationChangeQuery
 from branespace.kernel.ports.extensions.record_fields import DomainRecordFieldStore
-from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.extensions.runtime import RuntimeJobCommands, RuntimeStore
 from branespace.kernel.ports.extensions.view_results import PluginViewResultStore
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     ExternalAuthorizationCeremonyStore,
@@ -69,6 +82,7 @@ from branespace.kernel.ports.external_authorizations.registrations import (
 )
 from branespace.kernel.ports.external_authorizations.resources import (
     ExternalResourceInvocationStore,
+    OAuthResourceReadOwner,
 )
 from branespace.kernel.ports.external_authorizations.selections import (
     ExternalRegistrationSelectionStore,
@@ -77,6 +91,8 @@ from branespace.kernel.ports.governance.agent_run_policy import AgentRunPolicySt
 from branespace.kernel.ports.governance.authority_storage import (
     AuthorityConnections,
     AuthorityScopedPermissions,
+    RuntimeAuthorityFacts,
+    RuntimeAuthorityRequest,
 )
 from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
 from branespace.kernel.ports.governance.computer_delegation_policy import (
@@ -86,32 +102,82 @@ from branespace.kernel.ports.governance.enrolled_nodes import EnrolledNodeStore
 from branespace.kernel.ports.governance.identity import LocalIdentityStore
 from branespace.kernel.ports.governance.local_nodes import LocalNodeBindingStore
 from branespace.kernel.ports.governance.managed_contexts import ManagedContextStore
-from branespace.kernel.ports.governance.managed_identity import ManagedIdentityStore
+from branespace.kernel.ports.governance.managed_identity import (
+    ManagedConversationInspection,
+    ManagedConversationInspectionRequest,
+    ManagedIdentityStore,
+)
 from branespace.kernel.ports.governance.permissions import PermissionGrantCurrentReader
 from branespace.kernel.ports.governance.remote_channels import RemoteChannelRecords
 from branespace.kernel.ports.governance.resource_ownership import ResourceOwnershipStore
 from branespace.kernel.ports.memory.corpus import MemoryCorpusStore
+from branespace.kernel.ports.memory.currentness import (
+    MemoryCurrentnessStorageProvider,
+    MemoryParticipantFacts,
+    MemoryParticipantFactsRequest,
+)
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationStore,
+)
+from branespace.kernel.ports.models.context_journal import (
+    ContextBeginCommand,
+    ContextProgressCommand,
+    ContextPublicationCommand,
+    ContextPublicationRequest,
+)
+from branespace.kernel.ports.models.currentness import (
+    ContextCurrentnessFacts,
+    ContextCurrentnessRequest,
 )
 from branespace.kernel.ports.models.model_embedding_target_presets import (
     ModelEmbeddingTargetPresetStore,
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStore
+from branespace.kernel.ports.relevance.planning_current import (
+    ProjectionPlanningCurrentFacts,
+    ProjectionPlanningCurrentRequest,
+    ProjectionPlanningFixedFacts,
+)
+from branespace.kernel.ports.relevance.projection_commands import (
+    ProjectionJobAcquisition,
+    ProjectionReceiptSettlement,
+)
+from branespace.kernel.ports.relevance.projection_current import (
+    ProjectionOperationCurrentRequest,
+    ProjectionOperationObservation,
+)
 from branespace.kernel.ports.relevance.projection_generations import (
     RelevanceProjectionGenerationStore,
 )
 from branespace.kernel.ports.relevance.projection_journal import RelevanceProjectionJournalStore
+from branespace.kernel.ports.relevance.query_commands import (
+    QueryAuthorityBinding,
+    QueryNonceConsumption,
+    QueryOperationCreation,
+)
 from branespace.kernel.ports.relevance.record_vectors import RecordVectorStore
 from branespace.kernel.ports.relevance.relevance_projections import (
+    RelevanceHostProjectionCoordinationRecord,
     RelevanceHostProjectionCoordinationStore,
 )
-from branespace.kernel.ports.relevance.relevance_queries import RelevanceQueryOperationStore
+from branespace.kernel.ports.relevance.relevance_queries import (
+    RelevanceCompletedFocusFacts,
+    RelevanceCompletedFocusRequest,
+    RelevanceQueryAuthorityFacts,
+    RelevanceQueryAuthorityRequest,
+    RelevanceQueryMessageFacts,
+    RelevanceQueryMessageRequest,
+    RelevanceQueryOperationStore,
+)
 from branespace.kernel.ports.relevance.relevance_sources import RelevanceMessageSourceStore
 from branespace.kernel.ports.relevance.spatial_candidates import SpatialSemanticCandidateReader
 from branespace.kernel.ports.scheduling.store import ScheduleStore
 from branespace.kernel.ports.substrate.branes import BraneStore
-from branespace.kernel.ports.substrate.events import EventAppender, EventReadResult
+from branespace.kernel.ports.substrate.events import (
+    CanonicalEventAppend,
+    EventAppender,
+    EventReadResult,
+)
 from branespace.kernel.ports.substrate.feedback import FeedbackStore
 from branespace.kernel.ports.substrate.notifications import (
     BackgroundWorkReader,
@@ -123,21 +189,54 @@ from branespace.kernel.ports.substrate.settings import ResponseConstructionSelec
 from branespace.kernel.ports.substrate.status import OperationalFailureStore
 from branespace.kernel.ports.substrate.storage import CoreHistoryReader
 from branespace.kernel.ports.substrate.transactions import (
+    CoreWriterReadObservation,
     RollbackVerifyingTransactionManager,
     TransactionScope,
 )
 from branespace.kernel.ports.tools.approvals import ToolOperationApprovalStore
 from branespace.kernel.ports.tools.catalog_operations import CatalogOperationStore
+from branespace.kernel.ports.tools.currentness import (
+    FunctionToolCurrentnessFacts,
+    FunctionToolCurrentnessRequest,
+    FunctionToolInvocationCurrentnessFacts,
+    FunctionToolInvocationCurrentnessRequest,
+    FunctionToolNativeCurrentnessRequest,
+    ModelMoveReceiptFacts,
+    ModelMoveReceiptRequest,
+)
 from branespace.kernel.ports.tools.inspection import (
     ProfileHistoryReader,
     SequentialDiagnosticReader,
 )
 from branespace.kernel.ports.tools.invocations import ToolInvocationStore
+from branespace.kernel.ports.tools.model_start import (
+    FunctionToolModelStartCommand,
+    FunctionToolModelStartFacts,
+    FunctionToolModelStartResult,
+)
 from branespace.kernel.ports.tools.native_checks import NativeToolCheckStore
+from branespace.kernel.ports.tools.native_start import (
+    FunctionToolNativeStartCommand,
+    FunctionToolNativeStartResult,
+)
 from branespace.kernel.ports.tools.recipient_acceptance import RecipientAcceptanceStore
 from branespace.kernel.ports.tools.rejections import ToolProposalRejectionStore
 from branespace.kernel.ports.tools.remote_client_selections import RemoteClientSelectionStore
 from branespace.kernel.ports.tools.remote_sources import RemoteSourceStore
+
+
+@dataclass(frozen=True, slots=True)
+class AgentWorkAvailability:
+    """One polling cycle's hints; never work selection, claims, or authority."""
+
+    pending_inputs: bool
+    queued_turns: bool
+    schedules: ScheduleWorkAvailability
+
+    def __post_init__(self):
+        if (type(self.pending_inputs) is not bool or type(self.queued_turns) is not bool
+                or type(self.schedules) is not ScheduleWorkAvailability):
+            raise CoreStorageUnavailable("Agent work availability is malformed.")
 
 
 class ConversationStorageError(CoreStorageUnavailable):
@@ -145,6 +244,18 @@ class ConversationStorageError(CoreStorageUnavailable):
 
 
 class ConversationEventStore(EventAppender, Protocol):
+    def append_in_current_transaction(
+        self,
+        *,
+        scope: TransactionScope,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
+    ) -> Event:
+        """Append one canonical fact as an owned command within the exact supplied writer."""
+        ...
+
     def head_sequence(self) -> int:
         """Latest visible event sequence in the caller's snapshot, or zero if empty."""
         ...
@@ -156,6 +267,15 @@ class ConversationEventStore(EventAppender, Protocol):
         ...
 
     def get_event(self, event_id: str) -> Event | None: ...
+
+    def get_events(self, event_ids: tuple[str, ...]) -> tuple[Event | None, ...]:
+        """Aligned exact-ID rows in the caller's snapshot/writer, in fixed native chunks.
+
+        Missing IDs remain None, duplicate inputs retain every position, and
+        existing Event decoding failures remain errors. No total-history cap,
+        canonical-row deduplication, authorization or retained cache is implied.
+        """
+        ...
 
     def get_event_at_sequence(self, sequence: int) -> Event | None: ...
 
@@ -190,6 +310,41 @@ class ConversationEventStore(EventAppender, Protocol):
 
 
 class ConversationMetadataStore(Protocol):
+    def read_first_submission_content(
+        self,
+        principal_scope: PrincipalScope,
+        *,
+        conversation_ids: tuple[str, ...],
+        max_bytes: int,
+    ) -> tuple[bytes | None, ...]:
+        """Exact first submitted bodies for up to 101 unique private conversations.
+
+        Call inside the admitted coherent read. Results retain input order and
+        bounded exact content custody. An absent, corrupt or oversized source
+        returns None for that item. This does not audit later turn execution.
+        """
+        ...
+
+    def read_context_operation_candidates(
+        self,
+        *,
+        conversation_id: str,
+        model_target: ModelContextTarget,
+        compaction_provider_id: str,
+        compaction_revision: str | None,
+        profile_revision: str,
+        before_sequence: int | None = None,
+        limit: int = 100,
+    ) -> tuple[Event, ...]:
+        """Exact binding candidates, newest first, in the caller's coherent snapshot.
+
+        Typed coordinates filter before the 1..100 event page. A supplied positive
+        cursor excludes its sequence and newer facts. Source, actor and other
+        payload validity never suppress a matching candidate. The consumer must
+        prove canonical operation, generation and source custody before reuse.
+        """
+        ...
+
     def corpus_revision_watermarks(
         self,
         *,
@@ -265,6 +420,32 @@ class ConversationMetadataStore(Protocol):
 
 
 class ConversationStorageSession(Protocol):
+    def oauth_resource_reader(self) -> object:
+        """Acquire ordinary OAuth facts within the selected observation phase.
+
+        Only immutable selectors survive a call. The host performs current policy
+        checks from the acquired facts, then independently confirms the phase.
+        """
+        ...
+
+    def oauth_source_reader(self) -> object:
+        """Acquire current sign-in inputs inside the existing owned storage phase.
+
+        This host-only reader carries adapter routines and immutable selectors;
+        it retains no observed facts or permission decision across phases.
+        """
+        ...
+
+    def oauth_refresh_reader(self) -> object:
+        """Create the closed host reader for explicit OAuth refresh phases.
+
+        The reader retains captured storage pins and immutable query coordinates,
+        never observed authority. Each acquisition supplies fresh validated facts
+        to observation_phase; its confirmation runs on an independent transport.
+        This factory exposes neither native SQL nor a public plugin callback.
+        """
+        ...
+
     def authorization_ceremony_store(
         self,
         *,
@@ -308,6 +489,26 @@ class ConversationStorageSession(Protocol):
         """
         ...
 
+    def require_observed_history(
+        self, expected: CoreHistoryAdmission | None
+    ) -> CoreHistoryAdmission:
+        """Require exact history in this active observation, without another storage read.
+
+        Outside an observation phase, inspect current history using the ordinary
+        admission rules. An active phase never adopts a missing or different pin.
+        """
+        ...
+
+    def memory_participant_facts(
+        self, request: MemoryParticipantFactsRequest,
+    ) -> MemoryParticipantFacts:
+        """Read raw participant facts inside this exact admitted readonly phase.
+
+        The parent retains callback, snapshot and cleanup custody. Writers and
+        unadmitted sessions cannot use this join; no result carries authority.
+        """
+        ...
+
     deletions: ConversationDeletionStore
     transactions: RollbackVerifyingTransactionManager
     plugin_activity: PluginLifecycleActivityReader
@@ -331,6 +532,7 @@ class ConversationStorageSession(Protocol):
     sequential_computer_operations: SequentialRunComputerExecutionStore
     sequential_computer_approvals: SequentialComputerOperationApprovalStore
     runtime: RuntimeStore
+    runtime_jobs: RuntimeJobCommands
     memory_authorizations: MemoryRevectorizeJobAuthorizationStore
     tool_approvals: ToolOperationApprovalStore
     native_tool_checks: NativeToolCheckStore
@@ -388,6 +590,15 @@ class ConversationStorageSession(Protocol):
         """Validate that the scope protects every exact session participant."""
         ...
 
+    def require_participant_lifetime(self, scope: TransactionScope) -> None:
+        """Check local scope/thread and same-session membership without SQL.
+
+        This grants no storage admission, native identity proof or authority.
+        The operation owner must retain boundary admission and history checks;
+        callback mutation guards and effect authorization remain independent.
+        """
+        ...
+
     def transaction(self) -> AbstractContextManager[TransactionScope]: ...
 
     def admission_transaction(self) -> AbstractContextManager[TransactionScope]:
@@ -407,12 +618,368 @@ class ConversationStorageSession(Protocol):
 
     def read_snapshot(self) -> AbstractContextManager[None]: ...
 
+    def observation_phase(
+        self, acquire, confirm, *, writer: bool = False, defer_unstarted: bool = False
+    ):
+        """Own a fresh phase with trusted acquisition and independent confirmation.
+
+        The native owner validates caller-pinned admission before yielding facts.
+        These host participants are never public request or plugin callbacks.
+        A writer may request proven pre-admission contention as safe deferral.
+        """
+        ...
+
+    def prepare_context_publication(self, request: ContextPublicationRequest, *, scope: TransactionScope) -> None:
+        """Acquire canonical ownership/status in this pristine admitted writer.
+
+        Source callbacks follow this acquisition; any mutation invalidates it.
+        Its private one-use custody cannot survive the session or transaction.
+        """
+        ...
+
+    def apply_context_publication(self, command: ContextPublicationCommand, *, scope: TransactionScope):
+        """Consume the original acquisition and apply the fixed graph atomically.
+
+        Return generation ID, summary IDs and terminal progress, provisional
+        through final authority callback, commit and cleanup. Failure poisons
+        the complete writer even if caught. No supplied callback runs here.
+        """
+        ...
+
+    def apply_sequential_terminal(
+        self, command: SequentialRunTerminalCommand, *, scope: TransactionScope,
+    ) -> SequentialRunTerminalResult:
+        """Apply fixed terminal writes in the original admitted writer.
+
+        Host checks precede this callback-free tail; any fragment failure poisons
+        the whole owner. Result remains provisional through commit and cleanup.
+        """
+        ...
+
+    def prepare_function_tool_model_start(
+        self, *, job_id: str, run_id: str, delegation_id: str, scope: TransactionScope,
+    ) -> FunctionToolModelStartFacts:
+        """Acquire claim facts once inside their original serialized writer."""
+        ...
+
+    def apply_function_tool_model_start(
+        self, command: FunctionToolModelStartCommand, *, scope: TransactionScope,
+    ) -> FunctionToolModelStartResult:
+        """Apply one fixed model start under this exact original admitted writer.
+
+        The result remains provisional until the owner confirms commit and native
+        cleanup. Failure poisons the whole writer, including a caught failure.
+        No callback runs during application and generic exit guards remain.
+        """
+        ...
+
+    def apply_function_tool_native_start(
+        self, command: FunctionToolNativeStartCommand, *, scope: TransactionScope,
+    ) -> FunctionToolNativeStartResult:
+        """Fixed Web/Image intent tail; provisional until owner cleanup and readback.
+
+        Host admission precedes this tail under the original native witness.
+        Any failure poisons the whole writer, including a caught failure.
+        """
+        ...
+
+    def observe_core_writer_reads(self, *, scope: TransactionScope) -> CoreWriterReadObservation:
+        """Compare fixed-Core facts within the exact original selected writer.
+
+        An admitted phase must still match its immutable initial witness. The
+        caller retains a separate native checkpoint around each pure read interval.
+        This grants no permission to retain facts across writes or callbacks;
+        consumers separately prove those boundaries and non-DB currentness.
+        Repeatable-read visibility remains the original snapshot.
+        """
+        ...
+
+
+    def relevance_query_message_facts(
+        self, request: RelevanceQueryMessageRequest,
+    ) -> RelevanceQueryMessageFacts:
+        """Read complete raw reference/ownership sets in this exact disclosure snapshot.
+
+        The caller retains original history, mutation and release guards; content
+        reads use this same snapshot. No source row or permission decision is retained.
+        """
+        ...
+
     def require_coherent_read(self) -> None:
         """Require this session's existing writer or stable read; never open a new snapshot."""
         ...
 
+    def read_function_tool_invocation_currentness(
+        self, request: FunctionToolInvocationCurrentnessRequest, *, scope: TransactionScope | None,
+        checkpoint: object | None = None,
+    ) -> FunctionToolInvocationCurrentnessFacts:
+        """Read fresh parent/turn facts in this exact admitted read or writer phase.
 
-class ConversationStorageProvider(Protocol):
+        No provider reopen, phase change, retained grant or filesystem result is
+        permitted. The adapter validates the caller's opaque native checkpoint
+        before and after acquisition; admitted phases also retain their original
+        admission. Without a checkpoint, it captures one for this acquisition.
+        The caller keeps its callback-interval checkpoint and reruns host rules
+        at each boundary, without duplicating the acquisition's native checks.
+        """
+        ...
+
+
+class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
+    def managed_conversation_entry(
+        self, request: ManagedConversationInspectionRequest, *, namespace
+    ) -> AbstractContextManager[
+        tuple[ConversationStorageSession, TransactionScope, ManagedConversationInspection]
+    ]:
+        """Acquire exact human/private facts before the ordinary managed writer body.
+
+        Only the exact get request is admitted. Namespace custody precedes writer
+        acquisition; trusted time and current membership are checked afterward.
+        The caller retains generic callback, repository and savepoint semantics.
+        No closed-command exemption or authority survives context exit.
+        """
+        ...
+
+    def inspect_managed_conversations(
+        self, request: ManagedConversationInspectionRequest, *, namespace
+    ) -> ManagedConversationInspection:
+        """Inspect under exact namespace, current membership and native writer custody.
+
+        Authentication precedes this fixed operation. No callback or session is
+        exposed; only detached facts return after all native cleanup succeeds.
+        """
+        ...
+
+    def begin_context_operation(
+        self, command: ContextBeginCommand, *, expected_history: CoreHistoryAdmission | None = None
+    ) -> str:
+        """Check private ownership and atomically create canonical operation lineage.
+
+        The fixed command exposes no native handle or callback. Its operation ID
+        returns only after commit and cleanup; unknown outcomes are not retried.
+        Expected history constrains the selected adapter's original admission.
+        """
+        ...
+
+    def record_context_progress(
+        self, command: ContextProgressCommand, *, expected_history: CoreHistoryAdmission | None = None
+    ) -> CompactionProgress:
+        """Validate current private ownership and atomically persist canonical progress.
+
+        The selected adapter retains its original store/history admission. No
+        callback/session escapes; only a committed status returns after cleanup.
+        Expected history can constrain that original admission, never replace it.
+        Completion still requires atomic generation publication.
+        """
+        ...
+
+    def append_canonical_event(
+        self, command: CanonicalEventAppend, *, wait_for_locks: bool = True
+    ) -> Event:
+        """Append one fixed event and confirm its exact committed receipt.
+
+        The caller supplies captured history and detached validated inputs. No
+        callback/session escapes, and every native lease ends before returning.
+        Unknown commit or acknowledgement outcomes are never automatically retried.
+        """
+        ...
+
+    def projection_query_session(
+        self,
+        *,
+        generation: RelevanceHostProjectionBaseGeneration,
+        authorization_digest: str,
+        vector_space: ModelEmbeddingVectorSpace,
+        expected_history: CoreHistoryAdmission,
+    ) -> AbstractContextManager[ConversationStorageSession]:
+        """Own the captured generation's entire coherent query callback.
+
+        Native ANN adapters acquire shared serving custody before starting the
+        snapshot and retain it through callback and native cleanup. Slot reuse
+        takes exclusive custody. Exact-only adapters need no mutable ANN slot.
+        Recheck exact current generation/history under that custody; never open
+        another owner or retain a physical lease between callbacks.
+        """
+        ...
+
+    def execute_relevance_query_command(
+        self, command: QueryOperationCreation | QueryAuthorityBinding | QueryNonceConsumption,
+    ) -> RelevanceQueryOperationRecord:
+        """Apply one audit transition and independently confirm its exact committed event."""
+        ...
+
+    def execute_projection_command(
+        self, command: ProjectionJobAcquisition | ProjectionReceiptSettlement,
+    ) -> RelevanceHostProjectionCoordinationRecord:
+        """Apply an exact Job acquisition or receipt command; detach after cleanup."""
+        ...
+
+    def projection_operation_session(
+        self,
+        request: ProjectionOperationCurrentRequest,
+        *,
+        readonly: bool = False,
+        expected_history: CoreHistoryAdmission | None = None,
+    ) -> AbstractContextManager[
+        tuple[ConversationStorageSession, object, ProjectionOperationObservation]
+    ]:
+        """Acquire exact host operation facts with independent dependency confirmation.
+
+        This internal phase releases no driver handle or SQL callback. A read
+        observation expires with its phase and confirms current facts at release;
+        a writer retains the adapter's serialized gate and native mutation guards.
+        """
+        ...
+
+    def context_currentness_facts(
+        self, request: ContextCurrentnessRequest
+    ) -> ContextCurrentnessFacts:
+        """Acquire complete raw facts for the exact context owner, with no callbacks."""
+        ...
+
+    def projection_planning_currentness_facts(
+        self, request: ProjectionPlanningCurrentRequest, *,
+        expected_fixed: ProjectionPlanningFixedFacts | None = None,
+    ) -> ProjectionPlanningCurrentFacts:
+        """Join raw planning facts and fresh source counts after exact comparison.
+
+        With no expected facts, or changed facts, source counts stay absent. The
+        host validates authority and resubmits the exact fixed set; the adapter
+        compares it inside the same coherent snapshot before reading the source.
+        No permission verdict, callback or native lease crosses this boundary.
+        """
+        ...
+
+
+    def relevance_completed_focus_facts(
+        self, request: RelevanceCompletedFocusRequest,
+    ) -> RelevanceCompletedFocusFacts:
+        """Fresh private canonical proof before scalar source reads in one snapshot.
+
+        No callback, permission verdict or live session escapes. Complete native
+        cleanup precedes returning this exact conversation's detached facts.
+        """
+        ...
+
+    def relevance_query_authority_facts(
+        self, request: RelevanceQueryAuthorityRequest,
+    ) -> RelevanceQueryAuthorityFacts:
+        """Read fresh private identity and exact scoped grant after closed native custody.
+
+        No caller callback, permission verdict or live session escapes. Every
+        observation retains original history and canonical grant occurrence.
+        """
+        ...
+
+
+    def permission_admission_facts(self, request: RuntimeAuthorityRequest) -> RuntimeAuthorityFacts:
+        """Fresh ordinary grants and exact runtime/history admission, with closed custody.
+
+        The request contains one runtime cursor and one ordinary permission
+        selector only. Policy decisions remain with the consuming kernel owner.
+        """
+        ...
+
+    def model_move_receipt(self, request: ModelMoveReceiptRequest) -> ModelMoveReceiptFacts:
+        """Read a bounded independent committed receipt; no callback or authority escapes."""
+        ...
+
+    def function_tool_currentness_facts(
+        self, request: FunctionToolCurrentnessRequest | FunctionToolNativeCurrentnessRequest
+    ) -> FunctionToolCurrentnessFacts:
+        """Acquire exact selected Run facts and release native custody before returning.
+
+        No caller callback runs under the lease. The result carries raw canonical
+        facts, complete prefix evidence and configuration changes; host policy
+        and effect authority remain outside this storage operation. Optional
+        same-turn context facts share its fresh cut and acknowledged cleanup.
+        """
+        ...
+
+    def pending_input_work_available(self) -> bool:
+        """Fresh advisory presence; false may only skip an empty local worker cycle."""
+        ...
+
+    def agent_work_availability(self, *, due_at: str) -> AgentWorkAvailability:
+        """Compose the three local consumers' hints in one fresh closed observation."""
+        ...
+
+    def queued_turn_work_available(self) -> bool:
+        """Conservative presence, never turn selection or personal authority."""
+        ...
+
+    def scheduler_work_availability(self, *, due_at: str) -> ScheduleWorkAvailability:
+        """Fresh advisory presence; never schedule selection or private authority."""
+        ...
+
+    def oauth_resource_session(
+        self, *, expected_history: CoreHistoryAdmission
+    ) -> AbstractContextManager[OAuthResourceReadOwner]:
+        """Read detached resource facts with closed per-boundary native custody.
+
+        This operation owner keeps exact selectors and selected history. Each
+        acquisition is callback-free and releases native custody before returning;
+        host policy remains fresh at its named effect/disclosure boundary.
+        """
+        ...
+
+    def oauth_refresh_session(
+        self, *, readonly: bool = False, wait_for_locks: bool = True,
+        expected_history: CoreHistoryAdmission | None = None,
+    ) -> AbstractContextManager[object]:
+        """Open a fixed refresh owner that never exposes generic participants.
+
+        Native namespace admission may join its mandatory current-facts query;
+        no result can leave without checking the exact captured destination.
+        """
+        ...
+
+    def oauth_refresh_confirmation_reader(
+        self, *, expected_history: CoreHistoryAdmission | None = None
+    ) -> object:
+        """Open only the fixed refresh confirmation reader and its close action."""
+        ...
+
+    def oauth_source_confirmation_reader(self) -> object:
+        """Open only fixed initial-sign-in confirmation queries and close."""
+        ...
+
+    def phase_session(
+        self,
+        *,
+        readonly: bool = False,
+        wait_for_locks: bool = True,
+        expected_history: CoreHistoryAdmission | None = None,
+    ) -> AbstractContextManager[object]:
+        """Open only an opaque observation owner with previously captured pins.
+
+        Its observation_phase admits trusted acquired facts before releasing
+        (storage session, scope, facts). Ordinary participants are unavailable
+        before that admission. This entry is restricted to closed host owners.
+        A new owner may instead be permanently restricted to fixed sign-in reads;
+        that interface returns only validated facts after snapshot cleanup and
+        never accepts application work or exposes its persistence session.
+        Host-only admitted_read and admitted_transaction use the adapter's fixed
+        current-admission query and independent confirmation, exposing participants
+        only within that phase. Writers acknowledge only owned repository changes;
+        unacknowledged callback changes abort. Observed history never replaces a pin.
+        The host-only transaction entry instead yields (session, scope) under
+        ordinary generic writer semantics, acquiring admission after native writer
+        exclusion and rechecking before commit. It opens no preliminary read
+        transaction and installs no observation or fixed-command exemption.
+        Native callback guards, original pins and cleanup remain mandatory.
+        Optional admitted_read_with_completion additionally reports whether the
+        committed prefix was unchanged at successful read release. That evidence
+        never supplies admission or authority for a later phase or effect.
+        Optional admitted_readback_transaction retains writer exclusion for
+        independent currentness readers while comparing the original native
+        admission witness across the whole body. It admits no mutations, even
+        acknowledged repository writes or writes rolled back to a savepoint.
+        An optional owner-captured history adds an expectation without replacing
+        configured admission or allowing an unenrolled provider to adopt a restore.
+        """
+        ...
+
     def session(
         self, *, readonly: bool = False, wait_for_locks: bool = True
     ) -> AbstractContextManager[ConversationStorageSession]:

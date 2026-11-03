@@ -1,0 +1,725 @@
+"""Helper custody is local; native admission and callback guards stay at boundaries."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.kernel.domain.substrate.storage import (
+    CORE_HISTORY_TRANSITION_EVENT,
+    CORE_STORE_EVENT_SOURCE,
+    CoreStorageUnavailable,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.integration.substrate.restore.native.test_history import SQLiteStorageHistoryTests
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+
+
+class ParticipantLifetimeContract:
+    def test_fixed_fact_nested_validators_share_local_custody_without_sql(self):
+        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
+
+        storage = self.run_storage()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with fixed_currentness_acquisition(storage.provider, history=storage.history,
+            dialect=self.dialect) as (session, _, _):
+            phase = session.transactions._storage_phase
+            with meter.enabled(), meter.measure("nested_validation"):
+                for _ in range(20):
+                    checkpoint = phase.checkpoint(None)
+                    session.require_coherent_read()
+                    phase.require_unchanged(None, checkpoint)
+            self.assertTrue(meter.report()["valid"])
+            self.assertEqual(meter.report()["calls"], [])
+
+    def test_fixed_fact_acquisition_has_one_owner_and_no_independent_confirmation(self):
+        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
+
+        storage = self.run_storage()
+        provider = storage.provider
+        from branespace.data_layer.transactions import fact_readers
+
+        open_phase = fact_readers.closed_read_phase
+        owners = []
+
+        @contextmanager
+        def observed(selected, **options):
+            with open_phase(selected, **options) as owner:
+                owners.append(owner)
+                owner._confirmation_factory = lambda: self.fail("second read owner")
+                yield owner
+
+        with (
+            patch.object(fact_readers, "closed_read_phase", observed),
+            fixed_currentness_acquisition(provider, history=storage.history,
+                dialect=self.dialect) as (session, history, _clock),
+        ):
+            self.assertEqual(history, storage.history)
+            self.assertGreater(session.events.head_sequence(), 0)
+            phase = session.transactions._storage_phase
+            self.assertIsNone(phase.scope)
+            self.assertEqual(phase.observation.history, history)
+        self.assertEqual(len(owners), 1)
+        self.assertTrue(phase._closed)
+        self.assertFalse(owners[0]._entered)
+
+    def test_retained_miss_uses_one_borrower_and_one_coherent_payload_snapshot(self):
+        from contextvars import Context
+
+        from branespace.data_layer.transactions import fact_readers
+        from branespace.data_layer.transactions.observations import retained_currentness_acquisition
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+
+        storage = self.run_storage()
+        provider = storage.provider
+        if provider.expected_revision is None:
+            provider = replace(provider, expected_revision=CoreStorageRevision(
+                storage.history.identity, 1, "c" * 64, storage.history.identity.bootstrap_digest,
+            ))
+        if self.dialect == "mysql":
+            from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+
+            resources = MySQLRuntimeConnections(self.runtime, expected_revision=provider.expected_revision)
+            self.addCleanup(resources.close)
+            provider = replace(provider, resources=resources)
+        original, owners, cuts, committed = fact_readers.closed_read_phase, [], [], []
+
+        @contextmanager
+        def observed(selected, **options):
+            with original(selected, **options) as owner:
+                owners.append(owner)
+                yield owner
+
+        def miss(observation, namespace, clock):
+            self.assertEqual(observation.history, storage.history)
+            self.assertEqual(namespace.history, storage.history)
+            self.assertIsNotNone(clock)
+            cuts.append(observation.cursor)
+            if self.dialect == "sqlite":
+                # Its warm statement has ended. A commit before the cold BEGIN
+                # must be included by the newly acquired payload snapshot.
+                committed.append(Context().run(commit))
+            return None
+
+        def commit():
+            with provider.session() as writer, writer.transaction():
+                return writer.events.append(event_type="fixture.currentness.cut",
+                    source="fixture.test", actor_id=None, payload={})
+
+        with (patch.object(fact_readers, "closed_read_phase", observed),
+              retained_currentness_acquisition(provider, history=storage.history,
+                  dialect=self.dialect, reuse=miss) as (session, history, clock, retained)):
+            self.assertIsNone(retained)
+            self.assertEqual(history, storage.history)
+            self.assertIsNotNone(clock)
+            phase = session.transactions._storage_phase
+            if self.dialect == "sqlite":
+                later = committed[0]
+                self.assertEqual(session.events.head_sequence(), later.sequence)
+                self.assertEqual(session.events.get_event(later.id), later)
+            else:
+                self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
+                # A new commit cannot change this acquisition's MVCC cut.
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    later = executor.submit(Context().run, commit).result(timeout=15)
+                self.assertEqual(session.events.head_sequence(), cuts[0].sequence)
+                self.assertIsNone(session.events.get_event(later.id))
+        self.assertEqual(len(owners), 1)
+        self.assertEqual(len(cuts), 1)
+        self.assertTrue(phase._closed)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_event(later.id), later)
+
+    def test_fixed_fact_acquisition_rejects_changed_pins_before_release(self):
+        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
+
+        storage = self.run_storage()
+        released = []
+        with self.assertRaises(TransactionScopeError):
+            with fixed_currentness_acquisition(storage.provider, history=storage.history,
+                dialect=self.dialect) as (session, _, _):
+                phase = session.transactions._storage_phase
+                session._expected_history = None
+            released.append(True)
+        self.assertEqual(released, [])
+        self.assertTrue(phase._closed)
+
+    def run_storage(self):
+        provider = self.provider()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        storage = RunStorage(provider, history)
+        self.addCleanup(storage.close)
+        return storage
+
+    def append(self, phase):
+        return phase.session.events.append(
+            event_type="test.participant.lifetime", actor_id=None,
+            source="test.participant", payload={},
+        )
+
+    def test_run_writer_never_opens_a_preliminary_general_session(self):
+        storage = self.run_storage()
+        with (
+            patch.object(type(storage.provider), "session", side_effect=AssertionError("preflight")),
+            storage.write("writer.one_transaction") as phase,
+        ):
+            self.assertIsNone(phase.session.transactions._storage_phase)
+            event = self.append(phase)
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_event(event.id), event)
+
+    def test_native_writer_is_the_only_storage_admission_owner(self):
+        storage = self.run_storage()
+        open_phase = type(storage.provider).phase_session
+        boundaries = []
+
+        @contextmanager
+        def observed(provider, **options):
+            with open_phase(provider, **options) as owner:
+                session = owner._session
+                require = type(session).require_participants
+
+                def admission(active, scope):
+                    boundaries.append(scope)
+                    require(active, scope)
+
+                with (
+                    patch.object(type(session), "require_participants", admission),
+                    patch.object(type(session.history), "current",
+                                 side_effect=AssertionError("duplicate history acquisition")),
+                ):
+                    yield owner
+
+        with (patch.object(type(storage.provider), "phase_session", observed),
+              storage.write("writer.one_admission") as phase):
+            self.assertEqual(boundaries, [phase.scope])
+            event = self.append(phase)
+            phase.require()
+            scope = phase.scope
+        self.assertEqual(boundaries, [scope, scope])
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_event(event.id), event)
+
+    def test_generic_writer_rejects_rebinding_its_captured_history(self):
+        storage = self.run_storage()
+        with storage.provider.phase_session(expected_history=storage.history) as owner:
+            with self.assertRaises(CoreStorageUnavailable), owner.transaction() as (session, scope):
+                event = self.append(SimpleNamespace(session=session))
+                # Dropping the pin would otherwise permit admitting an unenrolled
+                # store again. The original owner's expectation must not change.
+                session._expected_history = None
+            session.transactions.require_rolled_back(scope)
+            with self.assertRaises(CoreStorageUnavailable), owner.transaction():
+                self.fail("later transaction adopted the changed history pin")
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))
+
+    def test_native_boundary_rejects_a_changed_canonical_history(self):
+        storage = self.run_storage()
+        with self.assertRaises(CoreStorageUnavailable), storage.write("writer.history") as phase:
+            event = phase.session.events.append(
+                event_type=CORE_HISTORY_TRANSITION_EVENT, actor_id="local.node.operator",
+                source=CORE_STORE_EVENT_SOURCE, payload={},
+            )
+            # Local custody stays valid. The native owner's final admission
+            # must observe the invalid canonical transition and abort the write.
+            phase.require()
+        phase.require_rolled_back()
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))
+
+    def test_generic_writer_rejects_reentry_and_close_before_commit(self):
+        storage = self.run_storage()
+        with storage.provider.phase_session(expected_history=storage.history) as owner:
+            with self.assertRaises(TransactionScopeError), owner.transaction() as (session, scope):
+                event = self.append(SimpleNamespace(session=session))
+                for enter in (owner.transaction, owner.admitted_read, owner.admitted_transaction):
+                    with self.assertRaises(TransactionScopeError), enter():
+                        self.fail("nested native owner was admitted")
+                owner.close()
+            session.transactions.require_rolled_back(scope)
+            with self.assertRaises(TransactionScopeError), owner.transaction():
+                self.fail("closed owner was admitted")
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))
+
+    def test_run_writer_preserves_commit_when_cleanup_is_unconfirmed(self):
+        storage = self.run_storage()
+        open_phase = type(storage.provider).phase_session
+
+        @contextmanager
+        def unconfirmed(provider, **options):
+            with open_phase(provider, **options) as owner:
+                yield owner
+            owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+
+        with (patch.object(type(storage.provider), "phase_session", unconfirmed),
+              self.assertRaises(TransactionOutcomeUnknownError),
+              storage.write("writer.cleanup") as phase):
+            event = self.append(phase)
+        with self.assertRaises(TransactionOutcomeUnknownError):
+            phase.require_rolled_back()
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_event(event.id), event)
+
+    def test_helper_custody_after_writes_issues_no_sql(self):
+        storage = self.run_storage()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with storage.write("participant.lifetime") as phase:
+            event = self.append(phase)
+            with meter.enabled(), meter.measure("helper_custody"):
+                for _ in range(20):
+                    phase.require()
+                    storage.require_phase(phase, scope=phase.scope)
+                    phase.session.require_participant_lifetime(phase.scope)
+        self.assertTrue(meter.report()["valid"])
+        self.assertEqual(meter.report()["calls"], [])
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_event(event.id), event)
+
+    def test_session_helpers_share_writer_admission_after_a_write(self):
+        provider = self.provider()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with provider.session() as session:
+            require = session.require_participants
+            with patch.object(session, "require_participants", wraps=require) as boundaries:
+                with session.transaction() as scope:
+                    event = self.append(SimpleNamespace(session=session))
+                    with meter.enabled(), meter.measure("session_helpers"):
+                        for _ in range(20):
+                            session.require_active(scope)
+                    self.assertEqual(boundaries.call_count, 1)
+                self.assertEqual(boundaries.call_count, 2)
+            self.assertIsNone(session._participant_admission)
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        product = report["windows"].get("session_helpers", {}).get("product", {})
+        self.assertEqual(product.get("execute", 0), 0)
+        self.assertEqual(product.get("executemany", 0), 0)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_event(event.id), event)
+
+    def test_bare_transaction_helpers_retain_full_admission(self):
+        provider = self.provider()
+        with provider.session() as session:
+            with self.assertRaises(CoreStorageUnavailable), session.transactions.transaction() as scope:
+                event = session.events.append(
+                    event_type=CORE_HISTORY_TRANSITION_EVENT, actor_id="local.node.operator",
+                    source=CORE_STORE_EVENT_SOURCE, payload={},
+                )
+                session.require_active(scope)
+                self.fail("bare transaction helper omitted storage admission")
+            session.transactions.require_rolled_back(scope)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))
+
+    def test_admitted_helpers_reject_changed_binding_and_expired_scope(self):
+        storage = self.run_storage()
+        with storage.provider.phase_session(expected_history=storage.history) as owner:
+            with owner.transaction() as (session, scope):
+                with self.assertRaises(TransactionScopeError):
+                    session.require_active(object())
+                with (patch.object(session.events, "_connection", object()),
+                      self.assertRaises(TransactionScopeError)):
+                    session.require_active(scope)
+                with (patch.object(session, "_expected_history", None),
+                      self.assertRaises(CoreStorageUnavailable)):
+                    session.require_active(scope)
+                with (ThreadPoolExecutor(max_workers=1) as executor,
+                      self.assertRaises(TransactionScopeError)):
+                    executor.submit(session.require_active, scope).result(timeout=2)
+                session.require_active(scope)
+            self.assertIsNone(session._participant_admission)
+            with self.assertRaises(TransactionScopeError):
+                session.require_active(scope)
+
+    def test_local_checks_reject_foreign_participants_scopes_threads_and_retirement(self):
+        storage = self.run_storage()
+        with storage.write("participant.custody") as phase:
+            session, scope = phase.session, phase.scope
+            for participant in (session.events, session.transactions):
+                with (patch.object(participant, "_connection", object()),
+                      self.assertRaises(TransactionScopeError)):
+                    phase.require()
+            with self.assertRaises(TransactionScopeError):
+                session.require_participant_lifetime(object())
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                for check in (phase.require, lambda: session.require_participant_lifetime(scope)):
+                    with self.assertRaises(TransactionScopeError):
+                        executor.submit(check).result(timeout=2)
+            phase.require()
+        for check in (phase.require, lambda: session.require_participant_lifetime(scope)):
+            with self.assertRaises(TransactionScopeError):
+                check()
+
+    def test_boundary_admission_still_rejects_changed_history_and_rolls_back(self):
+        storage = self.run_storage()
+        identity = replace(storage.history.identity, history_id=str(uuid4()))
+        foreign_history = replace(storage.history, identity=identity, history_id=identity.history_id)
+        reached = []
+        with self.assertRaises(CoreStorageUnavailable), storage.write("participant.history") as phase:
+            event = self.append(phase)
+            phase.session._expected_history = foreign_history
+            # A local custody check is explicitly not an admission decision.
+            phase.require()
+            reached.append(True)
+        self.assertEqual(reached, [True])
+        phase.require_rolled_back()
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))
+
+    def test_callback_mutation_witness_still_rejects_writes_and_rolls_back(self):
+        storage = self.run_storage()
+        with self.assertRaises(TransactionScopeError), storage.write("participant.callback") as phase:
+            transactions = phase.session.transactions
+            checkpoint = transactions.phase_checkpoint(phase.scope)
+            event = self.append(phase)
+            phase.require()
+            transactions.require_phase_unchanged(phase.scope, checkpoint)
+        phase.require_rolled_back()
+        with storage.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))
+
+
+class SQLiteParticipantLifetimeTests(ParticipantLifetimeContract, TestCase):
+    dialect = "sqlite"
+    setUp = SQLiteStorageHistoryTests.setUp
+    provider = SQLiteStorageHistoryTests.provider
+
+
+class PostgreSQLParticipantLifetimeTests(ParticipantLifetimeContract, PostgreSQLRestoreFixture):
+    dialect = "postgresql"
+
+
+class MySQLParticipantLifetimeTests(ParticipantLifetimeContract, MySQLRestoreFixture):
+    dialect = "mysql"
+
+
+class OracleParticipantLifetimeTests(ParticipantLifetimeContract, OracleRestoreFixture):
+    dialect = "oracle"
+
+
+class SQLServerParticipantLifetimeTests(ParticipantLifetimeContract, SQLServerRestoreFixture):
+    dialect = "sqlserver"
+
+    def test_owned_writer_completion_does_not_requery_transaction_state(self):
+        from branespace.data_layer.sqlserver.transactions import unit_of_work
+
+        provider = self.provider()
+        for abort in (False, True):
+            with self.subTest(abort=abort), provider.session() as session:
+                with patch.object(unit_of_work, "in_transaction",
+                                  wraps=unit_of_work.in_transaction) as status:
+                    try:
+                        with session.transaction() as scope:
+                            event = self.append(SimpleNamespace(session=session))
+                            status.reset_mock()
+                            if abort:
+                                raise ValueError("ordinary body error")
+                    except ValueError as error:
+                        self.assertTrue(abort)
+                        self.assertEqual(str(error), "ordinary body error")
+                    status.assert_not_called()
+                self.assertEqual(scope.outcome, "rolled_back" if abort else "committed")
+            with provider.session(readonly=True) as reader, reader.read_snapshot():
+                self.assertEqual(reader.events.get_event(event.id), None if abort else event)
+
+    def test_owned_snapshot_combines_idle_admission_with_begin(self):
+        from branespace.data_layer.sqlserver.transactions import fixed_reads, unit_of_work
+
+        provider = self.provider()
+        with provider.session(readonly=True) as session:
+            checked, commands, original = [], [], unit_of_work.in_transaction
+            control = fixed_reads._control
+
+            def status(connection):
+                if connection is session.transactions._connection:
+                    checked.append(True)
+                return original(connection)
+
+            def submitted(connection, statement):
+                if connection is session.transactions._connection:
+                    commands.append(statement)
+                return control(connection, statement)
+
+            for observed in (False, True):
+                checked.clear()
+                commands.clear()
+                snapshot = (
+                    session.transactions.observed_read_snapshot if observed else session.read_snapshot
+                )
+                with (
+                    self.subTest(observed=observed),
+                    patch.object(unit_of_work, "in_transaction", status),
+                    patch.object(fixed_reads, "_control", submitted), snapshot(),
+                ):
+                    session.history.current()
+                self.assertEqual(checked, [])
+                self.assertEqual(len(commands), 2)
+                self.assertIn("BEGIN TRANSACTION", commands[0])
+                self.assertIn("ROLLBACK TRANSACTION", commands[1])
+
+    def test_ordinary_snapshot_reuses_profile_but_reaudits_after_maintenance(self):
+        from branespace.data_layer.sqlserver.transactions import unit_of_work
+
+        provider = self.provider()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.current()
+        original = provider.connections._structural_profile
+        self.assertIsNotNone(original)
+        with patch.object(unit_of_work, "change_tracking_eligible",
+                          wraps=unit_of_work.change_tracking_eligible) as audit:
+            for _ in range(3):
+                with provider.session(readonly=True) as session, session.read_snapshot():
+                    session.history.current()
+                    session.transactions._observation_witness()
+            audit.assert_not_called()
+            self.namespace.provision_runtime_access()
+            audit.reset_mock()
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                session.history.current()
+            self.assertGreater(audit.call_count, 0)
+        self.assertNotEqual(provider.connections._structural_profile, original)
+
+    def test_observed_snapshot_lost_begin_never_speculates_rollback(self):
+        self._assert_observed_control_failure(at_end=False)
+
+    def test_observed_snapshot_lost_cleanup_withholds_release(self):
+        self._assert_observed_control_failure(at_end=True)
+
+    def test_observed_snapshot_body_error_keeps_clean_owner_reusable(self):
+        provider = self.provider()
+        with provider.session(readonly=True) as session:
+            with (
+                self.assertRaisesRegex(ValueError, "ordinary body error"),
+                session.transactions.observed_read_snapshot(),
+            ):
+                raise ValueError("ordinary body error")
+            self.assertFalse(session.transactions._read_retired)
+            self.assertFalse(session.transactions._uncertain)
+            self.assertEqual(session.transactions._owned_connection._session_locks, set())
+            with session.transactions.observed_read_snapshot():
+                session.transactions._require_read_snapshot()
+
+    def _assert_observed_control_failure(self, *, at_end):
+        from branespace.data_layer.sqlserver.transactions import fixed_reads
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        provider, commands, released = self.provider(), [], []
+        control = fixed_reads._control
+
+        def lose_reply(connection, statement):
+            result = control(connection, statement)
+            if connection is session.transactions._connection:
+                commands.append(statement)
+                if len(commands) == (2 if at_end else 1):
+                    raise OSError("synthetic lost snapshot control reply")
+            return result
+
+        with (
+            self.assertRaises(TransactionOutcomeUnknownError if at_end else ConversationStorageError),
+            provider.session(readonly=True) as session,
+            patch.object(fixed_reads, "_control", lose_reply),
+        ):
+            with session.transactions.observed_read_snapshot():
+                pass
+            released.append(True)
+        self.assertEqual(released, [])
+        self.assertEqual(len(commands), 2 if at_end else 1)
+        self.assertTrue(session.transactions._uncertain)
+        self.assertTrue(session.transactions._read_retired)
+
+    def test_observed_snapshot_refuses_foreign_begin_without_rolling_it_back(self):
+        from pyodbc import Error
+
+        from branespace.data_layer.sqlserver.database.statements import row
+        from branespace.data_layer.sqlserver.transactions import fixed_reads
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        provider, observed = self.provider(), []
+        control = fixed_reads._control
+
+        def foreign_begin(connection, statement):
+            if connection is session.transactions._connection and "BEGIN TRANSACTION" in statement:
+                control(connection, "BEGIN TRANSACTION")
+                before = row(connection, "SELECT CURRENT_TRANSACTION_ID() AS id,@@TRANCOUNT AS depth")
+                try:
+                    return control(connection, statement)
+                except Error:
+                    after = row(connection, "SELECT CURRENT_TRANSACTION_ID() AS id,@@TRANCOUNT AS depth")
+                    observed.append((before, after))
+                    raise
+            return control(connection, statement)
+
+        with (
+            self.assertRaises(ConversationStorageError), provider.session(readonly=True) as session,
+            patch.object(fixed_reads, "_control", foreign_begin),
+            session.transactions.observed_read_snapshot(),
+        ):
+            self.fail("foreign transaction was admitted")
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(observed[0][0], observed[0][1])
+        self.assertEqual(observed[0][0]["depth"], 1)
+
+    def test_lost_commit_completion_keeps_unknown_and_the_committed_event(self):
+        self._assert_lost_completion(abort=False)
+
+    def test_lost_rollback_completion_keeps_unknown_and_no_event(self):
+        self._assert_lost_completion(abort=True)
+
+    def _assert_lost_completion(self, *, abort):
+        from branespace.data_layer.sqlserver.transactions import unit_of_work
+
+        provider, executed, original = self.provider(), [], unit_of_work.execute
+        statement = "IF @@TRANCOUNT>0 ROLLBACK TRANSACTION" if abort else "COMMIT TRANSACTION"
+
+        def lost_completion(connection, sql, *args, **kwargs):
+            result = original(connection, sql, *args, **kwargs)
+            if connection is session.transactions._connection and sql == statement:
+                executed.append(True)
+                raise OSError("synthetic lost native completion")
+            return result
+
+        with (
+            self.assertRaises(TransactionOutcomeUnknownError), provider.session() as session,
+            patch.object(unit_of_work, "execute", lost_completion), session.transaction() as scope,
+        ):
+            event = self.append(SimpleNamespace(session=session))
+            if abort:
+                raise ValueError("ordinary body error")
+        self.assertEqual(executed, [True])
+        self.assertEqual(scope.outcome, "unknown")
+        with provider.session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.events.get_event(event.id), None if abort else event)
+
+    def test_unchanged_owned_read_checks_do_not_poll_native_state(self):
+        from branespace.data_layer.sqlserver.database.statements import row
+
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            transactions = session.transactions
+            transactions._require_read_snapshot()
+            with meter.enabled(), meter.measure("unchanged_native_state"):
+                for _ in range(20):
+                    transactions._require_read_snapshot()
+            self.assertTrue(meter.report()["valid"])
+            self.assertEqual(meter.report()["calls"], [])
+            row(session._connection, "SELECT 1 AS value")
+            with meter.enabled(), meter.measure("after_native_activity"):
+                for _ in range(20):
+                    transactions._require_read_snapshot()
+            self.assertEqual(meter.report()["windows"]["after_native_activity"]
+                             ["product"]["execute"], 1)
+
+    def test_raw_read_transaction_replacement_is_still_rejected(self):
+        provider = self.provider()
+        with (
+            self.assertRaises(TransactionScopeError),
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            cursor = session._connection.cursor()
+            try:
+                cursor.execute("ROLLBACK TRANSACTION; BEGIN TRANSACTION")
+                while cursor.nextset():
+                    pass
+                session.transactions._require_read_snapshot()
+            finally:
+                cursor.close()
+
+    def test_fixed_fact_exit_rejects_native_dml_rolled_back_to_savepoint(self):
+        from branespace.data_layer.sqlserver.database.statements import execute
+        from branespace.data_layer.transactions.observations import fixed_currentness_acquisition
+
+        storage = self.run_storage()
+        released = []
+        with self.assertRaises(TransactionScopeError):
+            with fixed_currentness_acquisition(storage.provider, history=storage.history,
+                dialect=self.dialect) as (session, _, _):
+                execute(session._connection, "SAVE TRANSACTION fixed_read_probe")
+                execute(session._connection, "UPDATE oauth_resource_use_global "
+                        "SET last_sequence=last_sequence WHERE singleton=1")
+                execute(session._connection, "ROLLBACK TRANSACTION fixed_read_probe")
+            released.append(True)
+        self.assertEqual(released, [])
+
+    def test_caught_statement_failure_revalidates_once_before_more_work(self):
+        from pyodbc import Error
+
+        from branespace.data_layer.sqlserver.database.statements import row
+
+        provider = self.provider()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with provider.session() as session, session.transaction() as scope:
+            event = self.append(SimpleNamespace(session=session))
+            with self.assertRaises(Error):
+                row(session._connection, "RAISERROR('synthetic recoverable failure',16,1)")
+            with meter.enabled(), meter.measure("after_failure"):
+                for _ in range(20):
+                    session.transactions.require_active(scope)
+            self.assertEqual(meter.report()["windows"]["after_failure"]["product"]["execute"], 1)
+            following = self.append(SimpleNamespace(session=session))
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_event(event.id), event)
+            self.assertEqual(session.events.get_event(following.id), following)
+
+    def test_caught_native_abort_cannot_leak_a_later_autocommit_write(self):
+        self._assert_native_abort_prevents_following_write(late=False)
+
+    def test_late_native_abort_is_observed_before_a_following_write(self):
+        self._assert_native_abort_prevents_following_write(late=True)
+
+    def _assert_native_abort_prevents_following_write(self, *, late):
+        from pyodbc import Error
+
+        from branespace.data_layer.sqlserver.database.statements import row
+
+        provider = self.provider()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (self.assertRaises(TransactionOutcomeUnknownError),
+              provider.session() as session, session.transaction()):
+            event = self.append(SimpleNamespace(session=session))
+            with self.assertRaises(Error):
+                row(session._connection, ("SELECT 1 AS value; " if late else "")
+                    + "SET XACT_ABORT ON; SELECT CONVERT(int,'invalid') AS value")
+            with (meter.enabled(), meter.measure("rejected_write"),
+                  self.assertRaises(TransactionScopeError)):
+                self.append(SimpleNamespace(session=session))
+            raise TransactionScopeError("native failure was caught by the caller")
+        self.assertTrue(meter.report()["valid"])
+        self.assertEqual(meter.report()["windows"]["rejected_write"]["product"]["execute"], 1)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))
+
+    def test_raw_transaction_replacement_is_rejected_before_more_work(self):
+        provider = self.provider()
+        rejected = False
+        with (self.assertRaises(TransactionOutcomeUnknownError),
+              provider.session() as session, session.transaction() as scope):
+            event = self.append(SimpleNamespace(session=session))
+            with session._connection.cursor() as cursor:
+                cursor.execute("ROLLBACK TRANSACTION")
+                cursor.execute("BEGIN TRANSACTION")
+            try:
+                session.transactions.require_active(scope)
+            except TransactionScopeError:
+                rejected = True
+                raise
+        self.assertTrue(rejected)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(event.id))

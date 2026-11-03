@@ -89,6 +89,19 @@ class _SessionLock:
 
 @contextmanager
 def session_lock(connection, namespace, purpose, *, shared=False):
+    joined = _preparation_join(connection, namespace, purpose, shared=shared)
+    if joined is not None:
+        try:
+            yield joined
+        except BaseException as primary:
+            try:
+                joined.close()
+            except BaseException:
+                primary.add_note("Oracle preparation join cleanup is unconfirmed.")
+            raise
+        else:
+            joined.close()
+        return
     # Oracle's user lock number has 30 bits. A collision refuses unrelated
     # availability; it cannot admit two exclusive owners. No allocating routine
     # is used because ALLOCATE_UNIQUE itself commits the caller's transaction.
@@ -118,3 +131,61 @@ def session_lock(connection, namespace, purpose, *, shared=False):
                 connection.close()
             finally:
                 raise
+
+
+class _PreparationJoin:
+    """One logical borrower of a selected lease's existing shared custody."""
+    def __init__(self, connection, state, key):
+        self._connection, self._state, self._key = connection, state, key
+        self._closed, self.failed = False, False
+        self.require_held()
+        state["joined"].add(key)
+
+    def _check(self):
+        state = self._state
+        self._connection._require_live()
+        if (self._closed or not state["active"] or state["thread"] != get_ident()
+                or self._connection._lease is not state["lease"]
+                or self._connection.native_for_validation() is not state["native"]):
+            raise CoreStorageUnavailable("Oracle preparation custody is unavailable.")
+
+    def require_held(self):
+        try:
+            self._check()
+            if _call(self._connection, "convert", self._key, 4) != 0:
+                raise CoreStorageUnavailable("Oracle preparation custody was lost.")
+        except BaseException:
+            self.failed = True
+            self._state["lease"].cleanup_failed()
+            raise
+
+    def close(self):
+        try:
+            self._check()
+            self._state["joined"].remove(self._key)
+            self._closed = True
+        except BaseException:
+            self.failed = True
+            self._state["lease"].cleanup_failed()
+            raise
+
+
+def _preparation_join(connection, namespace, purpose, *, shared):
+    from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+    if type(connection) is not LeaseConnection or not shared or purpose not in {
+        "initialization", "managed:barrier",
+    }:
+        return None
+    connection._require_live()
+    owner = getattr(connection._lease._owner, "_structural_profile_owner", None)
+    if type(owner) is not OracleConnectionOwner:
+        return None
+    state = owner._preparation.get(connection._lease)
+    if state is None:
+        return None
+    key = _lock_id(namespace, purpose)
+    if namespace != owner.destination.namespace or key not in state["keys"] or key in state["joined"]:
+        raise CoreStorageUnavailable("Oracle preparation cannot join foreign or nested custody.")
+    return _PreparationJoin(connection, state, key)

@@ -277,6 +277,7 @@ class SelectedSequentialProfileContract:
         )
 
     def test_actual_authenticated_profile_routes_and_cli_reopen_selected_store(self):
+        from contextlib import nullcontext
         from unittest.mock import patch
 
         from fastapi.testclient import TestClient
@@ -331,18 +332,20 @@ class SelectedSequentialProfileContract:
                 ).revision,
                 current["revision"],
             )
+        from branespace.app.services.agents.composition_presets.storage import preset_write_storage
+
         # The actual CLI keeps its personal-home admission. Its host-injected
         # application factory is the explicit R&D provider, not eligibility.
         if hasattr(self, "destination"):
             initialize_selected_core(self.home)
         with (
             patch(
-                "branespace.app.services.agents.sequential_presets.storage.sequential_preset_storage",
-                return_value=self.reopen(),
+                "branespace.app.services.agents.sequential_presets.storage.preset_write_storage",
+                side_effect=lambda home, provider: preset_write_storage(home, self.reopen()),
             ),
             patch(
-                "branespace.app.services.agents.sequential_presets.queries.sequential_preset_storage",
-                return_value=self.reopen(),
+                "branespace.app.services.agents.sequential_presets.queries.sequential_preset_storage_scope",
+                side_effect=lambda home, provider: nullcontext(self.reopen()),
             ),
         ):
             for arguments in (

@@ -2,18 +2,18 @@
 
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from uuid import UUID, uuid5
 
+from branespace.app.services.agents.scheduling.claims import claim_due
 from branespace.app.services.agents.scheduling.storage import schedule_session
 from branespace.kernel.domain.agents.scheduling.contract import timestamp
 from branespace.kernel.domain.agents.scheduling.definitions import ScheduleMetadata
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
-    Occurrence,
     ScheduleConflict,
     identity,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 
 class ScheduledTasks:
@@ -30,28 +30,32 @@ class ScheduledTasks:
         with self.transaction(readonly=True) as store:
             return store.definition_content(definition_id)
 
+    def work_availability(self):
+        return self.execution.provider.scheduler_work_availability(due_at=timestamp(self.clock()))
+
     def snapshot(self):
         with self.transaction(readonly=True) as store:
-            records = store.list()
-            return [
-                dict(
-                    **r.payload(),
-                    definition=store.definition_content(r.definition_id),
-                    requires_review=not store.definition_is_current(r.definition_id),
-                    occurrences=[
-                        dict(
-                            o.payload(),
-                            historical=not store.definition_is_current(o.definition_id),
-                            conversation_deleted=(
-                                o.session_id is not None
-                                and store.conversation_deleted(o.session_id)
-                            ),
-                        )
-                        for o in store.occurrences(r.schedule_id, limit=20)
-                    ],
-                )
-                for r in records
-            ]
+            collection = store.read_collection()
+        return [
+            dict(
+                **item.schedule.payload(),
+                definition=to_json_compatible(item.definition),
+                requires_review=not collection.definition_is_current(
+                    item.definition_event_sequence
+                ),
+                occurrences=[
+                    dict(
+                        child.occurrence.payload(),
+                        historical=not collection.definition_is_current(
+                            child.definition_event_sequence
+                        ),
+                        conversation_deleted=child.conversation_deleted,
+                    )
+                    for child in item.occurrences
+                ],
+            )
+            for item in collection.schedules
+        ]
 
     def save(self, *, schedule_id, expected_revision, definition, active):
         identity(schedule_id)
@@ -152,29 +156,40 @@ class ScheduledTasks:
     def recover(self):
         # No persisted presentation or dispatch credential is revived after Core
         # restart. Reconciliation may prove success, but never resubmits a claim.
-        with self.transaction() as store:
-            for occurrence in store.occurrences(active=True):
-                self._settle(
-                    store, occurrence, "outcome_unknown", "Core restarted during this run."
-                )
+        with self.transaction(readonly=True) as store:
+            active = store.occurrences(active=True)
+        if active:
+            with self.transaction() as store:
+                for occurrence in active:
+                    if store.occurrence(occurrence.occurrence_id) == occurrence:
+                        self._settle(
+                            store, occurrence, "outcome_unknown", "Core restarted during this run."
+                        )
         self.advance_missed()
 
     def advance_missed(self):
         now = timestamp(self.clock())
-        with self.transaction() as store:
-            tasks = tuple(t for t in store.list() if store.definition_is_current(t.definition_id))
-        for task in tasks:
-            if task.state == "active" and task.next_at <= now:
-                try:
-                    self._advance(task, now, missed=True)
-                except ScheduleConflict:
-                    # A concurrent edit or pause owns the newer revision.
-                    continue
-                except Exception:
-                    self._pause_unavailable(task)
+        with self.transaction(readonly=True) as store:
+            collection = store.read_collection(due_at=now, occurrence_limit=0)
+            if not collection.schedules:
+                return
+            session = store.context.session
+            history = session.require_observed_history(session.admitted_history)
+        for item in collection.schedules:
+            try:
+                self._advance(
+                    item.schedule, item.definition, now, missed=True, expected_history=history
+                )
+            except ScheduleConflict:
+                # A concurrent edit or pause owns the newer revision.
+                continue
+            except Exception:
+                self._pause_unavailable(item.schedule, expected_history=history)
 
-    def _pause_unavailable(self, task):
+    def _pause_unavailable(self, task, *, expected_history=None):
         with self.transaction() as store:
+            if expected_history is not None:
+                store.context.session.require_observed_history(expected_history)
             if store.get(task.schedule_id) == task:
                 store.put(
                     task.advance(
@@ -184,10 +199,10 @@ class ScheduledTasks:
                     previous=task,
                 )
 
-    def _advance(self, task, after, *, missed=False):
-        definition = self.definition(task.definition_id)
+    def _advance(self, task, definition, after, *, missed=False, expected_history):
         due = self.planner.next(definition["provider_id"], definition["rule"], after)
         with self.transaction() as store:
+            store.context.session.require_observed_history(expected_history)
             return store.put(
                 task.advance(
                     next_at=due,
@@ -198,49 +213,7 @@ class ScheduledTasks:
             )
 
     def claim_due(self, *, maximum=4):
-        if type(maximum) is not int or not 0 <= maximum <= 4:
-            raise ScheduleConflict("Invalid scheduled run capacity.")
-        now = timestamp(self.clock())
-        with self.transaction() as store:
-            tasks = tuple(t for t in store.list() if store.definition_is_current(t.definition_id))
-        claims = []
-        for task in tasks:
-            if task.state != "active" or task.next_at > now:
-                continue
-            definition = self.definition(task.definition_id)
-            try:
-                due = self.planner.next(definition["provider_id"], definition["rule"], now)
-                with self.transaction() as store:
-                    if store.get(task.schedule_id) != task:
-                        continue
-                    busy = bool(store.occurrences(task.schedule_id, active=True))
-                    full = len(claims) >= maximum or len(store.occurrences(active=True)) >= 4
-                    reason = (
-                        "Previous run is still active."
-                        if busy
-                        else "All scheduled run slots are busy."
-                        if full
-                        else None
-                    )
-                    # The time is consumed in the same transaction as reservation.
-                    store.put(
-                        task.advance(next_at=due, state="active" if due else "completed"),
-                        previous=task,
-                    )
-                    occurrence = Occurrence(
-                        str(uuid5(UUID(task.definition_id), task.next_at)),
-                        task.definition_id,
-                        1,
-                        task.next_at,
-                        "skipped" if busy or full else "claimed",
-                        reason=reason,
-                    )
-                    store.put(occurrence)
-                    if not busy and not full:
-                        claims.append(occurrence)
-            except Exception:
-                self._pause_unavailable(task)
-        return claims
+        return claim_due(self, maximum=maximum)
 
     def bind_session(self, occurrence, session_id):
         with self.transaction() as store:
@@ -248,8 +221,7 @@ class ScheduledTasks:
             if current != occurrence or current.state != "claimed":
                 raise ScheduleConflict("Scheduled admission is no longer current.")
             value = store.put(current.advance(session_id=identity(session_id)), previous=current)
-            schedule_id = store.definition(current.definition_id)["schedule_id"]
-            task = store.get(schedule_id)
+            task = store.schedule_for_definition(current.definition_id)
             store.put(task.advance(conversation_id=session_id), previous=task)
             return value
 
@@ -274,12 +246,23 @@ class ScheduledTasks:
                 self._settle(store, value, "outcome_unknown", reason)
 
     def reconcile(self):
+        terminal = {"completed", "failed", "cancelled", "outcome_unknown"}
+        with self.transaction(readonly=True) as store:
+            candidates = tuple(
+                value
+                for value in store.occurrences(active=True)
+                if value.turn_id is not None
+                and (turn := store.turn(value.turn_id)) is not None
+                and turn.state in terminal
+            )
+        if not candidates:
+            return
         with self.transaction() as store:
-            for value in store.occurrences(active=True):
-                if value.turn_id is None:
+            for value in candidates:
+                if store.occurrence(value.occurrence_id) != value:
                     continue
                 turn = store.turn(value.turn_id)
-                if turn and turn.state in {"completed", "failed", "cancelled", "outcome_unknown"}:
+                if turn and turn.state in terminal:
                     self._settle(
                         store,
                         value,

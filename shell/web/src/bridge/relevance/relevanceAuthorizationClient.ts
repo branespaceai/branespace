@@ -86,6 +86,9 @@ type RevokeOptions = Parameters<
 type MaintenanceGrantOptions = Parameters<
   RelevanceAuthorizationOperations["grantRelevanceMaintenanceAuthorization"]
 >[0];
+type MaintenanceInspectOptions = NonNullable<Parameters<
+  RelevanceAuthorizationOperations["inspectRelevanceMaintenanceAuthorizations"]
+>[0]>;
 type MaintenanceRevokeOptions = Parameters<
   RelevanceAuthorizationOperations["revokeRelevanceMaintenanceAuthorization"]
 >[0];
@@ -114,17 +117,27 @@ export function createRelevanceAuthorizationOperations(
     },
 
     async inspectRelevanceMaintenanceAuthorizations(
-      options: { readonly signal?: AbortSignal } = {},
+      options: MaintenanceInspectOptions = {},
     ) {
-      return parseRelevanceMaintenanceAuthorizationInspection(
+      const sourcePluginId = options.sourcePluginId === undefined
+        ? undefined
+        : requireIdentifier(options.sourcePluginId, "Relevance source module");
+      const query = sourcePluginId === undefined
+        ? ""
+        : `?${new URLSearchParams({ source_plugin_id: sourcePluginId })}`;
+      const inspection = parseRelevanceMaintenanceAuthorizationInspection(
         await client.get(
-          "/api/v1/relevance-federations/maintenance-authorizations",
+          `/api/v1/relevance-federations/maintenance-authorizations${query}`,
           {
             signal: options.signal,
             maxResponseBytes: MAX_RESPONSE_BYTES,
           },
         ),
       );
+      if (sourcePluginId !== undefined && inspection.routes.some(route => route.sourcePluginId !== sourcePluginId)) {
+        throw new TypeError("Relevance maintenance authorization source changed.");
+      }
+      return inspection;
     },
 
     async grantRelevanceMaintenanceAuthorization(options: MaintenanceGrantOptions) {

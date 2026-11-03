@@ -134,3 +134,159 @@ class NativeScheduleBackupContract(ScheduleBackupContract):
             lease.snapshot() as snapshot,
         ):
             yield snapshot
+
+
+def verify_native_schedule_heads(test, *, dialect, runtime, operator):
+    """Actual native head maintenance/protection; caller owns the disposable schema."""
+    import json
+    from importlib import import_module
+    from uuid import uuid4
+
+    from tests.integration.relevance.performance.message_cardinality import (
+        _begin,
+        _bind,
+        _commit,
+        _execute,
+        _rollback,
+        _row,
+        _savepoint,
+    )
+
+    driver = {
+        "postgresql": "psycopg",
+        "mysql": "pymysql",
+        "oracle": "oracledb",
+        "sqlserver": "pyodbc",
+    }
+    native_error = getattr(
+        import_module(driver[dialect]), "MySQLError" if dialect == "mysql" else "Error"
+    )
+    due = "2026-10-31T12:00:00.000Z"
+    key = str(uuid4())
+
+    def append(connection, value_id, *, state="active", kind="schedule", **values):
+        event_id = str(uuid4())
+        payload = {
+            kind + "_id": value_id,
+            "state": state,
+            "next_at" if kind == "schedule" else "due_at": due,
+            **values,
+        }
+        arguments = {
+            "id": event_id,
+            "kind": "kernel.scheduling." + kind,
+            "payload": json.dumps(payload),
+        }
+        _execute(
+            connection,
+            dialect,
+            "INSERT INTO events(id,event_type,actor_id,source,payload_json) VALUES("
+            + _bind(dialect, "id")
+            + ","
+            + _bind(dialect, "kind")
+            + ",'fixture.wrong_actor','fixture.wrong_source',"
+            + _bind(dialect, "payload")
+            + ")",
+            arguments,
+        )
+        return event_id
+
+    def head(connection, value_id=key):
+        return _row(
+            connection,
+            dialect,
+            "SELECT latest_event_id,event_sequence,state FROM scheduled_current_events "
+            "WHERE kind='schedule' AND record_id=" + _bind(dialect, "key"),
+            {"key": value_id},
+        )
+
+    with runtime() as connection:
+        _begin(connection, dialect)
+        first = append(connection, key, revision=999)
+        _commit(connection, dialect)
+        original = head(connection)
+        test.assertEqual(original["latest_event_id"], first)
+        _begin(connection, dialect)
+        _savepoint(connection, dialect)
+        second = append(connection, key, state="paused", revision=1)
+        test.assertEqual(head(connection)["latest_event_id"], second)
+        test.assertGreater(head(connection)["event_sequence"], original["event_sequence"])
+        _savepoint(connection, dialect, rollback=True)
+        test.assertEqual(head(connection), original)
+        append(connection, key, state="completed")
+        _rollback(connection, dialect)
+        test.assertEqual(head(connection), original)
+        for statement in (
+            "UPDATE scheduled_current_events SET state='paused'",
+            "DELETE FROM scheduled_current_events",
+            "INSERT INTO scheduled_current_events SELECT * FROM scheduled_current_events",
+        ):
+            _begin(connection, dialect)
+            try:
+                with test.assertRaises(native_error):
+                    _execute(connection, dialect, statement)
+            finally:
+                _rollback(connection, dialect)
+            test.assertEqual(head(connection), original)
+
+    with operator() as connection:
+        _begin(connection, dialect)
+        _execute(
+            connection,
+            dialect,
+            "DELETE FROM scheduled_current_events WHERE kind='schedule' AND record_id="
+            + _bind(dialect, "key"),
+            {"key": key},
+        )
+        try:
+            with test.assertRaises(native_error):
+                append(connection, key)
+        finally:
+            _rollback(connection, dialect)
+        test.assertEqual(head(connection), original)
+        before = _row(connection, dialect, "SELECT COUNT(*) AS n FROM events")["n"]
+        _begin(connection, dialect)
+        for value in (None, "null", 0, "0", "", [], {}):
+            append(connection, value)
+        malformed = _row(
+            connection,
+            dialect,
+            "SELECT COUNT(*) AS n FROM scheduled_current_events WHERE kind='schedule' AND "
+            "(record_id IS NULL OR record_id<>" + _bind(dialect, "key") + ")",
+            {"key": key},
+        )["n"]
+        test.assertEqual(malformed, 6 if dialect == "postgresql" else 1)
+        test.assertEqual(
+            _row(connection, dialect, "SELECT COUNT(*) AS n FROM events")["n"], before + 7
+        )
+        _rollback(connection, dialect)
+
+    if dialect == "postgresql":
+        with runtime() as connection:
+            _begin(connection, dialect)
+            long_key = "ż" * 4096
+            long_state = "s" * 4096
+            appended = append(
+                connection,
+                long_key,
+                state=long_state,
+                next_at=due + "x" * 4096,
+                definition_id="d" * 4096,
+                turn_id="t" * 4096,
+            )
+            test.assertEqual(head(connection, long_key)["latest_event_id"], appended)
+            test.assertEqual(head(connection, long_key)["state"], long_state)
+            boundary_key = str(uuid4())
+            append(connection, boundary_key, next_at=due + "x" * 4096)
+            test.assertEqual(
+                _row(
+                    connection,
+                    dialect,
+                    "SELECT COUNT(*) AS n FROM scheduled_current_events WHERE kind='schedule' "
+                    "AND record_id=%(key)s AND left(state,64)='active' AND state='active' "
+                    "AND left(ordering,64)<=%(due)s AND ordering<=%(due)s",
+                    {"key": boundary_key, "due": due},
+                )["n"],
+                0,
+            )
+            _rollback(connection, dialect)

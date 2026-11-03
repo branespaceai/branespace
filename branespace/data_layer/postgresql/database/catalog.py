@@ -35,6 +35,14 @@ _SUPPORTED_TYPES = {
     "numeric",
 }
 
+VECTOR_READ_VIEWS = (
+    "relevance_vector_members",
+    "relevance_message_vectors",
+    "relevance_record_vectors",
+    "relevance_message_lexical_terms",
+    "relevance_record_lexical_terms",
+)
+
 
 def supported_value_type(name):
     # Length-constrained text remains a string value. Its exact typmod is still
@@ -67,7 +75,11 @@ def _read_catalog(connection, *, verify_record_fields):
         'LEFT JOIN pg_am am ON am.oid=c.relam WHERE n.nspname=%s ORDER BY c.relname COLLATE "C"',
         (namespace,),
     ).fetchall()
-    if not relations or any(row["kind"] not in {"r", "i", "S"} for row in relations):
+    if not relations or any(
+        row["kind"] not in {"r", "i", "S"}
+        and not (row["kind"] == "v" and row["name"] in VECTOR_READ_VIEWS)
+        for row in relations
+    ):
         raise CoreStorageUnavailable("Core schema contains an unsupported native object.")
     columns = connection.execute(
         "SELECT c.relname AS table_name, a.attnum AS position, a.attname AS name, "
@@ -79,7 +91,7 @@ def _read_catalog(connection, *, verify_record_fields):
         "JOIN pg_namespace n ON n.oid=c.relnamespace "
         "LEFT JOIN pg_collation col ON col.oid=a.attcollation "
         "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
-        "WHERE n.nspname=%s AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped "
+        "WHERE n.nspname=%s AND c.relkind IN ('r','v') AND a.attnum>0 AND NOT a.attisdropped "
         'ORDER BY c.relname COLLATE "C", a.attnum',
         (namespace,),
     ).fetchall()
@@ -131,6 +143,12 @@ def _read_catalog(connection, *, verify_record_fields):
         'WHERE n.nspname=%s ORDER BY c.relname COLLATE "C"',
         (namespace,),
     ).fetchall()
+    views = connection.execute(
+        "SELECT c.relname AS name,pg_get_viewdef(c.oid,false) AS definition "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        'WHERE n.nspname=%s AND c.relkind=\'v\' ORDER BY c.relname COLLATE "C"',
+        (namespace,),
+    ).fetchall()
     # Reject object classes outside this schema's closed SQL profile, including
     # custom types, rules, policies, inherited tables and extension-owned code.
     unsupported = connection.execute(
@@ -139,7 +157,9 @@ def _read_catalog(connection, *, verify_record_fields):
         "OR EXISTS(SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid "
         "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s) "
         "OR EXISTS(SELECT 1 FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class "
-        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s) "
+        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s "
+        "AND NOT (c.relkind='v' AND c.relname=ANY(%s) AND r.rulename='_RETURN' "
+        "AND r.ev_type='1' AND r.is_instead)) "
         "OR EXISTS(SELECT 1 FROM pg_inherits h JOIN pg_class c ON c.oid=h.inhrelid "
         "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s) "
         "OR EXISTS(SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace "
@@ -164,7 +184,7 @@ def _read_catalog(connection, *, verify_record_fields):
         "WHERE n.nspname=%s) "
         "OR EXISTS(SELECT 1 FROM pg_statistic_ext x JOIN pg_namespace n ON n.oid=x.stxnamespace "
         "WHERE n.nspname=%s) AS present",
-        (namespace,) * 15,
+        (namespace, namespace, namespace, list(VECTOR_READ_VIEWS), *((namespace,) * 12)),
     ).fetchone()["present"]
     if unsupported:
         raise CoreStorageUnavailable("Core schema contains an unsupported native object.")
@@ -177,6 +197,7 @@ def _read_catalog(connection, *, verify_record_fields):
         "triggers": triggers,
         "functions": functions,
         "sequences": sequences,
+        "views": views,
     }
     # The namespace is an exact validated lowercase identifier. Normalize only
     # its SQL qualification, never ownership, data, role or credential strings.

@@ -81,21 +81,32 @@ class AppDomainRecordEndpoint:
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime | None = None,
         vault: SecretVault | None = None,
+        storage_provider=None,
     ) -> None:
         self._app_home = Path(app_home)
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._record_storage = None
+        self._storage_provider = storage_provider
+        self._closed = False
         self._mounted_runtime = mounted_runtime
         self._vault = vault if vault is not None else default_secret_vault_registry()
 
     def _storage(self):
+        if self._closed:
+            raise DomainRecordAuthorityUnavailable("Private record storage is closed.")
         if self._record_storage is None:
             self._record_storage = core_local_record_storage(
                 self._app_home,
+                provider=self._storage_provider,
                 mounted_runtime=self._mounted_runtime,
                 source_roots=self._plugin_source_roots,
             )
         return self._record_storage
+
+    def close(self):
+        self._closed = True
+        if self._record_storage is not None:
+            self._record_storage.close()
 
     def list_record_types(self) -> DomainRecordTypeCatalogProjection:
         try:

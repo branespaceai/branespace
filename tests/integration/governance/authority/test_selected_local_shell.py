@@ -142,9 +142,9 @@ def _serve_owner_process():
         store = selected.browser_binding_storage()
         conversations = selected.conversation_storage()
     else:
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination
         from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
             PostgreSQLLocalShellBrowserBindingStore,
@@ -645,7 +645,7 @@ class SelectedShellWorkflow:
         )
         # A wrong default selector must not be consulted when this owner is pinned.
         with patch(
-            "branespace.app.runtime.inspection.storage.select_core_storage",
+            "branespace.app.runtime.storage.selection.select_core_storage",
             side_effect=AssertionError("reselected"),
         ):
             self.assertTrue(
@@ -659,6 +659,7 @@ class SQLiteSelectedShellTests(SelectedShellWorkflow, unittest.TestCase):
 
     def test_full_selected_sqlite_keeps_native_tool_discovery_available(self):
         from branespace.app.server.features.onboarding.composition import AppOnboardingReader
+        from branespace.app.services.agents.tools.native.discovery import NativeToolCandidatePage
         from branespace.app.services.onboarding.storage import onboarding_storage_from_selection
 
         reader = AppOnboardingReader(
@@ -669,9 +670,9 @@ class SQLiteSelectedShellTests(SelectedShellWorkflow, unittest.TestCase):
         )
         with patch(
             "branespace.app.services.agents.tools.native.discovery.discover_native_tool_options",
-            return_value=(),
+            return_value=NativeToolCandidatePage((), "sha256:" + "a" * 64, None),
         ) as discover:
-            self.assertEqual(reader.query_native_tool_options(), ())
+            self.assertEqual(reader.query_native_tool_options().options, ())
             discover.assert_called_once()
 
 
@@ -681,9 +682,9 @@ class PostgreSQLSelectedShellTests(
     def setUp(self):
         super().setUp()
         self.initialize_shell(selected=False)
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
             PostgreSQLLocalShellBrowserBindingStore,
         )

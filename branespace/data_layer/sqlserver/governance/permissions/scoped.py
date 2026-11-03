@@ -11,7 +11,12 @@ from branespace.data_layer.sqlserver.governance.permissions.projection import (
     PermissionRows,
     coordinate_key,
 )
-from branespace.data_layer.sqlserver.governance.permissions.queries import latest_fact
+from branespace.data_layer.sqlserver.governance.permissions.queries import (
+    _field,
+    current_scoped_fact,
+    latest_fact,
+)
+from branespace.data_layer.transactions.fact_readers import read_retained_grant
 from branespace.kernel.domain.governance.permissions import require_non_empty, validate_risk_class
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
@@ -91,22 +96,55 @@ class SQLServerScopedPermissionGrantStore:
                 "scoped permission grant registry contains invalid data."
             ) from None
 
-    def get_current_with_event_revision(self, **key_fields):
-        key = ScopedPermissionGrant(**key_fields)
+    def get_current_set_with_event_revisions(self, *, grants):
+        from branespace.data_layer.transactions.admission_rows import read_current_grant_set
+
+        if type(grants) is tuple and not grants:
+            return ()
         try:
+            native_reader = (
+                type(self) is SQLServerScopedPermissionGrantStore
+                and all(getattr(getattr(self, method), "__func__", None) is original
+                        for method, original in _CURRENT_SET_READERS)
+                and type(self._rows) is PermissionRows
+                and getattr(self._rows.validate, "__func__", None) is _SET_ROWS_VALIDATE
+                and self._rows.connection is self._connection
+                and self._rows.transactions is self._transactions
+                and self._rows.keys == SCOPED_KEYS
+                and self._rows.table == "scoped_permission_grants"
+            )
             with authority_snapshot(self._connection, self._transactions):
-                record = self.get(**asdict(key))
-                fact = latest_fact(self._connection, asdict(key), _TYPES)
-                if fact is None and record is None:
-                    return (None, None)
-                if fact is None or record is None:
-                    raise ValueError
-                _require_canonical_record(record, fact)
-                return (record, fact["sequence"])
+                return read_current_grant_set(
+                    self, grants, dialect="sqlserver", native_reader=native_reader,
+                )
         except ValueError, TypeError, KeyError, pyodbc.Error:
             raise ScopedPermissionGrantReadError(
                 "scoped permission grant registry contains invalid data."
             ) from None
+
+    def get_current_with_event_revision(self, **key_fields):
+        key = ScopedPermissionGrant(**key_fields)
+        try:
+            with authority_snapshot(self._connection, self._transactions):
+                return read_retained_grant(self, key, read=lambda: self._read_current_grant(key))
+        except ValueError, TypeError, KeyError, pyodbc.Error:
+            raise ScopedPermissionGrantReadError(
+                "scoped permission grant registry contains invalid data."
+            ) from None
+
+    def _read_current_grant(self, key):
+        fields = asdict(key)
+        row = current_scoped_fact(self._connection, fields, _TYPES)
+        if row is None:
+            raise ValueError
+        if row["coordinate_key"] is None and row["sequence"] is None:
+            return None, None
+        if row["coordinate_key"] is None or row["sequence"] is None:
+            raise ValueError
+        self._rows.validate(row, fields)
+        record = _record_from_row(row)
+        _require_canonical_record(record, row)
+        return record, row["sequence"]
 
     def grant(
         self,
@@ -226,3 +264,142 @@ def _require_canonical_record(record, row):
 
 
 _TYPES = (SCOPED_PERMISSION_GRANTED_EVENT_TYPE, SCOPED_PERMISSION_REVOKED_EVENT_TYPE)
+
+
+GRANT_KEY = (
+    "caller_plugin_id",
+    "capability_name",
+    "risk_class",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
+)
+GRANT_COLUMNS = (
+    *GRANT_KEY,
+    "authority_scope_json",
+    "status",
+    "granted_by",
+    "granted_at",
+    "revoked_by",
+    "revoked_at",
+    "coordinate_key",
+    "caller_key",
+    "capability_key",
+    "scope_key",
+)
+
+
+def current_grant_query_parts(grant, *, known_head=None):
+    """Exact canonical grant payload, suppressed only by same-snapshot heads."""
+    if type(grant) is not ScopedPermissionGrant:
+        raise ValueError("Scoped permission selector is invalid.")
+    if known_head is not None and (
+        type(known_head) is not tuple
+        or len(known_head) != 2
+        or any(type(value) is not int or value < -1 for value in known_head)
+    ):
+        raise ValueError("Retained scoped permission revisions are invalid.")
+    parameters = (
+        {}
+        if known_head is None
+        else dict(retention_known_grant=known_head[0], retention_known_invalid=known_head[1])
+    )
+    cold = (
+        "NOT EXISTS (SELECT 1 FROM retention_grant_head h CROSS JOIN retention_invalid_head i "
+        "WHERE h.revision=%(retention_known_grant)s AND i.revision=%(retention_known_invalid)s)"
+        if known_head is not None
+        else None
+    )
+    ctes, keys, columns, joins = [], [], [], []
+    parameters.update(
+        {
+            "operation_grant_" + name: (
+                grant.risk_class.value if name == "risk_class" else getattr(grant, name)
+            )
+            for name in GRANT_KEY
+        }
+    )
+    parameters.update(
+        operation_granted=SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+        operation_revoked=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+        operation_projection_key=coordinate_key(
+            parameters["operation_grant_" + name] for name in GRANT_KEY
+        ),
+    )
+    event_query = (
+        "SELECT sequence,event_type,source,payload_json FROM events "
+        "WHERE event_type IN (%(operation_granted)s,%(operation_revoked)s) AND "
+        + " AND ".join(
+            "CONVERT(varbinary(max),"
+            + _field(name)
+            + ")=CONVERT(varbinary(max),%(operation_grant_"
+            + name
+            + ")s)"
+            for name in GRANT_KEY
+        )
+        + " ORDER BY sequence DESC"
+    )
+    if cold:
+        # A detached CTE can sort/decode canonical events before a late head
+        # filter discards them. Correlate the bounded payload lookup with the
+        # semantic key: no grant key exists when its exact heads are unchanged.
+        event_join = (
+            "OUTER APPLY ("
+            + event_query.replace("SELECT ", "SELECT TOP (1) ", 1).replace(
+                "WHERE ", "WHERE k.record_role='operation_grant' AND " + cold + " AND ", 1
+            )
+            + ") operation_grant_event"
+        )
+        keys.append("SELECT 'operation_grant','1',NULL WHERE " + cold)
+    else:
+        ctes.append(
+            "operation_grant_event AS (" + event_query + " OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY)"
+        )
+        keys.append("SELECT 'operation_grant','1',NULL")
+        event_join = "LEFT JOIN operation_grant_event ON k.record_role='operation_grant'"
+    columns.extend(
+        "operation_grant." + name + " AS operation_grant_" + name for name in GRANT_COLUMNS
+    )
+    columns.extend(
+        "operation_grant_event." + name + " AS operation_grant_" + name
+        for name in ("sequence", "event_type", "source", "payload_json")
+    )
+    joins.extend(
+        (
+            "LEFT JOIN scoped_permission_grants operation_grant ON k.record_role='operation_grant' "
+            "AND operation_grant.coordinate_key=%(operation_projection_key)s"
+            + (" AND " + cold if cold else ""),
+            event_join,
+        )
+    )
+    return ctes, keys, columns, joins, parameters
+
+
+def decode_current_grant_records(records, grant):
+    """Validate detached exact projection and canonical occurrence together."""
+    if type(grant) is not ScopedPermissionGrant or len(records) != 1:
+        raise ValueError("Scoped permission facts are missing or ambiguous.")
+    row = records[0]
+    if row["record_role"] != "operation_grant" or row["record_key"] != "1":
+        raise ValueError("Scoped permission facts have an unexpected selector.")
+    names = (*GRANT_COLUMNS, "sequence", "event_type", "source", "payload_json")
+    stored = {name: row["operation_grant_" + name] for name in names}
+    if stored["caller_plugin_id"] is None and stored["sequence"] is None:
+        return None, None
+    if stored["caller_plugin_id"] is None or stored["sequence"] is None:
+        raise ValueError("Scoped permission canonical evidence is incomplete.")
+    PermissionRows(None, None, scoped=True).validate(stored, asdict(grant))
+    record = _record_from_row(stored)
+    _require_canonical_record(record, stored)
+    if (
+        any(getattr(record, name) != getattr(grant, name) for name in GRANT_KEY)
+        or type(stored["sequence"]) is not int
+        or stored["sequence"] <= 0
+    ):
+        raise ValueError("Scoped permission evidence belongs to another exact key.")
+    return record, stored["sequence"]
+
+
+_CURRENT_SET_READERS = tuple((method, getattr(SQLServerScopedPermissionGrantStore, method)) for method in (
+    "get_current_with_event_revision", "_read_current_grant",
+))
+_SET_ROWS_VALIDATE = PermissionRows.validate

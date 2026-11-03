@@ -1,4 +1,4 @@
-"""No-store query of existing setup owners; never accepts commands."""
+"""No-store setup inspection and bounded, explicit existing-owner consent."""
 
 from typing import Annotated
 
@@ -13,13 +13,24 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.routes impor
     raise_http_error,
     require_authority,
 )
+from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 from branespace.surfaces.http.transport.trusted_shell_headers import (
     require_exact_presenter_session_id,
     require_shell_origin,
 )
 
-from .contracts import UpdateSetupUnavailable
-from .schemas import Snapshot
+from .contracts import (
+    UpdateSetupPermissionConflict,
+    UpdateSetupPermissionUnavailable,
+    UpdateSetupUnavailable,
+)
+from .schemas import (
+    PermissionAuthorization,
+    PermissionAuthorizeRequest,
+    PermissionReview,
+    PermissionReviewRequest,
+    Snapshot,
+)
 
 router = APIRouter(prefix="/api/v1/update-setup", tags=["update-setup"])
 
@@ -96,3 +107,76 @@ async def inspect_setup(
     except ValueError:
         raise_http_error(503, "Update setup response could not be validated.")
     return JSONResponse(result, headers=NO_STORE_HEADERS)
+
+
+async def _permission_request(request, services, schema, response_schema, method):
+    endpoint = services.update_setup_endpoint
+    if endpoint is None:
+        raise_http_error(503, "Permission review is unavailable.")
+    surface = dict(
+        authority_scope=require_authority(
+            services, request.headers.getlist("Authorization") or None
+        ),
+        shell_origin=require_shell_origin(request.headers.getlist("Origin") or None, required=True),
+        presenter_session_id=require_exact_presenter_session_id(
+            request.headers.getlist("Branespace-Presenter-Session-Id") or None
+        ),
+    )
+    if request.query_params:
+        raise_http_error(422, "Permission review request is invalid.")
+    try:
+        payload = schema.model_validate(
+            await parse_bounded_json_body(
+                request,
+                maximum_bytes=262144,
+                reject_duplicate_keys=True,
+                headers=NO_STORE_HEADERS,
+            )
+        )
+    except ValueError:
+        raise_http_error(422, "Permission review request is invalid.")
+    try:
+        result = await run_in_threadpool(
+            getattr(endpoint, method), **surface, **payload.model_dump()
+        )
+    except UpdateSetupPermissionConflict:
+        raise_http_error(
+            409,
+            "Permissions changed or this review expired. Start a new review; no command was retried.",
+        )
+    except UpdateSetupPermissionUnavailable:
+        raise_http_error(
+            503,
+            "Permission result could not be confirmed. Inspect current permissions before continuing; "
+            "no command was retried.",
+        )
+    try:
+        result = response_schema.model_validate(result).model_dump(mode="json")
+    except ValueError:
+        raise_http_error(
+            503,
+            "Permission response could not be validated. Inspect current permissions before continuing.",
+        )
+    return JSONResponse(result, headers=NO_STORE_HEADERS)
+
+
+@router.post("/permissions/review")
+async def review_permissions(
+    request: Request, services: Annotated[HttpServices, Depends(get_http_services)]
+):
+    return await _permission_request(
+        request, services, PermissionReviewRequest, PermissionReview, "review_permissions"
+    )
+
+
+@router.post("/permissions/authorize")
+async def authorize_permissions(
+    request: Request, services: Annotated[HttpServices, Depends(get_http_services)]
+):
+    return await _permission_request(
+        request,
+        services,
+        PermissionAuthorizeRequest,
+        PermissionAuthorization,
+        "authorize_permissions",
+    )

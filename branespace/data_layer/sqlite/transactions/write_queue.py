@@ -20,6 +20,8 @@ from threading import Condition, get_ident
 from time import monotonic
 from types import ModuleType
 
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
+
 _LOGGER = logging.getLogger(__name__)
 _CORE_ROOT = Path(__file__).resolve().parents[3]
 _HOST_MODULE = re.compile(r"branespace(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
@@ -65,12 +67,20 @@ if hasattr(os, "register_at_fork"):
 
 
 class _WriterAdmission:
-    def __init__(self, connection: sqlite3.Connection, timeout_ms: int, started: float) -> None:
+    def __init__(self, connection: sqlite3.Connection, timeout_ms: int, started: float,
+                 *, set_timeout=None) -> None:
         self._connection = connection
         self._timeout_ms = timeout_ms
         self.started = started
         self.deadline = started + timeout_ms / 1000
         self._restore_required = False
+        self._set_timeout = set_timeout
+
+    def _change_timeout(self, milliseconds):
+        if self._set_timeout is None:
+            self._connection.execute(f"PRAGMA busy_timeout = {milliseconds}")
+        else:
+            self._set_timeout(milliseconds)
 
     def begin_timeout(self) -> None:
         remaining = self.deadline - monotonic()
@@ -79,17 +89,17 @@ class _WriterAdmission:
             raise SQLiteWriterAdmissionTimeout("SQLite writer admission timed out.")
         remaining_ms = max(0, min(self._timeout_ms, int(remaining * 1000)))
         self._restore_required = True
-        self._connection.execute(f"PRAGMA busy_timeout = {remaining_ms}")
+        self._change_timeout(remaining_ms)
 
     def restore_timeout(self) -> None:
         if self._restore_required:
-            self._connection.execute(f"PRAGMA busy_timeout = {self._timeout_ms}")
+            self._change_timeout(self._timeout_ms)
             self._restore_required = False
 
 
 def _file_admission(connection: sqlite3.Connection) -> tuple[str, _WriterAdmission] | None:
     # Duck-typed transaction participants retain their original SQL contract.
-    if not isinstance(connection, sqlite3.Connection):
+    if not isinstance(native_sqlite_connection(connection), sqlite3.Connection):
         return None
     started = monotonic()
     filename = next(
@@ -173,7 +183,19 @@ def _timeout_evidence(entry: _Entry, budget: _WriterAdmission, now: float):
 
 @contextmanager
 def queued_writer(connection: sqlite3.Connection) -> Iterator[_WriterAdmission | None]:
-    admission = _file_admission(connection)
+    with _queued_writer(_file_admission(connection)) as admission:
+        yield admission
+
+
+def _queued_fixed_writer(connection, *, filename, timeout_ms, set_timeout):
+    """Exact private profile supplied by the selected fixed writer owner."""
+    return _queued_writer((str(filename), _WriterAdmission(
+        connection, timeout_ms, monotonic(), set_timeout=set_timeout,
+    )))
+
+
+@contextmanager
+def _queued_writer(admission):
     if admission is None:
         yield None
         return

@@ -24,10 +24,10 @@ from tests.integration.agents.function_tool_preparation.profiles import test_pre
 
 
 class FunctionToolProfileConfigurationTests(unittest.TestCase):
-    def arranged(self, *, native=True):
+    def arranged(self, *, native=True, initialize_model_session=False):
         case = fixture.FunctionToolProfilePreparationTests()
         self.addCleanup(case.doCleanups)
-        return case, case.harness(native=native)
+        return case, case.harness(native=native, initialize_model_session=initialize_model_session)
 
     def test_foreign_thread_may_inspect_metadata_but_cannot_use_live_profile(self):
         case, harness = self.arranged(native=False)
@@ -126,6 +126,122 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             self.assertNotEqual(current.worker_settings, old.worker_settings)
         self.assertEqual(harness.requests(), [])
 
+    def test_cached_metadata_uses_one_fresh_observation_after_pure_comparison(self):
+        case, harness = self.arranged(native=False)
+        profile = prepare_function_tool_profile(**case.arguments(harness))
+        configuration = profile._configuration
+        tracker = configuration.lease._owner._tracker
+        with patch.object(tracker, "changes_since", wraps=tracker.changes_since) as read:
+            configuration.require_profile(profile)
+        self.assertEqual(read.call_count, 1)
+
+        metadata_type = type(configuration.metadata)
+        compare = metadata_type.require_matches
+
+        def change_after_comparison(metadata, *values):
+            compare(metadata, *values)
+            case.replace_worker_settings(harness, profile.agent.caller_activation)
+
+        with (
+            patch.object(metadata_type, "require_matches", change_after_comparison),
+            self.assertRaises(FunctionToolProfileUnavailable),
+        ):
+            profile._require_configuration_current()
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            profile._require_configuration_current()
+        self.assertEqual(harness.requests(), [])
+
+    def test_detached_observation_checks_metadata_and_committed_changes_without_nested_reads(self):
+        case, harness = self.arranged(native=False)
+        profile = prepare_function_tool_profile(**case.arguments(harness))
+        tracker = profile._configuration.lease._owner._tracker
+        with patch.object(tracker, "changes_since", side_effect=AssertionError("nested read")):
+            observation = profile._capture_configuration_observation()
+        changes = tracker.changes_since(observation.cursor)
+        with patch.object(tracker, "changes_since", side_effect=AssertionError("nested read")):
+            profile._reconcile_configuration_observation(observation, changes)
+
+        observation = profile._capture_configuration_observation()
+        case.replace_worker_settings(harness, profile.agent.caller_activation)
+        changes = tracker.changes_since(observation.cursor)
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            profile._reconcile_configuration_observation(observation, changes)
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            profile._capture_configuration_observation()
+
+    def test_owned_profile_observation_reads_once_and_preserves_local_custody(self):
+        case, harness = self.arranged(native=False)
+        profile = prepare_function_tool_profile(**case.arguments(harness))
+        publication = profile.agent.generation._publication_metadata
+        provider = publication.storage_provider
+        index = profile._configuration.lease._owner
+        for readonly in (True, False):
+            with self.subTest(readonly=readonly), provider.phase_session(
+                readonly=readonly, expected_history=publication.history,
+            ) as owner:
+                operation = owner.admitted_read() if readonly else owner.admitted_transaction()
+                with operation as acquired:
+                    session, scope = acquired[0], None if readonly else acquired[1]
+                    before = index._cursor
+                    with (
+                        patch.object(index._tracker, "changes_since", side_effect=AssertionError("nested read")),
+                        patch.object(session.preparation_changes, "read",
+                                     wraps=session.preparation_changes.read) as read,
+                        profile._configuration_in_storage(session, scope=scope),
+                    ):
+                        self.assertEqual(index._cursor, before)
+                    self.assertEqual(read.call_count, 1)
+                    self.assertEqual(index._cursor, before)
+        with (provider.phase_session(readonly=True, expected_history=publication.history) as owner,
+              owner.admitted_read() as (session, _), self.assertRaises(FunctionToolProfileUnavailable),
+              profile._configuration_in_storage(session, scope=None)):
+            object.__setattr__(profile.record, "document", replace(profile.record.document, display_name="forged"))
+
+    def test_provisional_profile_change_denies_operation_without_retaining_rolled_back_frontier(self):
+        from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+        )
+
+        case, harness = self.arranged(native=False)
+        profile = prepare_function_tool_profile(**case.arguments(harness))
+        publication = profile.agent.generation._publication_metadata
+        index = profile._configuration.lease._owner
+        before = index._cursor
+        with (
+            self.assertRaises(FunctionToolProfileUnavailable),
+            publication.storage_provider.phase_session(expected_history=publication.history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            session.events.append_in_current_transaction(
+                scope=scope, event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, actor_id=None,
+                payload={"preset_id": profile.record.preset_id, "revision": "provisional"},
+            )
+            with profile._configuration_in_storage(session, scope=scope):
+                self.fail("Changed profile must not enter the operation.")
+        self.assertEqual(index._cursor, before)
+        profile.require_current()
+
+    def test_detached_consumer_mutation_is_rejected_without_poisoning_another_consumer(self):
+        case, harness = self.arranged(native=False)
+        arguments = case.arguments(harness)
+        profile = prepare_function_tool_profile(**arguments)
+        other = prepare_function_tool_profile(**arguments)
+        observation = profile._capture_configuration_observation()
+        changes = profile._configuration.lease._owner._tracker.changes_since(observation.cursor)
+        object.__setattr__(
+            profile.record, "document", replace(profile.record.document, display_name="forged")
+        )
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            profile._reconcile_configuration_observation(observation, changes)
+        other.require_current()
+        with (
+            ThreadPoolExecutor(max_workers=1) as executor,
+            self.assertRaises(FunctionToolProfileUnavailable),
+        ):
+            executor.submit(other._capture_configuration_observation).result(timeout=10)
+
     def test_new_consumer_resolves_computer_selection_again_before_reusing_configuration(self):
         case, harness = self.arranged(native=False)
         arguments = case.arguments(harness)
@@ -194,7 +310,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def bound_model(self):
-        case, harness = self.arranged(native=False)
+        case, harness = self.arranged(native=False, initialize_model_session=True)
         profile = prepare_function_tool_profile(**case.arguments(harness))
         harness.evidence = replace(harness.evidence, runtime=profile.agent.generation)
         arguments = harness.bound_arguments() | {
@@ -203,11 +319,13 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             "configured_profile": profile,
         }
         harness.bound = _BoundFunctionToolModel(**arguments)
-        harness.moves = FunctionToolModelMoves(
-            bound=harness.bound,
-            deadline=harness.deadline,
-            utc_now=lambda: harness.now,
-        )
+        with harness.bound._storage.read("test.run.initialize") as phase:
+            harness.moves = FunctionToolModelMoves(
+                phase=phase,
+                bound=harness.bound,
+                deadline=harness.deadline,
+                utc_now=lambda: harness.now,
+            )
         self.addCleanup(harness.moves.close)
         return case, harness, profile, arguments
 
@@ -218,8 +336,8 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             "resolve_model_provider_option",
             side_effect=AssertionError("Provider metadata callback ran inside model currentness"),
         ) as options:
-            with harness.transactions.transaction() as scope:
-                harness.bound.require_current(scope)
+            with harness.run_storage.read("fixture_model_currentness") as phase:
+                harness.bound.require_current(phase)
             harness.invoke()
             harness.invoke()
         self.assertEqual(options.call_count, 0)
@@ -256,13 +374,13 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
                 try:
                     with (
                         self.assertRaises(model_preparation.FunctionToolModelUnavailable),
-                        harness.transactions.transaction() as scope,
+                        harness.run_storage.read("fixture_model_currentness") as phase,
                     ):
-                        harness.bound.require_current(scope)
+                        harness.bound.require_current(phase)
                 finally:
                     object.__setattr__(target, field, original)
-                with harness.transactions.transaction() as scope:
-                    harness.bound.require_current(scope)
+                with harness.run_storage.read("fixture_model_currentness") as phase:
+                    harness.bound.require_current(phase)
         object.__setattr__(profile.agent.model, "handler", replace(handler))
         with self.assertRaises(SequentialAgentModelCallbackUnavailable):
             harness.invoke()

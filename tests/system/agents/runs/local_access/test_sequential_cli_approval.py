@@ -4,13 +4,16 @@ import io
 import json
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from branespace.app.cli.main import main
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     new_sequential_run_approval_decision_result,
 )
+
+STORAGE_PROVIDER = object()
 
 CHALLENGE_ID = "00000000-0000-4000-8000-000000000701"
 PRIVATE_PACKET = "PRIVATE_CHALLENGE_PACKET_AND_TOKEN"
@@ -62,7 +65,9 @@ class SequentialAgentRunApprovalCliTests(unittest.TestCase):
                 )
                 self.assertNotIn("token", stdout)
                 self.assertNotIn("packet", stdout)
-                approve.assert_called_once_with(home=Path("/tmp/sequential-approval-home"))
+                approve.assert_called_once_with(
+                    home=Path("/tmp/sequential-approval-home"), storage_provider=STORAGE_PROVIDER
+                )
 
     def test_uncertain_results_are_canonical_and_nonzero(self) -> None:
         states = (
@@ -139,7 +144,16 @@ class _ForbiddenStdin:
 def _run_cli(argv: list[str]) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
-    with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
+    selected = SimpleNamespace(conversation_storage=lambda: STORAGE_PROVIDER, close=Mock())
+    with (
+        patch("sys.stdout", stdout),
+        patch("sys.stderr", stderr),
+        patch("branespace.app.cli.main.select_core_storage", return_value=selected),
+        patch(
+            "branespace.app.cli.sequential.sequential_agent_runs.select_core_storage",
+            return_value=selected,
+        ),
+    ):
         try:
             code = main(argv)
         except SystemExit as exc:

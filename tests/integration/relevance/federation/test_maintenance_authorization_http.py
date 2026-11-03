@@ -1,6 +1,7 @@
 """HTTP review of the exact maintenance authorization scope."""
 
 import unittest
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
@@ -18,6 +19,57 @@ from tests.integration.relevance.federation.test_http import (
 
 
 class HttpRelevanceMaintenanceAuthorizationTests(unittest.TestCase):
+    def test_scoped_inspection_rejects_ambiguous_queries_before_calling_owner(self) -> None:
+        endpoint = _MaintenanceAuthorizationEndpoint(_maintenance_authorization_projection())
+        client = TestClient(_route_app(endpoint))
+        source = "ai.branespace.crm.simple"
+        response = client.get(
+            MAINTENANCE_AUTHORIZATIONS_PATH,
+            headers=AUTHORIZATION,
+            params={"source_plugin_id": source},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(
+            endpoint.calls,
+            [("inspect", {"caller_coordinate": "local-node:test", "source_plugin_id": source})],
+        )
+        for query in (
+            [("source_plugin_id", source), ("source_plugin_id", source)],
+            {"source_plugin_id": "INVALID"},
+            {"source_plugin_id": ""},
+            {"source_plugin_id": "example." + "a" * 256},
+            {"source_plugin_id": source, "unexpected": "value"},
+        ):
+            with self.subTest(query=query):
+                response = client.get(
+                    MAINTENANCE_AUTHORIZATIONS_PATH, headers=AUTHORIZATION, params=query
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(len(endpoint.calls), 1)
+
+    def test_scoped_response_cannot_expand_to_another_source(self) -> None:
+        projection = _maintenance_authorization_projection()
+        route = projection.routes[0]
+        projection = replace(
+            projection,
+            routes=(
+                replace(
+                    route,
+                    source_plugin_id="example.other",
+                    authority_id=f"example.other/{route.authority_mode_id}",
+                ),
+            ),
+        )
+        client = TestClient(_route_app(_MaintenanceAuthorizationEndpoint(projection)))
+        response = client.get(
+            MAINTENANCE_AUTHORIZATIONS_PATH,
+            headers=AUTHORIZATION,
+            params={"source_plugin_id": "ai.branespace.crm.simple"},
+        )
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
     def test_focus_free_inspection_is_authenticated_closed_and_no_store(self) -> None:
         endpoint = _MaintenanceAuthorizationEndpoint(_maintenance_authorization_projection())
         client = TestClient(_route_app(endpoint))

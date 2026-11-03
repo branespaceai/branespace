@@ -64,7 +64,7 @@ from .embedding_metadata import resolve_embedding_vector_space
 from .storage import (
     model_options_inputs,
     model_options_storage,
-    select_model_options_storage,
+    model_options_storage_scope,
 )
 from .storage import (
     published_model_inputs as _published_model_inputs,
@@ -135,24 +135,24 @@ def list_model_provider_options(
     try:
         normalized_provider_id = _require_identifier("provider_id", provider_id)
         normalized_max_options = _require_max_options(max_options)
-        storage_provider = select_model_options_storage(app_home, storage_provider)
-        runtime_snapshot = load_plugin_runtime_providers(
-            storage_provider=storage_provider,
-            home=app_home,
-            plugin_source_roots=source_roots,
-        )
-        selected = _select_model_provider(
-            runtime_snapshot,
-            provider_id=normalized_provider_id,
-        )
-        return _query_selected_model_provider_options(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            selected=selected,
-            requested_model_id=None,
-            max_options=normalized_max_options,
-            **model_options_inputs(app_home, runtime_snapshot, storage_provider),
-        )
+        with model_options_storage_scope(app_home, storage_provider) as provider:
+            runtime_snapshot = load_plugin_runtime_providers(
+                storage_provider=provider,
+                home=app_home,
+                plugin_source_roots=source_roots,
+            )
+            selected = _select_model_provider(
+                runtime_snapshot,
+                provider_id=normalized_provider_id,
+            )
+            return _query_selected_model_provider_options(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                selected=selected,
+                requested_model_id=None,
+                max_options=normalized_max_options,
+                **model_options_inputs(app_home, runtime_snapshot, provider),
+            )
     except Exception:
         return _unavailable_result(
             app_home=app_home,
@@ -229,6 +229,8 @@ def resolve_model_provider_option(
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
     storage_provider=None,
+    _before_current_read=None,
+    _after_current_read=None,
 ) -> ModelProviderOption:
     """Resolve one exact provider/model option from an already loaded runtime."""
 
@@ -247,6 +249,8 @@ def resolve_model_provider_option(
             selected=selected,
             requested_model_id=normalized_model_id,
             max_options=1,
+            _before_current_read=_before_current_read,
+            _after_current_read=_after_current_read,
             **model_options_inputs(
                 app_home,
                 runtime_snapshot,
@@ -591,7 +595,11 @@ def _query_selected_model_provider_options(
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
     storage_provider=None,
+    _before_current_read=None,
+    _after_current_read=None,
 ) -> ModelProviderOptionsResult:
+    if revalidate is None and (_before_current_read is not None or _after_current_read is not None):
+        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
     provider = selected.provider
     resolver = selected.resolver
     authority = selected.authority
@@ -628,7 +636,11 @@ def _query_selected_model_provider_options(
     )
     try:
         if revalidate is not None:
-            revalidation_result = revalidate()
+            revalidation_result = (
+                revalidate()
+                if _before_current_read is None
+                else revalidate(read_facts=_before_current_read)
+            )
             if revalidation_result is not None:
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         raw_result = (
@@ -637,7 +649,11 @@ def _query_selected_model_provider_options(
             else resolver_callable(query, context)
         )
         if revalidate is not None:
-            revalidation_result = revalidate()
+            revalidation_result = (
+                revalidate()
+                if _after_current_read is None
+                else revalidate(read_facts=_after_current_read)
+            )
             if revalidation_result is not None:
                 raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         settings_requested, settings_available = context._connection_settings_outcome()

@@ -6,7 +6,7 @@ from uuid import UUID, uuid5
 
 from branespace.data_layer.oracle.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.oracle.agents.routing.attempts import OracleRoutingAttemptStore
-from branespace.data_layer.oracle.database.event_queries import identity_key, identity_match
+from branespace.data_layer.oracle.database.event_queries import identity_match
 from branespace.data_layer.oracle.database.records import insert, project
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import (
@@ -93,6 +93,22 @@ class OracleScheduleStore:
         ):
             raise ScheduleConflict("Schedule canonical authority is invalid.")
         return event
+
+    def read_claim_facts(self, request, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_reads import read_claim
+
+        return read_claim(self, request, scope=scope, engine="oracle")
+
+    def apply_claim(self, facts, plan, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_writes import apply_claim
+
+        return apply_claim(self, facts, plan, scope=scope, engine="oracle")
+
+    def read_collection(self, request):
+        from branespace.data_layer.agent_custody.scheduling.collection import read_collection
+
+        with self._snapshot():
+            return read_collection(self, request, "oracle")
 
     def definition(self, definition_id):
         identity(definition_id)
@@ -219,10 +235,9 @@ class OracleScheduleStore:
             )
             latest = native_row(
                 self._connection,
-                "SELECT id FROM events WHERE event_type=:kind AND "
-                + identity_match(key, "identity")
-                + " ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY",
-                {"kind": SOURCE + "." + kind, "identity": value_id},
+                "SELECT latest_event_id AS id FROM scheduled_current_events "
+                "WHERE kind=:kind AND record_key=:identity AND record_id=:identity",
+                {"kind": kind, "identity": value_id},
             )
             brane = self._branes.get_brane(value_id)
             if row is None and latest is None and (brane is None):
@@ -279,51 +294,31 @@ class OracleScheduleStore:
             else (key, order_key, "state")
         )
 
-        def column(field):
-            if field.endswith("_id"):
-                return identity_key(field) + " AS " + field
-            return (
-                "JSON_VALUE(payload_json,'$."
-                + field
-                + "' RETURNING VARCHAR2(64) NULL ON ERROR) AS "
-                + field
-            )
-
-        columns = ", ".join(column(field) for field in fields)
-        query = (
-            "WITH ranked AS (SELECT "
-            + columns
-            + ", ROW_NUMBER() OVER (PARTITION BY "
-            + identity_key(key)
-            + " ORDER BY sequence DESC) AS current_rank FROM events WHERE event_type=:kind), candidates AS (SELECT "
-            + ", ".join(fields)
-            + " FROM ranked WHERE current_rank=1 UNION SELECT "
-            + ", ".join(fields)
-            + " FROM "
-            + table
-            + ") SELECT "
-            + key
-            + " AS identity,MIN("
-            + order_key
-            + ") AS ordering FROM candidates WHERE ("
-            + predicate
-            + ") OR "
-            + key
-            + " IS NULL GROUP BY "
-            + key
-            + " ORDER BY ordering "
-            + direction
-            + " NULLS FIRST, "
-            + key
-            + " COLLATE BINARY NULLS FIRST FETCH FIRST :limit ROWS ONLY"
+        columns = ", ".join(
+            f"record_id AS {field}"
+            if field == key
+            else f"ordering AS {field}"
+            if field == order_key
+            else field
+            for field in fields
         )
-        params = {"kind": SOURCE + "." + kind, "limit": limit} | args
+        query = f"""WITH canonical AS (
+            SELECT {columns} FROM scheduled_current_events WHERE kind=:kind
+        ), candidates AS (
+            SELECT {", ".join(fields)} FROM canonical WHERE ({predicate}) OR {key} IS NULL
+            UNION SELECT {", ".join(fields)} FROM {table} WHERE ({predicate}) OR {key} IS NULL
+        ) SELECT {key} AS identity, MIN({order_key}) AS ordering FROM candidates
+        GROUP BY {key} ORDER BY ordering {direction} NULLS FIRST,
+        {key} COLLATE BINARY NULLS FIRST FETCH FIRST :limit ROWS ONLY"""
+        params = {"kind": kind, "limit": limit} | args
         if limit is None:
             query = query.removesuffix(" FETCH FIRST :limit ROWS ONLY")
             params.pop("limit")
         yield from iter_rows(self._connection, query, params)
 
-    def list(self):
+    def list(self, *, due_at=None):
+        if due_at is not None:
+            utc_time(due_at)
         with self._snapshot():
             rows = tuple(
                 self._inventory(
@@ -331,8 +326,12 @@ class OracleScheduleStore:
                     key="schedule_id",
                     table="scheduled_tasks",
                     order_key="next_at",
-                    predicate="state != 'deleted'",
-                    args={},
+                    predicate=(
+                        "state != 'deleted'"
+                        if due_at is None
+                        else "state='active' AND next_at<=:due_at"
+                    ),
+                    args={} if due_at is None else {"due_at": due_at},
                     limit=MAX_SCHEDULES + 1,
                 )
             )

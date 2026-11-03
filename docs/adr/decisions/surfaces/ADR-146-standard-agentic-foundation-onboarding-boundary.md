@@ -6,6 +6,22 @@ Date: 2026-08-27
 
 Accepted
 
+In-place amended with ADR-081/133 on 2026-10-26 at the owner's request: include
+the exact vLLM local provider in the closed onboarding set, with independent
+inference and embedding selection and no server-management authority.
+
+In-place amended with ADR-133 on 2026-10-26 at the owner's request: first-party
+context compaction is a standard installed foundation alongside the Agentic
+Engine and is bound in managed Basic Inference and Agent Profiles. Previously
+the closed runtime list omitted that foundation. Existing ADR-095/097/138
+consent, summary custody and model-egress rules remain unchanged.
+
+In-place amended with ADR-081/133 on 2026-10-25 with owner approval: admit the
+exact Bedrock, Azure, Vertex and Cloudflare registration-only provider runtimes.
+Ollama's separately reviewed setup capability does not require an Agent,
+Profile, or computer-resource provider to bootstrap the first local model.
+Foundation selection still grants no model, setup or computer effect authority.
+
 In-place amended on 2026-09-30: the former macOS-only foundation becomes one
 host-selected local computer plugin from the closed macOS, Windows, and Linux
 mapping below. OS selection does not establish native readiness, conformance,
@@ -164,6 +180,21 @@ official bundle must expose the sources for its supported host through declared
 catalog roots; development source topology may remain explicit. Selection alone
 does not prove a source exists or that native execution is supported or ready.
 
+### Default Context Compaction
+
+Fresh-instance onboarding installs, enables and activates
+`ai.branespace.context.compaction` alongside the Agentic Engine, and binds its
+exact `ai.branespace.context.compaction.default` provider in managed Basic
+Inference and Agent Profiles. Official bundles include its source in the same
+starter catalog. Missing source or runtime readiness blocks completion.
+
+Selection and installation grant no source retention, summarization or model
+egress authority. ADR-097's existing Profile review authorizes the exact
+compactor release, source policy and summarizer destination. ADR-095/138 govern
+summary custody and lineage; summaries use the selected instance database under
+ADR-175. Automatic installation does not introduce a second store or an
+additional consent flow.
+
 ### One Closed Monotonic Foundation Expansion
 
 ADR-133's onboarding expansion may now construct and publish a complete
@@ -174,13 +205,22 @@ selected above:
 
 ```text
 ai.branespace.core.agentic_engine
+ai.branespace.context.compaction
 ai.branespace.provider.openai
 ai.branespace.provider.ollama
+ai.branespace.provider.vllm
 ai.branespace.provider.gemini
 ai.branespace.provider.anthropic
+ai.branespace.provider.bedrock
+ai.branespace.provider.azure
+ai.branespace.provider.vertex
+ai.branespace.provider.cloudflare
 ai.branespace.relevance.local_vector
 ai.branespace.memory.local_vector
+ai.branespace.scheduler.local
 ```
+
+The scheduler entry reflects ADR-172's existing onboarding admission.
 
 The two added model runtimes have no resource-bearing exception. Account model
 availability alone proves no function-tool, contextual, structured, embedding,

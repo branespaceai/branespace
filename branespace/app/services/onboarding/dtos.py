@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 
@@ -40,6 +40,8 @@ class OnboardingProviderResult:
     runtime_loaded: bool
     connection_configured: bool
     default_connection_available: bool
+    connection_settings_schema: dict[str, Any] = field(default_factory=dict)
+    connection_secret_requirements: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

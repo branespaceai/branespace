@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
@@ -17,7 +17,7 @@ from branespace.app.services.governance.identity.local import (
     read_local_identity,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -25,6 +25,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
+from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.identity import (
     LOCAL_IDENTITY_EVENT_TYPE,
@@ -34,7 +35,11 @@ from branespace.kernel.domain.governance.identity import (
     PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
     LocalIdentityUnavailable,
 )
-from branespace.kernel.domain.substrate.storage import CORE_STORE_BRANE_TYPE, CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    CORE_STORE_BRANE_TYPE,
+    CoreStorageUnavailable,
+    CoreStoreIdentity,
+)
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.support.substrate.cli import LocalCliTestCase
 
@@ -46,6 +51,13 @@ def _initialize_fixture_identity(home):
     provider = SQLiteConversationStorageProvider(database_path(home))
     with provider.session() as session, session.transaction() as scope:
         return initialize_local_identity_in_session(session, scope=scope)
+
+
+def _initialize_fixture_core(home):
+    # Production initializes the selected namespace before opening an ordinary
+    # session to create its local principal. Schema alone is not admission.
+    identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+    SQLiteCoreStorageBootstrap(database_path(home)).initialize(identity)
 
 
 class LocalIdentityIntegrationTests(LocalCliTestCase):
@@ -125,7 +137,7 @@ class LocalIdentityIntegrationTests(LocalCliTestCase):
     def test_concurrent_bootstrap_commits_exactly_one_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             home = ensure_home(Path(directory) / "personal")
-            initialize_database(home)
+            _initialize_fixture_core(home)
             barrier = Barrier(4)
 
             def initialize(_):
@@ -136,8 +148,8 @@ class LocalIdentityIntegrationTests(LocalCliTestCase):
                 identities = tuple(pool.map(initialize, range(4)))
             self.assertEqual(len(set(identities)), 1)
             with closing(connect_database(database_path(home))) as connection:
-                self.assertEqual(connection.execute("SELECT count(*) FROM branes").fetchone()[0], 2)
-                self.assertEqual(connection.execute("SELECT count(*) FROM events").fetchone()[0], 4)
+                self.assertEqual(connection.execute("SELECT count(*) FROM branes").fetchone()[0], 3)
+                self.assertEqual(connection.execute("SELECT count(*) FROM events").fetchone()[0], 6)
                 self.assertEqual(
                     connection.execute("SELECT count(*) FROM relations").fetchone()[0], 1
                 )
@@ -145,8 +157,12 @@ class LocalIdentityIntegrationTests(LocalCliTestCase):
     def test_projection_failure_rolls_back_facts_and_retry_remains_possible(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             home = ensure_home(Path(directory) / "personal")
-            initialize_database(home)
+            _initialize_fixture_core(home)
             with closing(connect_database(database_path(home))) as connection:
+                baseline = {
+                    table: tuple(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
+                    for table in ("branes", "relations", "events", "local_identity_bindings")
+                }
                 connection.execute("""
                     CREATE TRIGGER test_identity_failure BEFORE INSERT ON local_identity_bindings
                     BEGIN SELECT RAISE(ABORT, 'disposable projection failure'); END
@@ -154,9 +170,10 @@ class LocalIdentityIntegrationTests(LocalCliTestCase):
             with self.assertRaises(ConversationStorageError):
                 _initialize_fixture_identity(home)
             with closing(connect_database(database_path(home))) as connection:
-                for table in ("branes", "relations", "events", "local_identity_bindings"):
+                for table, expected in baseline.items():
                     self.assertEqual(
-                        connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0
+                        tuple(tuple(row) for row in connection.execute(f"SELECT * FROM {table}")),
+                        expected,
                     )
                 connection.execute("DROP TRIGGER test_identity_failure")
             _initialize_fixture_identity(home)
@@ -182,6 +199,11 @@ class LocalIdentityIntegrationTests(LocalCliTestCase):
                 create_server_app(app_home=home, plugin_source_roots=())
             with self.assertRaises(LocalIdentityUnavailable):
                 read_local_identity(home)
+            with (
+                self.assertRaises(ConversationStorageError),
+                SQLiteConversationStorageProvider(database_path(home)).session(),
+            ):
+                self.fail("Schema-only storage must not expose an ordinary session.")
 
     def test_changed_graph_provenance_cannot_rebind_local_principal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

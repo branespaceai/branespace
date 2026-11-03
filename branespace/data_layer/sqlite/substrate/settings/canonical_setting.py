@@ -33,7 +33,9 @@ class EventBackedSettingStore:
             self._transactions._connection is not self._db or not self._db.in_transaction
         ):
             raise ValueError("canonical_setting_snapshot_required")
-        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db):
+        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(
+            self._db, transactions=self._transactions
+        ):
             setting = self._settings.get(**self._coordinate)
             row = self._db.execute(
                 "SELECT * FROM events WHERE event_type = ? "

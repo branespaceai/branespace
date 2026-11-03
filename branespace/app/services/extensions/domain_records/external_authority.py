@@ -197,13 +197,21 @@ def _inspect_external_domain_record_route(
     settings_revision: str | None,
     scope_resolver: ExternalDomainRecordScopeResolver,
 ) -> ExternalDomainRecordRouteInspection:
-    preseal = _preseal_external_domain_record_route(
+    storage = _external_record_storage(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
-        declaring_plugin_id=declaring_plugin_id,
-        authority_mode_id=authority_mode_id,
     )
+    with nullcontext(None) if storage is None else storage.snapshot() as session:
+        preseal = _preseal_external_domain_record_route(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            declaring_plugin_id=declaring_plugin_id,
+            authority_mode_id=authority_mode_id,
+            record_storage=storage,
+            storage_session=session,
+        )
     if not _required_secrets_present(preseal, vault=vault):
         raise _RouteInspectionFailure(
             "required_secret",

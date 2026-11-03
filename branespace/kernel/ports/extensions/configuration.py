@@ -13,7 +13,10 @@ from branespace.kernel.ports.extensions.plugin_settings import (
     PluginSettingsSchemaCurrentReader,
     PluginSettingsStore,
 )
-from branespace.kernel.ports.extensions.plugins import PluginLifecycleStore
+from branespace.kernel.ports.extensions.plugins import (
+    PluginLifecycleStore,
+    PluginRuntimeCatalogFacts,
+)
 from branespace.kernel.ports.extensions.preparation_changes import (
     ProfilePreparationChangeQuery,
     ProfilePreparationChangeReader,
@@ -68,6 +71,10 @@ class PluginConfigurationSession(ScopedTransactionManager, Protocol):
 
 
 class PluginConfigurationProvider(Protocol):
+    def runtime_catalog_facts(
+        self, *, expected_history: CoreHistoryAdmission | None = None
+    ) -> PluginRuntimeCatalogFacts: ...
+
     def preparation_reader(self) -> ProfilePreparationChangeReader: ...
 
     def session(

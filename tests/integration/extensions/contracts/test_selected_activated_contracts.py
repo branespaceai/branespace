@@ -116,10 +116,8 @@ class SelectedContractCatalog:
         before = self.events()
 
         class Unsettled:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    yield storage
+            def runtime_catalog_facts(self):
+                provider.runtime_catalog_facts()
                 raise RuntimeError("synthetic private native detail")
 
         result = self.read(storage_provider=Unsettled())
@@ -134,14 +132,20 @@ class SelectedContractCatalog:
         self.activate()
         provider = self.reopen()
 
+        original = type(provider).phase_session
+
         class Mixed:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with (
-                    provider.session(readonly=readonly) as storage,
-                    patch.object(storage.events, "_connection", object()),
-                ):
-                    yield storage
+            def runtime_catalog_facts(self):
+                with patch.object(type(provider), "phase_session", mixed):
+                    return provider.runtime_catalog_facts()
+
+        @contextmanager
+        def mixed(current, **kwargs):
+            with (
+                original(current, **kwargs) as owner,
+                patch.object(owner._session.events, "_connection", object()),
+            ):
+                yield owner
 
         result = self.read(storage_provider=Mixed())
         self.assertEqual(result.activated_plugins, ())
@@ -155,7 +159,7 @@ class SelectedContractCatalog:
             storage.transaction(),
             patch(
                 "branespace.app.services.extensions.management.activated_contracts.queries."
-                "plugin_configuration_storage",
+                "plugin_configuration_storage_scope",
                 side_effect=AssertionError("opened another session"),
             ),
         ):
@@ -190,8 +194,16 @@ class SQLiteContractCatalogTests(SelectedContractCatalog, unittest.TestCase):
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLContractCatalogTests(SelectedContractCatalog, unittest.TestCase):
-    setUp = inbox.PostgreSQLInboxTests.setUp
-    reopen = inbox.PostgreSQLInboxTests.reopen
+    def setUp(self):
+        inbox.PostgreSQLInboxTests.setUp(self)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.catalog_history = session.history.current()
+
+    def reopen(self):
+        provider = inbox.PostgreSQLInboxTests.reopen(self)
+        if hasattr(self, "catalog_history"):
+            provider = replace(provider, expected_history=self.catalog_history)
+        return provider
 
     def test_actual_activation_is_read_without_import_or_mutation(self):
         with patch("sqlite3.connect", side_effect=AssertionError("unselected SQLite")) as fallback:

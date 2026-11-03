@@ -295,6 +295,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
 
     if not _initialized_prefix_is_exact(
         app_home=app_home,
+        storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
         lifecycle=lifecycle,
         invocation_id=agent_run_invocation_id,
     ):
@@ -471,6 +472,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
         raise ValueError(_COORDINATOR_UNAVAILABLE_REASON)
     terminal = _write_memory_aware_success_terminal(
         app_home=app_home,
+        storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
         initiator=initiator,
         binding=binding,
         authority_scope=authority_scope,
@@ -879,6 +881,7 @@ def _close_failure_then_observe(
 ) -> _AgentRunMemoryAwareCoordinationResult:
     terminal = _write_memory_aware_failure_terminal(
         app_home=app_home,
+        storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
         initiator=initiator,
         binding=binding,
         authority_scope=authority_scope,
@@ -965,11 +968,14 @@ def _observe_known_terminal(
 def _initialized_prefix_is_exact(
     *,
     app_home: Path,
+    storage_provider,
     lifecycle: AgentRunLifecycle,
     invocation_id: str,
 ) -> bool:
     try:
-        facts = read_agent_run_facts(app_home=app_home, job_id=lifecycle.job_id)
+        facts = read_agent_run_facts(
+            app_home=app_home, job_id=lifecycle.job_id, storage_provider=storage_provider
+        )
         return agent_run_initialized_prefix_matches(
             facts,
             identity=lifecycle_identity(

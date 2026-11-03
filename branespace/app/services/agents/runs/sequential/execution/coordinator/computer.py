@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCeremony,
     SequentialComputerOperationApprovalOwnerIdentity,
@@ -64,8 +65,8 @@ from .preparation import (
 @dataclass(frozen=True, slots=True)
 class _SequentialComputerCoordinatorComposition:
     callback: SequentialAgentComputerCallback
-    operations: SequentialRunComputerExecutionStore
-    approvals: SequentialComputerOperationApprovalStore
+    operations: SequentialRunComputerExecutionStore | None
+    approvals: SequentialComputerOperationApprovalStore | None
     approval_presenter: SequentialComputerOperationApprovalPresenter | None
 
 
@@ -73,13 +74,13 @@ def _compose_sequential_computer_callback(
     *,
     prepared: _SequentialPreparedExecution,
     metadata: Mapping[str, Any],
-    transactions: RollbackVerifyingTransactionManager,
-    delegations: SequentialRunDelegationStore,
+    transactions: RollbackVerifyingTransactionManager | None = None,
+    delegations: SequentialRunDelegationStore | None = None,
     lifecycle: SequentialAgentMoveLifecycleOwner,
-    events: ConversationEventStore,
-    relations: RelationStore,
-    branes: BraneRegistryService,
-    storage: ConversationStorageSession,
+    events: ConversationEventStore | None = None,
+    relations: RelationStore | None = None,
+    branes: BraneRegistryService | None = None,
+    storage: ConversationStorageSession | RunStorage,
     expected_history: CoreHistoryAdmission | None = None,
     operator_interrupt_event: Event | None = None,
     operator_interrupt_resolution: (
@@ -102,18 +103,27 @@ def _compose_sequential_computer_callback(
     ):
         raise TypeError("sequential computer operator interrupt Event is invalid.")
 
-    if (
-        type(expected_history) is not CoreHistoryAdmission
-        or transactions is not storage.transactions
-        or delegations is not storage.sequential_delegations
-        or events is not storage.events
-        or relations is not storage.relations
-    ):
-        raise ValueError("selected computer callback participants are inconsistent.")
-    with storage.read_snapshot():
-        storage.history.require_current(expected_history)
-    operations = storage.sequential_computer_operations
-    approvals = storage.sequential_computer_approvals
+    logical = type(storage) is RunStorage
+    if logical:
+        if storage.history != expected_history or any(
+            value is not None for value in (transactions, delegations, events, relations, branes)
+        ):
+            raise ValueError("Logical computer composition cannot retain session participants.")
+        persistence = SequentialComputerCallbackPersistence(storage=storage)
+        operations = approvals = None
+    else:
+        if (
+            type(expected_history) is not CoreHistoryAdmission
+            or transactions is not storage.transactions
+            or delegations is not storage.sequential_delegations
+            or events is not storage.events
+            or relations is not storage.relations
+        ):
+            raise ValueError("selected computer callback participants are inconsistent.")
+        with storage.read_snapshot():
+            storage.history.require_current(expected_history)
+        operations = storage.sequential_computer_operations
+        approvals = storage.sequential_computer_approvals
     identity = _computer_identity(prepared, metadata)
     approval_identity = SequentialComputerOperationApprovalOwnerIdentity(
         invocation_id=identity.invocation_id,
@@ -140,7 +150,8 @@ def _compose_sequential_computer_callback(
         raise TypeError("sequential computer approval presenter is invalid.")
     approval_ceremony = SequentialComputerOperationApprovalCeremony(
         identity=approval_identity,
-        transactions=storage,
+        storage=storage if logical else None,
+        transactions=None if logical else storage,
         delegations=delegations,
         approvals=approvals,
         process_gates=prepared.computer_process_gates,
@@ -150,15 +161,13 @@ def _compose_sequential_computer_callback(
         ),
     )
 
-    def read_policy(scope: TransactionScope) -> ComputerDelegationPolicy:
-        storage.require_participants(scope)
-        storage.history.require_current(expected_history)
-        return storage.computer_delegation_policy.inspect().policy
+    if not logical:
+        def read_policy(scope: TransactionScope) -> ComputerDelegationPolicy:
+            storage.require_participants(scope)
+            storage.history.require_current(expected_history)
+            return storage.computer_delegation_policy.inspect().policy
 
-    callback = SequentialAgentComputerCallback(
-        identity=identity,
-        currentness=prepared.currentness,
-        persistence=SequentialComputerCallbackPersistence(
+        persistence = SequentialComputerCallbackPersistence(
             transactions=transactions,
             delegations=delegations,
             approvals=approvals,
@@ -170,7 +179,12 @@ def _compose_sequential_computer_callback(
                 relation_writer=branes,
                 relation_store=relations,
             ),
-        ),
+        )
+
+    callback = SequentialAgentComputerCallback(
+        identity=identity,
+        currentness=prepared.currentness,
+        persistence=persistence,
         lifecycle=lifecycle,
         process_gates=prepared.computer_process_gates,
         approval_ceremony=approval_ceremony,

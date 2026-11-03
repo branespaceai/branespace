@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from branespace.data_layer.domain_record_fields.current_set import decode_rows, require_owned_ids
 from branespace.kernel.domain.domain_records.projections import (
     _SHA256_DIGEST_PATTERN,
     DomainRecordCorpusAdvanced,
@@ -65,6 +66,10 @@ class SQLiteDomainRecordProjectionStore:
 
     def _row(self, row):
         self._require_owned(row["record_id"])
+        return self._decode_row(row)
+
+    @staticmethod
+    def _decode_row(row):
         return _row_from_sqlite(row)
 
     def _require_write(self):
@@ -291,6 +296,59 @@ class SQLiteDomainRecordProjectionStore:
     def list_page(
         self,
         *,
+        declaring_plugin_id,
+        record_type_id,
+        declaration_digest,
+        limit,
+        after_changed_event_sequence=None,
+        after_record_id=None,
+    ):
+        return tuple(
+            self._row(row)
+            for row in self._page_rows(
+                declaring_plugin_id=declaring_plugin_id,
+                record_type_id=record_type_id,
+                declaration_digest=declaration_digest,
+                limit=limit,
+                after_changed_event_sequence=after_changed_event_sequence,
+                after_record_id=after_record_id,
+            )
+        )
+
+    def read_page_evidence(self, request):
+        from branespace.data_layer.domain_record_fields.page import read_page
+
+        from .session import SQLiteDomainRecordFieldStore
+
+        fields = SQLiteDomainRecordFieldStore(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=self._principal_scope,
+        )
+        return read_page(self, request, engine="sqlite", fields=fields)
+
+    def read_set_evidence(self, request):
+        from branespace.data_layer.domain_record_fields.page import read_set
+
+        from .session import SQLiteDomainRecordFieldStore
+
+        fields = SQLiteDomainRecordFieldStore(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=self._principal_scope,
+        )
+        return read_set(self, request, engine="sqlite", fields=fields)
+
+    def get_many(self, selectors):
+        from branespace.data_layer.domain_record_fields.current_set import read_many
+
+        return read_many(self, selectors, engine="sqlite")
+
+    def _page_rows(
+        self,
+        *,
         declaring_plugin_id: str,
         record_type_id: str,
         declaration_digest: str,
@@ -328,7 +386,7 @@ class SQLiteDomainRecordProjectionStore:
             + " ORDER BY changed_event_sequence DESC, record_id ASC LIMIT ?",
             (*values, *self._private_values(), limit),
         ).fetchall()
-        return tuple(self._row(row) for row in rows)
+        return tuple(rows)
 
     def list_semantic_snapshot(
         self,
@@ -347,7 +405,7 @@ class SQLiteDomainRecordProjectionStore:
             + " LIMIT ?",
             (*self._private_values(), limit),
         ).fetchall()
-        return tuple(self._row(row) for row in rows)
+        return decode_rows(self, rows)
 
     def list_semantic_snapshot_for_plugin(
         self,
@@ -392,7 +450,7 @@ class SQLiteDomainRecordProjectionStore:
             + " LIMIT ?",
             (declaring_plugin_id, *declaration_values, *self._private_values(), limit),
         ).fetchall()
-        return tuple(self._row(row) for row in rows)
+        return decode_rows(self, rows)
 
     def count_active_records_for_declarations(
         self,
@@ -444,8 +502,10 @@ class SQLiteDomainRecordProjectionStore:
                     *self._private_values(),
                 ),
             )
-            for item in ids:
-                self._require_owned(item["record_id"])
+            try:
+                require_owned_ids(self, (item["record_id"] for item in ids))
+            finally:
+                ids.close()
 
         requested_rows = ", ".join("(?, ?, ?)" for _identity in normalized)
         requested_values = tuple(

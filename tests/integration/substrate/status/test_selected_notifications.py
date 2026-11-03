@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -125,6 +126,63 @@ class PostgreSQLCompletionTests(SelectedCompletionContract, unittest.TestCase):
 
 
 class SelectedInboxContract:
+    def test_pinned_corpus_and_notification_reads_require_history_and_cleanup(self):
+        from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
+        from branespace.app.services.agents.sessions.projections.corpus_revision import (
+            read_agent_session_corpus_revision_details,
+        )
+
+        provider = self.reopen()
+        with provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.current()
+
+        class UnconfirmedRelease:
+            @contextmanager
+            def phase_session(self, **kwargs):
+                with provider.phase_session(**kwargs) as owner:
+                    session = owner._session
+                    yield owner
+                session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+
+        for label, read, error in (
+            ("corpus", lambda owner, pin: read_agent_session_corpus_revision_details(
+                app_home=self.home, storage_provider=owner, expected_history=pin
+            ), AgentSessionUnavailable),
+            ("notifications", lambda owner, pin: AppNotificationCenterEndpoint(
+                app_home=self.home, storage_provider=owner, expected_history=pin
+            ).notifications(), NotificationCenterUnavailable),
+        ):
+            with self.subTest(owner=label):
+                self.assertIsNotNone(read(provider, history))
+                with self.assertRaises(error):
+                    read(provider, replace(
+                        history, identity=replace(history.identity, store_id=str(uuid4()))
+                    ))
+                with self.assertRaises(error):
+                    read(UnconfirmedRelease(), history)
+
+    def test_notification_active_callback_keeps_original_session_boundary(self):
+        from branespace.app.services.governance.notifications.storage import notification_session
+
+        provider = self.reopen()
+        with provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.current()
+        calls = []
+
+        class CallbackProvider:
+            session = provider.session
+
+            def phase_session(self, **kwargs):
+                raise AssertionError("A caller callback must keep its original storage boundary.")
+
+        with notification_session(
+            CallbackProvider(), readonly=True, expected_history=history,
+            require_active=lambda: calls.append("current"),
+        ) as (service, scope):
+            self.assertIsNone(scope)
+            self.assertEqual(service.list_page().items, ())
+        self.assertEqual(calls, ["current"] * 4)
+
     def test_absent_local_scope_closes_publication_and_background_reads(self):
         provider = self.reopen()
 
@@ -301,6 +359,119 @@ class SelectedInboxContract:
         self.assertEqual(self.events(), before)
         self.assertEqual(self.endpoint().notifications()["items"], [])
 
+    def test_bulk_attention_covers_older_pages_and_excludes_new_arrivals(self):
+        for index in range(52):
+            self.publish(f"batch-{index}")
+        cutoff = self.endpoint().notifications()["revision"]
+        later = self.publish("later")
+        first = self.endpoint().attention_batch(action="read", through_revision=cutoff)
+        self.assertEqual(first["changed_count"], 50)
+        self.assertEqual(first["unread_count"], 3)
+        self.assertIsNotNone(first["next_cursor"])
+        events = self.events()
+        replay = self.endpoint().attention_batch(action="read", through_revision=cutoff)
+        self.assertEqual(replay["changed_count"], 0)
+        self.assertEqual(replay["next_cursor"], first["next_cursor"])
+        self.assertEqual(self.events(), events)
+        last = self.endpoint().attention_batch(
+            action="read", through_revision=cutoff, before=first["next_cursor"]
+        )
+        self.assertEqual(last["changed_count"], 2)
+        self.assertEqual(last["unread_count"], 1)
+        self.assertIsNone(last["next_cursor"])
+        before = None
+        dismissed = 0
+        while True:
+            batch = self.endpoint().attention_batch(
+                action="dismiss", through_revision=cutoff, before=before
+            )
+            dismissed += batch["changed_count"]
+            before = batch["next_cursor"]
+            if before is None:
+                break
+        self.assertEqual(dismissed, 52)
+        page = self.endpoint().notifications()
+        self.assertEqual([row["notification_id"] for row in page["items"]], [later.notification_id])
+        self.assertEqual(page["unread_count"], 1)
+        history = self.endpoint().notifications(limit=100, include_dismissed=True)
+        self.assertEqual(sum(row["dismissed_at"] is not None for row in history["items"]), 52)
+        self.assertEqual(
+            self.endpoint().attention_batch(action="read", through_revision=0)["changed_count"], 0
+        )
+
+    def test_attention_filters_apply_before_pagination_without_changing_global_count(self):
+        notices = [self.publish(f"filtered-{index}") for index in range(5)]
+        endpoint = self.endpoint()
+        for index in (1, 2):
+            endpoint.attention(notification_id=notices[index].notification_id, action="dismiss")
+        endpoint.attention(notification_id=notices[4].notification_id, action="read")
+        events = self.events()
+        for attention_filter, indices in (("dismissed", (2, 1)), ("unread", (3, 0))):
+            with self.subTest(attention_filter=attention_filter):
+                first = endpoint.notifications(limit=1, attention_filter=attention_filter)
+                self.assertEqual(
+                    first["items"][0]["notification_id"], notices[indices[0]].notification_id
+                )
+                self.assertEqual(first["unread_count"], 2)
+                self.assertIsNotNone(first["next_cursor"])
+                second = endpoint.notifications(
+                    limit=1,
+                    before=first["next_cursor"],
+                    attention_filter=attention_filter,
+                    include_dismissed=True,
+                )
+                self.assertEqual(
+                    second["items"][0]["notification_id"], notices[indices[1]].notification_id
+                )
+                self.assertIsNone(second["next_cursor"])
+        self.assertEqual(self.events(), events)
+
+    def test_failed_bulk_attention_rolls_back_the_entire_batch(self):
+        for index in range(3):
+            self.publish(f"batch-{index}")
+        cutoff = self.endpoint().notifications()["revision"]
+        provider, before = self.reopen(), self.events()
+
+        class BrokenProjection:
+            @contextmanager
+            def session(self, *, readonly=False):
+                with provider.session(readonly=readonly) as storage:
+                    put, calls = storage.notifications.put, 0
+
+                    def fail_second(*args, **kwargs):
+                        nonlocal calls
+                        calls += 1
+                        if calls == 2:
+                            raise ValueError("private storage failure")
+                        return put(*args, **kwargs)
+
+                    with patch.object(storage.notifications, "put", fail_second):
+                        yield storage
+
+        with self.assertRaises(NotificationCenterUnavailable):
+            AppNotificationCenterEndpoint(
+                app_home=self.home, storage_provider=BrokenProjection()
+            ).attention_batch(action="read", through_revision=cutoff)
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.endpoint().notifications()["unread_count"], 3)
+
+    def test_bulk_attention_rejects_invalid_cutoffs_without_writes(self):
+        from branespace.surfaces.http.features.notifications.contracts import (
+            NotificationCenterInvalidRequest,
+        )
+
+        self.publish()
+        cutoff, before = self.endpoint().notifications()["revision"], self.events()
+        for options in (
+            {"action": [], "through_revision": cutoff},
+            {"action": "read", "through_revision": cutoff + 1},
+            {"action": "read", "through_revision": True},
+            {"action": "read", "through_revision": cutoff, "before": str(cutoff + 1)},
+        ):
+            with self.subTest(options=options), self.assertRaises(NotificationCenterInvalidRequest):
+                self.endpoint().attention_batch(**options)
+        self.assertEqual(self.events(), before)
+
     def test_lost_acknowledgement_retains_one_notice_without_replaying_owner(self):
         provider = self.reopen()
 
@@ -419,7 +590,75 @@ class SQLiteInboxTests(SelectedInboxContract, unittest.TestCase):
         self.initialize()
 
     def reopen(self):
-        return select_core_storage(self.home).conversation_storage()
+        return self.enterContext(select_core_storage(self.home)).conversation_storage()
+
+    def test_batch_validates_one_page_and_final_state_for_both_attention_commands(self):
+        from branespace.app.services.governance.notifications.storage import notification_session
+        from branespace.data_layer.sqlite.substrate.notifications.repository import (
+            SQLiteNotificationRepository,
+        )
+        from branespace.kernel.domain.substrate.notifications import NotificationDraft
+
+        with notification_session(self.provider) as (service, scope):
+            for index in range(51):
+                service.publish(
+                    NotificationDraft(
+                        source_kind="kernel",
+                        source_id="test.owner",
+                        source_key=f"batch-{index}",
+                        title="Completed",
+                        body="Inspect existing work.",
+                    ),
+                    scope=scope,
+                )
+        endpoint = AppNotificationCenterEndpoint(app_home=self.home, storage_provider=self.provider)
+        cutoff = endpoint.notifications()["revision"]
+        original = SQLiteNotificationRepository.require_ready
+        for action in ("read", "dismiss"):
+            with (
+                self.subTest(action=action),
+                patch.object(
+                    SQLiteNotificationRepository,
+                    "require_ready",
+                    autospec=True,
+                    side_effect=original,
+                ) as readiness,
+            ):
+                result = endpoint.attention_batch(action=action, through_revision=cutoff)
+                self.assertEqual(result["changed_count"], 50)
+                self.assertIsNotNone(result["next_cursor"])
+                self.assertEqual(readiness.call_count, 2)
+        remaining = endpoint.notifications()
+        self.assertEqual(len(remaining["items"]), 1)
+        self.assertEqual(remaining["unread_count"], 1)
+
+    def test_final_batch_projection_validation_failure_rolls_back_all_changes(self):
+        from branespace.data_layer.sqlite.substrate.notifications.repository import (
+            SQLiteNotificationRepository,
+        )
+        from branespace.kernel.domain.substrate.notifications import NotificationsUnavailable
+
+        self.publish("final-check")
+        endpoint = AppNotificationCenterEndpoint(app_home=self.home, storage_provider=self.provider)
+        cutoff, before = endpoint.notifications()["revision"], self.events()
+        original = SQLiteNotificationRepository.require_ready
+        calls = 0
+
+        def validate(repository):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise NotificationsUnavailable("injected final projection failure")
+            return original(repository)
+
+        with (
+            patch.object(SQLiteNotificationRepository, "require_ready", validate),
+            self.assertRaises(NotificationCenterUnavailable),
+        ):
+            endpoint.attention_batch(action="read", through_revision=cutoff)
+        self.assertEqual(calls, 2)
+        self.assertEqual(self.events(), before)
+        self.assertEqual(endpoint.notifications()["unread_count"], 1)
 
 
 @unittest.skipUnless(

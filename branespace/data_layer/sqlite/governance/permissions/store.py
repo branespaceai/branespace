@@ -33,8 +33,9 @@ PERMISSION_GRANT_INVALID_REASON = "permission grant registry contains invalid da
 
 
 class SQLitePermissionGrantStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def grant(
         self,

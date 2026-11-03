@@ -17,6 +17,7 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
 )
 from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
@@ -38,6 +39,7 @@ from ..sources.routes import SealedRelevanceRoute
 RELEVANCE_AUTHORIZATION_ACTOR_ID = "local.node.operator"
 SPATIAL_RELEVANCE_CALLER_PLUGIN_ID = "ai.branespace.shell.spatial"
 SPATIAL_RELEVANCE_PURPOSE_ID = "spatial.conversation.relevance.v1"
+RelevanceGrantState = tuple[ScopedPermissionGrantRecord | None, int | None]
 
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 
@@ -201,7 +203,8 @@ class RelevanceAuthorizationCeremony:
         self,
         *,
         inspector: RelevanceAuthorizationInspector,
-        change_authority: Callable[[RelevanceQueryAuthorityScope, bool], None],
+        change_authority: Callable[..., RelevanceGrantState | None],
+        read_grant_state: Callable[[ScopedPermissionGrant], RelevanceGrantState] | None = None,
     ) -> None:
         if not callable(getattr(inspector, "inspect_authorization", None)):
             raise TypeError("relevance authorization inspector is unavailable")
@@ -209,6 +212,16 @@ class RelevanceAuthorizationCeremony:
         if not callable(change_authority):
             raise TypeError("relevance authorization mutation is unavailable")
         self._apply_change = change_authority
+        self._read_grant_state = read_grant_state
+
+    def read_grant_state(self, grant: ScopedPermissionGrant) -> RelevanceGrantState:
+        """Read the exact canonical occurrence without granting or querying content."""
+        if self._read_grant_state is None or type(grant) is not ScopedPermissionGrant:
+            raise RelevanceAuthorizationCeremonyUnavailable("Grant review is unavailable.")
+        try:
+            return self._read_grant_state(grant)
+        except Exception as exc:
+            raise RelevanceAuthorizationCeremonyUnavailable("Grant review is unavailable.") from exc
 
     def inspect(
         self,
@@ -242,7 +255,13 @@ class RelevanceAuthorizationCeremony:
         authority_scope_digest: str,
         authorize_exact_scope: bool,
         caller_coordinate: str,
-    ) -> RelevanceAuthorizationInspection:
+        expected_grant_state: RelevanceGrantState | None = None,
+        return_grant_state: bool = False,
+        require_review_current: Callable[[], None] | None = None,
+    ) -> (
+        RelevanceAuthorizationInspection
+        | tuple[RelevanceAuthorizationInspection, RelevanceGrantState]
+    ):
         if authorize_exact_scope is not True:
             raise RelevanceAuthorizationCeremonyRejected(
                 "Exact relevance-query authority was not authorized."
@@ -273,9 +292,20 @@ class RelevanceAuthorizationCeremony:
             raise RelevanceAuthorizationCeremonyConflict(
                 "The selected relevance authority scope is no longer current."
             )
-        if route.state is RelevanceAuthorizationRouteState.PERMISSION_NEEDED:
-            self._change(scope, active=True)
-        return self._require_postcondition(
+        applied_state = None
+        if (
+            route.state is RelevanceAuthorizationRouteState.PERMISSION_NEEDED
+            or expected_grant_state is not None
+            or return_grant_state
+            or require_review_current is not None
+        ):
+            applied_state = self._change(
+                scope,
+                active=True,
+                expected_grant_state=expected_grant_state,
+                require_review_current=require_review_current,
+            )
+        after = self._require_postcondition(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
             source_plugin_id=source_plugin_id,
@@ -283,6 +313,13 @@ class RelevanceAuthorizationCeremony:
             expected_state=RelevanceAuthorizationRouteState.AUTHORIZED,
             caller_coordinate=caller_coordinate,
         )
+        if return_grant_state:
+            if applied_state is None:
+                raise RelevanceAuthorizationCeremonyUnavailable(
+                    "Relevance grant occurrence could not be verified."
+                )
+            return after, applied_state
+        return after
 
     def revoke(
         self,
@@ -333,9 +370,21 @@ class RelevanceAuthorizationCeremony:
             caller_coordinate=caller_coordinate,
         )
 
-    def _change(self, scope: RelevanceQueryAuthorityScope, *, active: bool) -> None:
+    def _change(
+        self,
+        scope: RelevanceQueryAuthorityScope,
+        *,
+        active: bool,
+        expected_grant_state: RelevanceGrantState | None = None,
+        require_review_current: Callable[[], None] | None = None,
+    ) -> RelevanceGrantState | None:
         try:
-            self._apply_change(scope, active)
+            guards = {}
+            if expected_grant_state is not None:
+                guards["expected_grant_state"] = expected_grant_state
+            if require_review_current is not None:
+                guards["require_review_current"] = require_review_current
+            return self._apply_change(scope, active, **guards)
         except RelevanceAuthorizationCeremonyError:
             raise
         except Exception as exc:

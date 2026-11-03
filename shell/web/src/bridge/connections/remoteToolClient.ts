@@ -6,6 +6,7 @@ import {
 } from "../../contracts/connections/remoteTools";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
+import { createRemoteCatalogLoading } from "./remoteCatalogLoading";
 import {
   invalidRemoteResponse, matchRemoteTarget, parseRemoteCatalogAccess,
   parseRemoteCatalogLatest, parseRemoteCatalogMutation, parseRemoteCatalogOperation,
@@ -39,14 +40,19 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
   ): Promise<T> {
     let request: ReturnType<typeof prepare>;
     try { request = prepare(); } catch { throw new RemoteToolMutationError("refused"); }
+    const errorDetails: Record<number, readonly string[]> = {
+      409: ["remote_source_oauth_runtime_unavailable", ...(catalogDiscovery ? ["remote_catalog_review_expired_after_refresh"] : [])],
+    };
+    if (catalogDiscovery) errorDetails[503] = ["remote_catalog_oauth_recovery_required"];
     try {
       return parse(await client[method](request.path, {
         body: request.body, signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
-        errorDetails: { 409: ["remote_source_oauth_runtime_unavailable",
-          ...(catalogDiscovery ? ["remote_catalog_review_expired_after_refresh"] : [])] },
+        errorDetails,
       }));
     } catch (error) {
       if (error instanceof ApiClientError && error.kind === "http") {
+        if (catalogDiscovery && error.status === 503 && error.detailCode === "remote_catalog_oauth_recovery_required")
+          throw new RemoteToolMutationError("outcome_unknown", "oauth_recovery_required");
         if (catalogDiscovery && error.status === 409 && error.detailCode === "remote_catalog_review_expired_after_refresh")
           throw new RemoteToolMutationError("conflict", "review_expired_after_refresh");
         if (error.status === 409 && error.detailCode === "remote_source_oauth_runtime_unavailable") {
@@ -114,7 +120,7 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
     }
   }
 
-  return Object.freeze({
+  const operations = {
     async listRemoteSources(options: Options<"listRemoteSources"> = {}) {
       const limit = remoteInteger(options.limit ?? 50, 1, 100);
       const after = options.afterSourceId === undefined ? undefined : remoteSourceIdentity(options.afterSourceId);
@@ -214,7 +220,8 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
         return result;
       });
     },
-  });
+  };
+  return Object.freeze({ ...operations, ...createRemoteCatalogLoading(operations) });
 }
 
 function sourcePath(sourceId: string): string {

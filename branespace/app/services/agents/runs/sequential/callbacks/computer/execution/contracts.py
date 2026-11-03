@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import RFC_4122, UUID
@@ -270,16 +271,31 @@ class SequentialComputerMoveLifecycle(Protocol):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class SequentialComputerCallbackPersistence:
-    """Same-transaction participants retained by the computer facts adapter."""
+    """Logical Run owner, or explicit legacy participants during caller migration."""
 
-    transactions: RollbackVerifyingTransactionManager = field(repr=False)
-    delegations: SequentialRunDelegationStore = field(repr=False)
-    approvals: SequentialComputerOperationApprovalStore = field(repr=False)
-    operations: SequentialRunComputerExecutionStore = field(repr=False)
-    ledger: SequentialComputerFactsLedger = field(repr=False)
-    read_policy: Callable[[TransactionScope], ComputerDelegationPolicy] = field(repr=False)
+    transactions: RollbackVerifyingTransactionManager = field(default=None, repr=False)
+    delegations: SequentialRunDelegationStore = field(default=None, repr=False)
+    approvals: SequentialComputerOperationApprovalStore = field(default=None, repr=False)
+    operations: SequentialRunComputerExecutionStore = field(default=None, repr=False)
+    ledger: SequentialComputerFactsLedger = field(default=None, repr=False)
+    read_policy: Callable[[TransactionScope], ComputerDelegationPolicy] = field(default=None, repr=False)
+
+    storage: object = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        if self.storage is not None:
+            from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+                RunStorage,
+            )
+
+            if type(self.storage) is not RunStorage or any(
+                value is not None for value in (
+                    self.transactions, self.delegations, self.approvals,
+                    self.operations, self.ledger, self.read_policy,
+                )
+            ):
+                raise TypeError("Logical computer persistence cannot retain session participants.")
+            return
         if not callable(self.read_policy):
             raise TypeError("sequential computer policy reader is incomplete.")
         required = (
@@ -300,6 +316,66 @@ class SequentialComputerCallbackPersistence:
         )
         if any(not callable(getattr(owner, name, None)) for owner, name in required):
             raise TypeError("sequential computer callback persistence is incomplete.")
+
+
+    def for_phase(self, storage_phase, *, scope=None):
+        if self.storage is None:
+            if storage_phase is not None:
+                raise ValueError("Legacy computer persistence has no logical phase.")
+            return self
+        from branespace.kernel.services.branes.service import BraneRegistryService
+
+        from .ledger import SequentialComputerFactLedgerAdapter
+
+        self.storage.require_phase(storage_phase, scope=scope)
+        session = storage_phase.session
+        registry = BraneRegistryService(
+            branes=session.branes, relations=session.relations,
+            events=session.events, transactions=session.transactions,
+        )
+
+        def read_policy(current_scope):
+            self.storage.require_phase(storage_phase, scope=current_scope)
+            return session.computer_delegation_policy.inspect().policy
+
+        return SequentialComputerCallbackPersistence(
+            transactions=session.transactions, delegations=session.sequential_delegations,
+            approvals=session.sequential_computer_approvals,
+            operations=session.sequential_computer_operations,
+            ledger=SequentialComputerFactLedgerAdapter(
+                transactions=session.transactions, events=session.events,
+                relation_writer=registry, relation_store=session.relations,
+            ), read_policy=read_policy,
+        )
+
+    @contextmanager
+    def read(self, operation):
+        if self.storage is None:
+            yield self
+            return
+        with self.storage.read(operation) as phase:
+            yield self.for_phase(phase)
+
+    @contextmanager
+    def write(self, operation):
+        if self.storage is None:
+            from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+                runtime_currentness_transaction,
+            )
+
+            with runtime_currentness_transaction(self.transactions) as scope:
+                yield None, scope, self
+            return
+        with self.storage.write(operation) as phase:
+            yield phase, phase.scope, self.for_phase(phase, scope=phase.scope)
+
+    def require_rolled_back(self, phase, scope):
+        if self.storage is None:
+            self.transactions.require_rolled_back(scope)
+        elif phase is None:
+            raise ValueError("Computer write has no rollback receipt.")
+        else:
+            phase.require_rolled_back()
 
 
 def computer_move_metadata(

@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -21,6 +22,8 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     validate_plugin_settings_document,
 )
 from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE, RUNTIME_EVENT_SOURCE
+from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.extensions.plugin_settings.service import PluginSettingsService
 from tests.integration.relevance.custody.test_selected_projection_coordination import (
     SelectedProjectionContract,
@@ -273,7 +276,45 @@ class SelectedSettingsHistoryContract:
         record, _, old = self.prepare()
         with self.storage.session() as session:
             current = self.save(session)
-        owner = RelevanceProjectionStorage(self.home, storage_provider=self.storage)
+        snapshots = []
+
+        @contextmanager
+        def selected_session(*, readonly=False):
+            self.assertTrue(readonly)
+            with self.storage.session(readonly=readonly) as session:
+                snapshot = session.read_snapshot
+
+                @contextmanager
+                def counted_snapshot():
+                    snapshots.append(True)
+                    with snapshot():
+                        yield
+
+                with patch.object(session, "read_snapshot", counted_snapshot):
+                    yield session
+
+        @contextmanager
+        def selected_phase(*, readonly=False, expected_history=None):
+            self.assertTrue(readonly)
+            with self.storage.phase_session(
+                readonly=readonly, expected_history=expected_history
+            ) as owner:
+
+                @contextmanager
+                def counted_snapshot():
+                    snapshots.append(True)
+                    with owner.admitted_read() as selected:
+                        yield selected
+
+                yield SimpleNamespace(admitted_read=counted_snapshot)
+
+        owner = RelevanceProjectionStorage(
+            self.home,
+            storage_provider=SimpleNamespace(
+                session=selected_session, phase_session=selected_phase
+            ),
+        )
+        self.assertEqual(len(snapshots), 1)
         source = replace(
             source_fixture(),
             source_plugin_id=PLUGIN,
@@ -283,11 +324,47 @@ class SelectedSettingsHistoryContract:
         selected = SimpleNamespace(
             settings_revision=current.revision, mode=SimpleNamespace(id="local")
         )
-        with owner.open(readonly=True) as storage, storage.snapshot():
+        with owner.read() as storage:
             revision = compatibility._historical_settings_revision(
                 self.home, source, selected, source, record, storage=storage
             )
         self.assertEqual(revision, old.revision)
+        self.assertEqual(len(snapshots), 2)
+
+    def test_application_read_failure_releases_snapshot_and_next_read_is_fresh(self):
+        with self.storage.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        with self.storage.session() as session:
+            old = self.save(session)
+        owner = RelevanceProjectionStorage(self.home, storage_provider=self.storage)
+        failure = RuntimeError("synthetic read failure")
+        with self.assertRaises(RuntimeError) as observed, owner.read() as storage:
+            self.assertEqual(storage.source.session.settings.get(plugin_id=PLUGIN), old)
+            raise failure
+        self.assertIs(observed.exception, failure)
+        with self.storage.session() as session:
+            updated = self.save(session, "remote")
+        with owner.read() as storage:
+            self.assertEqual(storage.source.session.settings.get(plugin_id=PLUGIN), updated)
+
+    def test_application_read_rejects_foreign_captured_history_and_personal_owner(self):
+        with self.storage.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        owner = RelevanceProjectionStorage(self.home, storage_provider=self.storage)
+        foreign_history = replace(
+            owner.history, identity=replace(owner.history.identity, store_id=str(uuid4()))
+        )
+        for field, value in (
+            ("_history", foreign_history),
+            ("_principal", PrincipalScope(str(uuid4()), str(uuid4()))),
+        ):
+            with (
+                self.subTest(field=field),
+                patch.object(owner, field, value),
+                self.assertRaises(CoreStorageUnavailable),
+                owner.read(),
+            ):
+                self.fail("Foreign source ownership reached the read body")
 
 
 class SQLiteSelectedSettingsHistoryTests(SelectedSettingsHistoryContract, unittest.TestCase):

@@ -21,7 +21,9 @@ from branespace.app.services.models.provider_options import (
 )
 
 
-def run_model_provider_options_list(args: argparse.Namespace) -> int:
+def run_model_provider_options_list(
+    args: argparse.Namespace, *, storage_provider=None, native_stats_repository=None
+) -> int:
     try:
         max_options = parse_positive_cli_int(
             "max-options",
@@ -30,6 +32,8 @@ def run_model_provider_options_list(args: argparse.Namespace) -> int:
         )
         result = list_model_provider_options_from_local_operator(
             home=args.home,
+            storage_provider=storage_provider,
+            native_stats_repository=native_stats_repository,
             plugin_source_roots=plugin_source_roots_from_args(args),
             provider_id=args.provider_id,
             max_options=max_options,
@@ -42,7 +46,9 @@ def run_model_provider_options_list(args: argparse.Namespace) -> int:
     return 0 if result.state == "ready" else 1
 
 
-def run_model_provider_account_catalog_list(args: argparse.Namespace) -> int:
+def run_model_provider_account_catalog_list(
+    args: argparse.Namespace, *, storage_provider=None, native_stats_repository=None
+) -> int:
     try:
         max_models = parse_positive_cli_int(
             "max-models",
@@ -51,6 +57,8 @@ def run_model_provider_account_catalog_list(args: argparse.Namespace) -> int:
         )
         result = list_model_provider_account_catalog_from_local_operator(
             home=args.home,
+            storage_provider=storage_provider,
+            native_stats_repository=native_stats_repository,
             plugin_source_roots=plugin_source_roots_from_args(args),
             provider_id=args.provider_id,
             max_models=max_models,

@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import close_selected_storage
 from branespace.app.services.agents.tools.native.provider_options import (
     list_available_agent_tool_provider_options,
 )
@@ -38,6 +39,7 @@ from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_ID,
 )
 from branespace.surfaces.http.features.onboarding.contracts import (
+    NativeToolCandidatePageProjection,
     NativeToolCandidateProjection,
     NativeToolCheckProjection,
     NativeToolOptionProjection,
@@ -69,6 +71,8 @@ class AppOnboardingReader:
     ) -> None:
         if storage_provider is not None and storage_context is not None:
             raise ValueError("onboarding storage sources are mutually exclusive")
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._owns_storage_context = storage_context is None
         self._storage = (
             select_onboarding_storage(app_home, storage_provider)
             if storage_context is None
@@ -76,11 +80,44 @@ class AppOnboardingReader:
         )
         self._storage_provider = self._storage.provider
         self._app_home = app_home
-        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
         self._mounted_runtime = mounted_runtime
+        from branespace.app.services.models.runtime_setup.service import RuntimeSetupService
 
-    def query_native_tool_options(self) -> tuple[NativeToolCandidateProjection, ...]:
+        try:
+            self._runtime_setup = RuntimeSetupService(
+                home=app_home,
+                source_roots=self._plugin_source_roots,
+                storage_provider=self._storage_provider,
+                mounted_runtime=mounted_runtime,
+            )
+        except BaseException as error:
+            close_selected_storage(self, error=error)
+            raise
+
+    def close(self):
+        if self._owns_storage_context:
+            self._storage.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        close_selected_storage(self, error=error)
+
+    def runtime_setup_status(self):
+        return self._runtime_setup.status()
+
+    def runtime_setup_plan(self, **request):
+        return self._runtime_setup.plan(**request)
+
+    def runtime_setup_approve(self, **request):
+        return self._runtime_setup.approve(**request)
+
+    def runtime_setup_cancel(self, **request):
+        return self._runtime_setup.cancel(**request)
+
+    def query_native_tool_options(self, *, cursor=None) -> NativeToolCandidatePageProjection:
         from branespace.app.services.agents.tools.native.discovery import (
             discover_native_tool_options,
         )
@@ -88,14 +125,17 @@ class AppOnboardingReader:
         self._require_native_tool_storage()
         if self._mounted_runtime is None:
             raise OnboardingReaderUnavailable
-        return tuple(
-            NativeToolCandidateProjection(**asdict(item))
-            for item in discover_native_tool_options(
-                storage_provider=self._storage_provider,
-                app_home=self._app_home,
-                source_roots=self._plugin_source_roots,
-                mounted_runtime=self._mounted_runtime,
-            )
+        page = discover_native_tool_options(
+            storage_provider=self._storage_provider,
+            app_home=self._app_home,
+            source_roots=self._plugin_source_roots,
+            mounted_runtime=self._mounted_runtime,
+            cursor=cursor,
+        )
+        return NativeToolCandidatePageProjection(
+            options=tuple(NativeToolCandidateProjection(**asdict(item)) for item in page.options),
+            catalog_digest=page.catalog_digest,
+            next_cursor=page.next_cursor,
         )
 
     def check_native_tool_compatibility(self, **request) -> NativeToolCheckProjection:

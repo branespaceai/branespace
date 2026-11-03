@@ -24,7 +24,14 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
-from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.postgresql.transactions.unit_of_work import (
+    PostgreSQLUnitOfWork,
+    postgresql_read_snapshot,
+)
+from branespace.data_layer.transactions.schema_maintenance import (
+    begin_profile_change,
+    complete_profile_change,
+)
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.services.branes.service import BraneRegistryService
@@ -224,10 +231,25 @@ def prepare_under_custody(connection, runtime, request, require_current):
     try:
         with transactions.transaction() as scope:
             require_current()
+            profile_change = begin_profile_change(connection, "postgresql")
             journal.enter(plan, scope)
         with transactions.transaction():
             require_current()
             receipt = journal.materialize(plan)
+        # Retain maintenance exclusion while the actual runtime principal checks
+        # its committed view. A failed/unknown DDL or grant outcome stays non-ready.
+        with open_connection(runtime, readonly=True) as runtime_connection:
+            runtime_transactions = PostgreSQLUnitOfWork(runtime_connection)
+            with postgresql_read_snapshot(runtime_connection):
+                runtime_receipt = SchemaCatalog(
+                    runtime_connection, runtime_transactions
+                ).require_prepared(request)
+                require(runtime_receipt == receipt)
+        with transactions.transaction() as scope:
+            require_current()
+            complete_profile_change(
+                connection, "postgresql", profile_change, transactions=transactions, scope=scope
+            )
         return receipt
     except Error as exc:
         raise RecordSchemaUnavailable("Native record preparation is unavailable.") from exc
@@ -259,7 +281,45 @@ class PostgreSQLRecordSchemaMaintenance:
         self.operator, self.runtime, self.revision = operator, runtime, revision
         self.history = expected_history
 
-    def prepare(self, request):
+    def _preparation_inputs(self, connection, plugin_id):
+        from branespace.data_layer.postgresql.agents.composition.session import (
+            PostgreSQLConversationSession,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+
+        history = require_session_admission(
+            connection,
+            expected_store_id=self.revision.identity.store_id,
+            expected_revision=self.revision,
+            expected_history=self.history,
+        )
+        session = PostgreSQLConversationSession(
+            connection,
+            self.revision.identity.store_id,
+            expected_revision=self.revision,
+            expected_history=history,
+        )
+        return RecordSchemaPreparationInputs(
+            plugin_id,
+            self.revision,
+            history,
+            session.lifecycle.get(plugin_id),
+            session.plugin_activity.has_pending_agent_activity(),
+        )
+
+    def inspect_preparation_inputs(self, plugin_id):
+        from branespace.kernel.domain.extensions.plugins import validate_lifecycle_identifier
+
+        validate_lifecycle_identifier("plugin_id", plugin_id)
+        with (
+            open_connection(self.operator, readonly=True) as connection,
+            _initialization_lock(connection, self.operator.namespace),
+            postgresql_read_snapshot(connection),
+        ):
+            _require_personal_namespace(connection)
+            return self._preparation_inputs(connection, plugin_id)
+
+    def prepare(self, request, *, expected_inputs=None):
         with (
             open_connection(self.operator) as connection,
             _initialization_lock(connection, self.operator.namespace),
@@ -273,5 +333,15 @@ class PostgreSQLRecordSchemaMaintenance:
                     expected_revision=self.revision,
                     expected_history=self.history,
                 )
+                if expected_inputs is not None:
+                    from branespace.kernel.domain.domain_records.storage import (
+                        RecordSchemaPreparationInputs,
+                    )
+
+                    require(
+                        type(expected_inputs) is RecordSchemaPreparationInputs
+                        and self._preparation_inputs(connection, request.plugin_id)
+                        == expected_inputs
+                    )
 
             return prepare_under_custody(connection, self.runtime, request, require_current)

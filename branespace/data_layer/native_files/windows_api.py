@@ -19,7 +19,7 @@ _PTR = c.c_void_p
 _READ_WRITE = 0x12019F
 _READ = 0x120089
 _DIRECTORY_READ = 0x1200A9
-_READ_ATTRIBUTES = 0x100080
+_READ_METADATA = 0x120080  # READ_CONTROL | SYNCHRONIZE | FILE_READ_ATTRIBUTES
 _REPARSE = 0x400
 _DIRECTORY = 0x10
 _ERROR = "Windows database-file filesystem operation failed closed."
@@ -218,7 +218,7 @@ class WindowsDatabaseApi:
         if directory:
             access |= 0x20
         if metadata_only:
-            access = _READ_ATTRIBUTES
+            access = _READ_METADATA
         if delete_access:
             access |= 0x10000
         sharing = 3 if directory or writable or create or metadata_only or share_write else 1

@@ -30,23 +30,43 @@ def get_promoted_source_generation(
     provider_id: str,
     provider_plugin_id: str,
 ) -> RelevanceHostProjectionCoordinationRecord | None:
-    row = connection.execute(
+    query, parameters = promoted_source_query(
+        source_authority_id=source_authority_id,
+        source_corpus_id=source_corpus_id,
+        source_plugin_id=source_plugin_id,
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+    )
+    row = connection.execute(query, parameters).fetchone()
+    return None if row is None else record_from_row(row)
+
+
+def promoted_source_query(
+    *,
+    source_authority_id,
+    source_corpus_id,
+    source_plugin_id,
+    provider_id,
+    provider_plugin_id,
+):
+    """The original finite source selector, also composable by a closed owner."""
+    return (
         f"""
-        SELECT {COLUMNS}
-        FROM relevance_host_projection_coordination
-        WHERE source_authority_id = %s
-            AND source_corpus_id = %s
-            AND (authorization_json::jsonb->>'source_plugin_id' COLLATE "C") = %s
-            AND provider_id = %s
-            AND provider_plugin_id = %s
-            AND lifecycle_state = 'promoted'
-            AND NOT EXISTS (
-                SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
-                WHERE abandoned.job_id = relevance_host_projection_coordination.job_id
-            )
-        ORDER BY target_generation DESC
-        LIMIT 1
-        """,
+                SELECT {COLUMNS}
+                FROM relevance_host_projection_coordination
+                WHERE source_authority_id = %s
+                    AND source_corpus_id = %s
+                    AND (authorization_json::jsonb #>> '{{source_plugin_id}}' COLLATE "C") = %s
+                    AND provider_id = %s
+                    AND provider_plugin_id = %s
+                    AND lifecycle_state = 'promoted'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM relevance_host_projection_abandonments AS abandoned
+                        WHERE abandoned.job_id = relevance_host_projection_coordination.job_id
+                    )
+                ORDER BY target_generation DESC
+                LIMIT 1
+                """,
         tuple(
             _text(field, value)
             for field, value in zip(
@@ -61,8 +81,7 @@ def get_promoted_source_generation(
                 strict=True,
             )
         ),
-    ).fetchone()
-    return None if row is None else record_from_row(row)
+    )
 
 
 def require_matching_base(

@@ -19,8 +19,15 @@ from tests.support.agents.sequential.selected_runtime import (
 
 
 class FirstPartyBasicContextTests(SelectedStandardAgentFixture, unittest.TestCase):
-    setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
     reopen = native.SQLiteConversationStorageTests.reopen
+
+    def setUp(self):
+        from branespace.app.runtime.storage.selection import select_core_storage
+
+        runtime_fixture.SQLiteRuntimeStorageTests.setUp(self)
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.provider = selected.conversation_storage()
 
     def run_conversation(self, *, summary_stop_reason="stop", context_window=32768, outputs=None):
         model = _ExecutionModel()

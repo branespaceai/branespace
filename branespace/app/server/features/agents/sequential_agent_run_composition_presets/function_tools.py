@@ -12,6 +12,7 @@ from branespace.app.services.agents.sequential_presets.dtos import (
 )
 from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetConflict,
+    FunctionToolPresetConnectionReviewRequired,
     FunctionToolPresetError,
     FunctionToolPresetNotFound,
     FunctionToolPresetOutcomeUnknown,
@@ -25,6 +26,7 @@ from branespace.app.services.agents.tools.preparation.selection import (
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
+    SequentialAgentRunCompositionPresetEndpointConnectionReviewRequired,
     SequentialAgentRunCompositionPresetEndpointNotFound,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
     SequentialAgentRunCompositionPresetEndpointRejected,
@@ -292,6 +294,10 @@ def _projection(result, *, connection_ids) -> FunctionToolPresetProjection:
 def _endpoint_errors():
     try:
         yield
+    except FunctionToolPresetConnectionReviewRequired:
+        raise SequentialAgentRunCompositionPresetEndpointConnectionReviewRequired(
+            "connection_tools_review_required"
+        ) from None
     except FunctionToolPresetConflict:
         raise SequentialAgentRunCompositionPresetEndpointConflict(
             "function_tool_preset_conflict"

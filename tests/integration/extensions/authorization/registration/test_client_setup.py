@@ -70,7 +70,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             self.assertEqual(saved.payload["id"], view["request_id"])
             self.assertEqual(saved.payload["state"], "metadata_review")
 
-    def configure_dynamic(self, view, *, method="dynamic", client_id=None):
+    def configure_dynamic(self, view, *, method="dynamic", client_id=None, scopes=()):
         self.assertEqual(view["client_setup"]["state"], "client_configuration", view)
         return self.setup.select(
             **self.target,
@@ -81,7 +81,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                 "method": method,
                 "client_id": client_id,
                 "metadata_uri": "https://branespace.ai/oauth/client-metadata.json",
-                "scopes": [],
+                "scopes": list(scopes),
             },
         )
 
@@ -331,6 +331,152 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             token_scope="account:read extra:read offline_access user:read",
         )
 
+    def test_replacing_rejected_named_scopes_requires_fresh_sign_in_and_accepts_provider_choice(
+        self,
+    ):
+        from branespace.app.services.governance.authorizations.lifecycle.commands import (
+            authorization_status,
+        )
+
+        initial = self.prepare()
+        resource, server = self.documents()
+        resource["authorization_servers"] = [server["issuer"]]
+        resource["scopes_supported"] = ["account:read", "user:read"]
+        server["scopes_supported"] = ["account:read", "offline_access", "user:read"]
+        server["registration_endpoint"] = "https://issuer.example/register"
+        registration_requests = []
+
+        def metadata(transport):
+            transport._require_dispatch()
+            document = resource if "oauth-protected-resource" in transport._uri else server
+            return 200, json.dumps(document).encode()
+
+        def register(transport, body):
+            transport._require_dispatch()
+            sent = json.loads(body)
+            registration_requests.append(sent)
+            return 201, json.dumps({**sent, "client_id": "disposable-public-client"}).encode()
+
+        with patch.object(OAuthMetadataHttpTransport, "get_once", metadata):
+            configured = self.decide(initial)
+        review = self.configure_dynamic(configured, scopes=("account:read", "user:read"))
+        with patch.object(OAuthClientRegistrationTransport, "post_once", register):
+            self.decide(review)
+        first_client = self.setup._client_setup.inspect(self.connection.connection_id)
+        next_step = self.setup.prepare(
+            **self.target,
+            source_id=self.source.source_brane_id,
+            expected_source_revision=self.source.revision,
+            replace_existing=False,
+        )
+        returned = "account:read extra:read offline_access user:read"
+        self.complete_sign_in(
+            next_step,
+            documents=(resource, server),
+            token_scope=returned,
+            expected_scope="account:read offline_access user:read",
+            expected_state="action_required",
+        )
+        rejected = self.inspect()
+        self.assertIsNone(rejected.pointer)
+        self.assertIsNone(rejected.binding)
+        self.assertEqual(
+            authorization_status(rejected, self.connection.connection_id)["diagnostic_code"],
+            "scope_changed",
+        )
+        self.assertEqual(self.setup.inspect(**self.target)["step"], "idle")
+
+        replacement = self.setup.prepare(
+            **self.target,
+            source_id=self.source.source_brane_id,
+            expected_source_revision=self.source.revision,
+            replace_existing=True,
+            configure_client=True,
+        )
+        with patch.object(OAuthMetadataHttpTransport, "get_once", metadata):
+            configured = self.decide(replacement)
+        review = self.configure_dynamic(configured, scopes=())
+        with patch.object(OAuthClientRegistrationTransport, "post_once", register):
+            ready = self.decide(review)
+        self.assertEqual(ready["client_setup"]["state"], "ready")
+        updated_client = self.setup._client_setup.inspect(self.connection.connection_id)
+        self.assertNotEqual(
+            updated_client.payload["registration_id"], first_client.payload["registration_id"]
+        )
+        registration = inspect_oauth_client_registration(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            registration_id=updated_client.payload["registration_id"],
+        )
+        self.assertEqual(tuple(registration.payload["default_scopes"]), ())
+        self.assertEqual(len(registration_requests), 2)
+        self.assertEqual(registration_requests[0]["scope"], "account:read user:read")
+        self.assertNotIn("scope", registration_requests[1])
+        # Saving a new client choice cannot accept the quarantined token or
+        # rewrite the failed sign-in. A fresh ceremony must publish its own token.
+        self.assertEqual(self.inspect(), rejected)
+        before_inspection = last_event_sequence(self.home)
+        reopened = self.setup.inspect(**self.target)
+        self.assertEqual(reopened["step"], "client_setup")
+        self.assertEqual(reopened["client_setup"]["state"], "ready")
+        self.assertEqual(reopened["client_setup"]["operation_id"], updated_client.payload["id"])
+        endpoint = AppOAuthCallbackEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
+            app_home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
+            core_port=8765,
+            presenter_registry=self.registry,
+        )
+        self.addCleanup(endpoint.close)
+        self.assertEqual(endpoint._setup.inspect(**self.target), reopened)
+        with patch(
+            "time.time_ns", return_value=(updated_client.payload["deadline_epoch_ms"] + 1) * 10**6
+        ):
+            self.assertEqual(endpoint._setup.inspect(**self.target), reopened)
+        self.assertEqual(last_event_sequence(self.home), before_inspection)
+        next_step = self.setup.prepare(
+            **self.target,
+            source_id=self.source.source_brane_id,
+            expected_source_revision=self.source.revision,
+            replace_existing=True,
+        )
+        self.complete_sign_in(next_step, documents=(resource, server), token_scope=returned)
+        current = self.inspect()
+        self.assertEqual(current.quarantines, rejected.quarantines)
+        self.assertEqual(tuple(current.approvals[-1].payload["parents"]["requested_scopes"]), ())
+        self.assertEqual(
+            tuple(current.approvals[-1].payload["parents"]["previously_granted_scopes"]), ()
+        )
+        self.assertEqual(tuple(current.binding["granted_scopes"]), tuple(returned.split()))
+        self.assertIsNone(
+            authorization_status(current, self.connection.connection_id)["diagnostic_code"]
+        )
+        self.assertEqual(self.setup.inspect(**self.target)["step"], "idle")
+
+    def test_saved_client_ready_is_not_presented_as_current_after_connection_change(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            configured = self.decide(initial)
+        ready = self.decide(
+            self.configure_dynamic(configured, method="manual", client_id="manual-client")
+        )
+        self.assertEqual(ready["client_setup"]["state"], "ready")
+        self.assertEqual(self.setup.inspect(**self.target), ready)
+        update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            connection_id=self.connection.connection_id,
+            display_name="Changed after client setup",
+            settings=self.connection.settings,
+            secret_refs=self.connection.secret_refs,
+            command_origin="local.cli",
+        )
+        before = last_event_sequence(self.home)
+        self.assertEqual(self.setup.inspect(**self.target)["step"], "idle")
+        self.assertEqual(last_event_sequence(self.home), before)
+
     def test_multiple_issuers_require_selection_and_manual_client_never_posts(self):
         initial = self.prepare()
         resource, server = self.documents()
@@ -396,6 +542,8 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         include_issuer=True,
         oidc_only=False,
         token_scope=None,
+        expected_scope="",
+        expected_state="ready",
     ):
         options = self.setup.select(
             **self.target,
@@ -465,7 +613,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             self.assertEqual(len(urls), 1)
             parameters = parse_qs(urlsplit(urls[0]).query, keep_blank_values=True)
             self.assertEqual(parameters["client_id"], [client_id])
-            self.assertEqual(parameters["scope"], [""])
+            self.assertEqual(parameters["scope"], [expected_scope])
             self.assertEqual(parameters["code_challenge_method"], ["S256"])
             query = urlencode(
                 {
@@ -479,7 +627,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                 "/api/v1/oauth/callback?" + query
             )
             self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.inspect().lifecycle.state, "ready")
+        self.assertEqual(self.inspect().lifecycle.state, expected_state)
         self.assertEqual(len(self.sockets), 3)
 
     def test_deny_and_forged_proof_cannot_dispatch(self):

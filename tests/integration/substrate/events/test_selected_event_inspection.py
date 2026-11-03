@@ -204,7 +204,10 @@ class _EventInspectionCases:
     def test_explicit_native_provider_needs_no_home_and_reads_without_mutation(self):
         event = self.append("selected provider")
         observed = _ObservedProvider(self.storage)
-        with patch(QUERY_MODULE + ".select_core_storage", side_effect=AssertionError("fallback")):
+        with patch(
+            "branespace.app.runtime.storage.selection.select_core_storage",
+            side_effect=AssertionError("fallback"),
+        ):
             result = self.inspect(storage=observed, after_sequence=event.sequence - 1)
         self.assertIsNone(result.database_error)
         self.assertEqual(tuple(item.id for item in result.events), (event.id,))
@@ -334,13 +337,17 @@ class SQLiteSelectedEventInspectionTests(_EventInspectionCases, unittest.TestCas
         self.home = self.root / "personal"
         self.absent_home = self.root / "absent"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
         self.writer = self.storage
 
     def test_foreign_store_pin_fails_without_disclosing_rows(self):
         other = self.root / "foreign"
         initialize_selected_core(other)
-        foreign = select_core_storage(other).conversation_storage()
+        selected = select_core_storage(other)
+        self.addCleanup(selected.close)
+        foreign = selected.conversation_storage()
         wrong = replace(self.storage, path=foreign.path)
         self.assert_unavailable(self.inspect(storage=wrong))
 
@@ -365,7 +372,9 @@ class SQLiteSelectedEventInspectionTests(_EventInspectionCases, unittest.TestCas
     def test_replaced_database_cannot_redirect_retained_or_default_reader(self):
         other = self.root / "replacement"
         initialize_selected_core(other)
-        foreign = select_core_storage(other).conversation_storage()
+        selected = select_core_storage(other)
+        self.addCleanup(selected.close)
+        foreign = selected.conversation_storage()
         os.replace(foreign.path, self.storage.path)
         self.assert_unavailable(self.inspect(storage=self.storage))
         self.assert_unavailable(list_events(home=self.home))

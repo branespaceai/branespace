@@ -59,10 +59,22 @@ class NativeToolCandidatesResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: Literal[1] = 1
     options: list[NativeToolCandidateResponse] = Field(max_length=512)
+    catalog_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    next_cursor: str | None = Field(pattern=r"^sha256:[0-9a-f]{64}:[1-9][0-9]{0,9}$")
 
 
 class NativeToolCatalogRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    cursor: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}:[1-9][0-9]{0,9}$")
+
+    @field_validator("cursor")
+    @classmethod
+    def require_page_boundary(cls, value):
+        if value is not None:
+            offset = int(value.rsplit(":", 1)[1])
+            if offset % 256 or offset > 2_147_483_392:
+                raise ValueError("Native tool cursor is invalid.")
+        return value
 
 
 class NativeToolCheckRequest(NativeToolOptionResponse):
@@ -182,6 +194,8 @@ class OnboardingProviderResponse(BaseModel):
     runtime_loaded: bool
     connection_configured: bool
     default_connection_available: bool
+    connection_settings_schema: dict[str, Any]
+    connection_secret_requirements: dict[str, Any]
 
 
 class OnboardingDefaultSelectionResponse(BaseModel):

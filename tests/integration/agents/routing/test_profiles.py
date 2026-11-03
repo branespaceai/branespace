@@ -1,5 +1,6 @@
 """Disposable canonical configuration and exact routing-disclosure consent."""
 
+import asyncio
 import json
 import unittest
 from contextlib import closing
@@ -7,7 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.routing_profiles.authority import (
@@ -20,10 +22,17 @@ from branespace.app.services.agents.routing_profiles.errors import (
 )
 from branespace.app.services.agents.routing_profiles.reviews import RoutingProfileReviews
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
+from branespace.app.services.extensions.management.update_setup.contracts import item
+from branespace.app.services.extensions.management.update_setup.permission_contracts import (
+    public_requirements,
+)
+from branespace.app.services.extensions.management.update_setup.permission_profiles import (
+    ProfilePermissions,
+)
 from branespace.data_layer.sqlite.agents.composition_presets.store import (
     SQLiteAgentRunCompositionPresetStore,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
@@ -244,15 +253,13 @@ class RoutingProfilesTests(unittest.TestCase):
             row = database.execute(
                 "SELECT payload_json FROM events WHERE id=?", (event_id,)
             ).fetchone()
-            event_id = (
-                SQLiteEventStore(database)
-                .append(
-                    event_type="fixture.invalid",
-                    source="kernel.profile.routing_presets",
-                    payload=json.loads(row[0]),
-                    actor_id="fixture",
-                )
-                .id
+            # Corruption fixtures bypass the event-owned projection deliberately.
+            # The public append now rejects this before any event can commit.
+            event_id = str(uuid4())
+            database.execute("BEGIN")
+            database.execute(
+                "INSERT INTO events(id,event_type,source,payload_json,actor_id) VALUES (?,?,?,?,?)",
+                (event_id, "fixture.invalid", "kernel.profile.routing_presets", row[0], "fixture"),
             )
             with self.assertRaises(ValueError):
                 store.record_at_event(event_id)
@@ -322,6 +329,61 @@ class RoutingProfilesTests(unittest.TestCase):
         )
         with self.assertRaises(RoutingProfileConflict):
             self.review(record)
+
+    def test_combined_router_adapter_returns_writer_proof_and_expired_consent_rolls_back(self):
+        record, _ = self.create()
+        row = item(
+            "routing_profile",
+            record.profile_id,
+            "Route",
+            "permissions",
+            (),
+            profile_id=record.profile_id,
+            profile_revision=record.revision,
+        )
+        adapter = ProfilePermissions(SimpleNamespace(storage_provider=self.provider), self.reviews)
+        before = adapter.observe(row, {}, self.surface)
+        disclosed = public_requirements(before)
+        self.assertEqual(len(disclosed), 2)
+        self.assertTrue(
+            all(
+                entry["label"] and entry["recipient"] and entry["risk_class"] for entry in disclosed
+            )
+        )
+        self.assertIn("fixture.model:synthetic", {entry["recipient"] for entry in disclosed})
+        for stop_at in (1, 2):
+            checks = []
+
+            def guard(checks=checks, stop_at=stop_at):
+                checks.append(True)
+                if len(checks) == stop_at:
+                    raise RoutingProfileConflict("combined_review_expired")
+
+            fresh = adapter.observe(row, {}, self.surface, actionable=True)
+            with self.assertRaises(RoutingProfileConflict):
+                adapter.authorize(
+                    fresh, f"expired-{stop_at}", self.surface, require_review_current=guard
+                )
+            self.assertEqual(adapter.observe(row, {}, self.surface).states, before.states)
+        fresh = adapter.observe(row, {}, self.surface, actionable=True)
+        proof = adapter.authorize(
+            fresh, "combined-allow", self.surface, require_review_current=lambda: None
+        )
+        after = adapter.observe(row, {}, self.surface)
+        self.assertEqual(
+            proof,
+            {
+                grant: (record.status.value, revision)
+                for grant, (record, revision) in after.states.items()
+            },
+        )
+        self.assertTrue(
+            all(status == "active" and revision is not None for status, revision in proof.values())
+        )
+        with self.assertRaises(RoutingProfileConflict):
+            adapter.authorize(
+                fresh, "combined-allow", self.surface, require_review_current=lambda: None
+            )
 
     def test_expiry_revocation_aba_and_parent_retirement_refuse_authorization(self):
         record, _ = self.create()
@@ -393,15 +455,17 @@ class RoutingProfilesTests(unittest.TestCase):
                 ).fetchone()[0]
                 payload = json.loads(before)
                 payload[field] = value
-                event_id = (
-                    SQLiteEventStore(database)
-                    .append(
-                        event_type="kernel.profile.routing_preset.replaced",
-                        source="kernel.profile.routing_presets",
-                        payload=payload,
-                        actor_id="fixture",
-                    )
-                    .id
+                event_id = str(uuid4())
+                database.execute("BEGIN")
+                database.execute(
+                    "INSERT INTO events(id,event_type,source,payload_json,actor_id) VALUES (?,?,?,?,?)",
+                    (
+                        event_id,
+                        "kernel.profile.routing_preset.replaced",
+                        "kernel.profile.routing_presets",
+                        json.dumps(payload),
+                        "fixture",
+                    ),
                 )
                 with self.assertRaises(ValueError):
                     store.record_at_event(event_id)
@@ -628,3 +692,146 @@ class RoutingProfilesTests(unittest.TestCase):
         self.assertEqual(review.destinations, ((self.candidate, None),))
         with self.assertRaises(RoutingProfileConflict):
             self.authorize(record, review)
+
+
+class RoutingProfileDisconnectTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from branespace.kernel.domain.substrate.status import KernelStatus
+        from branespace.surfaces.http.application.asgi import create_asgi_app
+        from branespace.surfaces.http.application.services import HttpServices
+        from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+
+        self.endpoint = Mock(spec=("require_surface", "list_profiles", "choices", "get", "review"))
+        self.endpoint.list_profiles.return_value = {
+            "profiles": [],
+            "limit": 50,
+            "returned_count": 0,
+            "next_after_profile_id": None,
+        }
+        self.app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(KernelStatus(checks=())),
+                local_http_command_authority_verifier=FakeAuthorityVerifier(),
+                routing_profiles_endpoint=self.endpoint,
+            )
+        )
+
+    @staticmethod
+    def scope(path, query=b""):
+        return {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "scheme": "http",
+            "method": "GET",
+            "path": path,
+            "root_path": "",
+            "query_string": query,
+            "headers": [
+                (b"authorization", b"Bearer fixture"),
+                (b"branespace-presenter-session-id", b"8bd96153-8f95-4fe3-853d-c7fc29f850ce"),
+            ],
+            "client": ("127.0.0.1", 1234),
+            "server": ("127.0.0.1", 5678),
+        }
+
+    async def request(self, path, *, disconnected=False, query=b"", body=b""):
+        pending = True
+        messages = []
+
+        async def receive():
+            nonlocal pending
+            if pending:
+                pending = False
+                if disconnected:
+                    return {"type": "http.disconnect"}
+                return {"type": "http.request", "body": body, "more_body": False}
+            await asyncio.Event().wait()
+
+        async def send(message):
+            messages.append(message)
+
+        await asyncio.wait_for(self.app(self.scope(path, query), receive, send), timeout=2)
+        start = next(message for message in messages if message["type"] == "http.response.start")
+        response = b"".join(
+            message.get("body", b"")
+            for message in messages
+            if message["type"] == "http.response.body"
+        )
+        return start["status"], dict(start["headers"]), json.loads(response)
+
+    async def test_closed_tab_during_routing_reads_never_dispatches_query_and_core_remains_usable(
+        self,
+    ):
+        base = "/api/v1/routing-profiles"
+        profile = base + "/preset_" + "1" * 32
+        async with self.app.router.lifespan_context(self.app):
+            for path, query in (
+                (base, b""),
+                (base + "/choices", b""),
+                (profile, b""),
+                (profile + "/review", b"expected_revision=rev_" + b"2" * 32),
+            ):
+                with self.subTest(path=path):
+                    status, headers, body = await self.request(path, disconnected=True, query=query)
+                    self.assertEqual(status, 400)
+                    self.assertEqual(headers[b"cache-control"], b"no-store")
+                    self.assertEqual(
+                        body, {"detail": "Request disconnected before validation completed."}
+                    )
+            self.assertEqual(self.endpoint.require_surface.call_count, 4)
+            for name in ("list_profiles", "choices", "get", "review"):
+                getattr(self.endpoint, name).assert_not_called()
+            status, _, body = await self.request(base)
+            self.assertEqual(status, 200)
+            self.assertEqual(body["profiles"], [])
+            self.endpoint.list_profiles.assert_called_once()
+
+    async def test_invalid_queries_and_forbidden_body_still_fail_before_owner_dispatch(self):
+        async with self.app.router.lifespan_context(self.app):
+            for query, body in ((b"limit=1&limit=2", b""), (b"unknown=1", b""), (b"", b"x")):
+                with self.subTest(query=query, body=body):
+                    status, headers, _ = await self.request(
+                        "/api/v1/routing-profiles", query=query, body=body
+                    )
+                    self.assertEqual(status, 422)
+                    self.assertEqual(headers[b"cache-control"], b"no-store")
+            self.endpoint.list_profiles.assert_not_called()
+
+    async def test_query_preserves_cancellation_and_unexpected_transport_errors(self):
+        from starlette.requests import Request
+
+        from branespace.surfaces.http.features.agents.routing_profiles.routes import _query
+
+        for error in (
+            asyncio.CancelledError("fixture cancellation"),
+            RuntimeError("fixture defect"),
+        ):
+            with self.subTest(error=type(error).__name__):
+
+                async def receive(error=error):
+                    raise error
+
+                with self.assertRaises(type(error)) as raised:
+                    await _query(Request(self.scope("/api/v1/routing-profiles"), receive), set())
+                self.assertIs(raised.exception, error)
+
+    async def test_forbidden_body_is_rejected_without_reading_remaining_chunks(self):
+        from fastapi import HTTPException
+        from starlette.requests import Request
+
+        from branespace.surfaces.http.features.agents.routing_profiles.routes import _query
+
+        calls = 0
+
+        async def receive():
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                self.fail("A forbidden GET body must not be buffered or drained.")
+            return {"type": "http.request", "body": b"x", "more_body": True}
+
+        with self.assertRaises(HTTPException) as raised:
+            await _query(Request(self.scope("/api/v1/routing-profiles"), receive), set())
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(calls, 1)

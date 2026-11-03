@@ -38,7 +38,9 @@ class _ManagerView:
 class SelectedMemoryManagerController(_SelectedMemoryTransactionController):
     _view_type = _ManagerView
 
-    def __init__(self, *, binding, storage_provider, require_authority):
+    def __init__(
+        self, *, binding, storage_provider, require_authority, require_session_authority=None
+    ):
         if type(binding) is not MemoryManagerOperationBinding:
             raise unavailable()
         self._binding = binding
@@ -46,6 +48,7 @@ class SelectedMemoryManagerController(_SelectedMemoryTransactionController):
             storage_provider=storage_provider,
             mode=Mode.READ if binding.action is None else Mode.WRITE,
             require_authority=require_authority,
+            require_session_authority=require_session_authority,
         )
 
     def _dispatch(self, session, scope, action, **kwargs):
@@ -67,7 +70,7 @@ class MemoryManagerOperationBinding:
     owner: MemoryCorpusOwner | None
     action: MemoryForgetAction | None
 
-    def open(self, prepared, *, require_authority):
+    def open(self, prepared, *, require_authority, require_session_authority=None):
         if (
             self.plugin_id != prepared.binding.provider_plugin_id
             or self.capability_name != prepared.binding.capability_name
@@ -94,6 +97,7 @@ class MemoryManagerOperationBinding:
                 prepared._app_home, prepared._mounted_runtime.loading_result
             ),
             require_authority=require_authority,
+            require_session_authority=require_session_authority,
         ).__enter__()
 
 

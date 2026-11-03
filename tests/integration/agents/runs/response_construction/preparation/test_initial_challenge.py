@@ -57,6 +57,7 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.contra
 from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
     _LOCAL_CLI_SURFACE,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -619,6 +620,7 @@ def _computer(mounted, *, app_home: Path):
     )
     return prepare_sequential_run_computer_resource(
         app_home=app_home,
+        storage_provider=runtime_storage_provider(app_home, mounted.loading_result),
         catalog=mounted.computer_resources,
         prepared_resource=raw,
         presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,

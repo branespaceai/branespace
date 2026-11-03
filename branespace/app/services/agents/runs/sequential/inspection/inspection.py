@@ -204,19 +204,21 @@ class SequentialAgentRunInspector:
             return _unavailable()
         except Exception:
             return _unavailable()
-        if snapshot is None:
-            return _unavailable()
-        try:
-            return _classify_snapshot(
-                snapshot,
-                requested_job_id=job_id,
-                after_sequence=after_sequence,
-                page_limit=page_limit,
-            )
-        except _InspectionInvalid:
-            return _invalid()
-        except Exception:
-            return _invalid()
+        return classify_sequential_inspection_snapshot(
+            snapshot, job_id=job_id, after_sequence=after_sequence, page_limit=page_limit,
+        )
+
+
+def classify_sequential_inspection_snapshot(snapshot, *, job_id, after_sequence, page_limit):
+    """Pure classification shared by inspection reads and the publication writer."""
+    if snapshot is None:
+        return _unavailable()
+    try:
+        return _classify_snapshot(
+            snapshot, requested_job_id=job_id, after_sequence=after_sequence, page_limit=page_limit,
+        )
+    except Exception:
+        return _invalid()
 
 
 class _InspectionInvalid(RuntimeError):

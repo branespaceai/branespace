@@ -1,11 +1,7 @@
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-)
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
 from branespace.data_layer.sqlite.runtime.provider_selection import (
@@ -13,6 +9,7 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
     require_selected_revision,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.native_stats import (
@@ -41,8 +38,10 @@ class SQLiteNativeStatsRepository:
         expected_identity: CoreStoreIdentity | None = None,
         expected_revision: CoreStorageRevision | None = None,
         expected_history: CoreHistoryAdmission | None = None,
+        connection_owner=None,
     ) -> None:
         self._path = path
+        self._connection_owner = connection_owner
         self._identity = expected_identity
         self._revision = expected_revision
         self._history = expected_history
@@ -68,11 +67,30 @@ class SQLiteNativeStatsRepository:
     @contextmanager
     def _reader(self):
         with (
-            closing(connect_readonly_database(self._path)) as connection,
+            ordinary_connection(
+                self._path, owner=self._connection_owner, readonly=True,
+                expected_identity=self._identity, expected_revision=self._revision,
+                expected_history=self._history,
+            ) as connection,
             sqlite_read_snapshot(connection),
         ):
             self._require_selection(connection)
             yield connection
+
+    @contextmanager
+    def _writer(self, *, busy_timeout_ms=None):
+        retirement = []
+        with ordinary_connection(
+            self._path, owner=self._connection_owner, busy_timeout_ms=busy_timeout_ms,
+            retirement=retirement, wait_for_locks=busy_timeout_ms is None,
+            expected_identity=self._identity, expected_revision=self._revision,
+            expected_history=self._history,
+        ) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            retirement.append(transactions)
+            with transactions.transaction():
+                self._require_selection(connection)
+                yield connection
 
     def read_agent_runs(
         self, scopes: tuple[AgentRunStatsScope, ...]
@@ -156,12 +174,7 @@ class SQLiteNativeStatsRepository:
         # Let short concurrent reads/writes finish instead of losing valid
         # provider counts immediately. Keep each SQLite lock wait to 100 ms,
         # below the ordinary 5 s budget; never replay a failed transaction.
-        with (
-            closing(connect_existing_database(self._path, busy_timeout_ms=100)) as connection,
-            connection,
-        ):
-            connection.execute("BEGIN IMMEDIATE")
-            self._require_selection(connection)
+        with self._writer(busy_timeout_ms=100) as connection:
             existing = connection.execute(
                 "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
                 "FROM events WHERE event_type = ? AND source = ? "
@@ -182,9 +195,7 @@ class SQLiteNativeStatsRepository:
 
     def rebuild(self) -> None:
         """Reconstruct disposable rows in one transaction; never call a provider."""
-        with closing(connect_existing_database(self._path)) as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
-            self._require_selection(connection)
+        with self._writer() as connection:
             connection.execute("DELETE FROM native_stat_values")
             connection.execute("DELETE FROM native_stat_observations")
             for definition in NATIVE_METRICS.values():

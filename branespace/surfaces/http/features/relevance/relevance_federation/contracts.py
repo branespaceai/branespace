@@ -163,6 +163,7 @@ class RelevanceFederationEndpoint(Protocol):
         self,
         *,
         caller_coordinate: str,
+        source_plugin_id: str | None = None,
     ) -> RelevanceMaintenanceAuthorizationListProjection: ...
 
     def grant_maintenance_authorization(

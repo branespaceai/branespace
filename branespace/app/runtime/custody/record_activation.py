@@ -6,6 +6,7 @@ selected adapter prepares tables, under the existing exclusive storage gate.
 """
 
 import hashlib
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
@@ -19,7 +20,12 @@ from branespace.app.runtime.desktop.files import (
 )
 from branespace.app.runtime.desktop.runner import UPDATE_REVIEW_PENDING, read_state, record
 from branespace.app.runtime.desktop.selection import load, paths_for
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
+    select_core_storage,
+    selected_core_binding,
+)
 from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.management.lifecycle.dtos import (
     PluginLifecycleExpectedIdentity,
@@ -56,8 +62,10 @@ def complete_record_activation(*, home, plugin_source_roots, result, actor_id=No
         if str(error) != "desktop_user_required":
             raise RecordSchemaUnavailable("Installed service preparation is unavailable.") from None
         selection = None
-    with personal_storage_runtime(home, require_existing=True):
-        selected = select_core_storage(home)
+    with (
+        personal_storage_runtime(home, require_existing=True),
+        select_core_storage(home) as selected,
+    ):
         binding = selected.binding
         request = inspect_record_schema_preparation(
             home=home, plugin_id=result.plugin_id, plugin_source_roots=roots, selected=selected
@@ -70,7 +78,11 @@ def complete_record_activation(*, home, plugin_source_roots, result, actor_id=No
             raise RecordSchemaUnavailable("The plugin changed after the activation attempt.")
     if selection is None:
         with personal_storage_maintenance(home, require_existing=True) as custody:
-            return _complete(home, roots, request, binding, custody, actor_id)
+            outcome, _ = _complete(home, roots, request, binding, custody, actor_id)
+            # Standalone activation has no durable native-operation journal.
+            # Its acknowledged result survives cleanup failure, which is reported
+            # separately; this does not assert clean custody settlement.
+            return outcome
     return _complete_registered(home, roots, request, binding, actor_id, paths, selection)
 
 
@@ -113,7 +125,18 @@ def _complete_registered(home, roots, request, binding, actor_id, paths, selecti
                 ):
                     if load(paths) != selection:
                         raise DesktopServiceError("registration_changed")
-                    outcome = _complete(home, roots, request, binding, custody, actor_id)
+                    outcome, cleanup_confirmed = _complete(
+                        home, roots, request, binding, custody, actor_id
+                    )
+                    if not cleanup_confirmed:
+                        state = read_state(paths)
+                        record(
+                            paths,
+                            "needs_attention",
+                            attempts=state["attempts"],
+                            reason="plugin_preparation_failed",
+                        )
+                        return outcome
                     if not outcome.activated:
                         raise RecordSchemaUnavailable("The prepared plugin could not be activated.")
                 if load(paths) != selection:
@@ -158,7 +181,7 @@ def _prepare_running(home, selection, binding, request):
 
 
 def _complete(home, roots, request, binding, custody, actor_id):
-    if select_core_storage(home).binding != binding:
+    if selected_core_binding(home) != binding:
         raise RecordSchemaUnavailable("The selected database changed before plugin preparation.")
     prepare_record_schema_under_maintenance(
         home=home,
@@ -167,17 +190,32 @@ def _complete(home, roots, request, binding, custody, actor_id):
         custody=custody,
         expected_request=request,
     )
-    return activate_plugin(
-        home=home,
-        plugin_id=request.plugin_id,
-        plugin_source_roots=roots,
-        command_origin="local.cli",
-        actor_id=actor_id,
-        expected_identity=PluginLifecycleExpectedIdentity(
-            source_version=request.plugin_version,
-            source_manifest_digest=request.manifest_digest,
-            lifecycle_version=request.plugin_version,
-            lifecycle_state="enabled",
-        ),
-        storage_provider=select_core_storage(home).conversation_storage(),
-    )
+    selected = select_core_storage(home)
+    acknowledged = False
+    cleanup_confirmed = False
+    try:
+        outcome = activate_plugin(
+            home=home,
+            plugin_id=request.plugin_id,
+            plugin_source_roots=roots,
+            command_origin="local.cli",
+            actor_id=actor_id,
+            expected_identity=PluginLifecycleExpectedIdentity(
+                source_version=request.plugin_version,
+                source_manifest_digest=request.manifest_digest,
+                lifecycle_version=request.plugin_version,
+                lifecycle_state="enabled",
+            ),
+            storage_provider=selected.conversation_storage(),
+        )
+        acknowledged = True
+    finally:
+        if acknowledged:
+            try:
+                selected.close()
+                cleanup_confirmed = True
+            except BaseException:
+                report_storage_cleanup_failure()
+        else:
+            close_selected_storage(selected, error=sys.exception())
+    return outcome, cleanup_confirmed

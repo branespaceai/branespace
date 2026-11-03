@@ -81,6 +81,19 @@ def execute(
         return cursor.rowcount
 
 
+def execute_returning(connection, statement, parameters, *, outputs):
+    """Return generated columns from one native single-row DML, without rereading."""
+    with connection.cursor() as cursor:
+        variables = {name: cursor.var(value_type) for name, value_type in outputs}
+        cursor.execute(statement, dict(parameters, **variables))
+        result = {name: variable.getvalue() for name, variable in variables.items()}
+        if cursor.rowcount != 1 or any(
+            type(values) is not list or len(values) != 1 for values in result.values()
+        ):
+            raise ValueError("Oracle DML did not return exactly one row.")
+        return {name: values[0] for name, values in result.items()}
+
+
 def iter_rows(
     connection: Connection,
     statement: str,

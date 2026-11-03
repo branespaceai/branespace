@@ -38,6 +38,8 @@ from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as fixture
 from tests.integration.agents.function_tools.execution import (
@@ -292,3 +294,40 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
             harness.invoke()
         self.assertEqual(len(harness.requests()), 1)
         self.assertEqual(len(harness.store.list_moves_for_run(harness.run.id)), 3)
+
+
+class OptionalAttachmentModelMoveTests(unittest.TestCase):
+    def test_same_optional_profile_keeps_exact_model_contract_with_zero_or_one_artifact(self):
+        artifact = {
+            "type": "artifact",
+            "artifact_id": str(uuid4()),
+            "artifact_version_id": str(uuid4()),
+            "content_object_id": hashlib.sha256(b"x").hexdigest(),
+            "display_name": "context.txt",
+            "media_type": "text/plain",
+            "size_bytes": 1,
+            "encoding": "base64",
+            "data": "eA==",
+        }
+        for artifacts in ((), (artifact,)):
+            with self.subTest(attachments=len(artifacts)):
+                harness = fixture.FunctionToolModelMoveTests()
+                try:
+                    harness.setUp(
+                        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, artifacts=artifacts
+                    )
+                    harness.invoke()
+                    requests = harness.requests()
+                    self.assertEqual(len(requests), 1)
+                    self.assertEqual(requests[0]["schema_version"], 2)
+                    self.assertEqual(
+                        requests[0]["input"][0], {"type": "text", "text": fixture.PRIVATE_INPUT}
+                    )
+                    self.assertEqual(requests[0]["input"][1:], list(artifacts))
+                    self.assertEqual(harness.scope.schema_id, OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID)
+                    self.assertIs(
+                        harness.store.list_moves_for_run(harness.run.id)[0].state,
+                        MoveState.COMPLETED,
+                    )
+                finally:
+                    harness.doCleanups()

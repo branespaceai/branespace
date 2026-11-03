@@ -1,5 +1,6 @@
 """Canonical saved Agent configuration on an owned native MySQL snapshot."""
 
+from branespace.data_layer.agent_custody.currentness.profiles import iter_current_profiles
 from branespace.data_layer.mysql.database.statements import row, rows
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
@@ -10,7 +11,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 )
 from branespace.kernel.domain.agents.presets.sequential_preset_events import (
     require_sequential_preset_default,
-    require_sequential_preset_record,
 )
 
 _KINDS = {
@@ -38,25 +38,27 @@ _KEY = (
 )
 
 
-def _current(store, preset_id):
-    facts = rows(
-        store._connection,
-        (
-            "SELECT * FROM events WHERE event_type IN "
-            "(%(created)s,%(replaced)s,%(deleted)s) AND ((CASE "
-            "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.preset_id')) COLLATE "
-            "utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN 'number' "
-            "WHEN 'DECIMAL' THEN 'number' ELSE LOWER((JSON_TYPE(JSON_EXTRACT(payload_json, "
-            "'$.preset_id')) COLLATE utf8mb4_0900_bin)) END)='string' AND "
-            "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.preset_id')) COLLATE "
-            "utf8mb4_0900_bin) COLLATE utf8mb4_0900_bin = %(preset_id)s) ORDER BY sequence "
-            "DESC LIMIT 2"
+PROFILE_EVENT_MATCH = (
+    "((CASE (JSON_TYPE(JSON_EXTRACT(payload_json, '$.preset_id')) COLLATE "
+        "utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN 'number' WHEN "
+        "'DECIMAL' THEN 'number' ELSE LOWER((JSON_TYPE(JSON_EXTRACT(payload_json, "
+        "'$.preset_id')) COLLATE utf8mb4_0900_bin)) END)='string' AND "
+        "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.preset_id')) COLLATE utf8mb4_0900_bin) "
+        'COLLATE utf8mb4_0900_bin = w.preset_id)'
+)
+
+
+def _currents(store, identities):
+    return iter_current_profiles(
+        store, identities, dialect='mysql', event_match=(
+            PROFILE_EVENT_MATCH
         ),
-        _KINDS | {"preset_id": preset_id},
+        event_decoder=_event,
     )
-    return require_sequential_preset_record(
-        store._get_projection(preset_id), tuple(_event(value) for value in facts)
-    )
+
+
+def _current(store, preset_id):
+    return next(_currents(store, (preset_id,)))[1]
 
 
 def get_current(store, preset_id):
@@ -102,9 +104,8 @@ def list_current(store, *, limit, after_preset_id, include_deleted, function_too
             )
             if not candidates:
                 break
-            for value in candidates:
-                cursor = validate_preset_id(value["preset_id"])
-                record = _current(store, cursor)
+            for identity, record in _currents(store, (value["preset_id"] for value in candidates)):
+                cursor = identity
                 if record is None:
                     raise SequentialAgentRunCompositionPresetValidationError(
                         "Preset inventory lost canonical identity."

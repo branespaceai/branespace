@@ -226,6 +226,49 @@ class SelectedMessageImageContract:
         self.assertEqual(provenance["artifact_id"], artifact.artifact_id)
         self.assertEqual(provenance["artifact_version_id"], artifact.artifact_version_id)
 
+    def test_grouped_message_authority_still_checks_live_image_after_text(self):
+        from branespace.app.services.relevance.maintenance.materialization import (
+            _materialize_message,
+        )
+        from branespace.app.services.relevance.persistence.vector_sources import (
+            require_material_sources_current,
+        )
+
+        self.prepare()
+        change, artifact, _ = self.generated_message()
+        authorization = self.authorize()
+        prepared = self.planner.complete_authorization_route(
+            authorization=authorization,
+            require_maintenance_authorization=lambda scope, **values: (
+                SelectedPlannerContract.require_maintenance(self, scope, **values)
+            ),
+        )
+        storage = self.captured_storage()
+        items, tombstones, _ = _materialize_message(
+            self.home, prepared, change, source_storage=storage
+        )
+        self.assertEqual(len(items), 2)
+        self.assertIn("document_text", items[0])
+        self.assertIn("document_material", items[1])
+        arguments = dict(source=prepared.source, tombstones=tombstones)
+        with storage.read() as selected:
+            require_material_sources_current(items=items, storage=selected, **arguments)
+            changed = dict(items[1])
+            changed["document_material"] = {
+                **changed["document_material"],
+                "sha256": "sha256:" + "0" * 64,
+            }
+            with self.assertRaisesRegex(ValueError, "material changed"):
+                require_material_sources_current(
+                    items=(items[0], changed), storage=selected, **arguments
+                )
+        self.edit_projection(
+            "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
+        )
+        with storage.read() as selected, self.assertRaises(ResourceAuthorityError):
+            require_material_sources_current(items=items, storage=selected, **arguments)
+        self.assertFalse(self.call_log.exists())
+
     def test_foreign_artifact_in_owned_message_cannot_release_image_bytes(self):
         self.arrange()
         change, _, _ = self.generated_message(principal=self.foreign_scope())

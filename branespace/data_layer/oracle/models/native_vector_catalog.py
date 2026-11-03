@@ -22,22 +22,45 @@ def _condition(value):
 
 def inspect_layout(connection, request, *, allow_index=False):
     """Return False only for absence; any partial/conflicting definition fails."""
+    origin = row(
+        connection,
+        "SELECT scope_digest FROM relevance_native_vector_slots WHERE origin_job_id=:job",
+        {"job": request.job_id},
+    )
+    if origin is None:
+        raise NativeVectorLayoutUnavailable("Native slot origin is unavailable.")
     return inspect_definition(
         connection,
         table=layout_name(request.job_id),
         columns=(
-            ("JOB_ID", "VARCHAR2", 36),
+            ("SCOPE_DIGEST", "VARCHAR2", 71),
             ("MESSAGE_ID", "VARCHAR2", 36),
+            ("ARTIFACT_DIGEST", "VARCHAR2", 71),
             ("VECTOR_DATA", "VECTOR", request.vector_space.dimensions),
         ),
         checks={
-            "J": "JOB_ID IS NOT NULL",
+            "S": "SCOPE_DIGEST IS NOT NULL",
             "M": "MESSAGE_ID IS NOT NULL",
+            "A": "ARTIFACT_DIGEST IS NOT NULL",
             "V": "VECTOR_DATA IS NOT NULL",
-            "S": "JOB_ID='" + request.job_id + "'",
+            "C": "SCOPE_DIGEST='" + origin["scope_digest"] + "'",
         },
-        key_columns=("JOB_ID", "MESSAGE_ID"),
-        referenced_table="RELEVANCE_MESSAGE_VECTORS",
+        key_columns=("SCOPE_DIGEST", "MESSAGE_ID"),
+        referenced_table=None,
+        foreign_keys={
+            "F": (
+                "RELEVANCE_VECTOR_PAYLOADS",
+                ("ARTIFACT_DIGEST", "MESSAGE_ID"),
+                ("ARTIFACT_DIGEST", "VERSION_ID"),
+                "CASCADE",
+            ),
+            "G": (
+                "RELEVANCE_VECTOR_ARTIFACTS",
+                ("ARTIFACT_DIGEST", "SCOPE_DIGEST"),
+                ("ARTIFACT_DIGEST", "SCOPE_DIGEST"),
+                "NO ACTION",
+            ),
+        },
         vector_index_name=index_name(request.job_id) if allow_index else None,
         inspect_vector_index=lambda: inspect_index(connection, request),
     )
@@ -51,10 +74,13 @@ def inspect_definition(
     checks,
     key_columns,
     referenced_table,
+    foreign_keys=None,
     vector_index_name=None,
     inspect_vector_index=None,
 ):
     """Adapter-owned definitions only; this is not a plugin catalog API."""
+    if foreign_keys is None:
+        foreign_keys = {"F": (referenced_table, key_columns, key_columns, "CASCADE")}
     objects = rows(
         connection,
         "SELECT object_type,status FROM user_objects WHERE object_name=:name",
@@ -125,7 +151,7 @@ def inspect_definition(
         {"name": table},
     )
     by_name = {item["constraint_name"]: item for item in constraints}
-    _require(set(by_name) == {table + "_" + suffix for suffix in (*checks, "P", "F")})
+    _require(set(by_name) == {table + "_" + suffix for suffix in (*checks, "P", *foreign_keys)})
     for item in constraints:
         _require(
             item["status"] == "ENABLED"
@@ -137,26 +163,29 @@ def inspect_definition(
         _require(item["constraint_type"] == "C")
         _require(_condition(item["search_condition_vc"]) == _condition(condition))
     _require(by_name[table + "_P"]["constraint_type"] == "P")
-    foreign = by_name[table + "_F"]
-    _require(
-        foreign["constraint_type"] == "R"
-        and foreign["referenced_table"] == referenced_table
-        and foreign["referenced_owner"] == row(connection, "SELECT USER AS name FROM dual")["name"]
-        and foreign["delete_rule"] == "CASCADE"
-    )
-    for name in (table + "_P", table + "_F", foreign["referenced_constraint"]):
-        _require(
-            tuple(
-                item["column_name"]
-                for item in rows(
-                    connection,
-                    "SELECT column_name FROM user_cons_columns WHERE constraint_name=:name "
-                    "ORDER BY position",
-                    {"name": name},
-                )
+
+    def constraint_columns(name):
+        return tuple(
+            item["column_name"]
+            for item in rows(
+                connection,
+                "SELECT column_name FROM user_cons_columns WHERE constraint_name=:name ORDER BY position",
+                {"name": name},
             )
-            == key_columns
         )
+
+    _require(constraint_columns(table + "_P") == key_columns)
+    namespace = row(connection, "SELECT USER AS name FROM dual")["name"]
+    for suffix, (target, local_columns, target_columns, deletion) in foreign_keys.items():
+        foreign = by_name[table + "_" + suffix]
+        _require(
+            foreign["constraint_type"] == "R"
+            and foreign["referenced_table"] == target
+            and foreign["referenced_owner"] == namespace
+            and foreign["delete_rule"] == deletion
+        )
+        _require(constraint_columns(table + "_" + suffix) == local_columns)
+        _require(constraint_columns(foreign["referenced_constraint"]) == target_columns)
     indexes = rows(
         connection,
         "SELECT index_name,index_type,uniqueness,status FROM user_indexes WHERE table_name=:name",

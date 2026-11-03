@@ -12,7 +12,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application import main
-from branespace.app.services.extensions.management.skills.catalog import installed_skills_in_session
+from branespace.app.services.extensions.management.skills.catalog import (
+    installed_skills,
+    installed_skills_in_session,
+)
 from branespace.app.services.extensions.management.skills.packages import new_skill_document
 from branespace.app.services.extensions.management.skills.provenance import (
     skill_provenance_recorder,
@@ -291,9 +294,8 @@ class SelectedServerContract:
                     history = storage.history.current()
                 resources = RunSkillResources(
                     home=self.home,
-                    roots=roots,
+                    skills=installed_skills(self.home, roots, storage_provider=self.provider),
                     goal=("$review",),
-                    storage_provider=self.provider,
                     record=skill_provenance_recorder(
                         storage=storage,
                         expected_history=history,

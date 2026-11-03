@@ -13,6 +13,7 @@ from branespace.app.services.extensions.management.settings import (
 from branespace.app.services.extensions.management.settings.commands import (
     resolve_activated_plugin_settings_schema,
 )
+from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSchemaArtifact
 
 from .provider_catalog import LOCAL_MEMORY_PLUGIN_ID
 
@@ -65,6 +66,24 @@ def inspect_standard_memory_settings_currentness(
         plugin_id=LOCAL_MEMORY_PLUGIN_ID,
         storage_provider=storage_provider,
     )
+    return project_standard_memory_settings_currentness(snapshot=snapshot, schema=schema)
+
+
+def project_standard_memory_settings_currentness(
+    *,
+    snapshot: PluginSettingsSnapshotResult | None,
+    schema: PluginSettingsSchemaArtifact | None,
+) -> StandardMemorySettingsCurrentness:
+    """Compare supplied settings with the exact activated schema, without database work."""
+    if snapshot is None:
+        return StandardMemorySettingsCurrentness(state="missing", snapshot=None)
+    if schema is None:
+        from branespace.app.services.extensions.management.settings.commands import (
+            PLUGIN_SETTINGS_CONTRACT_UNAVAILABLE_REASON,
+            PluginSettingsContractResolutionError,
+        )
+
+        raise PluginSettingsContractResolutionError(PLUGIN_SETTINGS_CONTRACT_UNAVAILABLE_REASON)
     state: StandardMemorySettingsState = (
         "current"
         if snapshot.plugin_id == schema.plugin_id

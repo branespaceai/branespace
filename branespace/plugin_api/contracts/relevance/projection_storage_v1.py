@@ -5,10 +5,12 @@ These operations grant no model, source, DDL, checkpoint or promotion authority.
 The provider retains its workflow and authors its validated receipt.
 """
 
-from collections.abc import Callable
+import hashlib
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar
 
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.relevance_declarations import SemanticFacetDeclaration
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
@@ -24,6 +26,7 @@ from branespace.kernel.ports.relevance.message_vectors import (
 )
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorIndexCapability
 from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionBaseInheritance,
     ProjectionGenerationRecord,
     ProjectionPublicationState,
     ProjectionRetirementRecord,
@@ -35,6 +38,15 @@ from branespace.kernel.ports.relevance.projection_journal import (
 from branespace.kernel.ports.relevance.record_vectors import RecordVector, RecordVectorReference
 
 _Result = TypeVar("_Result")
+
+
+def projection_request_digest(payload: Mapping[str, Any]) -> str:
+    """Hash an exact worker request with ``branespace.canonical_json.v1``.
+
+    This pure encoding helper grants no storage or execution authority. Request
+    validation and comparison with the host's captured binding remain required.
+    """
+    return "sha256:" + hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
 
 
 class ProjectionStorageUnavailable(RuntimeError):
@@ -52,14 +64,6 @@ class ProjectionStorageBinding:
     message_sources: tuple[MessageVectorCandidate, ...]
     record_sources: tuple[RecordVectorReference, ...] = ()
     source_kind: Literal["message", "record"] = "message"
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectionSeedPage:
-    after_message_id: str | None
-    copied: int
-    complete: bool
-    after_record: tuple[str, str] | None = None
 
 
 class ProjectionStateTransaction(Protocol):
@@ -87,10 +91,13 @@ class ProjectionStateTransaction(Protocol):
 
     def vector_count(self) -> int: ...
 
-    def seed_vectors(
-        self, *, after_message_id: str | None = None, after_record: tuple[str, str] | None = None
-    ) -> ProjectionSeedPage:
-        """Copy at most 32 vectors from the host-captured exact published base."""
+    def inherit_base(self) -> ProjectionBaseInheritance:
+        """Inherit the exact host-captured published base without copying vectors.
+
+        Available only in its reserved SEED writer. The inert receipt identifies
+        that exact operation and base; it grants no query or completion authority.
+        Callers cannot choose another base, storage namespace or physical slot.
+        """
         ...
 
     def save_operation(
@@ -249,8 +256,9 @@ __all__ = (
     "ProjectionPublicationState",
     "ProjectionRetirementRecord",
     "ProjectionStateStorage",
-    "ProjectionSeedPage",
+    "ProjectionBaseInheritance",
     "ProjectionStateTransaction",
     "ProjectionStorageBinding",
     "ProjectionStorageUnavailable",
+    "projection_request_digest",
 )

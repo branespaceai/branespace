@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.models.inference import prepare_model_inference_provider_invocation
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactProviderResult,
@@ -96,6 +97,7 @@ def invoke_agent_run(
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
+    native_stats_repository=None,
 ) -> AgentRunInvocationResult:
     return _invoke_agent_run(
         home=home,
@@ -113,7 +115,9 @@ def invoke_agent_run(
         activity_sink=activity_sink,
         conversation_history_source=conversation_history_source,
         storage_provider=storage_provider,
+        native_stats_repository=native_stats_repository,
     )
+
 
 
 def invoke_agent_run_from_local_operator(
@@ -130,6 +134,7 @@ def invoke_agent_run_from_local_operator(
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
+    native_stats_repository=None,
 ) -> AgentRunInvocationResult:
     return _invoke_agent_run(
         home=home,
@@ -147,7 +152,9 @@ def invoke_agent_run_from_local_operator(
         activity_sink=activity_sink,
         conversation_history_source=conversation_history_source,
         storage_provider=storage_provider,
+        native_stats_repository=native_stats_repository,
     )
+
 
 
 def _invoke_agent_run_from_local_http_with_id(
@@ -251,6 +258,7 @@ def _invoke_agent_run(
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
+    native_stats_repository=None,
 ) -> AgentRunInvocationResult:
     preparation = _prepare_agent_run_invocation(
         home=home,
@@ -267,15 +275,24 @@ def _invoke_agent_run(
         runtime_loading_result=runtime_loading_result,
         execution_profile=execution_profile,
         storage_provider=storage_provider,
+        native_stats_repository=native_stats_repository,
     )
     if isinstance(preparation, AgentRunInvocationResult):
         return preparation
-    return _invoke_prepared_agent_run(
-        preparation,
-        agent_run_invocation_id=agent_run_invocation_id,
-        activity_sink=activity_sink,
-        conversation_history_source=conversation_history_source,
-    )
+    result = None
+    with runtime_result_scope(
+        preparation.runtime_loading_result,
+        owned=runtime_loading_result is None,
+        preserve_result=lambda: isinstance(result, AgentRunInvocationResult),
+    ):
+        result = _invoke_prepared_agent_run(
+            preparation,
+            agent_run_invocation_id=agent_run_invocation_id,
+            activity_sink=activity_sink,
+            conversation_history_source=conversation_history_source,
+        )
+        return result
+
 
 
 def _invoke_prepared_agent_run(

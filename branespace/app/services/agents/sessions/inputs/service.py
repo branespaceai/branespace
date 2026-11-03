@@ -25,6 +25,10 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.ports.agents.personal_pending_inputs import (
+    PersonalQueueControl,
+    PersonalQueueSnapshotFacts,
+)
 
 STEER_PROFILES = frozenset(
     {
@@ -41,7 +45,14 @@ TERMINAL = frozenset({"completed", "failed", "cancelled", "outcome_unknown"})
 class PendingInputs:
     def __init__(self, home, *, execution=None):
         self.home = home
+        self._owns_execution = execution is None
+        self._closed = False
         self.execution = select_personal_execution_storage(home) if execution is None else execution
+
+    def close(self):
+        self._closed = True
+        if self._owns_execution:
+            self.execution.close()
 
     @contextmanager
     def transaction(self, *, readonly=False):
@@ -51,6 +62,8 @@ class PendingInputs:
     @contextmanager
     def content_transaction(self, *, readonly=False):
         """Bind private records and their content to one selected snapshot/writer."""
+        if self._closed:
+            raise PendingInputConflict("Pending input service is closed.")
         with personal_turn_session(self.execution, readonly=readonly) as context:
             if readonly:
                 with context.session.personal_inputs.reader(context.principal_scope) as reader:
@@ -86,21 +99,20 @@ class PendingInputs:
 
     def snapshot(self, session_id):
         with self.content_transaction(readonly=True) as (context, store):
-            session = store.latest_turn(session_id)
-            records, changes, pause = self._reconciliation(store, session)
+            facts = store.snapshot_facts(session_id)
+            _, changes, pause = self._reconciliation(facts)
             if not changes and pause is None:
-                return self._snapshot(context, store, session, records)
+                return self._snapshot(context, store, facts)
         # The observed need to reconcile is not permission to apply stale facts.
         # Reopen the writer and derive every transition from its current snapshot.
         with self.content_transaction() as (context, store):
-            session = store.latest_turn(session_id)
-            records = self._reconcile(store, session)
-            return self._snapshot(context, store, session, records)
+            facts = self._reconcile_facts(store, store.snapshot_facts(session_id))
+            return self._snapshot(context, store, facts)
 
-    def _snapshot(self, context, store, session, records):
-        active = None if session.active_turn_id is None else store.get_turn(session.active_turn_id)
+    def _snapshot(self, context, store, facts):
+        active = dict(facts.turns).get(facts.session.active_turn_id)
         return dict(
-            control=store.control(session.conversation_id),
+            control=facts.control.payload(),
             steering_turn_id=(
                 active.turn_id
                 if active
@@ -115,7 +127,7 @@ class PendingInputs:
                         record, store=store, content=context.session.structured_content
                     )["submission"],
                 )
-                for record in records
+                for record in facts.inputs
             ],
         )
 
@@ -278,12 +290,14 @@ class PendingInputs:
                 ),
             )
 
-    def _reconciliation(self, store, session):
-        records = store.list(session.conversation_id)
+    @staticmethod
+    def _reconciliation(facts):
+        session, records = facts.session, facts.inputs
+        turns = dict(facts.turns)
         changes = []
         for item in records:
             target = item.turn_id if item.mode == "queue" else item.target_turn_id
-            turn = None if target is None else store.get_turn(target)
+            turn = turns.get(target)
             if turn is not None and turn.state in TERMINAL:
                 if item.state in {"running", "applied"}:
                     changes.append(
@@ -297,8 +311,8 @@ class PendingInputs:
                     )
                 elif item.mode == "steer" and item.state == "pending":
                     changes.append((item, dict(state="held", reason="update_not_delivered")))
-        control = store.control(session.conversation_id)
-        route = store.routing_since_control(session.conversation_id)
+        control = facts.control.payload()
+        route = facts.route_since_control
         if (
             session.latest_turn_state in TERMINAL - {"completed"}
             and control["reviewed_turn_id"] != session.latest_turn_id
@@ -309,14 +323,37 @@ class PendingInputs:
         return records, changes, None
 
     def _reconcile(self, store, session):
-        records, changes, pause = self._reconciliation(store, session)
+        # Existing writer callers already acquired this session in their current
+        # transaction. Preserve their focused reads rather than load the display
+        # snapshot, including its active/latest-turn validation, a second time.
+        records = store.list(session.conversation_id)
+        targets = dict.fromkeys(
+            item.turn_id if item.mode == "queue" else item.target_turn_id for item in records
+        )
+        turns = tuple((target, store.get_turn(target)) for target in targets if target is not None)
+        facts = PersonalQueueSnapshotFacts(
+            session=session,
+            inputs=records,
+            control=PersonalQueueControl(**store.control(session.conversation_id)),
+            route_since_control=store.routing_since_control(session.conversation_id),
+            turns=turns,
+        )
+        changed, _ = self._apply_reconciliation(store, facts)
+        return store.list(session.conversation_id) if changed else records
+
+    def _reconcile_facts(self, store, facts):
+        changed, paused = self._apply_reconciliation(store, facts)
+        return store.snapshot_facts(facts.session.conversation_id) if changed or paused else facts
+
+    def _apply_reconciliation(self, store, facts):
+        _, changes, pause = self._reconciliation(facts)
         for item, change in changes:
             store.advance(item, **change)
         if pause is not None:
             store.set_control(
-                session.conversation_id, expected_revision=pause["revision"], paused=True
+                facts.session.conversation_id, expected_revision=pause["revision"], paused=True
             )
-        return store.list(session.conversation_id) if changes else records
+        return bool(changes), pause is not None
 
     def claim(self, session_id):
         with self.transaction() as store:
@@ -350,8 +387,19 @@ class PendingInputs:
                 store.advance(current, state="running", turn_id=turn_id)
 
     def sessions(self):
+        with self.transaction(readonly=True) as store:
+            if store.ledger_is_empty():
+                return ()
         with self.transaction() as store:
             return store.sessions()
+
+    def poll_sessions(self):
+        """Local worker hint only; positive work uses the full current authority path."""
+        if self._closed:
+            raise PendingInputConflict("Pending input service is closed.")
+        if self.execution.provider.pending_input_work_available() is False:
+            return ()
+        return self.sessions()
 
     def recover(self):
         # An unacknowledged handoff is not permission to execute again.

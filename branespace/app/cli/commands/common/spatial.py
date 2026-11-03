@@ -60,7 +60,7 @@ def register_spatial_parsers(
     neighborhood_parser.set_defaults(func=run_spatial_neighborhood)
 
 
-def run_spatial_neighborhood(args: argparse.Namespace) -> int:
+def run_spatial_neighborhood(args: argparse.Namespace, *, selected_storage=None) -> int:
     try:
         max_neighbors = parse_positive_cli_int(
             "max-neighbors",
@@ -69,6 +69,7 @@ def run_spatial_neighborhood(args: argparse.Namespace) -> int:
         )
         result = query_spatial_semantic_neighborhood_from_local_operator(
             home=args.home,
+            selected_storage=selected_storage,
             plugin_source_roots=plugin_source_roots_from_args(args),
             query=SpatialSemanticNeighborhoodQuery(
                 focus_session_id=args.focus_session_id,

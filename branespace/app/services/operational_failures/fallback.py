@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from branespace.kernel.domain.capabilities.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+)
 from branespace.kernel.domain.capabilities.provider_failures import (
     CAPABILITY_PROVIDER_FAILURE_CODES,
 )
@@ -27,6 +30,7 @@ from branespace.kernel.domain.substrate.operational_failures import (
     FailureObservation,
     OperationalFailure,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
 
 def _key(kind: str, *parts: str) -> str:
@@ -142,10 +146,21 @@ def _capture_invocation(
         publication = getattr(runtime, "_publication_metadata", None)
         if expected_history is None and publication is not None:
             expected_history = publication.history
-        with storage_provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.require_current(
-                session.admitted_history if expected_history is None else expected_history
-            )
+        fixed = (
+            type(expected_history) is CoreHistoryAdmission
+            and type(request) is CapabilityInvocationRequestEnvelope
+            and all(type(value) is str for value in (
+                request.invocation_id, request.caller_plugin_id,
+                request.selected_provider_plugin_id, request.selected_provider_id,
+                request.selected_capability_name,
+            ))
+            and (connection_type_id is None or type(connection_type_id) is str)
+        )
+        if not fixed:
+            with storage_provider.session(readonly=True) as session, session.read_snapshot():
+                history = session.history.require_current(
+                    session.admitted_history if expected_history is None else expected_history
+                )
         if operation_scope_digest is not None and (
             type(operation_scope_digest) is not str
             or not operation_scope_digest.startswith("sha256:")
@@ -169,11 +184,17 @@ def _capture_invocation(
             operation_scope_digest or request.invocation_id,
         )
         problem_key = _key("capability-v2", scope)
-        prior = (
-            _read(problem_key, storage_provider=storage_provider, expected_history=history)
-            if operation_scope_digest is not None
-            else None
-        )
+        if fixed:
+            history, prior = _capture_prior_in_history(
+                storage_provider, expected_history,
+                problem_key if operation_scope_digest is not None else None,
+            )
+        else:
+            prior = (
+                _read(problem_key, storage_provider=storage_provider, expected_history=history)
+                if operation_scope_digest is not None
+                else None
+            )
     except Exception:
         _unavailable(home)
         return _ignore_invocation
@@ -236,6 +257,36 @@ def _capture_invocation(
             _unavailable(home)
 
     return report
+
+
+def _capture_prior_in_history(provider, expected_history, problem_key):
+    """Capture optional recovery evidence with its already sealed history.
+
+    Only exact inert invocation envelopes use this join. Generic callers keep
+    their existing boundaries. A lost optional read cannot authorize recovery
+    or prevent a later independent failure observation.
+    """
+    try:
+        with (
+            provider.phase_session(readonly=True, expected_history=expected_history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            history = session.require_observed_history(expected_history)
+            prior = None
+            if problem_key is not None:
+                try:
+                    session.operational_failures.require_ready()
+                    prior = session.operational_failures.get_active(problem_key)
+                except Exception:
+                    pass
+        return history, prior
+    except Exception:
+        # Discard any unconfirmed prior revision. Reacquire only the mandatory
+        # history proof, as the original separate lookup did when optional
+        # status reading/cleanup failed; no effect or failure fact is retried.
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(expected_history)
+        return history, None
 
 
 def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any]:

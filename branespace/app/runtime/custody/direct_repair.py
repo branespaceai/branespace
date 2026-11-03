@@ -28,7 +28,7 @@ from branespace.app.runtime.desktop.files import (
     read_json,
     write_bytes,
 )
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import selected_core_binding
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
     WebShellUpdateRequest,
@@ -229,7 +229,7 @@ def _plans(
             if native is not None or publication is not None:
                 pass
             elif binding == admitted:
-                if select_core_storage(consumer.paths.home).binding != admitted:
+                if selected_core_binding(consumer.paths.home) != admitted:
                     raise DesktopServiceError("storage_selection_changed")
             else:
                 scope = inspect_selected_core_update(
@@ -453,7 +453,7 @@ def finish_pending(snapshot, pending):
                     raise DesktopServiceError("storage_selection_changed")
                 home = plan.before.spec.app_home
                 if expected == plan.storage_after:
-                    if select_core_storage(home).binding != expected:
+                    if selected_core_binding(home) != expected:
                         raise DesktopServiceError("storage_selection_changed")
                 elif publication is None and pending.native[index] is not None:
                     scope = inspect_selected_core_update_under_maintenance(
@@ -765,7 +765,7 @@ class _PackageOwnerRepair(update._PackageOwnerUpdate):
             if _storage_state(home) != (expected, publication):
                 raise DesktopServiceError("storage_selection_changed")
             if expected == plan.storage_after:
-                if select_core_storage(home).binding != expected:
+                if selected_core_binding(home) != expected:
                     raise DesktopServiceError("storage_selection_changed")
             elif publication is None and self.pending.native[index] is not None:
                 scope = inspect_selected_core_update_under_maintenance(

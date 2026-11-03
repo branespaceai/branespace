@@ -262,9 +262,12 @@ def build_app(
             native.parent / "package_retirement/macos.c",
             native.parent / "linux/fingerprint.c",
             native.parent / "package_linux/manager_session.cpp",
-            native.parent / "homebrew/files.cpp",
-            native.parent / "homebrew/authentication.cpp",
-            native.parent / "homebrew/replacement.cpp",
+            native.parent / "homebrew/native/files.cpp",
+            native.parent / "homebrew/native/authentication.cpp",
+            native.parent / "homebrew/native/replacement.cpp",
+            native.parent / "homebrew/native/handoff_store.cpp",
+            native.parent / "homebrew/native/handoff_ticket.cpp",
+            native.parent / "homebrew/native/handoff.cpp",
         ):
             output_object = workspace / f"{implementation.stem}.o"
             _run(

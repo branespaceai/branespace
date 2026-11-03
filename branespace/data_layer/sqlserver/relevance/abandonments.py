@@ -37,36 +37,44 @@ def read_abandonment(
         if row is None:
             return None
         event = SQLServerEventStore(connection, transactions).get_event(row["event_id"])
-        if (
-            event is None
-            or event.event_type != ABANDONED
-            or event.source != SOURCE
-            or (record.inflight_operation is None)
-            or (event.payload["job_id"] != record.job_id)
-            or (event.payload["authorization_digest"] != record.authorization_digest)
-            or (event.payload["operation_digest"] != record.inflight_operation.digest)
-            or (event.payload["target_generation_digest"] != record.target_generation_digest)
-            or (
-                tuple(
-                    event.payload[key]
-                    for key in (
-                        "request_digest",
-                        "provider_receipt_digest",
-                        "provider_runtime_artifact_digest",
-                    )
-                )
-                != tuple(
-                    row[key]
-                    for key in (
-                        "request_digest",
-                        "provider_receipt_digest",
-                        "provider_runtime_artifact_digest",
-                    )
+        return abandonment_from_rows(row, event, record)
+
+
+def abandonment_from_rows(row, event, record):
+    if row is None:
+        if event is not None:
+            raise ValueError("index retirement projection is unavailable")
+        return None
+    if (
+        event is None
+        or event.event_type != ABANDONED
+        or event.source != SOURCE
+        or (record.inflight_operation is None)
+        or (event.payload["job_id"] != record.job_id)
+        or (event.payload["authorization_digest"] != record.authorization_digest)
+        or (event.payload["operation_digest"] != record.inflight_operation.digest)
+        or (event.payload["target_generation_digest"] != record.target_generation_digest)
+        or (
+            tuple(
+                event.payload[key]
+                for key in (
+                    "request_digest",
+                    "provider_receipt_digest",
+                    "provider_runtime_artifact_digest",
                 )
             )
-        ):
-            raise ValueError("index retirement proof is unavailable")
-        return event
+            != tuple(
+                row[key]
+                for key in (
+                    "request_digest",
+                    "provider_receipt_digest",
+                    "provider_runtime_artifact_digest",
+                )
+            )
+        )
+    ):
+        raise ValueError("index retirement proof is unavailable")
+    return event
 
 
 def append_abandonment(

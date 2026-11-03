@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -143,7 +143,9 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
         before = len(self.harness.events.list_events())
         with self.options_callback(contender):
             self.service.authorize_all(**command)
-        self.assertEqual(observations, ["writer available"])
+        # Recall, Observe, and retained child authority each resolve embedding metadata.
+        # Every callback must permit an independent immediate writer, with no waiting.
+        self.assertEqual(observations, ["writer available"] * 3)
         self.assertEqual(
             [event.event_type for event in self.harness.events.list_events()[before:]],
             ["kernel.permission.scoped_granted"] * 4,
@@ -156,8 +158,68 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
         with self.options_callback(lambda: self.fail("metadata callback for duplicate/revoke")):
             duplicate = self.service.authorize_all(**command)
             self.assertTrue(duplicate.duplicate)
+            self.assertEqual(duplicate.grant_states, ())
             self.service.revoke(**self.fixture.revoke_command(self.request, active, retained))
         self.fixture.assert_released(self.harness, memory=True)
+
+    def test_grant_proof_retains_transaction_revision_before_concurrent_reauthorization(self):
+        completed = FunctionToolProfileAuthority._completed
+        changed = []
+
+        def acknowledge(authority, *args):
+            result = completed(authority, *args)
+            if result and not changed:
+                request = authority._requirements[0].request
+                with (
+                    authority._storage_provider.session() as session,
+                    session.transaction() as scope,
+                ):
+                    service = ScopedPermissionGrantService(
+                        grants=session.scoped_permissions,
+                        events=session.events,
+                        transactions=session,
+                    )
+                    service.revoke_in_current_transaction(
+                        scope=scope, **asdict(request.grant), actor_id="local.node.operator"
+                    )
+                    service.grant_many_in_current_transaction(
+                        scope=scope, requests=(request,), actor_id="local.node.operator"
+                    )
+                    changed.append(
+                        (
+                            request.grant,
+                            *session.scoped_permissions.get_current_with_event_revision(
+                                **asdict(request.grant)
+                            ),
+                        )
+                    )
+            return result
+
+        with patch.object(FunctionToolProfileAuthority, "_completed", acknowledge):
+            result = self.service.authorize_all(**self.command())
+        self.assertFalse(result.duplicate)
+        self.assertEqual(len(result.grant_states), len(self.review.inspection.requirements))
+        self.assertTrue(
+            all(record.status.value == "active" for _, record, _ in result.grant_states)
+        )
+        self.assertEqual(len(changed), 1)
+        original = next(item for item in result.grant_states if item[0] == changed[0][0])
+        self.assertLess(original[2], changed[0][2])
+        self.assertEqual(self.harness.requests(), [])
+
+    def test_combined_review_expiry_after_write_rolls_back_grants(self):
+        checks = []
+
+        def current():
+            checks.append(True)
+            if len(checks) == 2:
+                raise FunctionToolAuthorityUnavailable("combined_review_expired")
+
+        before = len(self.harness.events.list_events())
+        with self.assertRaisesRegex(FunctionToolAuthorityUnavailable, "combined_review_expired"):
+            self.service.authorize_all(**self.command(), require_review_current=current)
+        self.assertEqual(len(checks), 2)
+        self.assert_no_new_grants(before)
 
     def test_settings_change_back_during_metadata_prevents_publication(self):
         before = len(self.harness.events.list_events())
@@ -384,7 +446,6 @@ def resolve_options(query, context):
         }
         replace_plugin_settings(
             **arguments,
-            storage_provider=sqlite_storage_provider(fixture.app_home),
             plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID,
             settings=settings,
             expected_revision=current.snapshot.revision,

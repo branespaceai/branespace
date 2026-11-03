@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from threading import get_ident
 
 from pymysql import Connection, DatabaseError
 from pymysql.constants.SERVER_STATUS import SERVER_STATUS_IN_TRANS
 
+from branespace.data_layer.mysql.database.change_tracking import (
+    MutationProfile,
+    capture_mutation_profile,
+)
 from branespace.data_layer.mysql.database.statements import execute, row
+from branespace.data_layer.mysql.transactions.observations import begin_custody, observe
+from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -26,6 +32,10 @@ class _MySQLScope(TransactionScope):
         self.connection = manager._connection
         self.thread_id = get_ident()
         self.outcome = "active"
+        self.native_observation = None
+        self.native_transaction_replaced = False
+        self.native_context_changed = False
+        self.mutation_profile = None
 
 
 class MySQLUnitOfWork:
@@ -35,6 +45,10 @@ class MySQLUnitOfWork:
         if type(readonly) is not bool or type(wait_for_locks) is not bool:
             raise ValueError("MySQL transaction policy is invalid.")
         self._connection = connection
+        self._storage_phase = None
+        self._read_token = None
+        self._observation_retired = False
+        self.observations = TransactionObservations(self._observation_witness)
         self._readonly, self._wait_for_locks = readonly, wait_for_locks
         self._scope: _MySQLScope | None = None
         self._reading = False
@@ -43,20 +57,90 @@ class MySQLUnitOfWork:
         self._next_savepoint = 0
         self._write_generation = 0
         self._admission_step = None
+        self._structural_profile_owner = None
+        self._structural_profile_candidate = None
+        self._fixed_read_active = False
+        self._fixed_profile_head = self._read_profile = None
+        self._fixed_profile_context = None
+
+    def _read_profile_eligible(self):
+        """Provisional fixed-read reuse, pending a fresh post-rollback generation."""
+        from branespace.data_layer.mysql.database.change_tracking import change_tracking_eligible
+        from branespace.data_layer.transactions.schema_maintenance import _head
+
+        owner = self._structural_profile_owner
+        if not self._fixed_read_active or owner is None:
+            return change_tracking_eligible(self._connection)
+        if self._read_profile is not None:
+            return self._read_profile
+        head = _head(self._connection, "mysql")
+        self._fixed_profile_head = head
+        self._fixed_profile_context = self._read_token[1].context
+        if head["complete"] != 1:
+            return False
+        key = (owner._revision, owner._history, self._read_token[1].context, tuple(sorted(head.items())))
+        self._read_profile = owner._structural_profile == key or change_tracking_eligible(self._connection)
+        if self._read_profile:
+            self._structural_profile_candidate = key
+        return self._read_profile
+
+    @contextmanager
+    def fixed_read_snapshot(self):
+        """Withhold fixed facts until a fresh post-snapshot generation agrees.
+
+        MySQL user locks have no shared mode. Reusing them here would serialize
+        unrelated readers. The original read-only native witness remains live;
+        after its acknowledged rollback a fresh autocommit read detects every
+        supported maintenance interval, including a completed change back to
+        equivalent data. No application callback runs within this fixed owner.
+        """
+        if self._fixed_read_active:
+            raise TransactionScopeError("Fixed MySQL read custody is already active.")
+        self._fixed_read_active = True
+        try:
+            with self.read_snapshot():
+                yield
+            if self._fixed_profile_head is not None:
+                if in_transaction(self._connection) or not self._connection.get_autocommit():
+                    raise TransactionScopeError("MySQL fixed read cleanup has no idle proof.")
+                current = row(
+                    self._connection,
+                    "SELECT core_schema_current.*,DATABASE() AS profile_database,"
+                    "CURRENT_USER() AS profile_principal,CURRENT_ROLE() AS profile_roles "
+                    "FROM core_schema_current WHERE singleton=1",
+                )
+                context = None if current is None else tuple(current.pop(name) for name in (
+                    "profile_database", "profile_principal", "profile_roles"
+                ))
+                if current != self._fixed_profile_head or context != self._fixed_profile_context:
+                    raise TransactionScopeError("MySQL structural profile changed during fixed read.")
+        except BaseException:
+            self._structural_profile_candidate = None
+            self._retire_observation()
+            raise
+        finally:
+            self._fixed_read_active = False
+            self._fixed_profile_head = self._read_profile = None
+            self._fixed_profile_context = None
 
     def _native_step(self):
         return row(self._connection, "SELECT @branespace_mutation_count AS value")["value"]
 
     def _unmodified_writer_after(self, generation):
         self.require_writable(self._connection)
+        current = self._require_native_writer()
         return (
-            self._write_generation == generation + 1
+            current.mutation == self._scope.native_observation.mutation
+            and current.context == self._scope.native_observation.context
+            and self._write_generation == generation + 1
             and type(self._admission_step) is int
             and self._admission_step >= 0
-            and self._native_step() == self._admission_step
+            and current.mutation[0] == self._admission_step
         )
 
     def _require_idle(self) -> None:
+        if self._observation_retired:
+            raise TransactionScopeError("The MySQL observation participant has been retired.")
         if self._uncertain:
             raise TransactionError("MySQL connection has an unresolved transaction outcome.")
         if self._scope is not None or self._reading or in_transaction(self._connection):
@@ -66,6 +150,83 @@ class MySQLUnitOfWork:
                 "MySQL transaction custody requires explicit transactions on an autocommit session."
             )
 
+    def _retire_observation(self):
+        self._observation_retired = True
+        self.observations.invalidate()
+
+    def _observation_witness(self):
+        if self._observation_retired:
+            raise TransactionScopeError("The MySQL observation participant has been retired.")
+        if self._scope is not None:
+            return self._scope if self.pristine_writer(self._scope) else None
+        if self._reading and self._read_token is not None:
+            token, native = self._read_token
+            try:
+                self.require_readable(self._connection)
+                unchanged = observe(self._connection) == native
+            except BaseException:
+                self._retire_observation()
+                raise
+            if not unchanged:
+                self._retire_observation()
+                raise TransactionScopeError("The MySQL read observation changed.")
+            return token
+        return None
+
+    def _require_native_writer(self):
+        scope = self._scope
+        if scope is None or scope.native_observation is None:
+            raise TransactionScopeError("Native MySQL writer custody is unavailable.")
+        if self._observation_retired or scope.native_transaction_replaced:
+            raise TransactionScopeError("The MySQL observation participant has been retired.")
+        try:
+            current = observe(self._connection)
+        except BaseException:
+            current = None
+        if current is None or current.identity != scope.native_observation.identity:
+            scope.native_transaction_replaced = True
+            self._retire_observation()
+            raise TransactionScopeError("Native MySQL writer custody could not be confirmed.")
+        if current.context != scope.native_observation.context:
+            scope.native_context_changed = True
+        return current
+
+    def _check_writer_before_cleanup(self, scope):
+        # Check even when the body threw before a callback checkpoint. Cleaning
+        # a replacement transaction cannot establish the original owner's result.
+        if scope.native_observation is not None:
+            with suppress(BaseException):
+                self._require_native_writer()
+        return scope.native_transaction_replaced
+
+    def pristine_writer(self, scope: TransactionScope) -> bool:
+        """Reuse admission only before any local DML under the serialized writer."""
+        self.require_active(scope)
+        if not self._unmodified_writer_after(self._write_generation - 1):
+            return False
+        return self._writer_mutation_profile(scope.native_observation) is not None
+
+    def _writer_mutation_profile(self, current):
+        scope = self._scope
+        self.require_active(scope)
+        if scope.native_context_changed or current.context != scope.native_observation.context:
+            return None
+        if scope.mutation_profile is None:
+            # The scope is never reused across COMMIT. The writer gate prevents
+            # cooperative schema/grant publication while these exact audited
+            # inputs are retained; native context and mutation evidence remain
+            # fresh at every callback boundary.
+            profile = capture_mutation_profile(self._connection)
+            if type(profile) is not MutationProfile or profile.context != current.context:
+                return None
+            scope.mutation_profile = profile
+        profile = scope.mutation_profile
+        return (
+            profile
+            if type(profile) is MutationProfile and profile.context == current.context
+            else None
+        )
+
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
         if self._readonly:
@@ -74,8 +235,12 @@ class MySQLUnitOfWork:
         self._next_savepoint = 0
         scope = _MySQLScope(self)
         self._scope = scope
+        self.observations.clear()
         entered = False
         try:
+            # The session default does not override a caller's one-shot mode.
+            # Pin this writer's declared isolation immediately before it starts.
+            execute(self._connection, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             execute(self._connection, "START TRANSACTION")
             # Database exclusion precedes all authoritative reads, including
             # sequence allocation. An independent process uses the same lock.
@@ -100,9 +265,20 @@ class MySQLUnitOfWork:
             entered = True
             self._write_generation += 1
             self._admission_step = self._native_step()
+            scope.native_observation = begin_custody(self._connection)
+            if scope.native_observation is None:
+                raise TransactionError("Native MySQL writer custody is unavailable.")
             yield scope
             self._validate_deferred_references()
         except BaseException as primary:
+            if self._check_writer_before_cleanup(scope):
+                with suppress(BaseException):
+                    self._rollback(require_active=False)
+                self._uncertain = True
+                scope.outcome = "unknown"
+                raise TransactionRollbackOutcomeUnknownError(
+                    "The original MySQL writer outcome could not be confirmed."
+                ) from None
             try:
                 self._rollback(require_active=entered)
             except BaseException:
@@ -123,6 +299,25 @@ class MySQLUnitOfWork:
                 raise TransactionError("Transaction body failed after admission.") from None
             raise
         else:
+            if self._check_writer_before_cleanup(scope):
+                with suppress(BaseException):
+                    self._rollback(require_active=False)
+                self._uncertain = True
+                scope.outcome = "unknown"
+                raise TransactionCommitOutcomeUnknownError(
+                    "The original MySQL writer outcome could not be confirmed."
+                ) from None
+            if scope.native_context_changed:
+                try:
+                    self._rollback(require_active=True)
+                except BaseException:
+                    self._uncertain = True
+                    scope.outcome = "unknown"
+                    raise TransactionRollbackOutcomeUnknownError(
+                        "MySQL context-change rollback could not be confirmed."
+                    ) from None
+                scope.outcome = "rolled_back"
+                raise TransactionScopeError("The MySQL writer context changed.")
             if self._uncertain or not in_transaction(self._connection):
                 self._uncertain = True
                 scope.outcome = "unknown"
@@ -145,6 +340,7 @@ class MySQLUnitOfWork:
             scope.outcome = "committed"
         finally:
             self._scope = None
+            self.observations.clear()
 
     def _validate_deferred_references(self):
         # MySQL has no deferred foreign keys. These four participating edges
@@ -201,11 +397,22 @@ class MySQLUnitOfWork:
     @contextmanager
     def read_snapshot(self) -> Iterator[None]:
         self._require_idle()
+        # Override any caller's one-shot isolation setting before START.
+        execute(self._connection, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         execute(self._connection, "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         self._reading = True
         self._read_thread = get_ident()
+        self.observations.clear()
         try:
-            yield
+            native = begin_custody(self._connection)
+            if native is None or not native.readonly or native.isolation != "REPEATABLE-READ":
+                self._retire_observation()
+                raise TransactionScopeError("Native MySQL read evidence is unavailable.")
+            self._read_token = (object(), native)
+            try:
+                yield
+            finally:
+                self._observation_witness()
         finally:
             try:
                 self._rollback(require_active=False)
@@ -217,6 +424,8 @@ class MySQLUnitOfWork:
             finally:
                 self._reading = False
                 self._read_thread = None
+                self._read_token = None
+                self.observations.clear()
 
     @contextmanager
     def coherent_read(self) -> Iterator[None]:
@@ -227,6 +436,7 @@ class MySQLUnitOfWork:
         elif self._reading:
             if (
                 self._uncertain
+                or self._observation_retired
                 or self._read_thread != get_ident()
                 or not in_transaction(self._connection)
             ):
@@ -238,7 +448,12 @@ class MySQLUnitOfWork:
 
     def require_active(self, scope: TransactionScope | None) -> None:
         self._require_owned(scope)
-        if self._uncertain or scope.outcome != "active" or self._scope is not scope:
+        if (
+            self._uncertain
+            or self._observation_retired
+            or scope.outcome != "active"
+            or self._scope is not scope
+        ):
             raise TransactionScopeError("Transaction scope is no longer active.")
         if not self._connection.get_autocommit() or not in_transaction(self._connection):
             raise TransactionScopeError("Transaction scope has no active MySQL transaction.")
@@ -261,12 +476,56 @@ class MySQLUnitOfWork:
             self.require_active(self._scope)
         elif (
             self._uncertain
+            or self._observation_retired
             or not self._reading
             or self._read_thread != get_ident()
             or not self._connection.get_autocommit()
             or not in_transaction(self._connection)
         ):
             raise TransactionScopeError("An owned MySQL snapshot is required.")
+
+    def _callback_witness(self):
+        current = self._require_native_writer()
+        if self._writer_mutation_profile(current) is None:
+            return None
+        return current.identity, current.mutation, current.context
+
+    def phase_checkpoint(self, scope):
+        """Bind callback DML evidence to the exact live transaction owner."""
+        from branespace.data_layer.transactions.phase import owned_storage_phase
+
+        phase = owned_storage_phase(self, scope)
+        if phase is not None:
+            return phase.checkpoint(scope)
+        self.require_active(scope)
+        value = self._callback_witness()
+        if value is None:
+            raise TransactionScopeError("Callback mutation evidence is unavailable.")
+        return self, scope, get_ident(), value
+
+    def require_phase_unchanged(self, scope, checkpoint):
+        from branespace.data_layer.transactions.phase import owned_storage_phase
+
+        phase = owned_storage_phase(self, scope)
+        if phase is not None:
+            phase.require_unchanged(scope, checkpoint)
+            return
+        self.require_active(scope)
+        if (
+            type(checkpoint) is not tuple
+            or len(checkpoint) != 4
+            or checkpoint[0] is not self
+            or checkpoint[1] is not scope
+            or checkpoint[2] != get_ident()
+            or self._callback_witness() != checkpoint[3]
+        ):
+            raise TransactionScopeError("A callback changed its storage transaction.")
+
+    def accept_phase_owned_writes(self, scope):
+        """Only an explicit phase owner can acknowledge its known writes."""
+        self.require_active(scope)
+        if self._storage_phase is not None:
+            self._storage_phase.accept_owned_writes(scope)
 
     def require_rolled_back(self, scope: TransactionScope | None) -> None:
         self._require_owned(scope)

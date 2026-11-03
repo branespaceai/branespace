@@ -32,39 +32,44 @@ export function ProfileSelect(props: {
 /** Keep saved model choices visible; discovering choices never changes a draft. */
 export function ProfileModelCombobox(props: {
   label: string; ariaLabel?: string; value: string; options: readonly ProfileOption[]; disabled?: boolean;
-  allowCustom?: boolean; placeholder?: string; onChange: (value: string) => void;
+  allowCustom?: boolean; required?: boolean; disallowEmptySelection?: boolean;
+  placeholder?: string; onChange: (value: string) => void;
 }) {
   let root!: HTMLDivElement;
   let interactedOutside = false;
   const [owner, setOwner] = createSignal<HTMLElement>();
   const [touched, setTouched] = createSignal(false);
   const [query, setQuery] = createSignal<string>();
-  const error = () => touched() && !props.value.trim() ? `${props.label} is required.` : undefined;
+  const required = () => props.required ?? true;
+  const error = () => required() && touched() && !props.value.trim() ? `${props.label} is required.` : undefined;
   onMount(() => setOwner(root.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? root));
   const options = createMemo(() => {
     const choices = [...props.options];
     if (props.value && !choices.some(item => item.value === props.value)) choices.unshift({ value: props.value, label: props.value });
-    const custom = query()?.trim();
+    const custom = props.allowCustom ? query()?.trim() : undefined;
     if (props.allowCustom && custom && !choices.some(item => item.value === custom)) choices.push({ value: custom, label: custom });
     return choices;
   });
+  const matches = (item: ProfileOption, input: string) =>
+    input === options().find(option => option.value === props.value)?.label || item.label.toLowerCase().includes(input.toLowerCase());
   return <div ref={root} class="profile-model-picker">
     <Combobox<ProfileOption> class="br-field" options={options()} optionValue={option => `profile:${encodeURIComponent(option.value)}`} optionTextValue="label"
       optionLabel="label" optionDisabled="disabled" value={options().find(item => item.value === props.value) ?? null}
       onChange={item => {
         if (item) props.onChange(item.value);
-        else if (!props.allowCustom) props.onChange("");
+        else if (!props.allowCustom && !props.disallowEmptySelection) props.onChange("");
       }} onInputChange={setQuery}
       onOpenChange={open => { if (open) interactedOutside = false; }}
-      disabled={props.disabled} required validationState={error() ? "invalid" : "valid"}
+      disabled={props.disabled} required={required()} disallowEmptySelection={props.disallowEmptySelection}
+      validationState={error() ? "invalid" : "valid"}
       placeholder={props.placeholder ?? "Search available models…"} triggerMode="focus" allowsEmptyCollection
-      defaultFilter={(item, input) => input === options().find(option => option.value === props.value)?.label || item.label.toLowerCase().includes(input.toLowerCase())}
+      defaultFilter={matches}
       placement="bottom-start" gutter={6} fitViewport sameWidth
       itemComponent={item => <Combobox.Item item={item.item} class="br-menu-item" data-value={item.item.rawValue.value}>
         <Combobox.ItemLabel>{item.item.rawValue.label}<Show when={item.item.rawValue.description}>{description => <> · {description()}</>}</Show></Combobox.ItemLabel>
         <Combobox.ItemIndicator><Icon name="check" /></Combobox.ItemIndicator>
       </Combobox.Item>}>
-      <Combobox.Label class="br-label">{props.label} *</Combobox.Label>
+      <Combobox.Label class="br-label">{props.label}{required() ? " *" : ""}</Combobox.Label>
       <Combobox.Control class="br-combobox" data-invalid={error() ? "" : undefined}>
         <Combobox.Input class="br-combobox__input" data-value={props.value} aria-label={props.ariaLabel ?? props.label} onBlur={() => setTouched(true)} onInput={event => { if (props.allowCustom) props.onChange(event.currentTarget.value); }}
           onKeyDown={event => {
@@ -80,6 +85,9 @@ export function ProfileModelCombobox(props: {
         onCloseAutoFocus={event => { if (interactedOutside) event.preventDefault(); }}>
         <Combobox.Listbox class="br-listbox" />
         <Show when={options().length === 0}><p class="profile-picker-empty">Fetch models to see available choices.</p></Show>
+        <Show when={options().length > 0 && !options().some(item => matches(item, query() ?? ""))}>
+          <p role="status" class="profile-picker-empty">No matching models.</p>
+        </Show>
       </Combobox.Content></Combobox.Portal>
     </Combobox>
   </div>;

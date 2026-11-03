@@ -39,6 +39,28 @@ def profile_read_session(home, generation):
         yield session
 
 
+@contextmanager
+def _admitted_profile_read_session(home, generation):
+    """Candidate: the mounted publication supplies the exact read owner pins."""
+    provider = runtime_storage_provider(home, generation)
+    publication = generation._publication_metadata
+    with (
+        provider.phase_session(readonly=True, expected_history=publication.history) as owner,
+        owner.admitted_read() as (session, history),
+    ):
+        if history != publication.history:
+            raise ValueError("profile_runtime_history_changed")
+        changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
+        if changes.invalidate_all or changes.changed_keys:
+            raise ValueError("profile_runtime_publication_changed")
+        yield session
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is not None and cleanup.confirmed is not True:
+        raise ValueError("profile_runtime_read_cleanup_unconfirmed")
+    if generation._publication_metadata is not publication:
+        raise ValueError("profile_runtime_publication_changed")
+
+
 def read_active_profile(home, generation, preset_id, revision):
     with profile_read_session(home, generation) as session:
         record = session.agent_profile_presets.get(preset_id)

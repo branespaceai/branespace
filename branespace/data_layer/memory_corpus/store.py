@@ -7,13 +7,14 @@ only enforces persistence invariants; it never calls a model or selects content.
 import hashlib
 import json
 
-from branespace.data_layer.relevance_vectors.records import (
+from branespace.data_layer.relevance.vectors.records import (
     require_vector_bytes as require_model_vector_bytes,
 )
-from branespace.data_layer.relevance_vectors.records import (
+from branespace.data_layer.relevance.vectors.records import (
     space_from_row,
     space_values,
 )
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.ports.memory.corpus import (
     MemoryCorpusGeneration,
     MemoryCorpusOwner,
@@ -57,10 +58,19 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
     def snapshot(self, *, owner):
         self._require_readable()
         key = self._key(owner)
-        return MemoryCorpusSnapshot(self._generation(key), self._high_water(key))
+        return MemoryCorpusSnapshot(
+            self._generation(key),
+            read_observed_record(
+                self, participant="memory_corpus", key=("high_water", key),
+                read=lambda: self._high_water(key),
+            ),
+        )
 
     def _generation(self, key):
-        row = self._active_generation(key)
+        row = read_observed_record(
+            self, participant="memory_corpus", key=("generation", key),
+            read=lambda: self._active_generation(key),
+        )
         return (
             None
             if row is None

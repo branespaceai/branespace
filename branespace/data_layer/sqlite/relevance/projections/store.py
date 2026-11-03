@@ -107,6 +107,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
         self._connection = connection
         self._transactions = transactions
 
+    @queued_coordination_write
     def create(
         self,
         *,
@@ -372,6 +373,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             self._require_matching_job(records[-1].authorization)
         return tuple(records)
 
+    @queued_coordination_write(defer_busy=True)
     def acquire(
         self,
         *,
@@ -782,6 +784,11 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
                     "host relevance projection promotion lost its exact fence."
                 )
             record = record_from_row(row)
+            from branespace.data_layer.sqlite.relevance.vectors.artifacts import (
+                SQLiteVectorArtifacts,
+            )
+
+            SQLiteVectorArtifacts(self._connection).promote(record.job_id)
             self._connection.execute("RELEASE SAVEPOINT relevance_host_projection_promote")
             return record
         except Exception:

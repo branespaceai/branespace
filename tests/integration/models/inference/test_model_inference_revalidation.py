@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
@@ -40,6 +43,107 @@ from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
+
+
+class PublishedBoundModelCurrentnessTests(unittest.TestCase):
+    def test_combined_authority_read_keeps_original_frontier_and_rejects_changeback(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import enable_plugin
+        from tests.integration.models.inference.test_bound_model_inference_invocations import (
+            _grant,
+            _invoke,
+            _revoke,
+        )
+
+        with _mounted_bound_fixture() as fixture:
+            participant = fixture.child._publication
+            original_cursor = participant._state.cursor
+            self.assertEqual(_invoke(fixture).invocation_state, "succeeded")
+            self.assertEqual(participant._state.cursor, original_cursor)
+
+            def regrant():
+                _revoke(fixture)
+                _grant(fixture)
+
+            self.assertEqual(_invoke(fixture, checkpoint=regrant).invocation_state, "succeeded")
+
+            def changeback():
+                options = dict(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                    plugin_id=fixture.child.caller_activation.plugin_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                disable_plugin(**options)
+                enable_plugin(**options)
+
+            self.assertEqual(_invoke(fixture, checkpoint=changeback).invocation_state, "unavailable")
+            self.assertEqual(fixture.provider_call_count, 2)
+            self.assertEqual(participant._state.cursor, original_cursor)
+
+    def test_participant_or_generation_close_during_grant_acquisition_prevents_egress(self):
+        from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+            SQLiteScopedPermissionGrantStore,
+        )
+        from tests.integration.models.inference.test_bound_model_inference_invocations import (
+            _invoke,
+            _model_events,
+        )
+
+        store = SQLiteScopedPermissionGrantStore
+        original = store.get_current_with_event_revision
+        for close in ("participant", "generation"):
+            with self.subTest(close=close), _mounted_bound_fixture() as fixture:
+                participant = fixture.child._publication
+
+                def acquire_then_close(session, *, close=close, participant=participant, **selectors):
+                    record = original(session, **selectors)
+                    if close == "participant":
+                        participant._state.close()
+                    else:
+                        asyncio.run(participant._mounted.stop())
+                    return record
+
+                with patch.object(store, "get_current_with_event_revision", acquire_then_close):
+                    self.assertEqual(_invoke(fixture).invocation_state, "unavailable")
+                self.assertEqual(fixture.provider_call_count, 0)
+                self.assertEqual(_model_events(fixture), ())
+
+
+@contextmanager
+def _mounted_bound_fixture():
+    from branespace.app.services.extensions.runtime import mount_plugin_runtime
+    from branespace.app.services.models.inference.bound_invocations import (
+        _preseal_model_inference_child,
+    )
+    from tests.integration.models.inference.test_bound_model_inference_invocations import (
+        _build_fixture,
+    )
+
+    with tempfile.TemporaryDirectory() as directory:
+        fixture = _build_fixture(Path(directory))
+        with load_plugin_runtime_providers(
+            home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+        ) as runtime:
+            mounted = mount_plugin_runtime(
+                home=fixture.app_home, source_roots=(fixture.source_root,), loading_result=runtime
+            )
+            try:
+                original = fixture.child
+                child = _preseal_model_inference_child(
+                    caller_activation=original.caller_activation,
+                    provider=original.provider,
+                    provider_activation=original.provider_activation,
+                    provider_contract=original.provider_contract,
+                    authority_scope=original.authority_scope,
+                    loading_result=runtime,
+                    app_home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                    mounted_runtime=mounted,
+                    storage_provider=runtime._publication_metadata.storage_provider,
+                )
+                yield replace(fixture, child=child)
+            finally:
+                asyncio.run(mounted.stop())
 
 
 class ModelInferenceInvocationTests(unittest.TestCase):

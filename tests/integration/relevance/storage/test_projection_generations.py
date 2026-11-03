@@ -7,7 +7,9 @@ from uuid import uuid4
 
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    RelevanceHostProjectionGeneration,
     RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionJobMetadata,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
@@ -16,11 +18,15 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind as Kind,
 )
 from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
-from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageVectorCandidate,
+    MessageVectorStorageError,
+)
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionGenerationError,
     ProjectionGenerationRecord,
     ProjectionRetirementRecord,
+    ProjectionSourceTombstone,
 )
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionPublicationState as State,
@@ -28,13 +34,14 @@ from branespace.kernel.ports.relevance.projection_generations import (
 from branespace.kernel.ports.relevance.projection_journal import ProjectionJournalError
 from branespace.kernel.ports.relevance.projection_journal import ProjectionOperationState as Journal
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from tests.integration.relevance.maintenance._fixtures import NOW, metadata
+from tests.integration.relevance.maintenance._fixtures import NOW
 from tests.integration.relevance.storage.fixture import (
     IsolatedOracleVectorFixture,
     MySQLVectorFixture,
     PostgreSQLVectorFixture,
     SQLiteVectorFixture,
     SQLServerVectorFixture,
+    native_immutable_guard,
 )
 from tests.integration.relevance.storage.test_projection_journal import (
     RECOVERY_DIGEST,
@@ -83,11 +90,29 @@ class ProjectionGenerationContract:
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             return session.relevance_generations.get(job_id=job_id)
 
-    def advance(self, reserved, building):
+    def complete_batch(self, session, scope, completed, vectors=()):
+        session.relevance_generations.complete_batch(
+            job_id=completed.job_id,
+            operation=completed.operation,
+            message_sources=tuple(
+                MessageVectorCandidate(item.message_id, item.content_object_id) for item in vectors
+            ),
+            record_sources=(),
+            tombstones=(),
+            scope=scope,
+        )
+
+    def advance(self, reserved, building, vectors=()):
         completed = self.complete(reserved)
-        progressed = replace(building, revision=1, indexed_through_revision=2)
+        progressed = replace(
+            building,
+            revision=building.revision + 1,
+            indexed_through_revision=reserved.operation.through_revision,
+            last_operation_id=reserved.operation.operation_id,
+        )
         with self.provider.session() as session, session.transaction() as scope:
             session.relevance_journal.save(record=completed, previous=reserved, scope=scope)
+            self.complete_batch(session, scope, completed, vectors)
             session.relevance_generations.save(record=progressed, previous=building, scope=scope)
         return completed, progressed
 
@@ -290,12 +315,14 @@ class ProjectionGenerationContract:
             "DELETE FROM relevance_projection_retirements WHERE job_id=?",
         ):
             with (
-                self.provider.session() as session,
-                session.transaction(),
-                self.assertRaises(self.native_error),
+                native_immutable_guard(self, sqlserver_code=50026) as session,
                 session.relevance_generations._atomic(),
             ):
                 self._native(session, statement, (reserved.job_id,))
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertEqual(
+                    session.relevance_generations.get_retirement(job_id=reserved.job_id), receipt
+                )
 
     def test_publication_reopens_and_does_not_promote_core(self):
         reserved, building, _, _ = self.initial()
@@ -350,7 +377,11 @@ class ProjectionGenerationContract:
         ):
             with self.subTest(updates=updates), self.assertRaises(ProjectionGenerationError):
                 self.save_generation(replace(progressed, **updates), building)
-        self.save_generation(progressed, building)
+        with self.assertRaises(ProjectionGenerationError):
+            self.save_generation(progressed, building)
+        with self.provider.session() as session, session.transaction() as scope:
+            self.complete_batch(session, scope, completed)
+            session.relevance_generations.save(record=progressed, previous=building, scope=scope)
         self.assertEqual(self.read_generation(building.job_id), progressed)
 
     def test_stale_writer_preserves_progress_and_outer_transaction(self):
@@ -382,6 +413,7 @@ class ProjectionGenerationContract:
                     session.relevance_journal.save(
                         record=completed, previous=dispatched, scope=scope
                     )
+                    self.complete_batch(session, scope, completed, vectors)
                     session.relevance_generations.save(
                         record=progressed, previous=building, scope=scope
                     )
@@ -436,14 +468,46 @@ class ProjectionGenerationContract:
             self.save_generation(replace(building2, state=State.ABANDONED, revision=1), building2)
         self.assertEqual(self.read_generation(building2.job_id), building2)
 
-    def test_seed_references_exact_published_base_without_copying_its_identity(self):
-        reserved, building, _, _ = self.initial()
-        finalized, ready = self.finalize(*self.advance(reserved, building))
+    def published_vectors(self):
+        reserved, building, space, vectors = self.initial(with_vectors=True)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.message_vectors.publish(
+                job_id=reserved.job_id, vector_space=space, vectors=vectors, scope=scope
+            )
+        finalized, ready = self.finalize(*self.advance(reserved, building, vectors))
         base = self.promote(finalized)
-        selected = metadata(
-            2,
-            base=base.as_promoted_base_generation(),
-            source_plugin_id=base.authorization.payload["source_plugin_id"],
+        return reserved, base, finalized, ready, space, vectors
+
+    def reserve_seed(self, reserved, base, generation=2):
+        selected = RelevanceHostProjectionJobMetadata.from_parts(
+            **{
+                **{
+                    key: base.authorization.payload[key]
+                    for key in (
+                        "operation_route_digest",
+                        "source_authority_id",
+                        "source_corpus_id",
+                        "privacy_scope_digest",
+                        "tenant_scope_digest",
+                        "source_plugin_id",
+                        "provider_id",
+                        "provider_plugin_id",
+                        "provider_runtime_artifact_digest",
+                        "embedding_target_digest",
+                        "embedding_binding_digest",
+                        "maintenance_authority_scope_digest",
+                    )
+                },
+                "facet_set": base.facet_set,
+                "ranking_descriptor": replace(base.ranking_descriptor, index_generation=generation),
+                "target_generation": RelevanceHostProjectionGeneration(
+                    generation,
+                    base.authorization.target_generation.maintenance_route_digest,
+                    base.ranking_descriptor.projection_space_digest,
+                    base.as_promoted_base_generation().digest,
+                ),
+                "base_generation": base.as_promoted_base_generation(),
+            }
         )
         with self.provider.session() as session, session.transaction() as scope:
             job = session.runtime.create_job(
@@ -482,18 +546,31 @@ class ProjectionGenerationContract:
         self.save(seed)
         child = self.generation(seed, base_job_id=base.job_id)
         self.save_generation(child)
+        return seed, child
+
+    def test_seed_references_exact_published_base_without_copying_its_identity(self):
+        reserved, base, finalized, ready, space, vectors = self.published_vectors()
+        seed, child = self.reserve_seed(reserved, base)
         completed = self.complete(seed)
         materialized = replace(
-            child, indexed_through_revision=2, inherited_state_materialized=True, revision=1
+            child, indexed_through_revision=2, base_inheritance_complete=True, revision=1
         )
         with self.provider.session() as session, session.transaction() as scope:
+            receipt = session.relevance_generations.inherit_base(
+                job_id=seed.job_id,
+                base=base.as_promoted_base_generation(),
+                operation=seed.operation,
+                vector_space=space,
+                scope=scope,
+            )
+            self.assertEqual(receipt.inherited_count, len(vectors))
             session.relevance_journal.save(record=completed, previous=seed, scope=scope)
             session.relevance_generations.save(record=materialized, previous=child, scope=scope)
-        self.assertEqual(self.read_generation(job.id), materialized)
+        self.assertEqual(self.read_generation(seed.job_id), materialized)
         self.assertEqual(self.read_generation(base.job_id), ready)
         with self.assertRaises(ProjectionGenerationError):
             self.save_generation(
-                replace(materialized, revision=2, inherited_state_materialized=False), materialized
+                replace(materialized, revision=2, base_inheritance_complete=False), materialized
             )
 
         self.freeze(seed.job_id)
@@ -501,6 +578,277 @@ class ProjectionGenerationContract:
         self.assertEqual(self.read_generation(base.job_id), ready)
         self.assertEqual(self.read(finalized), finalized)
         self.assertEqual(self.read(completed), completed)
+
+    def test_inheritance_rollback_idempotence_and_source_erasure_keep_logical_count(self):
+        reserved, base, _, _, space, vectors = self.published_vectors()
+        seed, child = self.reserve_seed(reserved, base)
+        exact = dict(
+            job_id=seed.job_id,
+            base=base.as_promoted_base_generation(),
+            operation=seed.operation,
+            vector_space=space,
+        )
+
+        class Interrupted(Exception):
+            pass
+
+        with (
+            self.assertRaises(Interrupted),
+            self.provider.session() as session,
+            session.transaction() as scope,
+        ):
+            session.relevance_generations.inherit_base(**exact, scope=scope)
+            raise Interrupted()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.count(job_id=seed.job_id), 0)
+            self.assertEqual(
+                session.relevance_generations._row(
+                    "SELECT COUNT(*) AS n FROM relevance_base_inheritances", ()
+                )["n"],
+                0,
+            )
+        completed = self.complete(seed)
+        inherited = replace(
+            child, indexed_through_revision=2, base_inheritance_complete=True, revision=1
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            receipt = session.relevance_generations.inherit_base(**exact, scope=scope)
+            self.assertEqual(
+                session.relevance_generations.inherit_base(**exact, scope=scope), receipt
+            )
+            self.assertEqual(receipt.inherited_count, 2)
+            self.assertEqual(
+                session.relevance_generations._row(
+                    "SELECT COUNT(*) AS n FROM relevance_vector_payloads", ()
+                )["n"],
+                2,
+            )
+            self.assertEqual(session.message_vectors.read_page(job_id=seed.job_id), vectors)
+            session.relevance_journal.save(record=completed, previous=seed, scope=scope)
+            session.relevance_generations.save(record=inherited, previous=child, scope=scope)
+        with self.provider.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(
+                brane_id=vectors[0].message_id, scope=scope
+            )
+            for job in (base.job_id, seed.job_id):
+                self.assertEqual(session.message_vectors.read_page(job_id=job), (vectors[1],))
+            for table, expected in (
+                ("relevance_vector_artifacts", 2),
+                ("relevance_vector_payloads", 1),
+            ):
+                self.assertEqual(
+                    session.relevance_generations._row("SELECT COUNT(*) AS n FROM " + table, ())[
+                        "n"
+                    ],
+                    expected,
+                )
+            self.assertEqual(
+                session.relevance_generations._row(
+                    "SELECT inherited_count FROM relevance_base_inheritances", ()
+                )["inherited_count"],
+                2,
+            )
+        self.freeze(seed.job_id)
+        self.retire(seed.job_id)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), (vectors[1],))
+
+    def test_empty_published_generation_is_inherited_without_copying_payloads(self):
+        reserved, building, space, _ = self.initial(with_vectors=True)
+        finalized, _ = self.finalize(*self.advance(reserved, building))
+        base = self.promote(finalized)
+        seed, child = self.reserve_seed(reserved, base)
+        completed = self.complete(seed)
+        inherited = replace(
+            child, indexed_through_revision=2, base_inheritance_complete=True, revision=1
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            receipt = session.relevance_generations.inherit_base(
+                job_id=seed.job_id,
+                base=base.as_promoted_base_generation(),
+                operation=seed.operation,
+                vector_space=space,
+                scope=scope,
+            )
+            self.assertEqual(receipt.inherited_count, 0)
+            session.relevance_journal.save(record=completed, previous=seed, scope=scope)
+            session.relevance_generations.save(record=inherited, previous=child, scope=scope)
+            for job_id in (base.job_id, seed.job_id):
+                self.assertEqual(session.message_vectors.count(job_id=job_id), 0)
+            self.assertEqual(session.message_vectors.read_page(job_id=seed.job_id), ())
+            self.assertEqual(
+                session.relevance_generations._row(
+                    "SELECT COUNT(*) AS n FROM relevance_vector_payloads", ()
+                )["n"],
+                0,
+            )
+
+    def test_successor_replaces_inherited_output_but_exact_operation_retry_is_immutable(self):
+        reserved, base, _, _, space, vectors = self.published_vectors()
+        seed, child = self.reserve_seed(reserved, base)
+        seeded = self.complete(seed)
+        inherited = replace(
+            child, indexed_through_revision=2, base_inheritance_complete=True, revision=1
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            session.relevance_generations.inherit_base(
+                job_id=seed.job_id,
+                base=base.as_promoted_base_generation(),
+                operation=seed.operation,
+                vector_space=space,
+                scope=scope,
+            )
+            session.relevance_journal.save(record=seeded, previous=seed, scope=scope)
+            session.relevance_generations.save(record=inherited, previous=child, scope=scope)
+        self.settle(seeded)
+        with self.provider.session() as session, session.transaction():
+            parent = self.open_operation(
+                session.relevance_projections,
+                session.relevance_projections.get(seed.job_id),
+                Kind.APPLY,
+            )
+        applying = replace(seed, operation=parent.inflight_operation)
+        self.save(applying)
+        replacement = replace(
+            vectors[0],
+            vector_f32le=vectors[1].vector_f32le,
+            lexical_terms=vectors[1].lexical_terms,
+        )
+        expected = (replacement, vectors[1])
+        with self.provider.session() as session, session.transaction() as scope:
+            args = dict(job_id=seed.job_id, vector_space=space, scope=scope)
+            session.message_vectors.publish(**args, vectors=(replacement,))
+            session.message_vectors.publish(**args, vectors=(replacement,))
+            with self.assertRaises(MessageVectorStorageError):
+                session.message_vectors.publish(**args, vectors=(vectors[0],))
+            self.assertEqual(session.message_vectors.read_page(job_id=seed.job_id), expected)
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), vectors)
+        finalized, _ = self.finalize(*self.advance(applying, inherited, (replacement,)))
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), vectors)
+            self.assertEqual(
+                session.relevance_projections.get(base.job_id).lifecycle_state, Lifecycle.PROMOTED
+            )
+        self.promote(finalized)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=seed.job_id), expected)
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), vectors)
+            self.assertEqual(
+                session.relevance_generations._row(
+                    "SELECT COUNT(*) AS n FROM relevance_vector_payloads", ()
+                )["n"],
+                3,
+            )
+
+    def test_tombstone_is_private_until_promotion_and_keeps_historical_membership(self):
+        reserved, base, _, _, space, vectors = self.published_vectors()
+        seed, child = self.reserve_seed(reserved, base)
+        seeded = self.complete(seed)
+        inherited = replace(
+            child, indexed_through_revision=2, base_inheritance_complete=True, revision=1
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            session.relevance_generations.inherit_base(
+                job_id=seed.job_id,
+                base=base.as_promoted_base_generation(),
+                operation=seed.operation,
+                vector_space=space,
+                scope=scope,
+            )
+            session.relevance_journal.save(record=seeded, previous=seed, scope=scope)
+            session.relevance_generations.save(record=inherited, previous=child, scope=scope)
+        self.settle(seeded)
+        with self.provider.session() as session, session.transaction():
+            parent = self.open_operation(
+                session.relevance_projections,
+                session.relevance_projections.get(seed.job_id),
+                Kind.APPLY,
+            )
+        applying = replace(seed, operation=parent.inflight_operation)
+        self.save(applying)
+        applied = self.complete(applying)
+        facet = parent.facet_set.declarations[0]
+        tombstone = ProjectionSourceTombstone(
+            vectors[0].message_id,
+            vectors[0].message_id,
+            facet.facet_id,
+            facet.facet_declaration_digest,
+        )
+        progressed = replace(
+            inherited,
+            last_operation_id=applied.operation.operation_id,
+            indexed_through_revision=3,
+            revision=2,
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            session.relevance_journal.save(record=applied, previous=applying, scope=scope)
+            args = dict(
+                job_id=seed.job_id,
+                operation=applied.operation,
+                message_sources=(),
+                record_sources=(),
+                tombstones=(tombstone,),
+                scope=scope,
+            )
+            session.relevance_generations.complete_batch(**args)
+            session.relevance_generations.complete_batch(**args)
+            with self.assertRaises(ProjectionGenerationError):
+                session.relevance_generations.complete_batch(**{**args, "tombstones": ()})
+            session.relevance_generations.save(record=progressed, previous=inherited, scope=scope)
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), vectors)
+            self.assertEqual(session.message_vectors.read_page(job_id=seed.job_id), (vectors[1],))
+        finalized, _ = self.finalize(applied, progressed)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), vectors)
+            self.assertEqual(
+                session.relevance_projections.get(base.job_id).lifecycle_state, Lifecycle.PROMOTED
+            )
+        self.promote(finalized)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), vectors)
+            self.assertEqual(session.message_vectors.read_page(job_id=seed.job_id), (vectors[1],))
+            self.assertEqual(
+                session.relevance_generations._row(
+                    "SELECT COUNT(*) AS n FROM relevance_vector_payloads", ()
+                )["n"],
+                2,
+            )
+
+    def test_tombstone_only_batch_rejects_conflicting_retained_facet_identity(self):
+        reserved, building, _, vectors = self.initial(with_vectors=True)
+        completed = self.complete(reserved)
+        self.save(completed, reserved)
+        with self.provider.session() as session, session.transaction() as scope:
+            parent = session.relevance_projections.get(building.job_id)
+            facet = parent.facet_set.declarations[0]
+            self._native(
+                session,
+                "INSERT INTO relevance_vector_facets(facet_digest,source_plugin_id,facet_id) VALUES (?,?,?)",
+                (facet.facet_declaration_digest, "test.foreign.plugin", facet.facet_id),
+            )
+            with self.assertRaises(ProjectionGenerationError):
+                session.relevance_generations.complete_batch(
+                    job_id=reserved.job_id,
+                    operation=completed.operation,
+                    message_sources=(),
+                    record_sources=(),
+                    tombstones=(
+                        ProjectionSourceTombstone(
+                            vectors[0].message_id,
+                            vectors[0].message_id,
+                            facet.facet_id,
+                            facet.facet_declaration_digest,
+                        ),
+                    ),
+                    scope=scope,
+                )
+            self.assertEqual(
+                session.relevance_generations._row(
+                    "SELECT COUNT(*) AS n FROM relevance_vector_batch_completions", ()
+                )["n"],
+                0,
+            )
+        self.assertEqual(self.read_generation(reserved.job_id), building)
 
     def test_native_relationships_and_immutable_history(self):
         reserved, building, _, _ = self.initial()
@@ -556,7 +904,7 @@ class ProjectionGenerationContract:
             {"revision": -1},
             {"base_job_id": building.job_id},
             {"indexed_through_revision": 2**53},
-            {"inherited_state_materialized": True},
+            {"base_inheritance_complete": True},
         ):
             with self.subTest(updates=updates), self.assertRaises(ProjectionGenerationError):
                 replace(building, **updates)

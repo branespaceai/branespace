@@ -545,9 +545,9 @@ class SQLiteLifecycleStorageTests(LifecycleStorageContract, unittest.TestCase):
 )
 class PostgreSQLLifecycleStorageTests(LifecycleStorageContract, unittest.TestCase):
     def setUp(self):
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination
         from branespace.data_layer.postgresql.database.schema import initialize_conversation_proof
 

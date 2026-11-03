@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -22,20 +23,128 @@ from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_USED,
     CONTEXT_TOOL_SOURCE_RECORDED,
 )
-from tests.integration.agents.function_tool_preparation.storage import fixture, test_profile
-from tests.integration.agents.function_tools.profiles import test_tool_options as options
+from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage import test_launch
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
-from tests.integration.models.context.agent_fixture import (
-    with_context_install,
-    with_context_profile,
-)
 
 
 class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
     reopen = test_profile.SQLiteProfileTests.reopen
     consume = test_launch.SelectedLaunchContract.consume
     launch = test_launch.SelectedLaunchContract.launch
+
+    def test_observed_source_loops_preserve_actual_compaction(self):
+        from branespace.app.services.models.context import journal
+
+        with self.reopen().session() as session:
+            session_type = type(session)
+        observe = session_type.observe_core_writer_reads
+        observations = []
+
+        def counted(session, **values):
+            result = observe(session, **values)
+            observations.append(result)
+            return result
+
+        with (
+            patch.object(journal, "_validate_sources", journal._validate_sources_observed),
+            patch.object(session_type, "observe_core_writer_reads", counted),
+        ):
+            self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
+        self.assertEqual(len(observations), 4)
+        self.assertEqual(observations[0], observations[1])
+        self.assertEqual(observations[2], observations[3])
+        self.assertNotEqual(observations[1], observations[2])
+
+    def test_observed_source_loops_keep_substituted_turn_callback_generic(self):
+        from branespace.app.services.models.context import journal
+        from branespace.app.services.models.context.sources import ConversationContextOwner
+
+        current_turn = ConversationContextOwner.current_turn
+        calls = []
+
+        def supplied(owner, session):
+            calls.append(True)
+            return current_turn(owner, session)
+
+        with self.reopen().session() as session:
+            session_type = type(session)
+        with (
+            patch.object(journal, "_validate_sources", journal._validate_sources_observed),
+            patch.object(ConversationContextOwner, "current_turn", supplied),
+            patch.object(session_type, "observe_core_writer_reads",
+                side_effect=AssertionError("generic callback entered observed loop")),
+        ):
+            self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
+        self.assertGreater(len(calls), 2)
+
+    def test_observed_source_loop_rejects_rolled_back_local_mutation(self):
+        from branespace.app.services.models.context import journal, sources
+        from branespace.data_layer.sqlite.substrate.content.store import (
+            SQLiteStructuredContentStore,
+        )
+
+        first = execute_function_tool_cli_turn(self.consume())
+        self.assertEqual(first.state.value, "completed")
+        original_loop = sources.try_validate_message_sources
+        original_read = SQLiteStructuredContentStore.read
+        inside, changed = [], []
+
+        def loop(*args):
+            inside.append(True)
+            try:
+                return original_loop(*args)
+            finally:
+                inside.pop()
+
+        def read(store, **values):
+            result = original_read(store, **values)
+            if inside and not changed:
+                changed.append(True)
+                connection = store._connection
+                connection.execute("SAVEPOINT fixture_context_read")
+                connection.execute("UPDATE branes SET brane_type=brane_type WHERE id=?",
+                    (values["brane_id"],))
+                connection.execute("ROLLBACK TO fixture_context_read")
+                connection.execute("RELEASE fixture_context_read")
+            return result
+
+        with (
+            patch.object(journal, "_validate_sources", journal._validate_sources_observed),
+            patch.object(sources, "try_validate_message_sources", loop),
+            patch.object(SQLiteStructuredContentStore, "read", read),
+        ):
+            second = execute_function_tool_cli_turn(self.consume())
+        self.assertEqual(changed, [True])
+        self.assertEqual(second.state.value, "failed")
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            published = session.events.list_events_by_type(event_types=(CONTEXT_GENERATION_PUBLISHED,))
+        self.assertEqual([event.payload["summary_count"] for event in published], [0])
+
+    def test_batched_history_and_context_preserve_actual_compaction(self):
+        from branespace.app.services.agents.sessions.context import history
+        from branespace.app.services.models.context import readback
+
+        with (
+            patch.object(history, "_history_relation_sets", wraps=history._history_relation_sets) as graph,
+            patch.object(readback, "_link_rows", wraps=readback._link_rows) as links,
+            patch.object(readback, "_event_rows", wraps=readback._event_rows) as events,
+        ):
+            self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
+        self.assertTrue(all(observation.call_count for observation in (graph, links, events)))
+
+    def test_batched_context_preserves_revocation_before_publication(self):
+        from branespace.app.services.agents.sessions.context import history
+        from branespace.app.services.models.context import readback
+
+        with (
+            patch.object(history, "_history_relation_sets", wraps=history._history_relation_sets) as graph,
+            patch.object(readback, "_link_rows", wraps=readback._link_rows) as links,
+            patch.object(readback, "_event_rows", wraps=readback._event_rows) as events,
+        ):
+            self.test_revoked_compaction_grant_cannot_publish_a_summary()
+        self.assertTrue(all(observation.call_count for observation in (graph, links, events)))
 
     def test_revoked_compaction_grant_cannot_publish_a_summary(self):
         from branespace.app.services.models.context.journal import ContextJournal
@@ -89,16 +198,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual([item.payload["summary_count"] for item in publications], [0])
 
     def setUp(self):
-        worker = test_launch.worker_fixture.WORKER_SOURCE.replace(
-            "layout=base,", "layout=(*context.conversation_history_handles, *base),"
-        )
-        case = fixture.test_preparation.FunctionToolProfilePreparationTests
-        with (
-            patch.object(options, "_install", with_context_install(options._install)),
-            patch.object(case, "harness", with_context_profile(case.harness)),
-            patch.object(test_launch.worker_fixture, "WORKER_SOURCE", worker),
-        ):
-            self.setup_worker(test_profile.SQLiteProfileTests.setUp)
+        test_launch.SelectedLaunchContract.setup_worker(self, test_profile.SQLiteProfileTests.setUp)
         self.failures = []
         prepare = composition.prepare_conversation_request
 
@@ -151,6 +251,97 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
                 used[0].payload["generation_id"], published[0].payload["generation_id"]
             )
         self.assertEqual(len(self.source.requests()), 1)
+
+    def test_context_selection_does_not_invoke_model_authority_callbacks(self):
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+
+        initialize = BoundCompactionProvider.__init__
+
+        def select(compactor, **values):
+            current = values.pop("read_model_current")
+            initialize(compactor, **values, read_model_current=lambda request: self.fail(
+                "Context selection invoked a model authority callback before disclosure."
+            ))
+            compactor._model_current = current
+
+        with patch.object(BoundCompactionProvider, "__init__", select):
+            self.test_real_worker_publishes_and_uses_exact_context_generation()
+
+    def test_model_revoked_after_context_selection_cannot_prepare_or_dispatch(self):
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        prepare = composition.prepare_conversation_request
+        initialize = BoundCompactionProvider.__init__
+        select_handler = composition.selected_provider_handler
+        revoked, disclosures = [], []
+
+        def prepare_after_selection(**values):
+            model_scope = values["model_scope"]
+
+            def select(compactor, **selection):
+                initialize(compactor, **selection)
+                with compactor.storage.session() as session:
+                    revoked.append(ScopedPermissionGrantService(
+                        grants=session.scoped_permissions, events=session.events,
+                        transactions=session.transactions,
+                    ).revoke(
+                        caller_plugin_id=compactor.caller, capability_name="model.infer",
+                        risk_class="high", authority_scope_schema_id=model_scope.schema_id,
+                        authority_scope_digest=model_scope.digest, actor_id="fixture",
+                    ))
+
+            with patch.object(BoundCompactionProvider, "__init__", select):
+                return prepare(**values)
+
+        def handler(*args, **values):
+            selected = select_handler(*args, **values)
+            return replace(selected, model_request_preparer=lambda *args: disclosures.append(True))
+
+        with (
+            patch.object(composition, "prepare_conversation_request", prepare_after_selection),
+            patch.object(composition, "selected_provider_handler", handler),
+        ):
+            result = self.launch()
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(len(revoked), 1, self.failures)
+        self.assertEqual(disclosures, [])
+        self.assertEqual(self.source.requests(), [])
+
+    def test_cancellation_after_model_check_denies_context_before_dispatch(self):
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+
+        initialize = BoundCompactionProvider.__init__
+        changed = []
+
+        def interleave_cancellation(compactor, **values):
+            initialize(compactor, **values)
+            outer = compactor._model_current
+
+            def check_then_change(request):
+                outer(request)
+                if changed:
+                    return
+                changed.append(
+                    self.sessions.cancel_turn(
+                        session_id=self.turn.conversation_id,
+                        turn_id=self.turn.turn_id,
+                        command_origin="local.cli",
+                        authority_scope=f"app_home:{self.home}",
+                        idempotency_key=str(uuid4()),
+                    )
+                )
+
+            compactor._model_current = check_then_change
+
+        with patch.object(BoundCompactionProvider, "__init__", interleave_cancellation):
+            result = self.launch()
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(len(changed), 1, self.failures)
+        self.assertTrue(any("context turn cancelled" in item for item in self.failures))
+        self.assertEqual(self.source.requests(), [])
 
     def test_two_agent_turns_compact_history_and_keep_canonical_messages(self):
         progress = []

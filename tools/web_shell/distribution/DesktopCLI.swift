@@ -663,7 +663,8 @@ if let option = CommandLine.arguments.dropFirst().first,
     "--branespace-macos-package-stage",
     "--branespace-macos-package-apply", "--branespace-macos-package-install",
     "--branespace-macos-package-update",
-    "--branespace-macos-package-repair"].contains(option) {
+    "--branespace-macos-package-repair", "--branespace-homebrew-detach",
+    "--branespace-homebrew-attach", "--branespace-homebrew-repair"].contains(option) {
     exit(branespace_macos_package_update_command(CommandLine.argc, CommandLine.unsafeArgv))
 }
 
@@ -733,7 +734,8 @@ let inspectingOwner = preflightingOwner || CommandLine.arguments.dropFirst().fir
 let repairingOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-repair"
 let updatingOwner = repairingOwner || CommandLine.arguments.dropFirst().first == "--branespace-package-owner-update"
 let retiringOwner = CommandLine.arguments.dropFirst().first == "--branespace-package-owner-retirement"
-if updatingOwner || retiringOwner {
+let homebrewOwner = CommandLine.arguments.dropFirst().first == "--branespace-homebrew-owner"
+if updatingOwner || retiringOwner || homebrewOwner {
     guard components.last == "BranespaceCLI", CommandLine.argc == 2,
           branespace_owner_update_peer() == 1 else {
         fail("Package lifecycle changes require their native installation owner.")
@@ -745,7 +747,9 @@ if inspectingOwner {
         fail("Package owner inspection requires an ordinary account.")
     }
 }
-let arguments = retiringOwner
+let arguments = homebrewOwner
+    ? [python, "-I", "-B", "-m", "branespace.app.runtime.custody.homebrew.worker", application]
+    : retiringOwner
     ? [python, "-I", "-B", "-m", "branespace.app.runtime.custody.updates",
        "--package-owner-retirement", application]
     : updatingOwner

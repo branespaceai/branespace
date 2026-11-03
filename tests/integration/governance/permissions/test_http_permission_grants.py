@@ -516,6 +516,14 @@ def insert_malformed_permission_grant_audit_row(app_home: Path) -> tuple[int, st
             """,
             (event_id,),
         ).fetchone()
+        # Keep the committed head valid so startup can admit the store and the
+        # audit reader can diagnose the malformed interior row independently.
+        SQLiteEventStore(connection).append(
+            event_type="test.permission_audit.marker",
+            actor_id="system",
+            source="test.permission_audit",
+            payload={},
+        )
     if row is None:
         raise AssertionError("malformed permission audit row was not inserted")
     return row["sequence"], row["id"], row["created_at"]

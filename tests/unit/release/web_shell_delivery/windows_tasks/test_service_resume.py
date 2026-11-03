@@ -509,10 +509,8 @@ def native_child(root, mode):
             scope.enter_context(
                 patch.object(
                     native_resume,
-                    "select_core_storage",
-                    return_value=SimpleNamespace(
-                        binding=SimpleNamespace(to_bytes=lambda: b"fixture-storage")
-                    ),
+                    "selected_core_binding",
+                    return_value=SimpleNamespace(to_bytes=lambda: b"fixture-storage"),
                 )
             )
         scope.enter_context(

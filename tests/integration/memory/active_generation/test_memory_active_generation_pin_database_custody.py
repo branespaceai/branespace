@@ -40,7 +40,7 @@ class _StopRead(BaseException):
 class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
     def test_current_provider_evidence_seals_exact_read_only_preflight_binding(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_binding")
             mounted = fixture.mount()
             prepared = _prepare_pin(fixture, mounted, provider)
@@ -74,7 +74,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
     def test_one_host_owned_known_read_revokes_facade_and_controller_before_return(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_once")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             retained_database: Any = None
@@ -136,7 +136,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
     def test_callback_failure_or_async_shape_is_never_retried_and_is_sanitized(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_failure")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             calls = 0
@@ -173,7 +173,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
     def test_required_host_revalidation_runs_before_read_and_must_return_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_revalidate")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             order: list[str] = []
@@ -251,7 +251,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
     def test_awaitable_result_fails_closed_after_one_callback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_awaitable")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             calls = 0
@@ -329,7 +329,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
     def test_base_exception_propagates_only_after_controller_is_revoked(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_control_flow")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             retained_controller: SelectedMemoryCorpusController | None = None
@@ -365,7 +365,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
     def test_malformed_frozen_snapshot_never_releases_raw_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_snapshot")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             original = SelectedMemoryCorpusController.freeze_and_revoke
@@ -398,7 +398,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
 
     def test_provider_lifecycle_drift_fails_before_callback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("pin_lifecycle")
             prepared = _prepare_pin(fixture, fixture.mount(), provider)
             disable_plugin(

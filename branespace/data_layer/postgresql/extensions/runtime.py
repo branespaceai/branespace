@@ -164,25 +164,26 @@ class PostgreSQLRuntimeStore:
         run_id = require_non_empty("run_id", run_id)
         move_type = require_non_empty("move_type", move_type)
         payload_json = _encode_payload(payload)
-        if self.get_run(run_id) is None:
-            raise RuntimeValidationError(f"run not found: {run_id}.")
         # The caller's database write gate is held through commit; independent
-        # sessions cannot allocate the same per-Run position concurrently.
+        # sessions cannot allocate the same per-Run position concurrently. The
+        # allocation also checks parent existence without rereading its payload.
         row = self._connection.execute(
             """
             INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
-            SELECT %s, %s, COALESCE(MAX(sequence), 0) + 1, %s, %s, %s
-            FROM moves WHERE run_id = %s RETURNING *
+            SELECT %s, r.id, COALESCE(MAX(m.sequence), 0) + 1, %s, %s, %s
+            FROM runs r LEFT JOIN moves m ON m.run_id = r.id
+            WHERE r.id = %s GROUP BY r.id RETURNING *
             """,
             (
                 str(uuid.uuid4()),
-                run_id,
                 move_type,
                 MoveState.PENDING.value,
                 payload_json,
                 run_id,
             ),
         ).fetchone()
+        if row is None:
+            raise RuntimeValidationError(f"run not found: {run_id}.")
         return _move(row)
 
     def get_move(self, move_id: str) -> Move | None:

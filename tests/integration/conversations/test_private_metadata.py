@@ -1,11 +1,14 @@
 """Selected native metadata commands and their actual managed HTTP boundary."""
 
+import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from unittest.mock import patch
+from importlib import import_module
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
@@ -30,6 +33,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_RESTORED_EVENT_TYPE,
     AgentSessionTurnValidationError,
 )
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicyDenied
@@ -82,6 +86,35 @@ class MetadataContract:
                 authority_scope="test-managed",
                 idempotency_key="create",
             )[0]
+
+    def test_private_page_ownership_batch_returns_exact_scope(self):
+        with self.provider.session() as session, session.transaction() as scope:
+            for index in range(31):
+                create_private_conversation_in_transaction(
+                    session=session,
+                    transaction_scope=scope,
+                    principal_scope=self.first,
+                    clock=_CLOCK,
+                    authority_scope="batch-native",
+                    idempotency_key=str(index),
+                )
+        other = self.create(self.second)
+        with (
+            self.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            patch.object(
+                session.ownership,
+                "_require_ownership_fact",
+                side_effect=AssertionError("per-session ownership query"),
+            ),
+        ):
+            records = session.conversations.list_private_sessions(self.first, limit=101)
+            self.assertEqual(len(records), 32)
+            self.assertNotIn(other.conversation_id, {record.conversation_id for record in records})
+            self.assertEqual(
+                session.conversations.list_private_sessions(self.second, limit=101),
+                (other,),
+            )
 
     def mutate(self, action="rename", *, owner=None, key=None, **overrides):
         command, event, title, archived = _ACTIONS[action]
@@ -255,6 +288,198 @@ class SQLiteMetadataTests(MetadataContract, unittest.TestCase):
     def setUp(self):
         base.SQLiteConversationStorageTests.setUp(self)
         self.prepare()
+
+    def test_private_page_batches_canonical_ownership_for_one_and_32_sessions(self):
+        for count in (1, 32):
+            if count > 1:
+                with self.provider.session() as session, session.transaction() as scope:
+                    for index in range(1, count):
+                        create_private_conversation_in_transaction(
+                            session=session,
+                            transaction_scope=scope,
+                            principal_scope=self.first,
+                            clock=_CLOCK,
+                            authority_scope="batch-owner",
+                            idempotency_key=str(index),
+                        )
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                acquisitions = []
+                session._connection.set_trace_callback(
+                    lambda sql, seen=acquisitions: (
+                        seen.append(1) if sql.startswith("WITH wanted AS") else None
+                    )
+                )
+                try:
+                    with patch.object(
+                        session.ownership,
+                        "_require_ownership_fact",
+                        side_effect=AssertionError("per-session ownership query"),
+                    ):
+                        records = session.conversations.list_private_sessions(self.first, limit=101)
+                finally:
+                    session._connection.set_trace_callback(None)
+                self.assertEqual(len(records), count)
+                self.assertEqual(acquisitions, [1])
+                self.assertEqual(
+                    session.conversations.list_private_sessions(self.second, limit=101),
+                    (),
+                )
+
+    def test_batched_ownership_keeps_canonical_graph_validation(self):
+        class UndoFixture(Exception):
+            pass
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            ownership = session.ownership.get_owned(self.record.conversation_id, self.first)
+        mutations = (
+            (
+                "UPDATE branes SET brane_type='synthetic.changed' WHERE id=?",
+                (ownership.resource_id,),
+            ),
+            (
+                "UPDATE relations SET source_event_id=? WHERE id=?",
+                (self.record.source_event_id, ownership.ownership_relation_id),
+            ),
+            (
+                "UPDATE relation_participants SET role='changed' WHERE relation_id=? AND position=2",
+                (ownership.ownership_relation_id,),
+            ),
+            (
+                "INSERT INTO relation_participants(relation_id,position,role,target_type,target_id) "
+                "VALUES (?,4,'extra','brane',?)",
+                (ownership.ownership_relation_id, self.second.principal_id),
+            ),
+        )
+        for index, (sql, values) in enumerate(mutations):
+            with (
+                self.subTest(mutation=index),
+                self.assertRaises(UndoFixture),
+                self.provider.session() as session,
+                session.transaction(),
+            ):
+                session._connection.execute(sql, values)
+                with self.assertRaises(ValueError):
+                    session.ownership._require_ownership_fact(ownership)
+                with self.assertRaises(ValueError):
+                    session.ownership._require_ownership_facts((ownership,))
+                if index == 0:
+                    # The canonical conversation-type predicate excludes this row.
+                    self.assertEqual(
+                        session.conversations.list_private_sessions(self.first, limit=101), ()
+                    )
+                else:
+                    with self.assertRaises(ValueError):
+                        session.conversations.list_private_sessions(self.first, limit=101)
+                raise UndoFixture
+
+    def test_batched_ownership_rejects_ambiguous_canonical_candidate(self):
+        from branespace.kernel.domain.governance.identity import RESOURCE_OWNERSHIP_RELATION_TYPE
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+        from branespace.kernel.services.branes.service import BraneRegistryService
+
+        with self.provider.session() as session, session.transaction() as scope:
+            registry = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            registry.create_relation_in_current_transaction(
+                scope=scope,
+                relation_type=RESOURCE_OWNERSHIP_RELATION_TYPE,
+                actor_id=self.first.principal_id,
+                participants=(
+                    RelationParticipant(
+                        "resource", RelationTargetType.BRANE, self.record.conversation_id, 1
+                    ),
+                    RelationParticipant(
+                        "owner", RelationTargetType.BRANE, self.first.principal_id, 2
+                    ),
+                    RelationParticipant(
+                        "space", RelationTargetType.BRANE, self.first.private_space_id, 3
+                    ),
+                ),
+            )
+        with (
+            self.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+            self.assertRaises(ResourceAuthorityError),
+        ):
+            session.conversations.list_private_sessions(self.first, limit=101)
+
+    def test_all_adapter_batch_shapes_preserve_one_acquisition_and_page_bound(self):
+        from dataclasses import replace
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            ownership = session.ownership.get_owned(self.record.conversation_id, self.first)
+        wanted = tuple(replace(ownership, resource_id=str(uuid4())) for _ in range(101))
+        fixtures = (
+            (
+                "sqlite.substrate.identity.ownership",
+                "SQLiteResourceOwnershipStore",
+                "LIMIT 2",
+                "LIMIT 4",
+            ),
+            (
+                "postgresql.governance.identity.resource_ownership",
+                "PostgreSQLResourceOwnershipStore",
+                "LIMIT 2",
+                "LIMIT 4",
+            ),
+            (
+                "mysql.governance.identity.ownership",
+                "MySQLResourceOwnershipStore",
+                "LIMIT 2",
+                "LIMIT 4",
+            ),
+            (
+                "oracle.governance.identity.ownership",
+                "OracleResourceOwnershipStore",
+                "FETCH FIRST 2",
+                "FETCH FIRST 4",
+            ),
+            (
+                "sqlserver.governance.identity.ownership",
+                "SQLServerResourceOwnershipStore",
+                "TOP (2)",
+                "TOP (4)",
+            ),
+        )
+        for path, name, candidate_bound, participant_bound in fixtures:
+            with self.subTest(adapter=path):
+                module = import_module("branespace.data_layer." + path)
+                adapter = object.__new__(getattr(module, name))
+                adapter._connection = Mock()
+                adapter._transactions = None
+                records = [{"n_id": value.resource_id} for value in wanted for _ in range(3)]
+                adapter._connection.execute.return_value.fetchall.return_value = records
+                reader = (
+                    patch.object(module, "rows", return_value=records)
+                    if hasattr(module, "rows")
+                    else patch.object(
+                        adapter._connection, "execute", wraps=adapter._connection.execute
+                    )
+                )
+                with (
+                    reader as read,
+                    patch.object(adapter, "_require_ownership_records") as validate,
+                ):
+                    adapter._require_ownership_facts(wanted)
+                    read.assert_called_once()
+                    self.assertEqual(validate.call_count, 101)
+                    values = read.call_args.args[-1]
+                    self.assertEqual(len(json.loads(values["wanted"])), 101)
+                    self.assertIn(candidate_bound, module._BATCH_QUERY)
+                    self.assertIn(participant_bound, module._BATCH_QUERY)
+                    read.reset_mock()
+                    for invalid in (list(wanted), wanted + (ownership,), (ownership, ownership)):
+                        with self.assertRaises(ResourceAuthorityError):
+                            adapter._require_ownership_facts(invalid)
+                    adapter._require_ownership_facts(())
+                    read.assert_not_called()
 
 
 @unittest.skipUnless(

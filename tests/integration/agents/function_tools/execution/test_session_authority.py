@@ -38,7 +38,7 @@ from tests.integration.agents.runs.sequential.execution import (
 )
 
 
-def initialize_session(*, home, binding, computer=None, now=None):
+def initialize_session(*, home, binding, storage_provider, computer=None, now=None):
     initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
     policy, limits = (
         sessions._computer_profile() if computer is None else (computer.policy, computer.limits)
@@ -67,6 +67,7 @@ def initialize_session(*, home, binding, computer=None, now=None):
         )
     result = _initialize_sequential_agent_session_for_test_fixture(
         app_home=home,
+        storage_provider=storage_provider,
         initiator=initiator,
         binding=binding,
         authority_scope=sequential_agent_run_authority_scope(

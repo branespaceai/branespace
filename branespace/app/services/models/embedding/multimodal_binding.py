@@ -190,6 +190,10 @@ def resolve_projection_embedding_binding(
             MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
             MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
         )
+    # Keep static caller/contract evidence on this runtime's loaded metadata,
+    # including legal declarative callers with no executable entrypoint. The
+    # existing option and execution owners retain their currentness checks.
+    published_sources = runtime_snapshot._published_source_discovery
     static = _resolve_model_embedding_static_evidence(
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -198,6 +202,7 @@ def resolve_projection_embedding_binding(
         profile_scoped=False,
         contract_id=contract_id,
         contract_digest=contract_digest,
+        _source_records=None if published_sources is None else published_sources.records,
     )
     if type(option.vector_space) is ModelEmbeddingVectorSpace:
         # The already validated option selected this contract. Resolving it

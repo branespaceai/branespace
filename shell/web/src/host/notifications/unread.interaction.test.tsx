@@ -16,6 +16,7 @@ function operations() {
     listNotifications: vi.fn<NotificationOperations["listNotifications"]>(async () => page(1, 4)),
     listBackgroundWork: vi.fn<NotificationOperations["listBackgroundWork"]>(async () => ({ items: [], totalCount: 0, hasMore: false, nextCursor: null, observedAt: at })),
     changeNotificationAttention: vi.fn<NotificationOperations["changeNotificationAttention"]>(),
+    changeNotificationAttentionBatch: vi.fn<NotificationOperations["changeNotificationAttentionBatch"]>(),
   };
 }
 function mount(ops = operations()) {

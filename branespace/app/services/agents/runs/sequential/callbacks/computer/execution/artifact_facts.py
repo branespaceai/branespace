@@ -29,7 +29,8 @@ class ComputerArtifactFacts:
     def __init__(
         self,
         *,
-        ledger,
+        storage,
+        ledger_for_phase,
         metadata,
         identity,
         source,
@@ -39,13 +40,18 @@ class ComputerArtifactFacts:
         maximum_bytes,
         admit_read,
     ):
-        self.ledger, self.metadata, self.identity = ledger, metadata, identity
+        self._storage, self._ledger_for_phase = storage, ledger_for_phase
+        self.metadata, self.identity = metadata, identity
         self.source, self.operation_id = source, operation_id
         self.request_commitment, self.approval_id = request_commitment, approval_id
         self.maximum_bytes = maximum_bytes
         self._admit_read = admit_read
         self.intent = self.terminal = self.relation = self.move = self.response = None
         self._settlement_acknowledged = False
+
+    def _ledger(self, phase):
+        self._storage.require_phase(phase)
+        return self._ledger_for_phase(phase)
 
     @property
     def settlement_acknowledged(self):
@@ -74,13 +80,13 @@ class ComputerArtifactFacts:
         ).payload
 
     def append_computer_artifact_acquisition_intent_in_current_transaction(
-        self, *, scope, move, callback_ordinal
+        self, *, scope, move, callback_ordinal, storage_phase
     ):
-        self.ledger.require_active(scope)
+        self._ledger(storage_phase).require_active(scope)
         if self.intent is not None or move.sequence != callback_ordinal:
             raise ValueError("computer_artifact_intent_invalid")
-        self._admit_read(scope)
-        self.intent = self.ledger.append(
+        self._admit_read(scope, phase=storage_phase)
+        self.intent = self._ledger(storage_phase).append(
             event_type=ACQUISITION_INTENT_EVENT_TYPE,
             actor_id=self.identity.agent_provider_plugin_id,
             source=ACQUISITION_EVENT_SOURCE,
@@ -88,22 +94,25 @@ class ComputerArtifactFacts:
         )
         return SequentialMoveIntentEvidence(role=_ROLE, intent_event_id=self.intent.id)
 
-    def require_computer_artifact_acquisition_intent_readback(self, *, move, evidence):
+    def require_computer_artifact_acquisition_intent_readback(
+        self, *, move, evidence, storage_phase
+    ):
         if (
             self.intent is None
             or evidence.role is not _ROLE
             or evidence.intent_event_id != self.intent.id
             or evidence.supporting_event_ids
             or self.intent.payload != self._intent_payload(move)
-            or self.ledger.get_event(self.intent.id) != self.intent
-            or self._matching(ACQUISITION_INTENT_EVENT_TYPE, move.id) != (self.intent,)
+            or self._ledger(storage_phase).get_event(self.intent.id) != self.intent
+            or self._matching(ACQUISITION_INTENT_EVENT_TYPE, move.id, storage_phase)
+            != (self.intent,)
         ):
             raise SequentialMoveOutcomeUnknown("computer_artifact_intent_unknown")
 
     def append_computer_artifact_acquisition_terminal_in_current_transaction(
-        self, *, scope, move, intent, effect
+        self, *, scope, move, intent, effect, storage_phase
     ):
-        self.ledger.require_active(scope)
+        self._ledger(storage_phase).require_active(scope)
         if (
             type(effect.value) is not ComputerArtifactAcquisitionResponse
             or effect.terminal_state is not MoveState.COMPLETED
@@ -113,13 +122,13 @@ class ComputerArtifactFacts:
         ):
             raise ValueError("computer_artifact_terminal_invalid")
         self.response = effect.value
-        self.terminal = self.ledger.append(
+        self.terminal = self._ledger(storage_phase).append(
             event_type=ACQUISITION_TERMINAL_EVENT_TYPE,
             actor_id=self.identity.agent_provider_plugin_id,
             source=ACQUISITION_EVENT_SOURCE,
             payload=self._terminal_payload(move, self.response),
         )
-        self.relation = self.ledger.create_relation_in_current_transaction(
+        self.relation = self._ledger(storage_phase).create_relation_in_current_transaction(
             scope=scope,
             relation_type=ACQUISITION_RELATION_TYPE,
             participants=acquisition_relation_participants(
@@ -159,7 +168,7 @@ class ComputerArtifactFacts:
         ).payload
 
     def require_computer_artifact_acquisition_terminal_readback(
-        self, *, move, intent, effect, terminal
+        self, *, move, intent, effect, terminal, storage_phase
     ):
         if (
             move.state is not MoveState.COMPLETED
@@ -170,9 +179,10 @@ class ComputerArtifactFacts:
             or terminal.terminal_event_ids != (self.terminal.id,)
             or terminal.relation_id != self.relation.id
             or self.terminal.payload != self._terminal_payload(move, effect.value)
-            or self.ledger.get_event(self.terminal.id) != self.terminal
-            or self.ledger.get_relation(self.relation.id) != self.relation
-            or self._matching(ACQUISITION_TERMINAL_EVENT_TYPE, move.id) != (self.terminal,)
+            or self._ledger(storage_phase).get_event(self.terminal.id) != self.terminal
+            or self._ledger(storage_phase).get_relation(self.relation.id) != self.relation
+            or self._matching(ACQUISITION_TERMINAL_EVENT_TYPE, move.id, storage_phase)
+            != (self.terminal,)
         ):
             raise SequentialMoveOutcomeUnknown("computer_artifact_terminal_unknown")
         self.move = move
@@ -182,9 +192,16 @@ class ComputerArtifactFacts:
         self._settlement_acknowledged = True
 
     def require_acquired(
-        self, scope, operation_id, source_binding_digest, content_object_id, size_bytes
+        self,
+        scope,
+        operation_id,
+        source_binding_digest,
+        content_object_id,
+        size_bytes,
+        *,
+        storage_phase,
     ):
-        self.ledger.require_active(scope)
+        self._ledger(storage_phase).require_active(scope)
         if (
             not self._settlement_acknowledged
             or self.move is None
@@ -195,15 +212,15 @@ class ComputerArtifactFacts:
             or self.response.payload["artifact"]["size_bytes"] != size_bytes
             or operation_id != self.operation_id
             or source_binding_digest != self.source.binding_digest
-            or self.ledger.get_event(self.intent.id) != self.intent
-            or self.ledger.get_event(self.terminal.id) != self.terminal
-            or self.ledger.get_relation(self.relation.id) != self.relation
+            or self._ledger(storage_phase).get_event(self.intent.id) != self.intent
+            or self._ledger(storage_phase).get_event(self.terminal.id) != self.terminal
+            or self._ledger(storage_phase).get_relation(self.relation.id) != self.relation
         ):
             raise SequentialMoveOutcomeUnknown("computer_artifact_receipt_unavailable")
 
-    def _matching(self, event_type, move_id):
+    def _matching(self, event_type, move_id, storage_phase):
         return tuple(
             event
-            for event in self.ledger.list_events_by_type(event_types=(event_type,))
+            for event in self._ledger(storage_phase).list_events_by_type(event_types=(event_type,))
             if event.payload.get("move_id") == move_id
         )

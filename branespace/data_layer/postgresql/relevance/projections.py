@@ -344,8 +344,8 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
                         )
                         AND frozen.source_authority_id = coordination.source_authority_id
                         AND frozen.source_corpus_id = coordination.source_corpus_id
-                        AND (frozen.authorization_json::jsonb->>'source_plugin_id' COLLATE "C")
-                            = (coordination.authorization_json::jsonb->>'source_plugin_id' COLLATE "C")
+                        AND (frozen.authorization_json::jsonb #>> '{{source_plugin_id}}' COLLATE "C")
+                            = (coordination.authorization_json::jsonb #>> '{{source_plugin_id}}' COLLATE "C")
                 )
             ORDER BY
                 coordination.last_acquired_at IS NOT NULL,
@@ -425,9 +425,9 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
                             relevance_host_projection_coordination.source_authority_id
                         AND frozen.source_corpus_id =
                             relevance_host_projection_coordination.source_corpus_id
-                        AND (frozen.authorization_json::jsonb->>'source_plugin_id' COLLATE "C")
+                        AND (frozen.authorization_json::jsonb #>> '{{source_plugin_id}}' COLLATE "C")
                             = (relevance_host_projection_coordination.authorization_json::jsonb
-                                ->>'source_plugin_id' COLLATE "C")
+                                #>> '{{source_plugin_id}}' COLLATE "C")
                 )
             RETURNING {COLUMNS}
             """,
@@ -731,7 +731,7 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
                 WHERE lifecycle_state = 'promoted'
                     AND source_authority_id = %s
                     AND source_corpus_id = %s
-                    AND (authorization_json::jsonb->>'source_plugin_id' COLLATE "C") = %s
+                    AND (authorization_json::jsonb #>> '{source_plugin_id}' COLLATE "C") = %s
                     AND job_id != %s
                 """,
                 (
@@ -780,6 +780,26 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
                     "host relevance projection promotion lost its exact fence."
                 )
             record = record_from_row(row)
+            from branespace.data_layer.postgresql.models.artifacts import PostgreSQLVectorArtifacts
+            from branespace.data_layer.postgresql.models.native_vector_publication import (
+                promote_slot,
+            )
+            from branespace.kernel.ports.relevance.projection_generations import (
+                ProjectionGenerationError,
+            )
+
+            artifacts = PostgreSQLVectorArtifacts(self._connection)
+            if artifacts.generation(record.job_id) is not None:
+                artifacts.promote(record.job_id)
+                promote_slot(self._connection, record)
+            elif (
+                self._connection.execute(
+                    "SELECT 1 FROM relevance_projection_generations WHERE job_id=%s",
+                    (record.job_id,),
+                ).fetchone()
+                is not None
+            ):
+                raise ProjectionGenerationError("Projection artifact membership is unavailable.")
             self._connection.execute("RELEASE SAVEPOINT relevance_host_projection_promote")
             return record
         except Exception:

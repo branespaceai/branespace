@@ -1,0 +1,229 @@
+"""One fresh publication observation shared by immediate, pure host validators."""
+
+from contextlib import ExitStack, contextmanager
+from threading import get_ident
+
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangeCursor,
+    ProfilePreparationChanges,
+)
+
+
+def _require_publication_changes(before, changes):
+    if (
+        type(before) is not ProfilePreparationChangeCursor
+        or type(before.sequence) is not int or not 0 <= before.sequence < 2**63
+        or type(changes) is not ProfilePreparationChanges
+        or type(changes.cursor) is not ProfilePreparationChangeCursor
+        or type(changes.invalidate_all) is not bool
+        or type(changes.changed_keys) is not frozenset
+        or any(type(key) is not tuple or len(key) != 2
+               or any(type(value) is not str or not value for value in key)
+               for key in changes.changed_keys)
+        or changes.reason is not None and type(changes.reason) is not str
+        or not changes.invalidate_all and changes.reason is not None
+    ):
+        raise ValueError("runtime_observation_unavailable")
+    changes.affects(changes.changed_keys)
+    after = changes.cursor
+    if (
+        (after.store_id, after.history_id) != (before.store_id, before.history_id)
+        or type(after.sequence) is not int
+        or not before.sequence <= after.sequence < 2**63
+        or after.sequence == before.sequence
+        and after != before
+        or after.sequence > 0
+        and any(
+            type(value) is not str or not value
+            for value in (
+                after.event_id,
+                after.event_type,
+                after.event_source,
+            )
+        )
+    ):
+        raise ValueError("runtime_observation_unavailable")
+
+
+def require_unchanged_publication_changes(before, changes):
+    """Check the exact empty suffix; changed suffixes use the full reader."""
+    _require_publication_changes(before, changes)
+    if changes.invalidate_all or changes.changed_keys or changes.reason is not None:
+        raise ValueError("runtime_observation_unavailable")
+
+
+@contextmanager
+def observe_runtime_publications(publications):
+    """Acquire once for a callback-free phase; release native custody before use.
+
+    All participants belong to one loaded generation. Reading from their oldest
+    frontier covers every participant's unobserved suffix. Earlier overlapping
+    changes are safe: invalidation is sticky for the lifetime of that generation.
+    Unpublished preparation retains its original complete validation.
+    """
+    from .mounted_currentness import (
+        _PublishedRuntimeParticipant,
+        read_profile_preparation_changes,
+    )
+
+    if type(publications) is not tuple:
+        raise ValueError("runtime_observation_unavailable")
+    if not publications or any(value is None for value in publications):
+        yield None
+        return
+    if any(type(value) is not _PublishedRuntimeParticipant for value in publications):
+        raise ValueError("runtime_observation_unavailable")
+    publications = tuple(dict.fromkeys(publications))
+    first = publications[0]
+    with ExitStack() as scope:
+        for state in sorted({value._state for value in publications}, key=id):
+            scope.enter_context(state.lock)
+        for value in publications:
+            if value._state.publication is not first._state.publication:
+                raise ValueError("runtime_observation_owner_changed")
+            value._require_local_identity(
+                runtime_snapshot=first._state.runtime,
+                home=first._home, plugin_source_roots=first._roots,
+            )
+        cursors = tuple(value._state.cursor for value in publications)
+        cursor = min(cursors, key=lambda value: value.sequence)
+        reader = first._state.reader
+        changes = (
+            read_profile_preparation_changes(
+                first._state.publication.storage_provider, cursor=cursor, runtime_only=True
+            ) if reader is None else reader.read(cursor=cursor, runtime_only=True)
+        )
+        observation = RuntimePublicationObservation(
+            publications, cursors, (changes,) * len(publications)
+        )
+        try:
+            yield observation
+            observation.finish()
+        finally:
+            observation.close()
+
+
+class RuntimePublicationObservation:
+    """Raw changes for one synchronous host validation, under its existing locks.
+
+    The boundary owner acquires facts first and keeps publication locks until
+    finish. This object provides no storage, grant, callback or later admission.
+    The host still checks every route and source identity on each use.
+    """
+
+    def __init__(self, publications, cursors, changes):
+        from .mounted_currentness import _PublishedRuntimeParticipant
+
+        if (
+            type(publications) is not tuple
+            or not publications
+            or type(cursors) is not tuple
+            or type(changes) is not tuple
+            or len(publications) != len(cursors)
+            or len(cursors) != len(changes)
+            or any(type(value) is not _PublishedRuntimeParticipant for value in publications)
+        ):
+            raise ValueError("runtime_observation_unavailable")
+        self._entries = tuple(zip(publications, cursors, changes, strict=True))
+        self._thread, self._closed = get_ident(), False
+        for _, before, observed in self._entries:
+            _require_publication_changes(before, observed)
+
+    def _require_open(self):
+        if self._closed or self._thread != get_ident():
+            raise ValueError("runtime_observation_unavailable")
+
+    def require_current(self, publication, *, runtime_snapshot, home, plugin_source_roots):
+        self._require_open()
+        selected = tuple(entry for entry in self._entries if entry[0] is publication)
+        if len(selected) != 1:
+            raise ValueError("runtime_observation_unavailable")
+        _, before, observed = selected[0]
+        with publication._currentness_read_scope():
+            if publication._state.cursor != before:
+                raise ValueError("runtime_observation_frontier_changed")
+            _require_publication_changes(before, observed)
+            publication._require_local_identity(
+                runtime_snapshot=runtime_snapshot,
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+            )
+            changed = {value for kind, value in observed.changed_keys if kind == "plugin_runtime"}
+            if observed.invalidate_all or any(
+                not changed.isdisjoint(publication._state.dependencies[plugin_id])
+                for plugin_id in publication._selected
+            ):
+                raise ValueError("runtime_observation_participant_changed")
+
+    def finish(self, *, publish=True):
+        """Validate all consumers; publish only a completed read's frontier.
+
+        An enclosing transaction owns provisional observations and cleanup. Its
+        validators may share facts, but must not advance retained publication
+        state before that owner commits and closes successfully.
+        """
+        self._require_open()
+        if type(publish) is not bool:
+            raise ValueError("runtime_observation_unavailable")
+        for publication, _, _ in self._entries:
+            self.require_current(
+                publication,
+                runtime_snapshot=publication._state.runtime,
+                home=publication._home,
+                plugin_source_roots=publication._roots,
+            )
+        if publish:
+            for publication, _, observed in self._entries:
+                publication._state._apply_changes(observed)
+        self.close()
+
+    def close(self):
+        self._closed = True
+        self._entries = ()
+
+
+class _RuntimeNamespaceObservation:
+    """One immediate consumer of an already acquired whole-runtime frontier.
+
+    The enclosing host owns the fresh acquisition and the post-callback check.
+    This value is consumed before provider code runs; it grants no effect and
+    cannot be retained for another participant or invocation.
+    """
+
+    def __init__(self, borrowed, changes):
+        from .mounted_currentness import _ObservedRuntimeSources
+
+        if type(borrowed) is not _ObservedRuntimeSources:
+            raise ValueError("runtime_observation_unavailable")
+        borrowed.require_current()
+        require_unchanged_publication_changes(borrowed.cursor, changes)
+        self._borrowed, self._changes = borrowed, changes
+        self._thread, self._closed, self._used = get_ident(), False, False
+
+    def __enter__(self):
+        self._require_open()
+        return self
+
+    def __exit__(self, *_):
+        self._closed = True
+        self._borrowed = self._changes = None
+
+    def _require_open(self):
+        if self._closed or self._used or self._thread != get_ident():
+            raise ValueError("runtime_observation_unavailable")
+
+    def consume(self, *, home, roots, mounted, selected, strict):
+        from .mounted_currentness import _mounted_publication_state
+
+        self._require_open()
+        self._used = True
+        borrowed = self._borrowed
+        if (home != borrowed._home or roots != borrowed._roots
+                or mounted is not borrowed._mounted):
+            raise ValueError("runtime_observation_owner_changed")
+        borrowed.require_current()
+        state = _mounted_publication_state(home, mounted, borrowed._runtime)
+        state.require_observed_current(selected, strict=strict,
+                                       before=borrowed.cursor, changes=self._changes)
+        borrowed.require_current()
+        return borrowed._runtime

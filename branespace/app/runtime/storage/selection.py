@@ -1,6 +1,9 @@
 """Admit a complete startup profile, never infer eligibility from a driver proof."""
 
 import hashlib
+import logging
+import sys
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -74,7 +77,11 @@ class _AdmittedProvider:
                 history=None if history is None else history.admission,
             )
         )
-        return bind_personal_history(services, history)
+        try:
+            return bind_personal_history(services, history)
+        except BaseException as error:
+            close_selected_storage(services, error=error)
+            raise
 
 
 def _binding_descriptor(
@@ -233,6 +240,16 @@ class SelectedCoreStorage:
     _services: CoreStorageServices
     engine: str
 
+    def close(self) -> None:
+        """Close the selected owner after its consumers settle, even after withdrawal."""
+        self._services.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        close_selected_storage(self, error=error)
+
     def native_statistics_repository(self) -> NativeStatsRepository:
         return self._services.statistics
 
@@ -258,10 +275,74 @@ class SelectedCoreStorage:
         return self._services.configuration
 
 
+def close_selected_storage(owner, *, error=None):
+    """Preserve a primary outcome while making unsuccessful resource cleanup visible."""
+    try:
+        owner.close()
+    except BaseException:
+        if error is None:
+            raise
+        error.add_note("Selected storage cleanup could not be confirmed.")
+
+
+def report_storage_cleanup_failure():
+    """Report unsuccessful post-acknowledgement cleanup without native details."""
+    with suppress(Exception):
+        logging.getLogger(__name__).warning("Selected storage cleanup could not be confirmed.")
+
+
+@contextmanager
+def selected_storage_scope(home, selected_storage=None):
+    """Borrow an injected selection or own a standalone consumer's full lifetime."""
+    if selected_storage is not None:
+        yield selected_storage
+        return
+    with select_core_storage(home) as selected:
+        yield selected
+
+
+def selected_core_binding(home, *, vault=None):
+    """Return inert binding facts only after full readiness and owned closure."""
+    with select_core_storage(home, vault=vault) as selected:
+        return selected.binding
+
+
+@contextmanager
+def owned_storage_services(services):
+    """Bound an already composed owned service bundle and preserve a primary error."""
+    try:
+        yield services
+    finally:
+        close_selected_storage(services, error=sys.exception())
+
+
+@contextmanager
+def conversation_storage_scope(home, storage_provider=None, *, preserve_result=None):
+    """Borrow an injected facet or own one standalone operation's exact selection."""
+    if storage_provider is not None:
+        yield storage_provider
+        return
+    selected = select_core_storage(home)
+    try:
+        yield selected.conversation_storage()
+    except BaseException as error:
+        close_selected_storage(selected, error=error)
+        raise
+    try:
+        selected.close()
+    except Exception:
+        # The caller supplies actual transaction/readback acknowledgement.
+        # A body failure (including an uncertain transaction) never reaches it.
+        if preserve_result is None or not preserve_result():
+            raise
+        report_storage_cleanup_failure()
+
+
 def select_core_storage(
     home: Path, *, vault: BootCredentialResolver | None = None
 ) -> SelectedCoreStorage:
     home = resolve_home(home)
+    services = None
     try:
         _, current = read_bindings(home)
         if current is None:
@@ -276,15 +357,18 @@ def select_core_storage(
         return SelectedCoreStorage(
             home, current, services.bootstrap, services, provider.eligibility.engine
         )
-    except CoreStorageUnavailable:
-        raise
-    except Exception as exc:
+    except BaseException as error:
+        if services is not None:
+            close_selected_storage(services, error=error)
+        if isinstance(error, CoreStorageUnavailable) or not isinstance(error, Exception):
+            raise
         raise CoreStorageUnavailable(
             "Selected Core storage is unavailable; recovery is required."
-        ) from exc
+        ) from error
 
 
-def capture_native_statistics_repository(home: Path) -> NativeStatsRepository:
+@contextmanager
+def capture_native_statistics_repository(home: Path):
     """Pin optional reporting before an effect without opening its database.
 
     This captures a configured destination, not storage readiness. The adapter
@@ -294,7 +378,11 @@ def capture_native_statistics_repository(home: Path) -> NativeStatsRepository:
     home = resolve_home(home)
     current = capture_settled_binding(home)
     provider = _selected_provider(current, home)
-    return provider.compose(home, current, None).statistics
+    services = provider.compose(home, current, None)
+    try:
+        yield services.statistics
+    finally:
+        close_selected_storage(services, error=sys.exception())
 
 
 def initialize_selected_core(
@@ -400,8 +488,8 @@ def _initialize_admitted_core(
             and read_destination(home, current.destination_digest) != destination
         ):
             raise CoreStorageUnavailable("Core destination differs from its admitted binding.")
-        selected = select_core_storage(home, vault=vault)
-        return CoreStorageOperationResult(descriptor.engine, selected._services.location, 0)
+        with select_core_storage(home, vault=vault) as selected:
+            return CoreStorageOperationResult(descriptor.engine, selected._services.location, 0)
     if (
         destination is None
         and staged is None
@@ -432,7 +520,7 @@ def _initialize_admitted_core(
         # the host persists coordinates. Composition cannot open a DB or read credentials.
         _selected_provider(candidate, home).compose(
             home, candidate, vault, destination_bytes=destination
-        )
+        ).close()
         if destination is not None:
             publish_destination(home, destination)
         staged = publish_binding(home, candidate)
@@ -440,19 +528,24 @@ def _initialize_admitted_core(
         raise CoreStorageUnavailable("Core selection differs from its staged initialization.")
     provider = _selected_provider(staged, home)
     services = provider.compose(home, staged, vault)
-    applied = services.bootstrap.initialize(staged.identity)
-    from branespace.app.services.governance.identity.local import (
-        initialize_local_identity_in_session,
-    )
+    try:
+        applied = services.bootstrap.initialize(staged.identity)
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
 
-    with services.conversations.session() as session, session.transaction() as scope:
-        initialize_local_identity_in_session(session, scope=scope)
-    services.bootstrap.require_ready(staged.identity)
-    services.require_revision()
+        with services.conversations.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        services.bootstrap.require_ready(staged.identity)
+        services.require_revision()
+        location = services.location
+    finally:
+        close_selected_storage(services, error=sys.exception())
     if publish_binding(home, staged, current=True) != staged:
         raise CoreStorageUnavailable("Core storage selection changed during initialization.")
-    select_core_storage(home, vault=vault)
-    return CoreStorageOperationResult(descriptor.engine, services.location, applied)
+    if capture_settled_binding(home) != staged:
+        raise CoreStorageUnavailable("Core initialization publication did not settle.")
+    return CoreStorageOperationResult(descriptor.engine, location, applied)
 
 
 def initialize_selected_core_under_maintenance(

@@ -285,6 +285,7 @@ class NativeApplicationGuardFixture:
             return
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"
         objects = []
+        cls.c_objects = []
         for implementation in (
             native / "application_lease.c",
             native / "update_custody.c",
@@ -300,9 +301,12 @@ class NativeApplicationGuardFixture:
             native.parent / "package_retirement/macos.c",
             native.parent / "linux/fingerprint.c",
             native.parent / "package_linux/manager_session.cpp",
-            native.parent / "homebrew/files.cpp",
-            native.parent / "homebrew/authentication.cpp",
-            native.parent / "homebrew/replacement.cpp",
+            native.parent / "homebrew/native/files.cpp",
+            native.parent / "homebrew/native/authentication.cpp",
+            native.parent / "homebrew/native/replacement.cpp",
+            native.parent / "homebrew/native/handoff_store.cpp",
+            native.parent / "homebrew/native/handoff_ticket.cpp",
+            native.parent / "homebrew/native/handoff.cpp",
         ):
             output = root / (implementation.stem + ".o")
             subprocess.run(
@@ -324,6 +328,8 @@ class NativeApplicationGuardFixture:
                 timeout=30,
             )
             objects.append(str(output))
+            if implementation.suffix == ".c":
+                cls.c_objects.append(str(output))
         cls.binary = root / "native-cli"
         subprocess.run(
             [

@@ -1,4 +1,4 @@
-"""Frozen generation retirement cascades through actual native vector indexes."""
+"""Logical retirement erases unshared payload and cascades its derived native rows."""
 
 import unittest
 from unittest.mock import patch
@@ -20,7 +20,7 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 
 class NativeRetirementContract:
-    def test_retirement_removes_native_rows_atomically_without_dropping_index_history(self):
+    def test_logical_retirement_erases_private_payload_and_retains_index_history(self):
         request, vectors = self.populated(count=16)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             coordination_type = type(session.relevance_projections)
@@ -40,6 +40,7 @@ class NativeRetirementContract:
         self.assertEqual(len(steps), 3)
         self.assertTrue(all(item["completion_event_id"] for item in steps))
         self.assertEqual(self.native_inventory(request), (16, 1))
+        self.assertEqual(self.private_payload_count(request), 16)
         frozen = ProjectionGenerationContract.freeze(self, request.job_id)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             journal = session.relevance_journal.get(
@@ -54,9 +55,11 @@ class NativeRetirementContract:
             session.relevance_generations.retire(record=receipt, scope=scope)
             raise RuntimeError("Synthetic rollback")
         self.assertEqual(self.native_inventory(request), (16, 1))
+        self.assertEqual(self.private_payload_count(request), 16)
         with self.provider.session() as session, session.transaction() as scope:
             session.relevance_generations.retire(record=receipt, scope=scope)
         self.assertEqual(self.native_inventory(request), (0, 1))
+        self.assertEqual(self.private_payload_count(request), 0)
         self.assertEqual(self.steps(request), steps)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.relevance_projections.get(request.job_id), frozen)
@@ -80,6 +83,17 @@ class NativeRetirementContract:
 class PostgreSQLNativeRetirementTests(
     NativeRetirementContract, NativePostgreSQLVectorFixture, unittest.TestCase
 ):
+    def private_payload_count(self, request):
+        from branespace.data_layer.postgresql.database.connection import open_connection
+
+        with open_connection(self.owner) as connection:
+            return connection.execute(
+                "SELECT COUNT(*) AS n FROM relevance_vector_changes d "
+                "JOIN relevance_vector_payloads p ON p.artifact_digest=d.artifact_digest "
+                "WHERE d.job_id=%s",
+                (request.job_id,),
+            ).fetchone()["n"]
+
     def native_inventory(self, request):
         from psycopg import sql
 
@@ -106,6 +120,19 @@ class PostgreSQLNativeRetirementTests(
 class OracleNativeRetirementTests(
     NativeRetirementContract, NativeOracleVectorFixture, unittest.TestCase
 ):
+    def private_payload_count(self, request):
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import row
+
+        with open_connection(self.owner) as connection:
+            return row(
+                connection,
+                "SELECT COUNT(*) AS n FROM relevance_vector_changes d "
+                "JOIN relevance_vector_payloads p ON p.artifact_digest=d.artifact_digest "
+                "WHERE d.job_id=:job",
+                {"job": request.job_id},
+            )["n"]
+
     def native_inventory(self, request):
         from branespace.data_layer.oracle.database.connection import open_connection
         from branespace.data_layer.oracle.database.statements import row

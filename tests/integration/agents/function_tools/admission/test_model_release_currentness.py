@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from tests.integration.agents.function_tools.execution import test_oauth_remote_execution as remote
+from tests.integration.agents.function_tools.storage import (
+    test_currentness as worker,
+)
+from tests.integration.agents.function_tools.storage import (
+    test_currentness_facts as facts_fixture,
+)
 from tests.support.extensions.mcp_gateway import reply, tool
 
 
@@ -120,3 +128,110 @@ class ModelReleaseCurrentnessTests(unittest.TestCase):
         finally:
             self.admission._remote_tools[key] = original
         self.release(self.sources)
+
+
+class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
+    def check_runtime_handoff(self, *, revoke):
+        from branespace.app.runtime.agent_worker.session import (
+            AgentRunSequentialWorkerUnavailableError,
+        )
+        from branespace.app.services.extensions.runtime.mounted.observations import (
+            _RuntimeNamespaceObservation,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        self.arrange()
+        invoke, seen = self.bound.invoke_in_move, []
+        catalog = self.outer._computer._catalog
+        prepare, consume = catalog.prepare_resource, _RuntimeNamespaceObservation.consume
+
+        def consume_runtime(observation, **values):
+            self.assertIsNone(self.storage._phase)
+            self.assertFalse(self.storage._observing)
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+            with meter.enabled(), meter.measure("runtime"):
+                result = consume(observation, **values)
+            self.assertTrue(meter.report()["valid"])
+            self.assertEqual(meter.report()["calls"], [])
+            seen.append("runtime")
+            return result
+
+        def prepare_resource(owner, **values):
+            self.assertIs(owner, catalog)
+            self.assertEqual(seen, ["runtime"])
+            self.assertIsNone(self.storage._phase)
+            self.assertFalse(self.storage._observing)
+            result = prepare(**values)
+            seen.append("prepare")
+            if revoke:
+                self.revoke_model()
+            return result
+
+        def probe(**values):
+            with self.storage.read("fixture_runtime_handoff") as phase:
+                moves = tuple(phase.session.runtime.list_moves_for_run(self.claim.run.id))
+                parents = self.moves._parents(phase)
+            with (
+                patch.object(_RuntimeNamespaceObservation, "consume", consume_runtime),
+                patch.object(type(catalog), "prepare_resource", prepare_resource),
+            ):
+                def require():
+                    self.outer.require_closed_model_currentness(
+                        admission=self.admission, moves=moves, parents=parents,
+                        model_policy=self.prepared.model_policy,
+                        model_round_ordinal=self.moves._calls, sources=(),
+                    )
+
+                if revoke:
+                    with self.assertRaises(FunctionToolAdmissionError):
+                        require()
+                    seen.append("denied")
+                    raise FunctionToolAdmissionError("fixture callback revoked model authority")
+                require()
+            return invoke(**values)
+
+        with patch.object(self.bound, "invoke_in_move", probe):
+            if revoke:
+                with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
+                    self.execute()
+            else:
+                self.execute()
+        self.assertEqual(seen, ["runtime", "prepare", "denied"] if revoke else ["runtime", "prepare"])
+        self.assertEqual(len(self.requests()), 0 if revoke else 1)
+
+    def test_runtime_facts_are_consumed_before_the_actual_computer_callback(self):
+        self.check_runtime_handoff(revoke=False)
+
+    def test_computer_callback_revocation_still_blocks_the_model(self):
+        self.check_runtime_handoff(revoke=True)
+
+
+class SQLiteRuntimeHandoffTests(_RuntimeHandoffContract, unittest.TestCase):
+    setUp = worker.SQLiteWorkerCurrentnessTests.setUp
+    reopen = worker.SQLiteWorkerCurrentnessTests.reopen
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+class PostgreSQLRuntimeHandoffTests(_RuntimeHandoffContract, unittest.TestCase):
+    setUp = worker.PostgreSQLWorkerCurrentnessTests.setUp
+    reopen = worker.PostgreSQLWorkerCurrentnessTests.reopen
+
+
+class MySQLRuntimeHandoffTests(
+    facts_fixture._NativeFactsFixture, _RuntimeHandoffContract, facts_fixture.MySQLRestoreFixture,
+):
+    fixture_type = facts_fixture.MySQLRestoreFixture
+
+
+class OracleRuntimeHandoffTests(
+    facts_fixture._NativeFactsFixture, _RuntimeHandoffContract, facts_fixture.OracleRestoreFixture,
+):
+    fixture_type = facts_fixture.OracleRestoreFixture
+
+
+class SQLServerRuntimeHandoffTests(
+    facts_fixture._NativeFactsFixture, _RuntimeHandoffContract, facts_fixture.SQLServerRestoreFixture,
+):
+    fixture_type = facts_fixture.SQLServerRestoreFixture

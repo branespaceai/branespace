@@ -18,6 +18,15 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
     ModelMultimodalProjectionAuthorityScope,
 )
+from branespace.kernel.domain.models.model_embedding_invocations import (
+    MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+    MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
+    MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+    MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
+    MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
+    MODEL_EMBEDDING_RESPONSE_VALID_REASON,
+    MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
+)
 from branespace.kernel.domain.models.model_embedding_multimodal import (
     ModelMultimodalEmbeddingResponse,
 )
@@ -113,6 +122,7 @@ class _CurrentEmbeddingChild:
     runtime: PluginRuntimeLoadingResult | None = field(default=None, repr=False)
     _publication: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
     _child: object | None = field(default=None, repr=False)
+    _binding_seal: object | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -140,3 +150,51 @@ def _scope_from_binding(
         data_egress_class=binding.data_egress_class,
         connection_type_id=binding.connection_type_id,
     )
+
+
+def _terminal_metadata(result_state: str) -> dict[str, str | None]:
+    if result_state == "succeeded":
+        return {
+            "terminal_state": "completed",
+            "terminal_reason": MODEL_EMBEDDING_RESPONSE_VALID_REASON,
+            "provider_error_type": None,
+            "provider_error_reason": None,
+            "response_error": None,
+        }
+    if result_state == "outcome_unknown":
+        return {
+            "terminal_state": "failed",
+            "terminal_reason": MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+            "provider_error_reason": MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            "response_error": None,
+        }
+    if result_state == "response_invalid":
+        return {
+            "terminal_state": "response_invalid",
+            "terminal_reason": MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
+            "provider_error_type": None,
+            "provider_error_reason": None,
+            "response_error": MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
+        }
+    if result_state == "unavailable":
+        return {
+            "terminal_state": "failed",
+            "terminal_reason": MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
+            "provider_error_type": None,
+            "provider_error_reason": None,
+            "response_error": None,
+        }
+    return {
+        "terminal_state": "failed",
+        "terminal_reason": MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
+        "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+        "provider_error_reason": MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
+        "response_error": None,
+    }
+
+
+def _validate_child(child: _PresealedModelEmbeddingChild) -> None:
+    if type(child) is not _PresealedModelEmbeddingChild:
+        raise ValueError
+    child.__post_init__()

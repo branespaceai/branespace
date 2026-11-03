@@ -171,8 +171,9 @@ class OracleFreshStartupTests(OracleRestoreFixture):
                 cursor.execute(f"GRANT CREATE SESSION TO {name}")
                 self.native.grant_session_lock(cursor, name)
             cursor.execute(
-                f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW TO {names[0]}"
+                f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW, CREATE PROCEDURE TO {names[0]}"
             )
+            self.native.grant_sys_package(cursor, names[0], "DBMS_CRYPTO")
         operator = replace(
             self.operator, user=names[0], namespace=names[0], password=lambda: passwords[0]
         )
@@ -180,7 +181,7 @@ class OracleFreshStartupTests(OracleRestoreFixture):
         return operator, runtime
 
     def test_personal_initialization_is_immediately_readable_and_idempotent(self):
-        from branespace.data_layer.oracle.agents.composition.session import (
+        from branespace.data_layer.oracle.agents.composition.provider import (
             OracleConversationProofProvider,
         )
 
@@ -192,6 +193,7 @@ class OracleFreshStartupTests(OracleRestoreFixture):
         provider = OracleConversationProofProvider(
             runtime, identity.store_id, expected_revision=revision
         )
+        self.addCleanup(provider.close)
         with provider.session() as session, session.transaction() as scope:
             initialize_local_identity_in_session(session, scope=scope)
         bootstrap.require_ready(identity)
@@ -265,6 +267,27 @@ class OracleFreshStartupTests(OracleRestoreFixture):
 
 
 class OracleLocalAuthorityTests(OracleRestoreFixture):
+    def test_shared_permission_and_embedding_reads_withhold_false_cleanup(self):
+        from tests.integration.models.provider_options.test_selected_storage import (
+            assert_shared_authority_read_cleanup,
+        )
+
+        assert_shared_authority_read_cleanup(self, self.provider())
+
+    def test_preparation_cursor_row_reuses_only_current_read_phase(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            assert_preparation_cursor_row_owned_reuse,
+        )
+
+        assert_preparation_cursor_row_owned_reuse(self, self.provider())
+
+    def test_unconfirmed_read_cleanup_withholds_browser_binding(self):
+        from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
+            assert_unconfirmed_binding_read_withheld,
+        )
+
+        assert_unconfirmed_binding_read_withheld(self, self.store())
+
     def store(self):
         from branespace.data_layer.oracle.governance.identity.browser_bindings import (
             OracleLocalShellBrowserBindingStore,

@@ -54,6 +54,7 @@ class AgentRunPolicyHttpTests(unittest.TestCase):
         self.home = Path(self.directory.name)
         initialize_selected_core(self.home)
         self.endpoint = AppAgentRunPolicyEndpoint(app_home=self.home)
+        self.addCleanup(self.endpoint.close)
         self.services = HttpServices(
             status_service=StaticStatusService(
                 KernelStatus(
@@ -100,7 +101,8 @@ class AgentRunPolicyHttpTests(unittest.TestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         revision = saved.json()["revision"]
         self.assertGreater(revision, 0)
-        recovered = AppAgentRunPolicyEndpoint(app_home=self.home).inspect()
+        with AppAgentRunPolicyEndpoint(app_home=self.home) as reopened:
+            recovered = reopened.inspect()
         self.assertEqual((recovered.revision, recovered.policy), (revision, CUSTOM))
         self.assertEqual(self.put(BASELINE).status_code, 409)
         self.assertEqual(self.put(CUSTOM, revision).json(), saved.json())

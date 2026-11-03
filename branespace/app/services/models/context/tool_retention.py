@@ -7,6 +7,7 @@ Each source is immutable private structured content in the selected database.
 
 import json
 from hashlib import sha256
+from threading import get_ident
 from uuid import uuid4
 
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
@@ -33,10 +34,12 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from branespace.kernel.domain.substrate.objects import ObjectId
 
-from .journal import _append, _brane, _link, _require_owned
+from .journal import _append, _brane, _journal_transaction, _link, _require_owned
 from .readback import _require_link
+from .sources import ConversationContextOwner
 
 
 def _require_disclosure(session, run_id, move_id, invocation_id, *, live=False):
@@ -134,13 +137,36 @@ def settled_groups(exchange):
 
 class RetainedToolContext:
     def __init__(self, owner, run_id):
+        if type(owner) is not ConversationContextOwner:
+            raise ContextBudgetError("tool context owner unavailable")
         self.owner, self.run_id, self._sources = owner, run_id, {}
+        self._thread = get_ident()
 
     def units(self, exchange, *, disclosure_move_id, disclosure_invocation_id, require_authority):
+        """Consume host-validated exchange data; an empty value has no effect.
+
+        Custom iterables are not this value contract. Nonempty retention owns
+        its fresh source/Run/grant checks inside the publication transaction.
+        Later model disclosure always has its own admission.
+        """
+        if type(exchange) not in (tuple, FrozenJsonArray):
+            raise ContextBudgetError("tool context exchange must be host value data")
+        captured_run = self.owner.claimed.run_id or self.owner.bound_run_id
+        if get_ident() != self._thread or (captured_run is not None and self.run_id != captured_run):
+            raise ContextBudgetError("tool context Run binding changed")
         groups = settled_groups(exchange)
-        self.owner.require_current()
+        if not groups:
+            return ()
+        return self._retain_units(
+            groups, disclosure_move_id=disclosure_move_id,
+            disclosure_invocation_id=disclosure_invocation_id, require_authority=require_authority,
+        )
+
+    def _retain_units(
+        self, groups, *, disclosure_move_id, disclosure_invocation_id, require_authority
+    ):
         result = []
-        with self.owner.storage_provider.session() as session, session.transaction() as scope:
+        with _journal_transaction(self.owner.storage_provider) as (session, scope):
             self.owner.require_in_session(session)
             require_authority(session, scope=scope)
             run = session.runtime.get_run(self.run_id)

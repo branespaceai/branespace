@@ -70,9 +70,6 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.termin
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _require_sequential_agent_activity_sink,
 )
@@ -116,6 +113,7 @@ from branespace.app.services.agents.tools.execution.operations import (
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
+from branespace.app.services.extensions.management.skills.catalog import installed_skills_in_session
 from branespace.app.services.extensions.management.skills.provenance import (
     skill_provenance_recorder,
 )
@@ -131,7 +129,6 @@ from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunReq
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
 from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 __all__: tuple[str, ...] = ()
 _UNAVAILABLE = "function_tool_coordinator_unavailable"
@@ -273,7 +270,7 @@ def _execute_function_tool_launch(
                 custody,
                 prepared=prepared,
                 claim=claim,
-                storage=persistence.session,
+                storage=persistence.storage,
             )
             vault = default_secret_vault_registry()
             memory = (
@@ -281,7 +278,7 @@ def _execute_function_tool_launch(
                 if custody._memory is None
                 else custody._memory._build_runtime_owners(
                     session=claim,
-                    event_reader=persistence.session.events,
+                    storage=persistence.storage,
                     vault=vault,
                 )
             )
@@ -299,26 +296,17 @@ def _execute_function_tool_launch(
                 binding=claim.binding,
                 authority_scope=claim.authority_scope,
             )
-            live = FunctionToolRunCurrentness(
-                profile=profile,
-                claim=claim,
-                computer_proof=proof,
-                worker=worker,
-                session_id=session_id,
-                storage=persistence.session,
-                expected_history=persistence.history,
-                memory=memory,
-                execution_facts=prepared.execution_facts,
-            )
-            resources.callback(live.close)
-            if live._turn != turn:
-                raise RuntimeError(_UNAVAILABLE)
-            callbacks, values = _callbacks(
+            live, callbacks, values, skills = _callbacks(
                 resources,
                 prepared,
                 claim,
-                live,
                 worker,
+                storage=persistence.storage,
+                history=persistence.history,
+                computer_proof=proof,
+                memory=memory,
+                session_id=session_id,
+                expected_turn=turn,
                 vault=vault,
                 presenter_ready=presenter_ready,
                 delegations=delegations,
@@ -364,12 +352,11 @@ def _execute_function_tool_launch(
                 native_roles=native,
                 skill_resources=RunSkillResources(
                     home=profile.home,
-                    roots=profile.source_roots,
+                    skills=skills,
                     goal=request.text_goals,
                     workspace=prepared.operation_workspace,
-                    storage_provider=persistence.provider,
                     record=skill_provenance_recorder(
-                        storage=persistence.session,
+                        storage=persistence.storage,
                         expected_history=persistence.history,
                         run_id=live._run.id,
                         actor_id=profile.agent.caller_activation.plugin_id,
@@ -419,16 +406,21 @@ def _callbacks(
     resources,
     prepared,
     claim,
-    live,
     worker,
     *,
+    storage,
+    history,
+    computer_proof,
+    memory,
+    session_id,
+    expected_turn,
     vault,
     presenter_ready,
     delegations,
     model_input_capture=None,
     context_activity=None,
 ):
-    persistence = dict(storage=live._selected.storage, expected_history=live._selected.history)
+    persistence = dict(storage=storage, expected_history=history)
     profile = prepared.profile
     bindings, model_scope = (
         profile.record.document.function_tool_bindings,
@@ -438,33 +430,95 @@ def _callbacks(
         FunctionToolLeafScope(authority.schema_id, authority.payload)
         for _, authority, _, _ in prepared_function_tool_leaves(profile)
     )
-    admission = FunctionToolRunAdmission(
-        **persistence,
-        binding=claim.binding,
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        worker_generation=worker.worker_generation_id,
-        leaf_scopes=leaves,
-        read_current_boundary=live.read_current_boundary,
-        read_settlement_boundary=live.read_settlement_boundary,
-        read_result_release_boundary=live.read_result_release_boundary,
-        remote_tools=profile.remote_tools,
-        execution_facts=live._execution_facts,
-    )
-    resources.callback(admission.close)
-    with runtime_currentness_transaction(live._transactions) as scope:
-        requirements = admission.derive_requirements(scope=scope)
-    deadline = claim.delegation.scope.expires_at
-    values = RunToolCustody(
-        bindings=bindings,
-        run_id=claim.run.id,
-        worker_generation=worker.worker_generation_id,
-        model_scope=model_scope,
-        tool_scopes=admission.agent_use_scopes,
-        expires_at=deadline,
-        maximum_model_rounds=prepared.model_policy.policy.maximum_model_rounds,
-    )
-    resources.callback(values.close)
+    # Capture the Run's initialization facts in one explicit read phase.
+    # Presenter callbacks and execution begin only after native cleanup.
+    with storage.read("run.initialize") as phase:
+        live = FunctionToolRunCurrentness(
+            profile=profile,
+            claim=claim,
+            computer_proof=computer_proof,
+            worker=worker,
+            session_id=session_id,
+            storage=storage,
+            phase=phase,
+            expected_history=history,
+            memory=memory,
+            execution_facts=prepared.execution_facts,
+        )
+        resources.callback(live.close)
+        if live._turn != expected_turn:
+            raise RuntimeError(_UNAVAILABLE)
+        admission = FunctionToolRunAdmission(
+            **persistence,
+            binding=claim.binding,
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            worker_generation=worker.worker_generation_id,
+            leaf_scopes=leaves,
+            read_current_boundary=live.read_current_boundary,
+            read_settlement_boundary=live.read_settlement_boundary,
+            read_result_release_boundary=live.read_result_release_boundary,
+            remote_tools=profile.remote_tools,
+            execution_facts=live._execution_facts,
+        )
+        resources.callback(admission.close)
+        requirements = admission.derive_requirements(scope=phase.scope, phase=phase)
+        deadline = claim.delegation.scope.expires_at
+        values = RunToolCustody(
+            bindings=bindings,
+            run_id=claim.run.id,
+            worker_generation=worker.worker_generation_id,
+            model_scope=model_scope,
+            tool_scopes=admission.agent_use_scopes,
+            expires_at=deadline,
+            maximum_model_rounds=prepared.model_policy.policy.maximum_model_rounds,
+        )
+        resources.callback(values.close)
+        bound = _BoundFunctionToolModel(
+            home=profile.home,
+            plugin_source_roots=profile.source_roots,
+            document=profile.record.document,
+            prepared=profile.agent.model,
+            admission=admission,
+            custody=values,
+            identity=_identity(claim, profile, worker),
+            session=live,
+            **persistence,
+            vault=vault,
+            artifact_inputs=prepared.artifact_inputs,
+            configured_profile=profile,
+            conversation_source=prepared.conversation_source,
+            context_activity=context_activity,
+            model_input_capture=model_input_capture,
+            capture_profile={
+                "preset_id": profile.record.preset_id,
+                "preset_revision": profile.record.revision,
+                "session_id": live._turn.conversation_id,
+                "turn_id": live._turn.turn_id,
+            },
+        )
+        model = FunctionToolModelMoves(
+            connection=None,
+            bound=bound,
+            deadline=deadline,
+            phase=phase,
+            model_policy=prepared.model_policy,
+        )
+        resources.callback(model.close)
+        remember_context = None
+        if prepared.remote is None:
+            turn = prepared.prepare_result.plan.payload["request"]["metadata"][
+                "branespace.conversation_turn.v1"
+            ]
+            principal = live._principal
+            if phase.session.conversations.get_private_session(turn["conversation_id"], principal) is None:
+                raise RuntimeError(_UNAVAILABLE)
+            remember_context = {
+                "profile_id": profile.record.preset_id,
+                "conversation_id": turn["conversation_id"],
+                "principal_scope": principal,
+            }
+        skills = installed_skills_in_session(profile.home, profile.source_roots, storage=phase.session)
     journal = FunctionToolInvocationJournal(
         **persistence,
         bindings=bindings,
@@ -499,37 +553,8 @@ def _callbacks(
         values=values,
         presenter_ready=presenter_ready,
         delegations=delegations,
+        remember_context=remember_context,
     )
-    bound = _BoundFunctionToolModel(
-        home=profile.home,
-        plugin_source_roots=profile.source_roots,
-        document=profile.record.document,
-        prepared=profile.agent.model,
-        admission=admission,
-        custody=values,
-        identity=_identity(claim, profile, worker),
-        session=live,
-        **persistence,
-        vault=vault,
-        artifact_inputs=prepared.artifact_inputs,
-        configured_profile=profile,
-        conversation_source=prepared.conversation_source,
-        context_activity=context_activity,
-        model_input_capture=model_input_capture,
-        capture_profile={
-            "preset_id": profile.record.preset_id,
-            "preset_revision": profile.record.revision,
-            "session_id": live._turn.conversation_id,
-            "turn_id": live._turn.turn_id,
-        },
-    )
-    model = FunctionToolModelMoves(
-        connection=None,
-        bound=bound,
-        deadline=deadline,
-        model_policy=prepared.model_policy,
-    )
-    resources.callback(model.close)
     callbacks = FunctionToolWorkerCallbacks(
         model_moves=model,
         remote_executor=executor,
@@ -537,17 +562,14 @@ def _callbacks(
         local_executor=local_executor,
     )
     resources.callback(callbacks.close)
-    return callbacks, values
+    return live, callbacks, values, skills
 
 
 def _operation_presenter(
-    *, resources, prepared, claim, admission, journal, values, presenter_ready, delegations
+    *, resources, prepared, claim, admission, journal, values, presenter_ready, delegations,
+    remember_context,
 ):
     from functools import partial
-
-    from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
-        require_personal_scope,
-    )
 
     typed_review = (
         partial(typed_tool_review, prepared.profile) if prepared.profile.projections else None
@@ -580,19 +602,6 @@ def _operation_presenter(
         presenter = FunctionToolRemoteOperationPresenter(approvals=approval)
         resources.callback(presenter.close)
         return presenter
-    turn = prepared.prepare_result.plan.payload["request"]["metadata"][
-        "branespace.conversation_turn.v1"
-    ]
-    with claim._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
-        storage.history.require_current(claim._history)
-        principal = require_personal_scope(storage)
-        if storage.conversations.get_private_session(turn["conversation_id"], principal) is None:
-            raise RuntimeError(_UNAVAILABLE)
-    remember_context = {
-        "profile_id": prepared.profile.record.preset_id,
-        "conversation_id": turn["conversation_id"],
-        "principal_scope": principal,
-    }
     if web is None:
         if presenter_ready is not None:
             raise RuntimeError(_UNAVAILABLE)
@@ -716,30 +725,19 @@ def _semantic(
 
 
 def _terminalizer(live):
-    storage = live._selected.storage
-    transactions = storage
-    events, runtime, relations = storage.events, storage.runtime, storage.relations
-    operations, approvals = (
-        storage.sequential_computer_operations,
-        storage.sequential_computer_approvals,
-    )
-    delegations = storage.sequential_delegations
-    fence = SequentialAgentRunTerminalIntegrityFence(
-        transactions=transactions,
-        events=events,
-        relations=relations,
-        computer_operations=operations,
-        computer_approvals=approvals,
-        currentness=live,
-    )
-    return SequentialAgentRunTerminalizer(
-        runtime_store=runtime,
-        runtime=RuntimeService(runtime=runtime, events=events, transactions=transactions),
-        events=events,
-        transactions=transactions,
-        delegations=delegations,
-        fence=fence,
-    )
+    def fence(phase):
+        session = phase.session
+        return SequentialAgentRunTerminalIntegrityFence(
+            transactions=session,
+            events=session.events,
+            relations=session.relations,
+            computer_operations=session.sequential_computer_operations,
+            computer_approvals=session.sequential_computer_approvals,
+            currentness=live,
+            storage_phase=phase,
+        )
+
+    return SequentialAgentRunTerminalizer(storage=live._storage, fence_for_phase=fence)
 
 
 def _execute(
@@ -799,10 +797,10 @@ def _execute(
             if cancel_requested:
                 cancellation = (
                     _compose_sequential_agent_run_cancellation(
-                        storage=live._selected.storage, currentness=live
+                        storage=live._selected.storage, currentness=live, terminalizer=terminalizer
                     )
                     if host.cancellation_requested()
-                    else _begin_requested_cancellation(host, claim, live)
+                    else _begin_requested_cancellation(host, claim, live, terminalizer)
                 )
         finally:
             host.mark_worker_execution_returned()
@@ -820,7 +818,8 @@ def _execute(
         else worker.termination_evidence,
         callbacks=host.freeze_callbacks(),
     )
-    latest_delegation = live._delegations.get(claim.delegation.delegation_id)
+    with live._storage.read("run.terminal.delegation") as phase:
+        latest_delegation = phase.session.sequential_delegations.get(claim.delegation.delegation_id)
     if latest_delegation is None:
         raise RuntimeError(_UNAVAILABLE)
     values = dict(
@@ -844,7 +843,7 @@ def _execute(
     return _terminal_result(terminal, claim, native=host._native)
 
 
-def _begin_requested_cancellation(host, claim, live):
+def _begin_requested_cancellation(host, claim, live, terminalizer):
     # The bounded callback has settled and the worker has been reaped. Reserve
     # before the existing worker-return linearizer closes cancellation admission.
     reservation = host.reserve_cancellation_attempt()
@@ -853,9 +852,10 @@ def _begin_requested_cancellation(host, claim, live):
     cancellation = None
     try:
         cancellation = _compose_sequential_agent_run_cancellation(
-            storage=live._selected.storage, currentness=live
+            storage=live._selected.storage, currentness=live, terminalizer=terminalizer
         )
-        delegation = live._delegations.get(claim.delegation.delegation_id)
+        with live._storage.read("run.cancellation.delegation") as phase:
+            delegation = phase.session.sequential_delegations.get(claim.delegation.delegation_id)
         timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = cancellation.begin_cancellation(
             job_id=claim.job.id,

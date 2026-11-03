@@ -2,13 +2,12 @@
 
 import logging
 import re
-import sys
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 
 import pyodbc
 
-from branespace.data_layer.sqlserver.database.statements import execute, row, rows
+from branespace.data_layer.sqlserver.database.statements import row, rows
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 # Pooling can preserve native session locks and SET state across logical closes.
@@ -69,6 +68,10 @@ _LEGACY_SUBSTRATE_TABLES = frozenset(
         "feedback_command_receipts",
         "jobs",
         "local_identity_bindings",
+        "local_identity_fact_state",
+        "scoped_grant_fact_state",
+        "scoped_grant_invalid_state",
+        "settings_fact_state",
         "local_managed_contexts",
         "local_node_bindings",
         "local_shell_browser_bindings",
@@ -87,6 +90,7 @@ _LEGACY_SUBSTRATE_TABLES = frozenset(
         "notifications",
         "notification_attention",
         "notification_projection",
+        "notification_projection_state",
         "operational_failures",
         "operational_failure_observations",
         "operational_failure_projection",
@@ -157,16 +161,30 @@ _MESSAGE_VECTOR_TABLES = frozenset(
         "relevance_vector_spaces",
         "relevance_vector_generations",
         "relevance_vector_message_versions",
-        "relevance_message_vectors",
         "relevance_vector_facets",
         "relevance_vector_generation_facets",
         "relevance_vector_record_versions",
-        "relevance_record_vectors",
-        "relevance_record_lexical_terms",
-        "relevance_message_lexical_terms",
+        "relevance_artifact_scopes",
+        "relevance_artifact_generations",
+        "relevance_base_inheritances",
+        "relevance_vector_artifacts",
+        "relevance_vector_payloads",
+        "relevance_artifact_terms",
+        "relevance_vector_memberships",
+        "relevance_vector_changes",
+        "relevance_vector_batch_completions",
         "relevance_projection_operation_journal",
         "relevance_projection_generations",
         "relevance_projection_retirements",
+    )
+)
+_SUBSTRATE_VIEWS = frozenset(
+    (
+        "relevance_vector_members",
+        "relevance_message_vectors",
+        "relevance_record_vectors",
+        "relevance_message_lexical_terms",
+        "relevance_record_lexical_terms",
     )
 )
 _MEMORY_CORPUS_TABLES = frozenset(
@@ -199,6 +217,29 @@ _SUBSTRATE_TABLES = (
     | _MESSAGE_VECTOR_TABLES
     | _MEMORY_CORPUS_TABLES
     | _RECORD_PREPARATION_TABLES
+    | {"external_authorization_registration_selection_slots", "oauth_recipient_rejections"}
+    | {
+        "oauth_ceremony_approvals",
+        "oauth_ceremony_custody",
+        "oauth_ceremony_disconnects",
+        "oauth_ceremony_effects",
+        "oauth_ceremony_heads",
+        "oauth_ceremony_operations",
+        "oauth_ceremony_projection_state",
+        "oauth_ceremony_quarantines",
+        "oauth_ceremony_validations",
+        "oauth_resource_use_current",
+        "oauth_resource_use_bindings",
+        "oauth_resource_use_projection_state",
+        "oauth_resource_use_global",
+        "routing_profile_heads",
+        "routing_profile_projection_state",
+        "routing_profile_global",
+        "core_schema_current",
+        "conversation_relevance_state",
+        "scheduled_current_events",
+        "conversation_intake_heads",
+    }
 )
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -249,17 +290,90 @@ class SQLServerConnection:
     """Native handle plus immutable composition provenance, entirely adapter-owned."""
 
     def __init__(self, native, destination):
-        self._native, self.destination = native, destination
+        self._transport, self.destination = native, destination
+        self._runtime_owned = self._borrowed = self._raw_exposed = False
+        self._borrow_thread = None
+        self._cursor_count = 0
+        self._cursor_failed = False
+        self._execution_failures = 0
+        self._native_activity = 0
+        self._fixed_read_origin = self._fixed_read_return = None
+        self._units = []
+        self._session_locks = set()
+        self._principal = None
+        self._native_identity = None
+
+    def _require_borrower(self):
+        from threading import get_ident
+
+        if self._runtime_owned and (not self._borrowed or self._borrow_thread != get_ident()):
+            raise ConversationStorageError("SQL Server transport has no current borrower.")
+
+    @property
+    def _native(self):
+        self._require_borrower()
+        self._raw_exposed = True
+        return self._transport
 
     @property
     def autocommit(self):
-        return self._native.autocommit
+        self._require_borrower()
+        return self._transport.autocommit
 
     def cursor(self):
-        return self._native.cursor()
+        self._require_borrower()
+        self._raw_exposed = True
+        return self._transport.cursor()
+
+    @contextmanager
+    def _cursor(self):
+        self._require_borrower()
+        # A cursor can execute multiple statements. Observations are reusable
+        # only with no open cursor and no activity since its acknowledged close.
+        self._native_activity += 1
+        try:
+            cursor = self._transport.cursor()
+        except BaseException:
+            self._execution_failures += 1
+            raise
+        self._cursor_count += 1
+        try:
+            yield cursor
+            # ODBC may deliver a batch failure only after its first result.
+            # Consume all completions before releasing owned statement custody.
+            while cursor.nextset():
+                pass
+        except BaseException:
+            # A reported failure can abort the native transaction while the
+            # caller catches the exception. Its owner must revalidate before
+            # another operation; successful statements need no status poll.
+            self._execution_failures += 1
+            raise
+        finally:
+            try:
+                cursor.close()
+            except BaseException:
+                self._cursor_failed = True
+                self._execution_failures += 1
+                raise
+            finally:
+                self._cursor_count -= 1
+                self._native_activity += 1
 
     def close(self):
-        self._native.close()
+        self._raw_exposed = True
+        self._transport.close()
+
+
+def owned_cursor(connection):
+    """Keep unchanged native cursors inside acknowledged adapter custody."""
+    from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+    if type(connection) is LeaseConnection:
+        connection = connection.native_for_validation()
+    if type(connection) is SQLServerConnection:
+        return connection._cursor()
+    return closing(connection.cursor())
 
 
 @dataclass(slots=True)
@@ -271,13 +385,46 @@ def _value(value):
     return "{" + value.replace("}", "}}") + "}"
 
 
+def _configure_session(connection):
+    """Apply this fixed session profile in one dispatch and consume every result."""
+    statements = (
+        "SET ANSI_NULLS ON",
+        "SET ANSI_PADDING ON",
+        "SET ANSI_WARNINGS ON",
+        "SET ARITHABORT ON",
+        "SET CONCAT_NULL_YIELDS_NULL ON",
+        "SET QUOTED_IDENTIFIER ON",
+        "SET NUMERIC_ROUNDABORT OFF",
+        "SET XACT_ABORT OFF",
+        "SET IMPLICIT_TRANSACTIONS OFF",
+        "SET NOCOUNT OFF",
+        "SET LOCK_TIMEOUT 5000",
+        "SET CONTEXT_INFO 0x0000000000000000",
+        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        "SET ROWCOUNT 0",
+    )
+    with owned_cursor(connection) as cursor:
+        cursor.execute("; ".join(statements))
+        while True:
+            if cursor.description is not None:
+                raise ConversationStorageError("SQL Server session setup returned unexpected rows.")
+            if not cursor.nextset():
+                break
+
+
 @contextmanager
 def open_connection(
-    destination, *, cleanup_receipt=None, namespace_required=True, maintenance=False
+    destination,
+    *,
+    cleanup_receipt=None,
+    namespace_required=True,
+    maintenance=False,
+    strict_cleanup=False,
 ):
     if (
         type(namespace_required) is not bool
         or type(maintenance) is not bool
+        or type(strict_cleanup) is not bool
         or (maintenance and not namespace_required)
     ):
         raise ConversationStorageError("SQL Server maintenance namespace option is invalid.")
@@ -285,6 +432,8 @@ def open_connection(
     # exact pending migrations; candidate-only tables do not exist yet.
     required_tables = _LEGACY_SUBSTRATE_TABLES if maintenance else _SUBSTRATE_TABLES
     connection = native = None
+    exposed = False
+    primary = None
     if cleanup_receipt is not None:
         cleanup_receipt.confirmed = False
     try:
@@ -321,29 +470,25 @@ def open_connection(
                 "SQL Server requires Microsoft ODBC Driver 18.1 or later."
             )
         connection = SQLServerConnection(native, destination)
-        for statement in (
-            "SET ANSI_NULLS ON",
-            "SET ANSI_PADDING ON",
-            "SET ANSI_WARNINGS ON",
-            "SET ARITHABORT ON",
-            "SET CONCAT_NULL_YIELDS_NULL ON",
-            "SET QUOTED_IDENTIFIER ON",
-            "SET NUMERIC_ROUNDABORT OFF",
-            "SET XACT_ABORT OFF",
-            "SET IMPLICIT_TRANSACTIONS OFF",
-            "SET NOCOUNT OFF",
-            "SET LOCK_TIMEOUT 5000",
-            "SET CONTEXT_INFO 0x0000000000000000",
-        ):
-            execute(connection, statement)
+        _configure_session(connection)
         facts = row(
             connection,
             "SELECT CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) AS version,"
             "DB_NAME() AS db,USER_NAME() AS principal,SCHEMA_NAME() AS namespace,"
             "ORIGINAL_LOGIN() AS login,CASE WHEN SUSER_SID()=(SELECT owner_sid FROM "
             "sys.databases WHERE database_id=DB_ID()) THEN 1 ELSE 0 END AS owns_database,"
-            "(SELECT snapshot_isolation_state FROM sys.databases WHERE database_id=DB_ID()) AS snapshots",
+            "(SELECT snapshot_isolation_state FROM sys.databases WHERE database_id=DB_ID()) AS snapshots,"
+            "DB_ID() AS database_id,USER_ID() AS user_id,SUSER_SID() AS login_sid,@@SPID AS session_id",
         )
+        identity = tuple(
+            facts.get(key) for key in ("database_id", "user_id", "login_sid", "session_id")
+        )
+        if (
+            any(type(identity[index]) is not int or identity[index] <= 0 for index in (0, 1, 3))
+            or type(identity[2]) is not bytes
+            or not identity[2]
+        ):
+            raise ConversationStorageError("SQL Server native connection identity is unavailable.")
         if facts != {
             "version": 17,
             "db": destination.database,
@@ -352,10 +497,16 @@ def open_connection(
             "login": destination.user,
             "owns_database": facts["owns_database"],
             "snapshots": 1,
+            "database_id": identity[0],
+            "user_id": identity[1],
+            "login_sid": identity[2],
+            "session_id": identity[3],
         }:
             raise ConversationStorageError(
                 "SQL Server requires its exact 2025 database and snapshot profile."
             )
+        connection._principal = facts["principal"]
+        connection._native_identity = identity
         if namespace_required:
             present = {
                 r["name"]
@@ -363,17 +514,33 @@ def open_connection(
             }
             if not present >= required_tables:
                 raise ConversationStorageError("Selected SQL Server substrate is incomplete.")
+        exposed = True
         yield connection
     except pyodbc.Error, OSError:
-        raise ConversationStorageError("SQL Server storage is unavailable.") from None
+        primary = ConversationStorageError("SQL Server storage is unavailable.")
+        raise primary from None
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        primary = sys.exception()
         if native is not None:
             try:
                 native.close()
                 if cleanup_receipt is not None:
                     cleanup_receipt.confirmed = True
             except BaseException as error:
+                if strict_cleanup:
+                    if not exposed:
+                        from branespace.data_layer.transactions.connections import (
+                            ConnectionOpenCleanupError,
+                        )
+
+                        raise ConnectionOpenCleanupError(
+                            "SQL Server failed-open cleanup could not be confirmed."
+                        ) from None
+                    raise ConversationStorageError(
+                        "SQL Server connection cleanup could not be confirmed."
+                    ) from None
                 if primary is not None:
                     primary.add_note("SQL Server connection cleanup could not be confirmed.")
                 elif not isinstance(error, Exception):

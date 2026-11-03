@@ -4,11 +4,13 @@ The legacy allowance belongs to the host's admitted selection. A partial test
 provider cannot grant it, and omission of a provider does not imply SQLite.
 """
 
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field, replace
 
 from branespace.app.runtime.storage.selection import (
     FULL_CORE_PROFILE,
+    SelectedCoreStorage,
+    close_selected_storage,
     select_core_storage,
 )
 from branespace.app.services.agents.conversations.messages.message_graph import (
@@ -36,7 +38,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -85,6 +87,19 @@ class PersonalExecutionStorage:
     provider: ConversationStorageProvider
     _legacy_allowed: bool = False
     statistics: object | None = None
+    _owned_storage: SelectedCoreStorage | None = field(default=None, repr=False, compare=False)
+    expected_history: CoreHistoryAdmission | None = field(default=None, kw_only=True)
+
+    def close(self):
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        if self._owned_storage is not None:
+            close_selected_storage(self._owned_storage, error=error)
 
     @property
     def allowed_profiles(self):
@@ -107,9 +122,23 @@ def select_personal_execution_storage(home, storage_provider=None):
     if storage_provider is not None:
         return PersonalExecutionStorage(storage_provider)
     selected = select_core_storage(home)
+    try:
+        return replace(personal_execution_storage_from_selection(selected), _owned_storage=selected)
+    except BaseException as error:
+        close_selected_storage(selected, error=error)
+        raise
+
+
+def personal_execution_storage_from_selection(selected: SelectedCoreStorage):
+    """Borrow all facets and profile admission from the caller's selected owner."""
+    if type(selected) is not SelectedCoreStorage:
+        raise CoreStorageUnavailable("Selected personal execution storage is unavailable.")
     legacy = selected.binding.profile == FULL_CORE_PROFILE
+    provider = selected.conversation_storage()
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        history = session.require_observed_history(session.admitted_history)
     return PersonalExecutionStorage(
-        selected.conversation_storage(), legacy, selected.native_statistics_repository()
+        provider, legacy, selected.native_statistics_repository(), expected_history=history
     )
 
 
@@ -184,9 +213,22 @@ def personal_turn_session(execution, *, readonly=False, profiles=None):
 
     committed = False
     try:
-        with execution.provider.session(readonly=readonly) as session:
-            owner = session.read_snapshot() if readonly else session.transaction()
-            with owner as scope:
+        with ExitStack() as stack:
+            admitted_read = readonly and execution.expected_history is not None
+            if admitted_read:
+                owner = stack.enter_context(execution.provider.phase_session(
+                    readonly=True, expected_history=execution.expected_history
+                ))
+                boundary = owner.admitted_read()
+            else:
+                session = stack.enter_context(execution.provider.session(readonly=readonly))
+                boundary = session.read_snapshot() if readonly else session.transaction()
+            with boundary as acquired:
+                if admitted_read:
+                    session, _ = acquired
+                    scope = None
+                else:
+                    scope = acquired
                 principal_scope = require_personal_scope(session)
                 turns = PersonalTurnAccess(
                     session.personal_turns,
@@ -207,6 +249,10 @@ def personal_turn_session(execution, *, readonly=False, profiles=None):
                     ),
                 )
             committed = not readonly
+        if admitted_read:
+            cleanup = getattr(session, "_fact_cleanup_receipt", None)
+            if cleanup is not None and cleanup.confirmed is not True:
+                raise ConversationStorageError("Personal read cleanup is unconfirmed.")
     except TransactionOutcomeUnknownError:
         raise
     except Exception:

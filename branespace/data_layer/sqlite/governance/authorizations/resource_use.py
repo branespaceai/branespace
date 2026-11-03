@@ -4,8 +4,7 @@ The existing catalog/tool dispatch markers are the use records. Keeping a
 second mutable lease table would permit their lifetimes to diverge.
 """
 
-from branespace.data_layer.authorization_journal.publications import BINDING_PUBLISHED
-from branespace.data_layer.authorization_journal.resource_custody import (
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     OAuthResourceUseUnavailable,
     require_idle_resource_uses,
@@ -92,18 +91,15 @@ def resource_uses(database, transactions, binding_digest):
 
 
 def require_recipient_current(database, transactions, binding_digest):
-    rows = database.execute(
-        "SELECT * FROM events WHERE event_type = ? AND "
-        "json_extract(payload_json, '$.authorization_binding_digest') = ? ORDER BY sequence",
-        (RECIPIENT_ACCEPTANCE_EVENTS[1], binding_digest),
-    ).fetchall()
-    for row in rows:
-        _require_rejection_receipt(database, transactions, event_from_row(row))
+    """Read bounded denial evidence; operation history and custody are separate checks."""
+    if (
+        database.execute(
+            "SELECT 1 FROM oauth_recipient_rejections WHERE binding_digest = ? LIMIT 1",
+            (binding_digest,),
+        ).fetchone()
+        is not None
+    ):
         raise OAuthResourceUseUnavailable
-    for kind, operation in resource_uses(database, transactions, binding_digest):
-        fact = operation.terminal_fact if kind == "catalog" else operation.settlement
-        if fact is not None and fact.get("diagnostic_code") == "credential_reflection_blocked":
-            raise OAuthResourceUseUnavailable
 
 
 def _require_rejection_receipt(database, transactions, event):
@@ -235,6 +231,17 @@ def close_tool_credential_custody(
 
 
 def require_no_active_resource_uses(database, transactions, binding_digest, *, replacement=False):
+    """Read current custody facts; full resource history remains an explicit audit."""
+    from branespace.data_layer.authorization_journal.resource.current_query import (
+        current_idle_facts,
+    )
+
+    current_idle_facts(database, binding_digest, dialect="sqlite").require_idle(
+        replacement=replacement
+    )
+
+
+def audit_resource_uses_idle(database, transactions, binding_digest, *, replacement=False):
     """Read this adapter's canonical resources under the caller's exact scope."""
     require_idle_resource_uses(
         resource_uses(database, transactions, binding_digest),
@@ -258,7 +265,7 @@ def require_no_active_resource_uses(database, transactions, binding_digest, *, r
 
 def _require_dispatch_before_disconnect(database, transactions, snapshot, value, kind):
     """Only a canonical dispatch preceding the intent may finish under its existing fence."""
-    from branespace.data_layer.authorization_journal.disconnect import REQUESTED
+    from branespace.data_layer.authorization_journal.ceremony.commands.disconnect import REQUESTED
 
     key = "operation_id" if kind == "catalog" else "invocation_id"
     matched = next(
@@ -361,13 +368,6 @@ def _resource_reservation_state(
         raise OAuthResourceUseUnavailable
     authority = value[authority_key]
     binding_digest = authority["authorization_binding_digest"]
-    rows = database.execute(
-        "SELECT json_extract(payload_json, '$.authorization_id') AS identity FROM events "
-        "WHERE event_type = ? AND json_extract(payload_json, '$.binding_digest') = ? LIMIT 2",
-        (BINDING_PUBLISHED, binding_digest),
-    ).fetchall()
-    if len(rows) != 1:
-        raise OAuthResourceUseUnavailable
 
     def unavailable(*_):
         raise OAuthResourceUseUnavailable
@@ -378,7 +378,7 @@ def _resource_reservation_state(
         require_parents_current=unavailable,
         require_presenter_decision=unavailable,
         require_coordinator_start=unavailable,
-    ).get_authorization(rows[0]["identity"])
+    ).get_for_binding_digest(binding_digest)
     selections = SQLiteAuthorizationRegistrationSelectionStore(
         database, transactions=transactions, require_choice_current=unavailable
     )

@@ -3,8 +3,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.composition_presets import (
@@ -47,6 +49,39 @@ ACTOR_ID = "local.node.operator"
 
 
 class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
+    def test_acknowledged_native_write_survives_owned_close_failure(self):
+        from branespace.app.runtime.storage import selection
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            selected = selection.select_core_storage(app_home)
+
+            def close_then_fail():
+                selected.close()
+                raise CoreStorageUnavailable("private cleanup detail")
+
+            close = Mock(side_effect=close_then_fail)
+            failing = replace(selected, _services=replace(selected._services, close=close))
+            with (
+                patch.object(selection, "select_core_storage", return_value=failing),
+                self.assertLogs(
+                    "branespace.app.runtime.storage.selection", level="WARNING"
+                ) as logs,
+            ):
+                result = create_agent_run_composition_preset(
+                    home=app_home,
+                    **document_values("Acknowledged local write"),
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    actor_id=ACTOR_ID,
+                    preset_id_factory=lambda: PRESET_ID,
+                )
+            close.assert_called_once_with()
+            self.assertEqual(result.preset.preset_id, PRESET_ID)
+            self.assertNotIn("private", " ".join(logs.output))
+            current = get_agent_run_composition_preset(home=app_home, preset_id=PRESET_ID)
+            self.assertEqual(current.revision, result.preset.revision)
+
     def test_setting_replaced_default_refreshes_its_exact_revision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))

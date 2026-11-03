@@ -7,6 +7,7 @@ from branespace.app.runtime.storage.providers import CoreStorageOperationResult
 from branespace.app.runtime.storage.selection import (
     _binding_descriptor,
     _selected_provider,
+    owned_storage_services,
     select_core_storage,
 )
 from branespace.bootstrap.home.paths import resolve_home
@@ -14,6 +15,7 @@ from branespace.bootstrap.storage.credential_resolver import BootCredentialResol
 from branespace.bootstrap.storage.files import read_bindings
 from branespace.bootstrap.storage.maintenance import (
     CoreStorageMaintenance,
+    capture_settled_binding,
     publish_maintained_binding,
     read_maintenance,
     stage_maintenance,
@@ -55,32 +57,38 @@ def _maintain_selected_core(
             )
         intent = pending
     elif current.artifact_digest == descriptor.artifact_digest:
-        selected = select_core_storage(home, vault=vault)
-        return CoreStorageOperationResult(descriptor.engine, selected._services.location, 0)
+        with select_core_storage(home, vault=vault) as selected:
+            return CoreStorageOperationResult(descriptor.engine, selected._services.location, 0)
     else:
         after = replace(
             current,
             artifact_digest=descriptor.artifact_digest,
             selection_revision=current.selection_revision + 1,
         )
-        services = _selected_provider(after, home).compose(home, after, vault)
-        intent = CoreStorageMaintenance(current, after, services.migration_digest())
+        with owned_storage_services(
+            _selected_provider(after, home).compose(home, after, vault)
+        ) as services:
+            intent = CoreStorageMaintenance(current, after, services.migration_digest())
     provider = _selected_provider(intent.after, home)
-    services = provider.compose(home, intent.after, vault)
-    if intent.migration_digest != services.migration_digest():
-        raise CoreStorageUnavailable("Core maintenance migration resources changed.")
-    services.require_maintenance_target()
-    stage_maintenance(home, intent)
-    count = services.maintain(
-        intent.before.admitted_revision,
-        intent.after.admitted_revision,
-        intent.migration_digest,
-    )
-    services.bootstrap.require_ready(intent.after.identity)
-    services.require_revision()
+    with owned_storage_services(provider.compose(home, intent.after, vault)) as services:
+        if intent.migration_digest != services.migration_digest():
+            raise CoreStorageUnavailable("Core maintenance migration resources changed.")
+        services.require_maintenance_target()
+        stage_maintenance(home, intent)
+        count = services.maintain(
+            intent.before.admitted_revision,
+            intent.after.admitted_revision,
+            intent.migration_digest,
+        )
+        services.bootstrap.require_ready(intent.after.identity)
+        services.require_revision()
+        location = services.location
     publish_maintained_binding(home, intent)
-    select_core_storage(home, vault=vault)
-    return CoreStorageOperationResult(descriptor.engine, services.location, count)
+    if capture_settled_binding(home) != intent.after:
+        raise CoreStorageUnavailable(
+            "Core maintenance publication did not settle its exact intent."
+        )
+    return CoreStorageOperationResult(descriptor.engine, location, count)
 
 
 def maintain_selected_core_under_maintenance(

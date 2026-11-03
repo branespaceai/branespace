@@ -3,8 +3,9 @@
 import json
 import os
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -39,6 +40,165 @@ from tests.integration.agents.function_tool_preparation.storage import (
     test_profile,
 )
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
+
+
+class SQLiteCallbackDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        from tests.integration.agents.function_tool_approval.worker import test_remote_worker
+        from tests.integration.agents.function_tools.storage.test_launch import SQLiteLaunchTests
+
+        self.f = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
+        self.addCleanup(self.f.doCleanups)
+        source = test_remote_worker.WORKER_SOURCE
+        if "sealing" in self._testMethodName:
+            source = source.replace(
+                "    base = context.seal_base_blocks(tuple(request['goal']))",
+                "    base = context.seal_base_blocks(tuple(request['goal']))\n"
+                "    context.seal_transient_blocks(({'type': 'text', 'text': 'first'},))\n"
+                "    context.seal_transient_blocks(({'type': 'text', 'text': 'second'},))",
+            )
+        with patch.object(test_remote_worker, "WORKER_SOURCE", source):
+            self.f.setUp()
+
+    def test_sealing_and_acknowledgement_perform_no_database_operations(self):
+        meter = PortableDriverCalls(root=Path.cwd())
+        delivered = []
+        deliver = FunctionToolWorkerHostSession.callback_delivery_window
+        seal_base = FunctionToolWorkerHostSession.seal_base_blocks
+        seal_transient = FunctionToolWorkerHostSession.seal_transient_blocks
+
+        def seal(method, host, **values):
+            with meter.measure("seal.request"):
+                return method(host, **values)
+
+        @contextmanager
+        def window(host, *, operation, operation_ordinal):
+            if operation not in {"seal_base", "seal_transient"}:
+                with deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current:
+                    yield current
+                return
+            with (meter.measure("seal.acknowledgement"),
+                  deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current):
+                delivered.append((operation, current))
+                yield current
+
+        with (
+            meter.enabled(),
+            patch.object(FunctionToolWorkerHostSession, "seal_base_blocks",
+                         lambda host, **values: seal(seal_base, host, **values)),
+            patch.object(FunctionToolWorkerHostSession, "seal_transient_blocks",
+                         lambda host, **values: seal(seal_transient, host, **values)),
+            patch.object(FunctionToolWorkerHostSession, "callback_delivery_window", window),
+        ):
+            result = self.f.launch()
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(delivered, [("seal_base", True), ("seal_transient", True),
+                                     ("seal_transient", True)])
+        self.assertEqual(meter.calls, [])
+        self.assertEqual(len(self.f.source.requests()), 1)
+
+    def test_sealing_cancelled_before_enqueue_remains_fenced(self):
+        deliver = FunctionToolWorkerHostSession.callback_delivery_window
+        delivered = []
+
+        @contextmanager
+        def cancel(host, *, operation, operation_ordinal):
+            if operation == "seal_base":
+                host.revoke_callbacks_for_cancellation()
+            with deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current:
+                delivered.append((operation, current))
+                yield current
+
+        with patch.object(FunctionToolWorkerHostSession, "callback_delivery_window", cancel):
+            result = self.f.launch()
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(delivered, [("seal_base", False)])
+        self.assertEqual(self.f.source.requests(), [])
+
+    def test_staging_uses_acknowledgements_without_a_readback_phase(self):
+        from branespace.app.services.agents.runs.function_tools.execution import host_session
+
+        with patch.object(
+            host_session, "function_tool_lifecycle_readback",
+            side_effect=AssertionError("Staging must use the acknowledged prefix."),
+        ):
+            result = self.f.launch()
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(result.response["move_count"], 1)
+        self.assertEqual(len(self.f.source.requests()), 1)
+
+    def test_revocation_after_staging_still_withholds_delivery(self):
+        from contextlib import contextmanager
+
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        deliver = FunctionToolWorkerHostSession.callback_delivery_window
+        refused = []
+
+        @contextmanager
+        def revoke(host, *, operation, operation_ordinal):
+            if operation == "tool_model_inference":
+                self.assertIsNotNone(host._pending_frame)
+                self.assertIsNotNone(host._callbacks._model_result)
+                model = host._callbacks._model
+                authority = model._bound.admission.context_egress_scope
+                with host._currentness._storage.write("fixture.delivery.revocation") as phase:
+                    ScopedPermissionGrantService(
+                        grants=phase.session.scoped_permissions, events=phase.session.events,
+                        transactions=phase.session.transactions,
+                    ).revoke_in_current_transaction(
+                        scope=phase.scope, caller_plugin_id=model._bound.identity.agent_provider_plugin_id,
+                        capability_name="model.infer", risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id=authority.schema_id,
+                        authority_scope_digest=authority.digest, actor_id="local.node.operator",
+                    )
+            with deliver(host, operation=operation, operation_ordinal=operation_ordinal) as current:
+                if not current:
+                    refused.append(operation)
+                yield current
+
+        with (
+            patch.object(FunctionToolWorkerHostSession, "callback_delivery_window", revoke),
+            patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame") as materialize,
+        ):
+            result = self.f.launch()
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(refused, ["tool_model_inference"])
+        materialize.assert_not_called()
+        self.assertEqual(len(self.f.source.requests()), 1)
+        with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (move,) = reader.runtime.list_moves_for_run(result.run_id)
+        self.assertIs(move.state, MoveState.COMPLETED)
+
+    def test_unacknowledged_move_cannot_be_adopted_by_delivery_readback(self):
+        from branespace.app.services.agents.tools.execution.model_moves import (
+            FunctionToolModelMoves,
+        )
+
+        settle = FunctionToolModelMoves._settle
+
+        def lose_acknowledgement(model, *args, **kwargs):
+            result = settle(model, *args, **kwargs)
+            model._records.clear()
+            return result
+
+        with (
+            patch.object(FunctionToolModelMoves, "_settle", lose_acknowledgement),
+            patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame") as materialize,
+        ):
+            result = self.f.launch()
+        self.assertEqual(result.state, "outcome_unknown")
+        materialize.assert_not_called()
+        self.assertEqual(len(self.f.source.requests()), 1)
+        with self.f.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (move,) = reader.runtime.list_moves_for_run(result.run_id)
+        self.assertIs(move.state, MoveState.COMPLETED)
 
 
 class SelectedHostFixture(SelectedWorkerFixture):

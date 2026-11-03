@@ -41,8 +41,8 @@ from .commands import (
     ARTIFACT_IMPORT_COMMAND,
     ArtifactImportError,
     ArtifactImportOutcomeUnknown,
+    artifact_storage_scope,
     import_artifact,
-    select_artifact_storage,
     validate_artifact_content,
     validate_artifact_display_name,
     validate_artifact_media_type,
@@ -104,8 +104,27 @@ def import_artifact_from_local_http(
     normalized_content = validate_artifact_content(content)
     normalized_name = validate_artifact_display_name(display_name)
     normalized_media_type = validate_artifact_media_type(media_type)
+    if storage_provider is None:
+        acknowledged = False
+        with artifact_storage_scope(
+            resolve_home(home), preserve_result=lambda: acknowledged
+        ) as provider:
+            result = import_artifact_from_local_http(
+                home=home,
+                authority_scope=authority_scope,
+                idempotency_key=idempotency_key,
+                plugin_source_roots=plugin_source_roots,
+                content=content,
+                display_name=display_name,
+                media_type=media_type,
+                actor_id=actor_id,
+                clock=clock,
+                storage_provider=provider,
+            )
+            acknowledged = True
+        return result
     # One retained selection spans the separately committed receipt and graph.
-    provider = select_artifact_storage(resolve_home(home), storage_provider)
+    provider = storage_provider
     scope = CommandIdempotencyScope(
         command_name=ARTIFACT_IMPORT_COMMAND,
         command_origin=LOCAL_HTTP_COMMAND_ORIGIN,

@@ -19,6 +19,10 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 )
 from tests.integration.governance.channels import test_conversation_host as conversation
 from tests.integration.governance.channels import test_run_start as startup
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -27,7 +31,9 @@ class ChannelCatalogReadinessTests(unittest.TestCase):
     def fixture(self, *, computer=False):
         remote = remote_fixture.RemoteFunctionToolPreparationTests()
         self.addCleanup(remote.doCleanups)
-        source = startup.worker_fixture.WORKER_SOURCE
+        source = startup.worker_fixture.WORKER_SOURCE.replace(
+            "layout=base,", "layout=(*context.conversation_history_handles, *base),"
+        )
         if computer:
             source = source.replace(
                 "    transcript = None",
@@ -38,9 +44,14 @@ class ChannelCatalogReadinessTests(unittest.TestCase):
     if computer["response"]["outcome"] != "cancelled":
         raise RuntimeError("unexpected synthetic computer result")""",
             )
-        with patch.object(startup.model_fixture, "WORKER_SOURCE", source):
-            remote.setUp(remote_only=True, tool_names=("first",))
         profile = remote_fixture.fixture.FunctionToolProfilePreparationTests
+        options = startup.model_fixture.fixture
+        with (
+            patch.object(startup.model_fixture, "WORKER_SOURCE", source),
+            patch.object(options, "_install", with_context_install(options._install)),
+            patch.object(profile, "harness", with_context_profile(profile.harness)),
+        ):
+            remote.setUp(remote_only=True, tool_names=("first",))
         arguments = profile.arguments
         with (
             patch.object(profile, "harness", return_value=remote.harness),
@@ -255,6 +266,32 @@ class ChannelCatalogReadinessTests(unittest.TestCase):
         self.assertIsNone(host.last_terminal)
         self.assertEqual(len(texts), 2)
         self.assertIn("will not be retried automatically", texts[-1][1])
+
+    def test_uncertain_oauth_renewal_preserves_the_connection_recovery_reason(self):
+        from branespace.app.services.governance.connections.catalog.credentials import (
+            RemoteCatalogOAuthRecoveryRequired,
+        )
+        from branespace.app.services.governance.remote_channels import readiness
+
+        remote, f, host, texts = self.fixture()
+        before = self.catalog_events(f)
+        with (
+            patch("time.time_ns", return_value=remote.observation.expires_at_epoch_ms * 1_000_000),
+            patch.object(
+                readiness._ChannelCatalogRefresh,
+                "refresh",
+                side_effect=RemoteCatalogOAuthRecoveryRequired,
+            ) as refresh,
+            patch("socket.getaddrinfo", side_effect=AssertionError("recovery performed DNS")),
+        ):
+            self.run_message(host, f.message)
+        self.assertEqual(refresh.call_count, 1)
+        self.assertEqual(self.catalog_events(f), before)
+        self.assertEqual(f.h.requests(), [])
+        self.assertIsNone(host.last_terminal)
+        self.assertEqual([purpose for purpose, _ in texts], ["status"])
+        self.assertIn("could not be confirmed", texts[0][1])
+        self.assertIn("will not be retried automatically", texts[0][1])
 
     def test_stop_cancel_or_route_revocation_before_refresh_prevents_dispatch(self):
         from branespace.app.services.governance.remote_channels import readiness

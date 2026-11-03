@@ -1,10 +1,12 @@
-"""Thread-affine callback admission/delivery on the retained worker storage lane."""
+"""Thread-affine callback admission/delivery on explicit worker storage phases."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from threading import get_ident
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
@@ -24,6 +26,7 @@ from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
+    TransactionScopeError,
 )
 
 from .contracts import SequentialAgentSessionCurrentness, SequentialAgentSessionCurrentnessPhase
@@ -42,15 +45,12 @@ class InitializedSequentialAgentSessionPredicate:
         "_storage",
         "_currentness",
         "_delegation",
-        "_delegations",
         "_frozen",
         "_history",
         "_job",
         "_last_move",
         "_run",
-        "_runtime",
         "_thread_id",
-        "_transactions",
     )
 
     def __init__(
@@ -75,9 +75,6 @@ class InitializedSequentialAgentSessionPredicate:
         self._storage = storage
         if connection is not None or transactions is not None:
             raise TypeError("sequential session participants are invalid.")
-        self._transactions = storage
-        self._runtime = storage.runtime
-        self._delegations = storage.sequential_delegations
         self._job = job
         self._run = run
         self._delegation = delegation
@@ -88,9 +85,9 @@ class InitializedSequentialAgentSessionPredicate:
         self._last_move = None
         self._active_callback: tuple[SequentialMoveRole, int] | None = None
         self._frozen = False
-        with storage.read_snapshot():
-            self._require_canonical_session_readback()
-            prefix = self._delegations.get_move_prefix(self._run.id)
+        with self._snapshot(initial=True) as (_, session, _):
+            self._require_canonical_session_readback(session)
+            prefix = session.sequential_delegations.get_move_prefix(self._run.id)
             if (
                 prefix is None
                 or prefix.delegation_id != self._delegation.delegation_id
@@ -106,10 +103,12 @@ class InitializedSequentialAgentSessionPredicate:
         scope: TransactionScope,
         role: SequentialMoveRole,
         callback_ordinal: int,
+        storage_phase=None,
     ) -> int:
         self._require_thread()
-        self._storage.require_participants(scope)
-        self._storage.history.require_current(self._history, scope=scope)
+        storage = self._phase_storage(storage_phase, scope)
+        if type(self._storage) is not RunStorage:
+            storage.history.require_current(self._history, scope=scope)
         if (
             self._frozen
             or self._active_callback is not None
@@ -118,9 +117,9 @@ class InitializedSequentialAgentSessionPredicate:
             or callback_ordinal < 1
         ):
             raise RuntimeError("sequential agent callback admission is unavailable.")
-        self._require_canonical_session_readback()
-        delegation = self._required_live_delegation()
-        prefix = self._delegations.get_move_prefix(self._run.id)
+        self._require_canonical_session_readback(storage)
+        delegation = self._required_live_delegation(storage)
+        prefix = storage.sequential_delegations.get_move_prefix(self._run.id)
         expected_ordinal = 1 if self._last_move is None else self._last_move.sequence + 1
         if (
             prefix is None
@@ -133,7 +132,7 @@ class InitializedSequentialAgentSessionPredicate:
             if prefix.last_move_id is not None or prefix.last_move_state is not None:
                 raise RuntimeError("sequential agent Move prefix is not admissible.")
         else:
-            last_readback = self._runtime.get_move(self._last_move.id)
+            last_readback = storage.runtime.get_move(self._last_move.id)
             if (
                 prefix.last_move_id != self._last_move.id
                 or prefix.last_move_state is not MoveState.COMPLETED
@@ -148,6 +147,7 @@ class InitializedSequentialAgentSessionPredicate:
             role=role,
             callback_ordinal=callback_ordinal,
             move_id=None,
+            storage_phase=storage_phase,
         )
         self._delegation = delegation
         self._active_callback = (role, callback_ordinal)
@@ -163,17 +163,18 @@ class InitializedSequentialAgentSessionPredicate:
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str,
+        storage_phase=None,
     ) -> bool:
         self._require_thread()
         if self._active_callback != (role, callback_ordinal) or self._frozen:
             return False
-        with runtime_currentness_transaction(self._transactions) as scope:
-            self._require_history()
-            job = self._runtime.get_job(self._job.id)
-            run = self._runtime.get_run(self._run.id)
-            delegation = self._delegations.get(self._delegation.delegation_id)
-            prefix = self._delegations.get_move_prefix(self._run.id)
-            move = self._runtime.get_move(move_id)
+        with self._snapshot(storage_phase) as (scope, storage, storage_phase):
+            self._require_history(storage)
+            job = storage.runtime.get_job(self._job.id)
+            run = storage.runtime.get_run(self._run.id)
+            delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
+            prefix = storage.sequential_delegations.get_move_prefix(self._run.id)
+            move = storage.runtime.get_move(move_id)
             current = (
                 job == self._job
                 and run == self._run
@@ -205,6 +206,7 @@ class InitializedSequentialAgentSessionPredicate:
                     role=role,
                     callback_ordinal=callback_ordinal,
                     move_id=move_id,
+                    storage_phase=storage_phase,
                 )
         self._active_callback = None
         if not current:
@@ -221,6 +223,7 @@ class InitializedSequentialAgentSessionPredicate:
         *,
         role: SequentialMoveRole,
         callback_ordinal: int,
+        storage_phase=None,
     ) -> bool:
         """Linearize one terminal callback frame against cancellation/currentness."""
 
@@ -240,13 +243,13 @@ class InitializedSequentialAgentSessionPredicate:
             self._frozen = True
             return False
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                self._require_history()
-                job = self._runtime.get_job(self._job.id)
-                run = self._runtime.get_run(self._run.id)
-                delegation = self._delegations.get(self._delegation.delegation_id)
-                prefix = self._delegations.get_move_prefix(self._run.id)
-                move = self._runtime.get_move(last_move.id)
+            with self._snapshot(storage_phase) as (scope, storage, storage_phase):
+                self._require_history(storage)
+                job = storage.runtime.get_job(self._job.id)
+                run = storage.runtime.get_run(self._run.id)
+                delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
+                prefix = storage.sequential_delegations.get_move_prefix(self._run.id)
+                move = storage.runtime.get_move(last_move.id)
                 current = (
                     job == self._job
                     and run == self._run
@@ -273,6 +276,7 @@ class InitializedSequentialAgentSessionPredicate:
                         role=role,
                         callback_ordinal=callback_ordinal,
                         move_id=last_move.id,
+                        storage_phase=storage_phase,
                     )
         except Exception:
             self._frozen = True
@@ -300,14 +304,15 @@ class InitializedSequentialAgentSessionPredicate:
         del protocol
         raise TypeError("initialized sequential agent session predicate is nonserializable.")
 
-    def _require_history(self) -> None:
-        self._storage.history.require_current(self._history)
+    def _require_history(self, storage) -> None:
+        if type(self._storage) is not RunStorage:
+            storage.history.require_current(self._history)
 
-    def _require_canonical_session_readback(self) -> None:
-        self._require_history()
-        job = self._runtime.get_job(self._job.id)
-        run = self._runtime.get_run(self._run.id)
-        delegation = self._delegations.get(self._delegation.delegation_id)
+    def _require_canonical_session_readback(self, storage) -> None:
+        self._require_history(storage)
+        job = storage.runtime.get_job(self._job.id)
+        run = storage.runtime.get_run(self._run.id)
+        delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
         if (
             job != self._job
             or run != self._run
@@ -316,8 +321,8 @@ class InitializedSequentialAgentSessionPredicate:
         ):
             raise RuntimeError("initialized sequential agent session readback changed.")
 
-    def _required_live_delegation(self) -> SequentialRunDelegation:
-        delegation = self._delegations.get(self._delegation.delegation_id)
+    def _required_live_delegation(self, storage) -> SequentialRunDelegation:
+        delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
         if (
             delegation is None
             or not self._same_delegation_scope(delegation)
@@ -346,6 +351,7 @@ class InitializedSequentialAgentSessionPredicate:
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str | None,
+        storage_phase=None,
     ) -> None:
         if not self._external_currentness(
             scope=scope,
@@ -354,6 +360,7 @@ class InitializedSequentialAgentSessionPredicate:
             role=role,
             callback_ordinal=callback_ordinal,
             move_id=move_id,
+            storage_phase=storage_phase,
         ):
             raise RuntimeError("sequential agent binding or authority is no longer current.")
 
@@ -366,6 +373,7 @@ class InitializedSequentialAgentSessionPredicate:
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str | None,
+        storage_phase=None,
     ) -> bool:
         current = self._currentness.session_is_current_in_current_transaction(
             scope=scope,
@@ -378,10 +386,45 @@ class InitializedSequentialAgentSessionPredicate:
             role=role,
             callback_ordinal=callback_ordinal,
             move_id=move_id,
+            **({"storage_phase": storage_phase} if type(self._storage) is RunStorage else {}),
         )
         if type(current) is not bool:
             raise RuntimeError("sequential agent currentness result is invalid.")
         return current
+
+    def _phase_storage(self, storage_phase, scope):
+        if type(self._storage) is RunStorage:
+            if not isinstance(scope, TransactionScope):
+                raise TransactionScopeError("Sequential admission requires an active writer.")
+            self._storage.require_phase(storage_phase, scope=scope)
+            if self._storage.history != self._history:
+                raise RuntimeError("Sequential predicate history changed.")
+            return storage_phase.session
+        if storage_phase is not None:
+            raise TypeError("Legacy sequential predicate cannot accept a logical phase.")
+        self._storage.require_participants(scope)
+        return self._storage
+
+    @contextmanager
+    def _snapshot(self, storage_phase=None, *, initial=False):
+        if type(self._storage) is RunStorage:
+            if self._storage.history != self._history:
+                raise RuntimeError("Sequential predicate history changed.")
+            if storage_phase is not None:
+                self._storage.require_phase(storage_phase)
+                yield storage_phase.scope, storage_phase.session, storage_phase
+            else:
+                with self._storage.read("sequential.predicate") as phase:
+                    yield phase.scope, phase.session, phase
+        else:
+            if storage_phase is not None:
+                raise TypeError("Legacy sequential predicate cannot accept a logical phase.")
+            if initial:
+                with self._storage.read_snapshot():
+                    yield None, self._storage, None
+            else:
+                with runtime_currentness_transaction(self._storage) as scope:
+                    yield scope, self._storage, None
 
     def _require_thread(self) -> None:
         if get_ident() != self._thread_id:

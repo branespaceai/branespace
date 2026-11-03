@@ -130,25 +130,18 @@ async def wait_for_agent_session_corpus_revision(
     assert after_revision is not None
     assert wait_milliseconds is not None
     endpoint = require_endpoint(services)
-    deadline = asyncio.get_running_loop().time() + (wait_milliseconds / 1_000)
+    from .corpus_revision import wait_for_corpus_revision
 
-    while True:
-        try:
-            projection = await run_in_threadpool(endpoint.corpus_revision)
-        except AgentSessionEndpointUnavailable as exc:
-            raise_error(503, str(exc))
-        if projection.revision > after_revision:
-            break
-        remaining = deadline - asyncio.get_running_loop().time()
-        if remaining <= 0:
-            break
-        if await request.is_disconnected():
-            break
-        if await _wait_for_request_drain(
+    try:
+        projection = await wait_for_corpus_revision(
+            request=request, endpoint=endpoint, after_revision=after_revision,
+            wait_milliseconds=wait_milliseconds,
             request_drain_signal=services.request_drain_signal,
-            delay_seconds=min(CORPUS_REVISION_POLL_SECONDS, remaining),
-        ):
-            break
+            poll_seconds=CORPUS_REVISION_POLL_SECONDS,
+            require_authority=lambda: require_authority(services, authorization),
+        )
+    except AgentSessionEndpointUnavailable as exc:
+        raise_error(503, str(exc))
 
     return json_response(
         AgentSessionCorpusRevisionResponse.from_projection(

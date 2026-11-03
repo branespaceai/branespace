@@ -11,6 +11,31 @@ from tests.integration.agents.function_tool_preparation.submissions import test_
 
 
 class SteeringTests(unittest.TestCase):
+    def hosted_fixture(self):
+        from tests.integration.agents.function_tool_preparation.storage import (
+            fixture as storage_fixture,
+        )
+        from tests.integration.agents.function_tools.profiles import test_tool_options as options
+        from tests.integration.agents.function_tools.storage import test_launch
+        from tests.integration.models.context.agent_fixture import (
+            with_context_install,
+            with_context_profile,
+        )
+
+        case = storage_fixture.test_preparation.FunctionToolProfilePreparationTests
+        worker = test_launch.worker_fixture.WORKER_SOURCE.replace(
+            "layout=base,", "layout=(*context.conversation_history_handles, *base),"
+        )
+        fixture = hosted.FunctionToolHostedWebEndpointTests()
+        self.addCleanup(fixture.doCleanups)
+        with (
+            patch.object(options, "_install", with_context_install(options._install)),
+            patch.object(case, "harness", with_context_profile(case.harness)),
+            patch.object(test_launch.worker_fixture, "WORKER_SOURCE", worker),
+        ):
+            fixture.setUp()
+        return fixture
+
     def enqueue_at_boundary(self, service, store, run_id, text, *, content=None):
         turn = store.turn_for_run(run_id)
         # Exercise the ordinary enqueue owner in the worker's real writer;
@@ -52,9 +77,7 @@ class SteeringTests(unittest.TestCase):
                 )
 
     def test_update_after_last_model_boundary_is_held_for_review(self):
-        fixture = hosted.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
+        fixture = self.hosted_fixture()
         service = PendingInputs(fixture.h.home)
         original = PendingInputs.model_updates_in_current_transaction
         late = []
@@ -80,9 +103,7 @@ class SteeringTests(unittest.TestCase):
         self.assertIsNone(service.claim(late[0].session_id))
 
     def test_update_is_user_context_with_canonical_lineage_and_no_tool_fabrication(self):
-        fixture = hosted.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
+        fixture = self.hosted_fixture()
         service = PendingInputs(fixture.h.home)
         original = PendingInputs.model_updates_in_current_transaction
         updates = []
@@ -137,9 +158,7 @@ class SteeringTests(unittest.TestCase):
             AppPendingInputEndpoint,
         )
 
-        fixture = hosted.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
+        fixture = self.hosted_fixture()
         owner = AppPendingInputEndpoint(
             home=fixture.h.home,
             session=AppAgentSessionEndpoint(service=fixture.f.f.sessions, worker=None),

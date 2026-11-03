@@ -51,6 +51,7 @@ from tests.support.conversations.selected import (
     PostgreSQLProvenanceFixture,
     SQLiteProvenanceFixture,
 )
+from tests.support.models.event_command_faults import canonical_event_fault
 from tests.support.models.inference_invocations import prepared_scoped_invocation
 from tests.support.models.inference_provider import (
     DOWNSTREAM_MODEL_PROVIDER_ID,
@@ -494,9 +495,27 @@ class _ModelEventFaultProvider:
     def __getattr__(self, name):
         return getattr(self.provider, name)
 
+    def append_canonical_event(self, command, *, wait_for_locks=True):
+        if not self.enabled:
+            return self.provider.append_canonical_event(command, wait_for_locks=wait_for_locks)
+        with canonical_event_fault(self.phase):
+            return self.provider.append_canonical_event(command, wait_for_locks=wait_for_locks)
+
     @contextmanager
     def session(self, **options):
-        with self.provider.session(**options) as session, ExitStack() as patches:
+        with self.provider.session(**options) as session, self._faults(session):
+            yield session
+        self._cleanup_fault()
+
+    @contextmanager
+    def phase_session(self, **options):
+        with self.provider.phase_session(**options) as owner, self._faults(owner._session):
+            yield owner
+        self._cleanup_fault()
+
+    @contextmanager
+    def _faults(self, session):
+        with ExitStack() as patches:
             if self.enabled and self.phase == "readback":
                 append, read = session.events.append, session.events.get_event
                 written = False
@@ -514,7 +533,9 @@ class _ModelEventFaultProvider:
 
                 patches.enter_context(patch.object(session.events, "append", append_then_arm))
                 patches.enter_context(patch.object(session.events, "get_event", read_after_commit))
-            yield session
+            yield
+
+    def _cleanup_fault(self):
         if self.enabled and self.phase == "cleanup":
             raise CoreStorageUnavailable("synthetic session cleanup failure")
 
@@ -604,15 +625,44 @@ class SelectedModelPersistenceContract:
     def test_model_fact_readback_failure_keeps_committed_fact_unknown(self):
         self.check_uncertain_fact("readback")
 
-    def test_model_fact_cleanup_failure_keeps_committed_fact_unknown(self):
+    def test_model_fact_cleanup_failure_preserves_known_commit(self):
         self.check_uncertain_fact("cleanup")
 
+    def test_model_fact_rejects_unowned_write_before_fixed_append(self):
+        from branespace.app.services.models.inference import invocation_events
+        from branespace.data_layer.transactions import event_commands
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        self.configure()
+        runtime, context = self.prepare()
+        acquire = event_commands._acquire
+
+        def changed_acquisition(owner, **options):
+            observation = acquire(owner, **options)
+            invocation_events.record_model_invocation_started_event_in_current_transaction(
+                events=owner._session.events, context=context
+            )
+            return observation
+
+        with (
+            patch.object(event_commands, "_acquire", changed_acquisition),
+            self.assertRaises(TransactionScopeError),
+        ):
+            record_model_invocation_started_event(
+                app_home=self.home, context=context, runtime_snapshot=runtime
+            )
+        self.assertEqual(self.model_facts(context), ())
+        self.assertFalse(self.primary_calls.exists())
+
     def check_uncertain_fact(self, phase):
+        from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
+
         self.configure()
         provider = _ModelEventFaultProvider(self.provider, phase)
         runtime, context = self.prepare(provider)
         provider.enabled = True
-        with self.assertRaises(TransactionOutcomeUnknownError):
+        expected = TransactionCommittedCleanupError if phase == "cleanup" else TransactionOutcomeUnknownError
+        with self.assertRaises(expected):
             record_model_invocation_started_event(
                 app_home=self.home, context=context, runtime_snapshot=runtime
             )

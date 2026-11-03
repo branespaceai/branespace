@@ -161,11 +161,36 @@ class PostgreSQLVectorRecoveryTests(NativeRecoveryFixture, unittest.TestCase):
             self.operator, self.runtime, self.revision
         )
         request, _query, vectors = PostgreSQLNativeVectorTests.ready(self, count=8)
+        tables = (
+            "relevance_vector_artifacts",
+            "relevance_vector_payloads",
+            "relevance_vector_memberships",
+            "relevance_vector_changes",
+            "relevance_native_vector_slots",
+            "relevance_native_vector_slot_state",
+            "relevance_native_vector_bindings",
+        )
+        with open_connection(self.operator) as connection:
+            require_catalog(connection, profile="personal")
+            retained = {
+                table: connection.execute(
+                    sql.SQL("SELECT * FROM {} ORDER BY 1,2").format(sql.Identifier(table))
+                ).fetchall()
+                for table in tables
+            }
+            self.assertEqual(len(retained["relevance_vector_payloads"]), len(vectors))
         self.begin_recovery()
         artifact = self.capture()
         self.assertEqual({obj["family"] for obj in self.manifest()}, {"message", "memory-initial"})
         self.restore(artifact)
         with open_connection(self.operator) as connection:
+            for table in tables:
+                self.assertEqual(
+                    connection.execute(
+                        sql.SQL("SELECT * FROM {} ORDER BY 1,2").format(sql.Identifier(table))
+                    ).fetchall(),
+                    retained[table],
+                )
             rows = connection.execute(
                 "SELECT message_id,vector_data FROM relevance_message_vectors WHERE job_id=%s",
                 (request.job_id,),
@@ -348,7 +373,7 @@ class PostgreSQLVectorRecoveryTests(NativeRecoveryFixture, unittest.TestCase):
     def test_forgotten_memory_stays_excluded_from_native_recall_after_restore(self):
         from uuid import uuid4
 
-        from branespace.data_layer.postgresql.agents.composition.session import (
+        from branespace.data_layer.postgresql.agents.composition.provider import (
             PostgreSQLConversationProofProvider,
         )
         from branespace.kernel.ports.memory.corpus import MemoryForgetAction

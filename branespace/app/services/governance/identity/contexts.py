@@ -10,13 +10,17 @@ from __future__ import annotations
 import asyncio
 import webbrowser
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from branespace.app.runtime.managed.client import (
     ManagedClientError,
     ManagedMetadataClient,
     ManagedServiceConfiguration,
+)
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
 )
 from branespace.app.services.governance.managed_access.config import (
     ManagedAuthenticationError,
@@ -56,7 +60,7 @@ from branespace.kernel.services.branes.managed_contexts import ManagedContextReg
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
-from .storage import origin_identity_session, select_origin_storage
+from .storage import capture_origin_storage, origin_identity_session, origin_storage_scope
 
 
 class LocalManagedContextError(ValueError):
@@ -113,31 +117,36 @@ def service_configuration(
 
 @contextmanager
 def _local_storage(home: Path, *, readonly=False, storage_provider=None, expected_history=None):
+    acknowledged = False
     try:
-        provider = select_origin_storage(home, storage_provider)
-        with origin_identity_session(
-            provider, readonly=readonly, expected_history=expected_history
-        ) as (session, identity, history, scope):
-            registry = ManagedContextRegistry(
-                contexts=session.managed_contexts,
-                registry=BraneRegistryService(
-                    branes=session.branes,
-                    relations=session.relations,
+        with origin_storage_scope(home, storage_provider) as provider:
+            with origin_identity_session(
+                provider, readonly=readonly, expected_history=expected_history
+            ) as (session, identity, history, scope):
+                registry = ManagedContextRegistry(
+                    contexts=session.managed_contexts,
+                    registry=BraneRegistryService(
+                        branes=session.branes,
+                        relations=session.relations,
+                        events=session.events,
+                        transactions=session,
+                    ),
                     events=session.events,
                     transactions=session,
-                ),
-                events=session.events,
-                transactions=session,
-            )
-            yield (
-                identity.principal_id,
-                session.managed_contexts,
-                registry,
-                scope,
-                history,
-                provider,
-            )
+                )
+                yield (
+                    identity.principal_id,
+                    session.managed_contexts,
+                    registry,
+                    scope,
+                    history,
+                    provider,
+                )
+            acknowledged = not readonly
     except TransactionOutcomeUnknownError:
+        if acknowledged:
+            report_storage_cleanup_failure()
+            return
         raise LocalManagedContextOutcomeUnknown(
             "Local context outcome is unconfirmed; inspect its exact selection before retrying."
         ) from None
@@ -152,9 +161,17 @@ def _local_storage(home: Path, *, readonly=False, storage_provider=None, expecte
         ConversationStorageError,
         TransactionError,
     ):
+        if acknowledged:
+            report_storage_cleanup_failure()
+            return
         raise LocalManagedContextError(
             "Local managed context is unavailable or inconsistent."
         ) from None
+    except Exception:
+        if acknowledged:
+            report_storage_cleanup_failure()
+            return
+        raise
 
 
 def inspect_managed_contexts(
@@ -249,6 +266,11 @@ class PreparedManagedContext:
     _storage_provider: ConversationStorageProvider = field(repr=False, compare=False)
     _home: Path = field(repr=False, compare=False)
     existing: LocalManagedContext | None = None
+    _owned_storage: object | None = field(default=None, repr=False, compare=False)
+
+    def close(self):
+        if self._owned_storage is not None:
+            self._owned_storage.close()
 
 
 def prepare_managed_context(
@@ -265,6 +287,22 @@ def prepare_managed_context(
     if action not in ("join", "rejoin"):
         raise LocalManagedContextError("Managed context action is invalid.")
     _require_operator(action, command_origin)
+    if storage_provider is None:
+        provider, owned = capture_origin_storage(home)
+        try:
+            prepared = prepare_managed_context(
+                home=home,
+                action=action,
+                command_origin=command_origin,
+                configuration=configuration,
+                context_id=context_id,
+                expected_revision=expected_revision,
+                storage_provider=provider,
+            )
+        except BaseException as error:
+            close_selected_storage(owned, error=error)
+            raise
+        return replace(prepared, _owned_storage=owned)
     with _local_storage(home, readonly=True, storage_provider=storage_provider) as (
         principal,
         contexts,
@@ -356,13 +394,7 @@ def join_managed_context(
         configuration=configuration,
         command_origin=command_origin,
     )
-    remote_scope = _verified_scope(prepared.configuration, opener=opener)
-    return complete_managed_context(
-        home=home,
-        prepared=prepared,
-        remote_scope=remote_scope,
-        command_origin=command_origin,
-    )
+    return _verify_and_complete(home, prepared, opener, command_origin)
 
 
 def leave_managed_context(
@@ -408,10 +440,20 @@ def rejoin_managed_context(
         expected_revision=expected_revision,
         command_origin=command_origin,
     )
-    remote_scope = _verified_scope(prepared.configuration, opener=opener)
-    return complete_managed_context(
-        home=home,
-        prepared=prepared,
-        remote_scope=remote_scope,
-        command_origin=command_origin,
-    )
+    return _verify_and_complete(home, prepared, opener, command_origin)
+
+
+def _verify_and_complete(home, prepared, opener, command_origin):
+    try:
+        remote_scope = _verified_scope(prepared.configuration, opener=opener)
+        result = complete_managed_context(
+            home=home, prepared=prepared, remote_scope=remote_scope, command_origin=command_origin
+        )
+    except BaseException as error:
+        close_selected_storage(prepared, error=error)
+        raise
+    try:
+        prepared.close()
+    except Exception:
+        report_storage_cleanup_failure()
+    return result

@@ -10,8 +10,8 @@ from uuid import RFC_4122, UUID
 from pyodbc import Connection, Error
 
 from branespace.data_layer.sqlserver.database.connection import (
+    SQLServerCleanupReceipt,
     SQLServerDestination,
-    open_connection,
 )
 from branespace.data_layer.sqlserver.database.event_queries import identity_key, identity_match
 from branespace.data_layer.sqlserver.database.statements import (
@@ -27,6 +27,7 @@ from branespace.data_layer.sqlserver.database.statements import (
     rows as native_rows,
 )
 from branespace.data_layer.sqlserver.runtime.provider_selection import (
+    require_current_session_admission,
     require_session_admission,
 )
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
@@ -55,6 +56,7 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingQuotaExceededError,
     BindingStoreError,
     LocalShellBrowserBindingMutation,
+    canonical_binding_is_active,
 )
 
 _COLUMNS = (
@@ -73,6 +75,7 @@ class SQLServerLocalShellBrowserBindingStore:
         destination: SQLServerDestination,
         expected_store_id: str,
         *,
+        connections,
         expected_revision=None,
         expected_history=None,
     ) -> None:
@@ -83,6 +86,7 @@ class SQLServerLocalShellBrowserBindingStore:
         if identity is None or str(identity) != expected_store_id or identity.variant != RFC_4122:
             raise ValueError("An exact Core store identity is required.")
         self._destination = destination
+        self._connections = connections
         self._expected_store_id = expected_store_id
         self._expected_revision = expected_revision
         self._expected_history = expected_history
@@ -90,14 +94,24 @@ class SQLServerLocalShellBrowserBindingStore:
     @contextmanager
     def _session(self, *, readonly=False):
         try:
-            with open_connection(self._destination) as connection:
+            cleanup = SQLServerCleanupReceipt()
+            with self._connections.borrow(
+                self._destination,
+                readonly=readonly,
+                expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+                cleanup_receipt=cleanup if readonly else None,
+            ) as connection:
                 transactions = SQLServerUnitOfWork(connection, readonly=readonly)
                 with (
                     transactions.read_snapshot()
                     if readonly
                     else transactions.transaction() as scope
                 ):
-                    history = require_session_admission(
+                    admit = (require_current_session_admission
+                             if readonly and self._expected_revision is not None
+                             else require_session_admission)
+                    history = admit(
                         connection,
                         expected_store_id=self._expected_store_id,
                         expected_revision=self._expected_revision,
@@ -109,6 +123,8 @@ class SQLServerLocalShellBrowserBindingStore:
                     yield (connection, transactions)
                     if not readonly:
                         transactions.require_active_for_connection(scope, connection=connection)
+            if readonly and cleanup.confirmed is not True:
+                raise BindingStoreError("Browser-binding read cleanup is unconfirmed.")
         except ValueError, CoreStorageUnavailable, ConversationStorageError:
             raise BindingStoreError("browser-binding persistence is unavailable.") from None
 
@@ -124,14 +140,7 @@ class SQLServerLocalShellBrowserBindingStore:
                 connection, transactions, "registration_request_id", registration_request_id
             )
 
-    def is_active(self, binding_id: str, *, installation_id: str, shell_origin: str) -> bool:
-        binding = self.get(binding_id)
-        return (
-            binding is not None
-            and binding.active
-            and (binding.installation_id == installation_id)
-            and (binding.shell_origin == shell_origin)
-        )
+    is_active = canonical_binding_is_active
 
     def list_for_installation(
         self, installation_id: str, *, limit: int = 16
@@ -320,9 +329,8 @@ def _verified_binding_by_column(connection, transactions, column, value):
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
             raise BindingProjectionError("browser-binding registration identity is invalid.")
-        canonical = _registered_candidates(
-            connection, transactions, identity_column, identity_value
-        )
+        canonical = (facts if (identity_column, identity_value) == (column, value) else
+                     _registered_candidates(connection, transactions, identity_column, identity_value))
         if len(canonical) != 1 or canonical[0] != facts[0]:
             raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
     revoked = native_rows(
@@ -361,7 +369,8 @@ def _verified_binding_by_column(connection, transactions, column, value):
         )
     except ValueError, TypeError, KeyError:
         raise BindingProjectionError("browser-binding canonical history is invalid.") from None
-    binding = _binding_by_column(connection, "binding_id", binding_id)
+    binding = (projected if (column, value) == ("binding_id", binding_id) else
+               _binding_by_column(connection, "binding_id", binding_id))
     if (
         binding is None
         or projected != binding

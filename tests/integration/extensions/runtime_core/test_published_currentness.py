@@ -25,6 +25,9 @@ from branespace.app.services.extensions.runtime import (
     mount_plugin_runtime,
 )
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness as currentness
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
 from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScopeUnavailable,
 )
@@ -178,13 +181,8 @@ class PublishedCurrentnessTests(unittest.TestCase):
             ),
             patch.object(
                 currentness,
-                "lifecycle_records_for_home",
-                side_effect=AssertionError("lifecycle replay"),
-            ),
-            patch.object(
-                currentness,
-                "activation_statuses_for_home",
-                side_effect=AssertionError("activation replay"),
+                "configuration_facts_for_home",
+                side_effect=AssertionError("lifecycle and activation replay"),
             ),
             patch.object(
                 currentness, "_published_participants", wraps=currentness._published_participants
@@ -205,6 +203,238 @@ class PublishedCurrentnessTests(unittest.TestCase):
         self.assertEqual(self.loading._published_activation_candidates, candidates)
         self.assertIs(self.inspect(strict=True), self.loading)
         self.assertIs(self.inspect(strict=True), self.loading)
+
+    def borrow_observed(self, *, mounted=None, runtime=None, **overrides):
+        arguments = dict(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.mounted if mounted is None else mounted,
+            runtime=self.loading if runtime is None else runtime,
+        )
+        arguments.update(overrides)
+        return currentness._borrow_observed_runtime_sources(**arguments)
+
+    def test_observed_source_borrow_has_no_storage_or_source_reads_and_expires(self):
+        publication = self.loading._publication_metadata
+        with (
+            patch.object(
+                type(publication.storage_provider),
+                "preparation_reader",
+                side_effect=AssertionError("storage reader"),
+            ),
+            patch.object(
+                currentness,
+                "_mounted_publication_state",
+                side_effect=AssertionError("publication reader"),
+            ),
+            patch.object(
+                currentness,
+                "read_profile_preparation_changes",
+                side_effect=AssertionError("storage changes"),
+            ),
+            patch.object(
+                currentness,
+                "configuration_facts_for_home",
+                side_effect=AssertionError("configuration history"),
+            ),
+            patch.object(
+                currentness, "discover_source_plugins", side_effect=AssertionError("discovery")
+            ),
+            patch.object(
+                currentness,
+                "discover_activation_manifest_candidates",
+                side_effect=AssertionError("manifest files"),
+            ),
+            patch.object(
+                currentness,
+                "verify_plugin_runtime_artifact_stage",
+                side_effect=AssertionError("artifact files"),
+            ),
+            self.borrow_observed() as observed,
+        ):
+            observed.require_current()
+            self.assertEqual(
+                observed.source_inputs,
+                (publication.source_discovery(), publication.materialize_activation_candidates()),
+            )
+            self.assertEqual(observed.plugin_ids, (_OTHER, _SELECTED))
+            self.assertIs(observed.cursor, publication.cursor)
+            self.assertIs(observed.history, publication.history)
+            self.assertIsNone(self.mounted._published_currentness)
+        with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+            observed.require_current()
+
+    def test_observed_source_borrow_preserves_full_namespace_for_narrow_runtime(self):
+        narrowed = load_plugin_runtime_providers(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            included_plugin_ids=(_SELECTED,),
+        )
+        self.assertEqual(
+            tuple(item[0] for item in narrowed._publication_metadata.releases), (_SELECTED,)
+        )
+        with self.borrow_observed(mounted=self.mount(narrowed), runtime=narrowed) as observed:
+            self.assertEqual(observed.plugin_ids, (_OTHER, _SELECTED))
+            self.assertEqual(
+                tuple(item.plugin_id for item in observed.source_inputs[1]), (_OTHER, _SELECTED)
+            )
+
+    def test_publication_frontier_borrow_skips_source_graphs_but_requires_fresh_facts(self):
+        self.assertIs(self.inspect(strict=True), self.loading)
+        publication = self.loading._publication_metadata
+        facts = self.runtime_changes()
+        with (
+            patch.object(type(publication), "source_discovery",
+                         side_effect=AssertionError("unrequested source graph")),
+            patch.object(type(publication), "materialize_activation_candidates",
+                         side_effect=AssertionError("unrequested activation graph")),
+            self.borrow_observed(include_source_inputs=False) as borrowed,
+        ):
+            self.assertIsNone(borrowed.source_inputs)
+            self.assertEqual(borrowed.plugin_ids, (_OTHER, _SELECTED))
+            self.assertIs(borrowed.cursor, publication.cursor)
+            self.assertIs(borrowed.history, publication.history)
+            with self.assertRaisesRegex(ValueError, "observation_unavailable"):
+                borrowed.namespace_observation(None)
+            with borrowed.namespace_observation(facts) as observed:
+                self.assertIs(self.consume_runtime(observed), self.loading)
+        with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+            borrowed.require_current()
+
+    def runtime_changes(self):
+        state = currentness._mounted_publication_state(self.home, self.mounted, self.loading)
+        return state.reader.read(cursor=self.loading._publication_metadata.cursor, runtime_only=True)
+
+    def consume_runtime(self, observation, **overrides):
+        values = dict(
+            home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted,
+            selected_plugin_ids=(_SELECTED,), require_unchanged_activation_namespace=True,
+            runtime_observation=observation,
+        )
+        values.update(overrides)
+        return currentness._require_mounted_runtime_current(**values)
+
+    def test_fresh_runtime_facts_have_one_consumer_without_another_read(self):
+        facts = self.runtime_changes()
+        state = self.mounted._published_currentness
+        with self.borrow_observed() as borrowed, borrowed.namespace_observation(facts) as observed:
+            with patch.object(type(state.reader), "read", side_effect=AssertionError("extra SQL")):
+                self.assertIs(self.consume_runtime(observed), self.loading)
+            self.assertEqual(state.cursor, self.loading._publication_metadata.cursor)
+            with self.assertRaisesRegex(ValueError, "observation_unavailable"):
+                self.consume_runtime(observed)
+        with self.assertRaisesRegex(ValueError, "observation_unavailable"):
+            self.consume_runtime(observed)
+
+    def test_runtime_fact_consumer_is_bound_to_thread_owner_and_borrow(self):
+        facts = self.runtime_changes()
+        with self.borrow_observed() as borrowed:
+            with borrowed.namespace_observation(facts) as observed, ThreadPoolExecutor(1) as pool:
+                with self.assertRaisesRegex(ValueError, "observation_unavailable"):
+                    pool.submit(self.consume_runtime, observed).result()
+                self.assertIs(self.consume_runtime(observed), self.loading)
+            for override in ({"home": self.home.parent}, {"plugin_source_roots": ()}):
+                with (
+                    borrowed.namespace_observation(facts) as observed,
+                    self.assertRaisesRegex(ValueError, "observation_owner_changed"),
+                ):
+                    self.consume_runtime(observed, **override)
+            escaped = borrowed.namespace_observation(facts)
+        with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+            self.consume_runtime(escaped)
+        escaped.__exit__()
+
+    def test_runtime_facts_do_not_override_observed_invalidation(self):
+        facts = self.runtime_changes()
+        with (
+            self.borrow_observed(include_source_inputs=False) as borrowed,
+            borrowed.namespace_observation(facts) as observed,
+        ):
+            self.disable(_SELECTED)
+            with self.assertRaises(currentness._MountedRuntimeParticipantChanged):
+                self.inspect()
+            with self.assertRaises(currentness._MountedRuntimeNamespaceChanged):
+                self.consume_runtime(observed)
+        with (
+            self.borrow_observed(include_source_inputs=False) as borrowed,
+            self.assertRaisesRegex(ValueError, "observation_unavailable"),
+        ):
+            borrowed.namespace_observation(self.runtime_changes())
+
+    def test_runtime_facts_preserve_strict_incomplete_namespace_fallback(self):
+        narrowed = load_plugin_runtime_providers(
+            home=self.home, plugin_source_roots=self.roots, included_plugin_ids=(_SELECTED,),
+        )
+        mounted = self.mount(narrowed)
+        state = currentness._mounted_publication_state(self.home, mounted, narrowed)
+        facts = state.reader.read(cursor=narrowed._publication_metadata.cursor, runtime_only=True)
+        with (
+            self.borrow_observed(mounted=mounted, runtime=narrowed) as borrowed,
+            borrowed.namespace_observation(facts) as observed,
+            self.assertRaises(currentness._MountedRuntimeNamespaceChanged),
+        ):
+            self.consume_runtime(observed, mounted_runtime=mounted)
+
+    def test_observed_source_borrow_rejects_foreign_host_or_generation(self):
+        replacement = self.load()
+        for arguments in (
+            {"home": self.home.parent / "other"},
+            {"plugin_source_roots": (self.home.parent / "other-plugins",)},
+            {"runtime": replacement},
+        ):
+            with (
+                self.subTest(arguments=tuple(arguments)),
+                self.assertRaisesRegex(ValueError, "currentness_unavailable"),
+                self.borrow_observed(**arguments),
+            ):
+                self.fail("foreign publication must not be borrowed")
+        asyncio.run(self.mounted.stop())
+        with self.assertRaises(PluginRuntimeOperationScopeUnavailable), self.borrow_observed():
+            self.fail("stopped publication must not be borrowed")
+
+    def test_observed_source_borrow_rejects_replacement_at_confirmation_and_exit(self):
+        replacement = self.load()
+        with (
+            self.assertRaisesRegex(ValueError, "currentness_unavailable"),
+            self.borrow_observed() as observed,
+        ):
+            self.assertTrue(
+                self.mounted._publish_bounded_onboarding_expansion(
+                    expected_loading_result=self.loading, candidate_loading_result=replacement
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "currentness_unavailable"):
+                observed.require_current()
+
+    def test_observed_source_borrow_rejects_changed_publication_or_admission(self):
+        publication = self.loading._publication_metadata
+        for field, replacement in (
+            ("_publication_metadata", replace(publication)),
+            ("source_error_count", 1),
+            ("source_conflict_count", 1),
+            ("lifecycle_error", "fixture unavailable"),
+            ("activation_error", "fixture unavailable"),
+        ):
+            with self.subTest(field=field):
+                original = getattr(self.loading, field)
+                try:
+                    with (
+                        self.assertRaisesRegex(ValueError, "currentness_unavailable"),
+                        self.borrow_observed() as observed,
+                    ):
+                        object.__setattr__(self.loading, field, replacement)
+                        with self.assertRaisesRegex(ValueError, "currentness_unavailable"):
+                            observed.require_current()
+                finally:
+                    object.__setattr__(self.loading, field, original)
+        with (
+            self.assertRaisesRegex(ValueError, "currentness_unavailable"),
+            self.borrow_observed() as observed,
+        ):
+            self.loading.active_capabilities._sealed = False
+            with self.assertRaisesRegex(ValueError, "currentness_unavailable"):
+                observed.require_current()
+        self.loading.active_capabilities._sealed = True
 
     def test_materialized_metadata_cannot_mutate_published_source_snapshot(self):
         first = self.loading._published_source_discovery
@@ -227,6 +457,53 @@ class PublishedCurrentnessTests(unittest.TestCase):
             ("one",),
         )
         self.assertIs(self.inspect(), self.loading)
+
+    def test_publication_parses_each_manifest_once_and_lends_independent_graphs(self):
+        from branespace.kernel.domain.extensions.plugins import PluginManifest
+
+        publication = replace(self.loading._publication_metadata)
+        with (
+            patch.object(PluginManifest, "from_source_mapping", wraps=PluginManifest.from_source_mapping) as source,
+            patch.object(PluginManifest, "from_mapping", wraps=PluginManifest.from_mapping) as activation,
+            ThreadPoolExecutor(max_workers=4) as pool,
+        ):
+            snapshots = tuple(pool.map(
+                lambda _: (publication.source_discovery(), publication.materialize_activation_candidates()),
+                range(16),
+            ))
+        self.assertEqual(source.call_count, len(publication.source_records))
+        self.assertEqual(activation.call_count, len(publication.activation_candidates))
+        self.assertTrue(all(item == snapshots[0] for item in snapshots))
+        self.assertIsNot(snapshots[0][0].records[0].manifest, snapshots[1][0].records[0].manifest)
+        self.assertIsNot(snapshots[0][1][0].manifest, snapshots[1][1][0].manifest)
+        manifest = snapshots[0][0].records[0].manifest
+        manifest.settings_schema["properties"]["mode"]["enum"]._values = ("caller mutation",)
+        object.__setattr__(manifest, "id", "caller.changed")
+        fresh = publication.source_discovery().records[0].manifest
+        self.assertEqual(fresh.id, _OTHER)
+        self.assertEqual(tuple(fresh.settings_schema["properties"]["mode"]["enum"]), ("one",))
+
+    def test_replaced_publication_inputs_are_parsed_and_failed_parse_is_not_retained(self):
+        publication = replace(self.loading._publication_metadata)
+        original = publication.source_discovery()
+        root, path, raw = publication.source_records[0]
+        malformed = ((root, path, "{"), *publication.source_records[1:])
+        try:
+            object.__setattr__(publication, "source_records", malformed)
+            for _ in range(2):
+                with self.assertRaises(json.JSONDecodeError):
+                    publication.source_discovery()
+            value = json.loads(raw)
+            value["name"] = "Changed captured declaration"
+            changed = ((root, path, json.dumps(value)), *publication.source_records[1:])
+            object.__setattr__(publication, "source_records", changed)
+            self.assertEqual(publication.source_discovery().records[0].manifest.name, value["name"])
+        finally:
+            object.__setattr__(publication, "source_records", self.loading._publication_metadata.source_records)
+        self.assertEqual(publication.source_discovery(), original)
+        replacement = replace(publication)
+        self.assertIsNot(replacement._manifests, publication._manifests)
+        self.assertEqual(replacement.source_discovery(), original)
 
     def test_selected_disable_before_first_check_is_observed(self):
         self.disable(_SELECTED)
@@ -404,6 +681,8 @@ class PublishedCurrentnessTests(unittest.TestCase):
         proof = self.capture()
         with closing(connect_database(database_path(self.home))) as connection:
             # Fault injection beneath the normal append-only writer boundary.
+            # Projection references otherwise prevent corrupting their source event.
+            connection.execute("PRAGMA foreign_keys = OFF")
             connection.execute("DROP TRIGGER events_no_update")
             connection.execute("DROP TRIGGER events_no_delete")
             connection.execute(query)
@@ -564,3 +843,90 @@ class PublishedCurrentnessTests(unittest.TestCase):
             self.mounted._close_profile_preparations()
         self.assertTrue(state.closed)
         self.assertIsNone(state.reader._connection)
+
+    def publication(self, plugin_id=_SELECTED, *, runtime=None, mounted=None):
+        return currentness._capture_published_runtime_participant(
+            home=self.home, plugin_source_roots=self.roots,
+            runtime_snapshot=runtime or self.loading,
+            mounted_runtime=mounted or self.mounted, selected_plugin_ids=(plugin_id,),
+        )
+
+    def require_publication(self, publication, observation=None):
+        publication._require_current(
+            runtime_snapshot=self.loading, home=self.home, plugin_source_roots=self.roots,
+            runtime_observation=observation,
+        )
+
+    def test_publication_phase_shares_one_read_and_retires_its_observation(self):
+        publications = (self.publication(), self.publication(_OTHER))
+        reader = publications[0]._state.reader
+        with patch.object(type(reader), "read", autospec=True, side_effect=type(reader).read) as read:
+            with observe_runtime_publications(publications) as observation:
+                for _ in range(3):
+                    for publication in publications:
+                        self.require_publication(publication, observation)
+                with ThreadPoolExecutor(max_workers=1) as workers, self.assertRaises(ValueError):
+                    workers.submit(self.require_publication, publications[0], observation).result()
+            self.assertEqual(read.call_count, 1)
+        with self.assertRaises(ValueError):
+            self.require_publication(publications[0], observation)
+
+    def test_publication_phase_covers_different_frontiers_and_unrelated_changes(self):
+        first, second = self.publication(), self.publication()
+        self.disable(_OTHER)
+        self.require_publication(first)
+        self.assertNotEqual(first._state.cursor, second._state.cursor)
+        reader = first._state.reader
+        with patch.object(type(reader), "read", autospec=True, side_effect=type(reader).read) as read:
+            with observe_runtime_publications((first, second)) as observation:
+                self.require_publication(first, observation)
+                self.require_publication(second, observation)
+            self.assertEqual(read.call_count, 1)
+        self.assertEqual(first._state.cursor, second._state.cursor)
+        self.assertIn(_OTHER, second._state.invalidated)
+        self.assertTrue(second._state.namespace_changed)
+
+    def test_publication_phase_checks_revocation_again_before_later_use(self):
+        publication = self.publication()
+        with observe_runtime_publications((publication,)) as observation:
+            self.require_publication(publication, observation)
+        self.disable(_SELECTED)
+        with self.assertRaises(ValueError), observe_runtime_publications((publication,)):
+            pass
+        self.enable(_SELECTED)
+        with self.assertRaises(ValueError), observe_runtime_publications((publication,)):
+            pass
+
+    def test_publication_phase_refuses_other_generations_and_changed_local_identity(self):
+        original = self.publication()
+        runtime = self.load()
+        foreign = self.publication(runtime=runtime, mounted=self.mount(runtime))
+        with self.assertRaises(ValueError), observe_runtime_publications((original, foreign)):
+            pass
+        publication = self.loading._publication_metadata
+        try:
+            with self.assertRaises(ValueError), observe_runtime_publications((original,)):
+                object.__setattr__(self.loading, "_publication_metadata", replace(publication))
+        finally:
+            object.__setattr__(self.loading, "_publication_metadata", publication)
+
+    def test_publication_phase_refuses_malformed_or_uncertain_change_evidence(self):
+        publication = self.publication()
+        reader = publication._state.reader
+        read = type(reader).read
+        for mutate in (
+            lambda value: replace(value, reason="unexpected_reason"),
+            lambda value: replace(value, changed_keys=frozenset({("unknown_kind", _SELECTED)})),
+            lambda value: replace(value, invalidate_all=True),
+            lambda value: replace(value, cursor=replace(value.cursor, history_id="other_history")),
+            lambda value: replace(value, cursor=replace(value.cursor, sequence=-1)),
+        ):
+            before = publication._state.cursor
+
+            def changed(owner, mutate=mutate, **values):
+                return mutate(read(owner, **values))
+
+            with (patch.object(type(reader), "read", changed), self.assertRaises(ValueError),
+                  observe_runtime_publications((publication,))):
+                pass
+            self.assertEqual(publication._state.cursor, before)

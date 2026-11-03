@@ -1,15 +1,19 @@
-"""Retain exact model metadata only within one host maintenance attempt."""
+"""Retain model metadata and pure planner results within one host maintenance attempt."""
 
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from threading import get_ident
+from threading import Lock, get_ident
 
 from branespace.app.services.models.embedding.multimodal_binding import (
     resolve_projection_embedding_binding,
 )
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionRankingDescriptor,
+)
 
 from ..maintenance.contracts import RelevanceHostProjectionRouteDrifted
+from .planner_facts import planner_configuration, require_configuration_embedding_grant
 from .query_recovery import _embedding_provider_state
 
 
@@ -26,50 +30,179 @@ class _AttemptBindings:
     owner_thread_id: int
     active: bool = True
     binding: _RetainedBinding | None = None
+    selection: tuple[object, object] | None = None
+    ranking: tuple[object, object, object] | None = None
+    seed: object = None
+    resolution_cursor: object = None
+    planning_fixed: object = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PreparedPlanInputs:
+    binding: _RetainedBinding
+    selection: tuple[object, object]
+    ranking: tuple[object, object, object] | None
 
 
 class ProjectionEmbeddingPlanBindings:
-    """Per-resolver, per-attempt metadata; never an embedding dispatch authority.
+    """Resolver-owned pure planning inputs, never an embedding dispatch authority.
 
-    Pure target/ranking planning and live grants still run at every boundary.
+    Identical pure target and ranking requests may reuse their results after
+    fresh host dependency and grant checks. Cardinality and native index facts
+    are read afresh before constructing each ranking request.
     Source revision and cardinality do not enter these binding dependencies, so
     the existing source-growth fences remain their sole owner. Actual embedding
     calls independently validate model metadata and do not consume this scope.
+    Maintenance stages may retain one completed set of pure inputs. A new
+    attempt adopts it only for the identical request and freshly checked
+    provider dependencies. It never retains source counts or a storage session.
+    One raw fixed-fact comparison input may live within an attempt; it is never
+    authority until a fresh acquisition proves complete equality and host policy
+    reruns. Concurrent attempts do not share their mutable observations.
     """
 
     def __init__(self):
         self._retained: ContextVar[_AttemptBindings | None] = ContextVar(
             "relevance_projection_embedding_plan", default=None
         )
+        self._lock = Lock()
+        self._prepared = None
 
     @contextmanager
-    def scope(self):
-        attempt = _AttemptBindings(get_ident())
+    def scope(self, *, reuse_prepared=False):
+        with self._lock:
+            previous = self._prepared if reuse_prepared else None
+        attempt = _AttemptBindings(get_ident(), seed=previous)
         token = self._retained.set(attempt)
         try:
             yield
+            if reuse_prepared and attempt.binding is not None and attempt.selection is not None:
+                completed = _PreparedPlanInputs(attempt.binding, attempt.selection, attempt.ranking)
+                with self._lock:
+                    if self._prepared is previous:
+                        self._prepared = completed
         finally:
             attempt.active = False
             attempt.binding = None
+            attempt.selection = None
+            attempt.ranking = None
+            attempt.seed = None
+            attempt.resolution_cursor = None
             self._retained.reset(token)
 
-    def resolve(self, *, resolver, facts, target):
+    def _active_attempt(self):
         attempt = self._retained.get()
         if attempt is not None and (not attempt.active or attempt.owner_thread_id != get_ident()):
-            attempt = None
+            return None
+        return attempt
+
+    def has_retained_binding(self, *, include_prepared=False):
+        attempt = self._active_attempt()
+        return attempt is not None and (
+            attempt.binding is not None or include_prepared and attempt.seed is not None
+        )
+
+    def describe_ranking(self, *, resolver, facts, request):
+        """Memoize only the pure description; the caller owns fresh authorization."""
+        retained = self.retained_ranking(resolver=resolver, facts=facts, request=request)
+        if retained is not None:
+            return retained
+        response = resolver._invoke_planner(facts.planner, request)
+        descriptor = response.ranking_descriptor
+        if type(descriptor) is not RelevanceHostProjectionRankingDescriptor:
+            raise ValueError("relevance ranking descriptor is unavailable")
+        attempt = self._active_attempt()
+        if attempt is not None:
+            attempt.ranking = (facts, request, descriptor)
+        return descriptor
+
+    def retained_ranking(self, *, resolver, facts, request):
+        """Return only already validated pure output; never invoke provider code."""
+        attempt = self._active_attempt()
+        if attempt is not None and attempt.ranking is not None:
+            previous_facts, previous_request, descriptor = attempt.ranking
+            if facts == previous_facts and request == previous_request:
+                scope = resolver._mounted_runtime.open_operation_scope()
+                try:
+                    return scope._run_while_active(lambda: descriptor)
+                finally:
+                    scope.revoke()
+        return None
+
+    def resolve_selection(self, *, resolver, facts, request, configuration):
+        """Reuse a pure decision, never the grant that admitted its earlier use."""
+        attempt = self._active_attempt()
+        if attempt is not None and attempt.selection is None and attempt.seed is not None:
+            seed, attempt.seed = attempt.seed, None
+            if (
+                seed.selection[0] == request
+                and seed.binding.facts == facts
+                and _embedding_provider_state(
+                    resolver, seed.binding.resolution.binding, configuration=configuration
+                )
+                == seed.binding.provider_state
+            ):
+                attempt.binding, attempt.selection, attempt.ranking = (
+                    seed.binding,
+                    seed.selection,
+                    seed.ranking,
+                )
+        if attempt is None or attempt.selection is None or attempt.selection[0] != request:
+            return None
+        selected = attempt.selection[1]
+        resolution = self.resolve_retained(
+            resolver=resolver, facts=facts, target=selected.target, configuration=configuration
+        )
+        if resolution is None or resolution.binding != selected.binding:
+            raise RelevanceHostProjectionRouteDrifted("retained embedding selection changed")
+        require_configuration_embedding_grant(
+            caller_plugin_id=facts.activated_provider.plugin_id,
+            authority_scope=selected.authority_scope,
+            binding_digest=selected.binding.digest,
+            storage=resolver._storage,
+            configuration=configuration,
+        )
+        return selected
+
+    def retain_selection(self, request, selected):
+        attempt = self._active_attempt()
+        if attempt is not None:
+            attempt.selection = (request, selected)
+
+    def prepare_resolution(self, configuration):
+        """Capture the dependency frontier in the caller's existing host observation."""
+        attempt = self._active_attempt()
+        if attempt is not None:
+            attempt.resolution_cursor = configuration.session.preparation_changes.read().cursor
+
+    def resolve_retained(self, *, resolver, facts, target, configuration=None):
+        """Recheck retained metadata with host facts, without invoking a provider."""
+        attempt = self._active_attempt()
         if attempt is not None and attempt.binding is not None:
             previous = attempt.binding
             if (
                 facts != previous.facts
                 or target != previous.target
-                or _embedding_provider_state(resolver, previous.resolution.binding)
+                or _embedding_provider_state(
+                    resolver, previous.resolution.binding, configuration=configuration
+                )
                 != previous.provider_state
             ):
                 raise RelevanceHostProjectionRouteDrifted(
                     "relevance projection embedding dependencies changed"
                 )
             return previous.resolution
-        resolution = resolve_projection_embedding_binding(
+        return None
+
+    def resolve(self, *, resolver, facts, target):
+        """Resolve metadata outside storage; its owner observes dependencies afterward."""
+        retained = self.resolve_retained(resolver=resolver, facts=facts, target=target)
+        if retained is not None:
+            return retained
+        attempt = self._active_attempt()
+        if attempt is not None and attempt.resolution_cursor is None:
+            raise RelevanceHostProjectionRouteDrifted("embedding definition observation is missing")
+        return resolve_projection_embedding_binding(
             home=resolver._app_home,
             plugin_source_roots=resolver._plugin_source_roots,
             runtime_snapshot=facts.runtime_snapshot,
@@ -79,7 +212,49 @@ class ProjectionEmbeddingPlanBindings:
             _mounted_runtime=resolver._mounted_runtime,
             storage_provider=resolver._storage._provider,
         )
+
+    @contextmanager
+    def observe_binding(self, *, resolver, facts, target, resolution):
+        """Share fresh binding dependencies with the caller's exact permission read.
+
+        Only host reads belong here. Provider metadata runs before entry, and
+        retained metadata is published only after successful snapshot closure.
+        A failed permission check or storage confirmation cannot warm the scope.
+        """
+        attempt = self._active_attempt()
+        with (
+            planner_configuration(resolver) if attempt is not None else resolver._storage.read()
+        ) as observation:
+            if attempt is not None:
+                if attempt.resolution_cursor is not None:
+                    changes = observation.session.preparation_changes.read(
+                        cursor=attempt.resolution_cursor
+                    )
+                    plugins = {
+                        facts.activated_provider.plugin_id,
+                        resolution.binding.provider_plugin_id,
+                    }
+                    if changes.invalidate_all or any(
+                        kind in {"plugin", "plugin_runtime"}
+                        and value in plugins
+                        or kind in {"connection", "connection_type"}
+                        and resolution.binding.connection_type_id is not None
+                        for kind, value in changes.changed_keys
+                    ):
+                        raise RelevanceHostProjectionRouteDrifted(
+                            "embedding definition changed during resolution"
+                        )
+                state = _embedding_provider_state(
+                    resolver, resolution.binding, configuration=observation
+                )
+                candidate = _RetainedBinding(facts, target, resolution, state)
+                if attempt.binding is not None and attempt.binding != candidate:
+                    raise RelevanceHostProjectionRouteDrifted(
+                        "relevance projection embedding dependencies changed"
+                    )
+            yield observation.storage if attempt is not None else observation
         if attempt is not None:
-            state = _embedding_provider_state(resolver, resolution.binding)
-            attempt.binding = _RetainedBinding(facts, target, resolution, state)
-        return resolution
+            if self._active_attempt() is not attempt:
+                raise RelevanceHostProjectionRouteDrifted("embedding planning scope changed")
+            attempt.binding = candidate
+            attempt.resolution_cursor = None

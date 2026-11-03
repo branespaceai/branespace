@@ -67,12 +67,27 @@ export function createNotificationOperations(client: TrustedRouteClient): Notifi
     async listNotifications(options = {}) {
       const query = new URLSearchParams({ limit: String(options.limit ?? 50), include_dismissed: String(options.includeDismissed ?? false) });
       if (options.before !== undefined) query.set("before", options.before);
+      if (options.attention !== undefined) query.set("attention", options.attention);
       return parseNotificationPage(await client.get(`/api/v1/notifications?${query}`, { signal: options.signal, maxResponseBytes: 1_048_576 }));
     },
     async changeNotificationAttention(id, action, signal) {
       const result = parseNotification(await client.post(`/api/v1/notifications/${encodeURIComponent(id)}/attention`, { body: { action }, signal, maxResponseBytes: 32768 }));
       if (result.id !== id || (action === "read" ? result.readAt === null : result.dismissedAt === null)) throw new TypeError("Notification attention could not be confirmed.");
       return result;
+    },
+    async changeNotificationAttentionBatch(options) {
+      const { action, throughRevision, before, signal } = options;
+      const result = requireExactRecord(await client.post("/api/v1/notifications/attention", {
+        body: { action, through_revision: throughRevision, before: before ?? null }, signal, maxResponseBytes: 4096,
+      }), ["action", "through_revision", "changed_count", "unread_count", "revision", "next_cursor"]);
+      const nextCursor = nullable(result.next_cursor), revision = count(result.revision);
+      if (result.action !== action || result.through_revision !== throughRevision || revision < throughRevision ||
+          count(result.changed_count) > 50 || nextCursor !== null && (!/^[1-9][0-9]*$/.test(nextCursor) ||
+            !Number.isSafeInteger(Number(nextCursor)) || Number(nextCursor) > throughRevision || before !== undefined && Number(nextCursor) >= Number(before))) {
+        throw new TypeError("Notification attention batch could not be confirmed.");
+      }
+      return { action, throughRevision, changedCount: count(result.changed_count),
+        unreadCount: count(result.unread_count), revision, nextCursor };
     },
     async listBackgroundWork(options = {}) {
       const query = new URLSearchParams({ limit: "50" });

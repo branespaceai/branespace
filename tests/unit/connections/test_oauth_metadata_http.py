@@ -124,6 +124,38 @@ class OAuthMetadataHttpTests(unittest.TestCase):
         )
         self.assertTrue(connection.closed)
         self.assertTrue(all(0 < value <= 10 for value in connection.timeouts))
+        # Three DNS lookups, connect, request send and result release each have
+        # a currentness gate. The final lookup owns the post-response gate.
+        self.assertEqual(self.calls, ["admitted"] * 6)
+
+    def test_revocation_before_final_dns_or_result_release_returns_no_document(self):
+        for revoked_after_dns in (2, 3):
+            with self.subTest(revoked_after_dns=revoked_after_dns):
+                connection, dns_calls = FakeTlsSocket(response()), []
+
+                def dns(*args, dns_calls=dns_calls, **kwargs):
+                    dns_calls.append(True)
+                    return public_dns(*args, **kwargs)
+
+                def guard(
+                    *_, connection=connection, dns_calls=dns_calls, revoked_after_dns=revoked_after_dns
+                ):
+                    if connection.sent and not connection.wire and len(dns_calls) >= revoked_after_dns:
+                        raise RuntimeError("Synthetic revoked dispatch.")
+
+                transport = self.transport(guard=guard)
+                with (
+                    patch.object(http.socket, "getaddrinfo", side_effect=dns),
+                    patch.object(transport, "_open_connection", return_value=connection),
+                    self.assertRaises(http.OAuthMetadataTransportUnavailable),
+                ):
+                    transport.get_once()
+                self.assertEqual(len(dns_calls), revoked_after_dns)
+                self.assertEqual(len(connection.sent), 1)
+                self.assertTrue(connection.closed)
+                with self.assertRaises(http.OAuthMetadataTransportUnavailable):
+                    transport.get_once()
+                self.assertEqual(len(dns_calls), revoked_after_dns)
 
     def test_unacknowledged_or_wrong_dispatch_is_latched_before_any_dns(self):
         for result in (True, False, self.sent.digest):

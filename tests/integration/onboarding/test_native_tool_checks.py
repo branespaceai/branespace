@@ -366,6 +366,134 @@ def register(context):
             else [json.loads(line) for line in self.calls.read_text().splitlines()]
         )
 
+    def pagination_fixture(self):
+        """Two real mounted catalogues; a full first provider cannot hide the next."""
+        self.configure(models=tuple(f"model-{index:03}" for index in range(256)))
+        plugin = PLUGIN + "_z"
+        control = self.directory / "later-provider-control.json"
+        control.write_text(json.dumps({"mode": "supported", "models": [MODEL]}))
+        original = self.root / PLUGIN
+        manifest = json.loads((original / "plugin.json").read_text().replace(PLUGIN, plugin))
+        source = (original / "runtime.py").read_text().replace(PLUGIN, plugin)
+        source = source.replace(repr(str(self.control)), repr(str(control)))
+        self.install(self.root, self.home, plugin, manifest, source)
+        connection_type = CONNECTION.replace(PLUGIN, plugin)
+        connection = create_connection(
+            storage_provider=self.provider,
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            connection_type_id=connection_type,
+            display_name="Later provider",
+            settings={"account": "later"},
+            secret_refs={},
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        set_global_default_connection(
+            storage_provider=self.provider,
+            home=self.home,
+            connection_type_id=connection_type,
+            connection_id=connection.connection_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        self.restart()
+        return plugin
+
+    def test_native_catalog_pages_reach_later_provider_without_effects(self):
+        later = self.pagination_fixture()
+        first = self.client.post(API + "/query", headers=HEADERS, json={})
+        self.assertEqual(first.status_code, 200, first.text)
+        first = first.json()
+        self.assertEqual(len(first["options"]), 512)
+        self.assertEqual({item["provider_plugin_id"] for item in first["options"]}, {PLUGIN})
+        self.assertEqual(first["next_cursor"], first["catalog_digest"] + ":256")
+        second = self.client.post(
+            API + "/query", headers=HEADERS, json={"cursor": first["next_cursor"]}
+        )
+        self.assertEqual(second.status_code, 200, second.text)
+        second = second.json()
+        self.assertEqual(second["catalog_digest"], first["catalog_digest"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(len(second["options"]), 2)
+        self.assertEqual({item["provider_plugin_id"] for item in second["options"]}, {later})
+        self.assertTrue(all(item["compatibility"] == "unverified" for item in second["options"]))
+        self.assertEqual(self.paid_calls(), [])
+
+    def test_catalog_change_rejects_continuation_instead_of_skipping_model(self):
+        self.pagination_fixture()
+        first = self.client.post(API + "/query", headers=HEADERS, json={}).json()
+        # Removing an earlier model would shift the later provider onto page one.
+        self.configure(models=tuple(f"model-{index:03}" for index in range(255)))
+        stale = self.client.post(
+            API + "/query", headers=HEADERS, json={"cursor": first["next_cursor"]}
+        )
+        self.assertEqual(stale.status_code, 503)
+        refreshed = self.client.post(API + "/query", headers=HEADERS, json={})
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        self.assertNotEqual(refreshed.json()["catalog_digest"], first["catalog_digest"])
+        self.assertIsNone(refreshed.json()["next_cursor"])
+        self.assertEqual(self.paid_calls(), [])
+
+    def test_connection_revision_change_rejects_catalog_continuation(self):
+        self.pagination_fixture()
+        first = self.client.post(API + "/query", headers=HEADERS, json={}).json()
+        update_connection(
+            storage_provider=self.provider,
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            connection_id=self.connection_id,
+            display_name="Same targets, changed account",
+            settings={"account": "changed"},
+            secret_refs={},
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        stale = self.client.post(
+            API + "/query", headers=HEADERS, json={"cursor": first["next_cursor"]}
+        )
+        self.assertEqual(stale.status_code, 503)
+        self.assertEqual(self.paid_calls(), [])
+
+    def test_invalid_catalog_cursor_never_reaches_provider(self):
+        for cursor in ("bad", "sha256:" + "a" * 64 + ":1", "sha256:" + "a" * 64 + ":2147483648"):
+            response = self.client.post(API + "/query", headers=HEADERS, json={"cursor": cursor})
+            self.assertEqual(response.status_code, 422, response.text)
+        self.assertFalse(self.catalog_calls.exists())
+        self.assertEqual(self.paid_calls(), [])
+
+    def test_connectionless_legacy_options_remain_visible_without_catalog_io(self):
+        from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
+            AgentToolProviderOption,
+        )
+
+        def legacy_route(**arguments):
+            route = select_agent_tool_provider_route(**arguments)
+            return replace(
+                route,
+                authority=replace(route.authority, connection_type_id=None),
+                resolver=replace(route.resolver, catalog_provider_id=None),
+            )
+
+        module = "branespace.app.services.agents.tools.native.discovery."
+        with (
+            patch(module + "select_agent_tool_provider_route", side_effect=legacy_route),
+            patch(
+                module + "read_agent_tool_candidates",
+                return_value=(AgentToolProviderOption(MODEL, "available"),),
+            ),
+            patch(module + "account_models", side_effect=AssertionError("No legacy catalog")),
+        ):
+            response = self.client.post(API + "/query", headers=HEADERS, json={})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()["next_cursor"])
+        self.assertEqual(len(response.json()["options"]), 2)
+        self.assertTrue(
+            all(item["compatibility"] == "supported" for item in response.json()["options"])
+        )
+        self.assertTrue(
+            all(item["check_scope_digest"] is None for item in response.json()["options"])
+        )
+        self.assertFalse(self.catalog_calls.exists())
+        self.assertEqual(self.paid_calls(), [])
+
     def resolve(self, capability="web.search"):
         return resolve_agent_tool_provider_option(
             home=self.home,

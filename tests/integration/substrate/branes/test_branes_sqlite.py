@@ -25,6 +25,60 @@ from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 class BraneSQLiteIntegrationTests(unittest.TestCase):
+    def test_created_rows_return_database_values_without_followup_selects(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = ensure_home(Path(folder) / ".branespace")
+            initialize_database(home)
+            with closing(connect_database(database_path(home))) as connection:
+                events, branes, relations = (
+                    SQLiteEventStore(connection),
+                    SQLiteBraneStore(connection),
+                    SQLiteRelationStore(connection),
+                )
+                statements = []
+                connection.set_trace_callback(statements.append)
+                try:
+                    event = events.append(
+                        event_type="fixture.created",
+                        actor_id=None,
+                        source="fixture",
+                        payload={"ordinal": 7},
+                    )
+                    first = branes.create_brane(
+                        brane_id="first", brane_type="fixture", source_event_id=event.id
+                    )
+                    second = branes.create_brane(
+                        brane_id="second", brane_type="fixture", source_event_id=event.id
+                    )
+                    relation = relations.create_relation(
+                        relation_id="linked",
+                        relation_type="fixture.linked",
+                        source_event_id=event.id,
+                        participants=(
+                            RelationParticipant("first", RelationTargetType.BRANE, first.id, 1),
+                            RelationParticipant("second", RelationTargetType.BRANE, second.id, 2),
+                        ),
+                    )
+                finally:
+                    connection.set_trace_callback(None)
+                reads = [
+                    sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                ]
+                self.assertEqual(reads, [])
+                self.assertEqual(events.get_event(event.id), event)
+                self.assertEqual(branes.get_brane(first.id), first)
+                self.assertEqual(relations.get_relation(relation.id), relation)
+                adjacency = relations.read_adjacency_window(
+                    anchor_target_type="brane",
+                    anchor_target_id=first.id,
+                    relation_type="fixture.linked",
+                    limit=10,
+                )
+                self.assertEqual(len(adjacency), 1)
+                self.assertEqual(adjacency[0].source_event_sequence, event.sequence)
+                self.assertEqual(adjacency[0].relation_created_at, relation.created_at)
+                self.assertEqual([p.position for p in relation.participants], [1, 2])
+
     def test_create_brane_and_relation_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

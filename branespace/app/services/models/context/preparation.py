@@ -15,11 +15,14 @@ from branespace.kernel.domain.model_context.budgets import (
 )
 from branespace.kernel.domain.model_context.compaction import (
     CompactionOutcomeUnknown,
+    CompactionPhase,
     DeferredContextMeasurement,
 )
 from branespace.kernel.domain.model_context.native_request import native_request_bytes
 from branespace.kernel.domain.model_context.preparation import ModelContextPreparation
 from branespace.kernel.services.capabilities.context_compaction import CompactionOperation
+
+from .journal import ContextPublication
 
 
 class NativeRequestBudget:
@@ -60,7 +63,11 @@ class NativeRequestBudget:
         key = sha256(native_request_bytes(payload)).digest()
         if key == self._last_key:
             plan = self._last_plan
-            self.require_current(plan)
+            # Reusing opaque measurement facts is pure. Every actual provider
+            # disclosure and final dispatch still performs its fresh guard.
+            self.measurement.require_prepared_identity(plan)
+            if self.measurement.target != self.target:
+                raise ContextBudgetError("model target changed during context preparation")
             return payload, plan, budget
         plan = self.measurement.prepare(payload, requested_context_tokens=allocation)
         expected = self.facts
@@ -77,6 +84,14 @@ class NativeRequestBudget:
 
     def require_current(self, plan):
         self.measurement.require_dispatch(plan)
+        self._require_target()
+
+    def require_identity(self, plan):
+        """Validate a retained plan without authorizing a later disclosure."""
+        self.measurement.require_prepared_identity(plan)
+        self._require_target()
+
+    def _require_target(self):
         if self.measurement.target != self.target:
             raise ContextBudgetError("model target changed before dispatch")
 
@@ -92,6 +107,13 @@ class PreparedContextRequest:
 
     def require_dispatch(self):
         self._budget_session.require_current(self.native_request)
+        return self._require_payload_and_budget()
+
+    def require_identity(self):
+        self._budget_session.require_identity(self.native_request)
+        return self._require_payload_and_budget()
+
+    def _require_payload_and_budget(self):
         self.native_request.require_core_request(self.payload)
         self.proof.require_dispatch(
             native_request=native_request_bytes(self.native_request.native_request),
@@ -148,14 +170,16 @@ def prepare_context_request(
         return summary_budget
 
     def measure(selected):
-        require_current()
+        # Source references retain their private access checks. Native request
+        # preparation owns fresh authority immediately before provider disclosure
+        # and before accepting the result. A retained plan needs no disclosure.
         source_bytes = sum(unit.text_bytes for unit in selected)
         if source_bytes > model_budget.policy.preparation_source_bytes:
             return DeferredContextMeasurement(source_bytes)
         return model_budget.prepare(render(selected))[1].measurement
 
     def summary_plan(selected, instructions, output):
-        require_current()
+        # This runs only inside the operation's guarded summary callback.
         return require_summary().prepare(
             summary_request(selected, instructions, output), output_tokens=output
         )
@@ -181,13 +205,22 @@ def prepare_context_request(
         return result
 
     def progress(value):
-        recorded = journal.record_progress(value)
+        if value.phase is CompactionPhase.COMPLETED:
+            # Publication already committed this exact terminal fact. Reporting
+            # its receipt needs no new transaction or current authority decision.
+            if (
+                type(publication) is not ContextPublication
+                or replace(publication.completion, revision=None) != replace(value, revision=None)
+            ):
+                raise ContextBudgetError("context completion differs from publication")
+            recorded = publication.completion
+        else:
+            recorded = journal.record_progress(value)
         if progress_sink is not None:
             progress_sink(recorded)
 
     def publish(selected, derivations, measurement):
         nonlocal publication
-        require_current()
         publication = journal.publish(
             selected,
             derivations,
@@ -225,8 +258,8 @@ def prepare_context_request(
         plan,
         ModelContextPreparation(budget, plan.measurement),
         selected,
-        publication[0],
+        publication.generation_id,
         model_budget,
     )
-    result.require_dispatch()
+    result.require_identity()
     return result

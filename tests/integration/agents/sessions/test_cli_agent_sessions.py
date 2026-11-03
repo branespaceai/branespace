@@ -6,6 +6,7 @@ import io
 import re
 import shutil
 import signal
+import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from json import dumps, loads
@@ -15,6 +16,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.cli.sequential import function_tool_run as tool_cli
+from branespace.app.services.agents.runs.function_tools.execution import coordinator
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
@@ -23,6 +25,7 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
+from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
 )
@@ -44,6 +47,7 @@ class CliDurableAgentSessionTests(LocalCliTestCase):
     def test_rename_archive_restore_cancel_and_watch_use_the_durable_service(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            self.addCleanup(service.close)
             common = [
                 "--home",
                 str(service.app_home),
@@ -149,6 +153,7 @@ class CliDurableAgentSessionTests(LocalCliTestCase):
     def test_create_submit_list_and_show_share_the_core_service(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            self.addCleanup(service.close)
             common = [
                 "--home",
                 str(service.app_home),
@@ -219,9 +224,20 @@ class CliDurableAgentSessionTests(LocalCliTestCase):
 
 class CliFunctionToolSessionTests(LocalCliTestCase):
     def setUp(self):
+        from tests.integration.agents.function_tools.profiles import test_tool_options as options
+        from tests.integration.models.context.agent_fixture import (
+            with_context_install,
+            with_context_profile,
+        )
+
         self.fixture = tool_fixture.RemoteFunctionToolPreparationTests()
         self.addCleanup(self.fixture.doCleanups)
-        with patch.object(tool_model, "WORKER_SOURCE", tool_worker.WORKER_SOURCE):
+        profile_case = tool_fixture.fixture.FunctionToolProfilePreparationTests
+        with (
+            patch.object(options, "_install", with_context_install(options._install)),
+            patch.object(profile_case, "harness", with_context_profile(profile_case.harness)),
+            patch.object(tool_model, "WORKER_SOURCE", tool_worker.WORKER_SOURCE),
+        ):
             self.fixture.setUp(remote_only=True)
         self.harness = self.fixture.harness
         asyncio.run(self.harness.mounted.stop())
@@ -233,6 +249,7 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
         self.service = AgentSessionService(
             app_home=self.harness.home, plugin_source_roots=(self.harness.root,)
         )
+        self.addCleanup(self.service.close)
         session = self.service.create_session(
             command_origin="local.cli",
             authority_scope=f"app_home:{self.harness.home}",
@@ -277,6 +294,34 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
         presentations = self.presentations
         cancelled = Event()
         self.cancellation_results = []
+        self.dispatch_readings = []
+        owners, provider_codes, observation_errors = set(), {}, []
+
+        def observe(label):
+            try:
+                self.dispatch_readings.append(
+                    (label, sum(owner.state().active for owner in owners))
+                )
+            except Exception as error:
+                observation_errors.append(type(error).__name__)
+
+        lease = ConnectionOwner.lease
+
+        @contextmanager
+        def observe_lease(owner, *args, **kwargs):
+            owners.add(owner)
+            with lease(owner, *args, **kwargs) as borrowed:
+                yield borrowed
+
+        def profile(frame, event, _argument):
+            if event == "call" and frame.f_code in provider_codes:
+                observe(provider_codes[frame.f_code])
+
+        launch = coordinator.launch_agent_run_sequential_worker
+
+        def observed_launch(**kwargs):
+            observe("worker.launch")
+            return launch(**kwargs)
 
         class Terminal:
             def present_and_confirm_prepared(self, **values):
@@ -311,6 +356,15 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
             cancelled.set()
 
         with ExitStack() as effects:
+            self.assertIsNone(
+                sys.getprofile(), "effect observation cannot replace an active profiler"
+            )
+            effects.callback(sys.setprofile, None)
+            sys.setprofile(profile)
+            effects.enter_context(patch.object(ConnectionOwner, "lease", observe_lease))
+            effects.enter_context(
+                patch.object(coordinator, "launch_agent_run_sequential_worker", observed_launch)
+            )
             load = tool_cli.load_and_mount_plugin_runtime
 
             def mount_fresh_runtime(**kwargs):
@@ -318,6 +372,13 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
                 runtime = mounted.loading_result_for_host(
                     app_home=self.harness.home, source_roots=(self.harness.root,)
                 )
+                for item in runtime.provider_handlers:
+                    target = item.handler
+                    while hasattr(target, "__wrapped__"):
+                        target = target.__wrapped__
+                    code = getattr(target, "__code__", None)
+                    if code is not None:
+                        provider_codes[code] = item.capability_name
                 handler = next(
                     item.handler
                     for item in runtime.provider_handlers
@@ -372,6 +433,10 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
                 )
             )
             result = self.run_cli(self.args)
+        self.assertEqual(observation_errors, [], "effect observer failed")
+        self.assertTrue(
+            all(active == 0 for _, active in self.dispatch_readings), self.dispatch_readings
+        )
         return result, calls
 
     def test_public_cli_runs_mcp_and_duplicate_only_inspects_the_same_turn(self):
@@ -383,6 +448,10 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(self.harness.requests()), 2)
         self.assertEqual(len(self.presentations), 3)
+        observed = [label for label, _ in self.dispatch_readings]
+        self.assertEqual(observed.count("worker.launch"), 1)
+        self.assertEqual(observed.count("model.infer"), 2)
+        self.assertEqual(observed.count("mcp.tool.invoke"), 1)
         self.assertTrue(self.presentations[0].startswith(b"Review persistent Profile permissions:"))
         (again, out, error), calls = self.exercise()
         self.assertEqual(again, 0, (out, error))
@@ -492,6 +561,66 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
         self.assertEqual(self.harness.requests(), [])
         self.assertEqual(self.presentations, [])
         self.assertEqual(self.service.get_session(session_id=self.args[2]).turns, ())
+
+    def test_closed_currentness_rechecks_attachment_after_runtime_callback(self):
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            SelectedFunctionToolCurrentness,
+        )
+        from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
+
+        callback = SelectedFunctionToolCurrentness._require_model_callbacks
+        changed = []
+
+        def remove_after_callback(selected, live, delegation, sources):
+            callback(selected, live, delegation, sources)
+            if not changed:
+                identity = self.attachment["content_object_id"]
+                (self.harness.home / "objects" / "sha256" / identity[:2] / identity).unlink()
+                changed.append(identity)
+
+        with (
+            patch.object(_BoundFunctionToolModel, "_require_current_boundary",
+                         _BoundFunctionToolModel._require_closed_current_boundary),
+            patch.object(SelectedFunctionToolCurrentness, "_require_model_callbacks",
+                         remove_after_callback),
+        ):
+            (code, out, error), calls = self.exercise()
+        self.assertEqual(code, 1, (out, error))
+        self.assertEqual(len(changed), 1, (out, error))
+        self.assertEqual(calls, [])
+        self.assertEqual(self.harness.requests(), [])
+
+    def test_closed_currentness_preserves_model_binding_after_runtime_callback(self):
+        from dataclasses import replace
+
+        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+            SelectedFunctionToolCurrentness,
+        )
+        from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
+
+        callback = SelectedFunctionToolCurrentness._require_model_callbacks
+        current, changed = [], []
+
+        def boundary(bound, **arguments):
+            current[:] = [bound]
+            return bound._require_closed_current_boundary(**arguments)
+
+        def replace_binding(selected, live, delegation, sources):
+            callback(selected, live, delegation, sources)
+            if not changed:
+                bound = current[0]
+                changed.append(bound.identity)
+                bound.identity = replace(bound.identity, worker_generation_id=str(uuid4()))
+
+        with (
+            patch.object(_BoundFunctionToolModel, "_require_current_boundary", boundary),
+            patch.object(SelectedFunctionToolCurrentness, "_require_model_callbacks", replace_binding),
+        ):
+            (code, out, error), calls = self.exercise()
+        self.assertEqual(code, 1, (out, error))
+        self.assertEqual(len(changed), 1, (out, error))
+        self.assertEqual(calls, [])
+        self.assertEqual(self.harness.requests(), [])
 
     def test_changed_workspace_input_refuses_before_initial_consent_or_model_egress(self):
         prepare = AgentSessionOperationWorkspace.prepare

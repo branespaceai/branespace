@@ -1,21 +1,25 @@
 """Immutable inert metadata captured when one executable generation is loaded.
 
-The canonical event cursor detects later explicit lifecycle publications. Source
-DTOs are materialized as detached values for cold preparation; hot currentness
-uses only the exact immutable release tuples, never a caller-visible DTO graph.
+The canonical event cursor detects later explicit lifecycle publications. Each
+publication parses its captured manifests once and lends detached DTOs. Release
+identity and current authority remain separate from these inert declarations.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
+from enum import Enum
 from pathlib import Path
+from threading import Lock
+from types import MappingProxyType
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
 )
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
@@ -39,6 +43,123 @@ type PublishedPluginRelease = tuple[str, str, str | None, tuple[str, ...], bool,
 type PublishedActivationCandidate = tuple[str, str, str | None, str | None, tuple[str, ...]]
 
 
+def capture_validated_metadata(value):
+    """Capture an immutable witness of already validated inert declarations.
+
+    A witness has no reference to a mutable input container or DTO. Comparing
+    it does not rerun schema validation, encoding, hashing or plugin code.
+    """
+    kind = type(value)
+    if value is None or kind in (str, int, bool):
+        return kind, value
+    if kind is float:
+        return kind, value.hex()
+    if isinstance(value, Enum):
+        return kind, capture_validated_metadata(value.value)
+    if kind in (dict, MappingProxyType):
+        if any(type(key) is not str for key in value):
+            raise ValueError("runtime_publication_metadata_value_unavailable")
+        return kind, tuple((key, capture_validated_metadata(item)) for key, item in value.items())
+    if kind in (tuple, FrozenJsonArray):
+        return kind, tuple(capture_validated_metadata(item) for item in value)
+    if kind is frozenset:
+        return kind, frozenset(capture_validated_metadata(item) for item in value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return kind, tuple(
+            (item.name, capture_validated_metadata(object.__getattribute__(value, item.name)))
+            for item in fields(value)
+        )
+    raise ValueError("runtime_publication_metadata_value_unavailable")
+
+
+def matches_validated_metadata(witness, value):
+    """Exact typed equality with the captured graph, including mutable backing arrays."""
+    kind, expected = witness
+    if type(value) is not kind:
+        return False
+    if value is None or kind in (str, int, bool):
+        return value == expected
+    if kind is float:
+        return value.hex() == expected
+    if isinstance(value, Enum):
+        return matches_validated_metadata(expected, value.value)
+    if kind in (dict, MappingProxyType):
+        return len(value) == len(expected) and all(type(key) is str for key in value) and all(
+            key in value and matches_validated_metadata(item, value[key])
+            for key, item in expected
+        )
+    if kind in (tuple, FrozenJsonArray):
+        values = object.__getattribute__(value, "_values") if kind is FrozenJsonArray else value
+        return type(values) is tuple and len(values) == len(expected) and all(
+            matches_validated_metadata(item, actual)
+            for item, actual in zip(expected, values, strict=True)
+        )
+    if kind is frozenset:
+        return len(value) == len(expected) and all(
+            any(matches_validated_metadata(item, actual) for item in expected)
+            for actual in value
+        )
+    return all(
+        matches_validated_metadata(item, object.__getattribute__(value, name))
+        for name, item in expected
+    )
+
+
+def _copy_validated_metadata(value):
+    """Copy a private parsed manifest graph without re-running its validators.
+
+    Only the publication's JSON parsers populate this graph. Caller-visible
+    copies, including frozen JSON backing arrays, never become retained inputs.
+    """
+    if value is None or type(value) in (str, int, bool, float) or isinstance(value, Enum):
+        return value
+    if type(value) in (dict, MappingProxyType):
+        copied = {key: _copy_validated_metadata(item) for key, item in value.items()}
+        return MappingProxyType(copied) if type(value) is MappingProxyType else copied
+    if type(value) in (tuple, frozenset):
+        return type(value)(_copy_validated_metadata(item) for item in value)
+    if type(value) is FrozenJsonArray:
+        return FrozenJsonArray(_copy_validated_metadata(item) for item in value)
+    if is_dataclass(value) and not isinstance(value, type):
+        copied = object.__new__(type(value))
+        for item in fields(value):
+            object.__setattr__(copied, item.name, _copy_validated_metadata(getattr(value, item.name)))
+        return copied
+    raise ValueError("runtime_publication_metadata_value_unavailable")
+
+
+class _PublicationManifests:
+    """Two parsed snapshots owned by one loaded publication, never authority."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._source = self._activation = None
+
+    def sources(self, records):
+        with self._lock:
+            if self._source is None or self._source[0] != records:
+                parsed = tuple(
+                    SourcePluginRecord(root, path, PluginManifest.from_source_mapping(json.loads(value)))
+                    for root, path, value in records
+                )
+                self._source = records, parsed
+            return _copy_validated_metadata(self._source[1])
+
+    def activations(self, candidates):
+        with self._lock:
+            if self._activation is None or self._activation[0] != candidates:
+                parsed = tuple(
+                    ActivationManifestCandidate(
+                        plugin_id, path,
+                        None if value is None else PluginManifest.from_mapping(json.loads(value)),
+                        error, missing,
+                    )
+                    for plugin_id, path, value, error, missing in candidates
+                )
+                self._activation = candidates, parsed
+            return _copy_validated_metadata(self._activation[1])
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class RuntimePublicationMetadata:
     cursor: ProfilePreparationChangeCursor
@@ -55,30 +176,19 @@ class RuntimePublicationMetadata:
     memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = field(
         default=None, compare=False
     )
+    _manifests: _PublicationManifests = field(
+        default_factory=_PublicationManifests, init=False, repr=False, compare=False,
+    )
 
     def source_discovery(self) -> SourcePluginDiscovery:
         return SourcePluginDiscovery(
-            records=tuple(
-                SourcePluginRecord(
-                    root, path, PluginManifest.from_source_mapping(json.loads(value))
-                )
-                for root, path, value in self.source_records
-            ),
+            records=self._manifests.sources(self.source_records),
             errors=tuple(SourceManifestError(*values) for values in self.source_errors),
             conflicts=tuple(SourceManifestConflict(*values) for values in self.source_conflicts),
         )
 
     def materialize_activation_candidates(self) -> tuple[ActivationManifestCandidate, ...]:
-        return tuple(
-            ActivationManifestCandidate(
-                plugin_id,
-                path,
-                None if value is None else PluginManifest.from_mapping(json.loads(value)),
-                error,
-                missing,
-            )
-            for plugin_id, path, value, error, missing in self.activation_candidates
-        )
+        return self._manifests.activations(self.activation_candidates)
 
 
 def capture_runtime_publication_metadata(

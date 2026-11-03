@@ -10,8 +10,8 @@ from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.postgresql.extensions.plugins import PostgreSQLPluginLifecycleStore
-from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.fact_readers import read_retained_settings
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_EVENT_SOURCE,
@@ -21,10 +21,6 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSnapshot,
     PluginSettingsValidationError,
     validate_plugin_settings_plugin_id,
-)
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import (
@@ -53,6 +49,28 @@ class PostgreSQLPluginSettingsStore:
 
     def get(self, *, plugin_id: str) -> PluginSettingsSnapshot | None:
         plugin_id = _validate_plugin_id(plugin_id)
+        return read_retained_settings(
+            self,
+            plugin_id,
+            read_head=lambda: self._head(plugin_id),
+            read=lambda: self._read(plugin_id),
+        )
+
+    def _head(self, plugin_id):
+        coordinate = (PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY)
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT (SELECT revision FROM settings_fact_state "
+                "WHERE scope_type=%s AND scope_id=%s AND setting_key=%s) AS revision, "
+                "EXISTS(SELECT 1 FROM settings WHERE scope_type=%s AND scope_id=%s AND key=%s) AS present",
+                (*coordinate, *coordinate),
+            )
+            row = cursor.fetchone()
+        if row is None or type(row["present"]) is not bool:
+            raise PluginSettingsStorageError("plugin settings dependency head is unavailable.")
+        return row["revision"], row["present"]
+
+    def _read(self, plugin_id):
         row = self._connection.execute(
             """
             SELECT scope_id, value_json, created_at, updated_at FROM settings
@@ -198,17 +216,13 @@ class PostgreSQLPluginSettingsSchemaCurrentReader:
                 ).fetchone()
                 if row["isolation"] not in ("repeatable read", "serializable"):
                     return None
+            facts = PostgreSQLPluginLifecycleStore(
+                self._connection, self._transactions
+            ).current_activation_facts()
             return self._resolver(
-                lifecycle_records=PostgreSQLPluginLifecycleStore(
-                    self._connection, self._transactions
-                ).list_records(),
-                activation_events=PostgreSQLEventStore(
-                    self._connection, self._transactions
-                ).list_events_by_type(
-                    event_types=(
-                        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                    )
+                lifecycle_records=tuple(item.lifecycle for item in facts),
+                activation_events=tuple(
+                    item.activation_event for item in facts if item.activation_event is not None
                 ),
             )
         except Exception:

@@ -43,7 +43,7 @@ from branespace.app.services.governance.managed_access.node_enrollment import (
     verify_node_enrollment,
 )
 from branespace.bootstrap.adapters.secrets.registry import NamespaceSecretVaultRegistry
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace

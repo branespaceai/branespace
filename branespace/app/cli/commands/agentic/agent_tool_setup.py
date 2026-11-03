@@ -11,6 +11,7 @@ from dataclasses import asdict
 from uuid import uuid4
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
+from branespace.app.cli.storage.lifetime import runtime_storage_arguments
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
@@ -103,11 +104,25 @@ def _key(args):
     return value
 
 
-def run_setup(args):
+def run_setup(args, *, selected_storage=None):
     mounted, code = None, 1
     try:
-        home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
-        mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+        home, roots = (
+            resolve_home(args.home),
+            plugin_source_roots_from_args(
+                args,
+                storage_provider=(
+                    None
+                    if selected_storage is None
+                    else selected_storage.plugin_configuration_storage()
+                ),
+            ),
+        )
+        mounted = load_and_mount_plugin_runtime(
+            home=home,
+            plugin_source_roots=roots,
+            **runtime_storage_arguments(selected_storage),
+        )
         asyncio.run(mounted.start())
         with ExitStack() as resources:
             authority = RemoteCatalogAuthority.for_controlling_terminal(
@@ -248,15 +263,20 @@ def _profile_grants(args, resources, home, roots, mounted, catalog):
     )
     resources.callback(authority.close)
     review = authority.inspect()
+    displayed_review = {
+        key: value
+        for key, value in asdict(review).items()
+        if key != "compaction_configuration_revision"
+    }
     if args.setup_action == "list":
-        return asdict(review)
+        return displayed_review
     key = _key(args)
     if args.setup_action == "authorize-all":
         _confirm(
             "Review Profile permissions. This starts no Run. Reviewed permissions survive "
             "ordinary restarts while their exact scope is unchanged; "
             "run-tools checks current authority.",
-            asdict(review),
+            displayed_review,
             "AUTHORIZE " + review.grant_requirements_snapshot_id,
         )
         result = authority.authorize_all(
@@ -271,7 +291,7 @@ def _profile_grants(args, resources, home, roots, mounted, catalog):
         )
         display = (
             "Choose the exact permission to revoke. Other Profiles sharing it are also affected.\n\n"
-            + _json(asdict(review))
+            + _json(displayed_review)
             + "\n\n"
             + "\n".join(phrase.decode("ascii") for phrase in phrases)
             + "\nCANCEL\n"
@@ -291,4 +311,9 @@ def _profile_grants(args, resources, home, roots, mounted, catalog):
             idempotency_key=key,
             command_origin="local.cli",
         )
-    return asdict(result)
+    return {
+        "preset_id": result.preset_id,
+        "preset_revision": result.preset_revision,
+        "operation": result.operation,
+        "duplicate": result.duplicate,
+    }

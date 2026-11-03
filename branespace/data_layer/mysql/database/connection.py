@@ -8,7 +8,6 @@ import os
 import re
 import ssl
 import stat
-import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -18,6 +17,7 @@ import pymysql
 from pymysql.constants import CLIENT
 
 from branespace.data_layer.mysql.database.statements import execute, row, rows
+from branespace.data_layer.transactions.connections import ConnectionOpenCleanupError
 from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
@@ -93,6 +93,8 @@ _LEGACY_SUBSTRATE_TABLES = frozenset(
         "notifications",
         "notification_attention",
         "notification_projection",
+        "notification_projection_state",
+        "conversation_intake_heads",
         "operational_failures",
         "operational_failure_observations",
         "operational_failure_projection",
@@ -163,13 +165,9 @@ _MESSAGE_VECTOR_TABLES = frozenset(
         "relevance_vector_spaces",
         "relevance_vector_generations",
         "relevance_vector_message_versions",
-        "relevance_message_vectors",
         "relevance_vector_facets",
         "relevance_vector_generation_facets",
         "relevance_vector_record_versions",
-        "relevance_record_vectors",
-        "relevance_record_lexical_terms",
-        "relevance_message_lexical_terms",
         "relevance_projection_operation_journal",
         "relevance_projection_generations",
         "relevance_projection_retirements",
@@ -191,17 +189,70 @@ _MEMORY_CORPUS_TABLES = frozenset(
         "memory_corpus_rebuilds",
     )
 )
+_VECTOR_VIEWS = frozenset(
+    {
+        "relevance_vector_members",
+        "relevance_message_vectors",
+        "relevance_record_vectors",
+        "relevance_message_lexical_terms",
+        "relevance_record_lexical_terms",
+    }
+)
+_VECTOR_ARTIFACT_TABLES = frozenset(
+    {
+        "relevance_artifact_scopes",
+        "relevance_artifact_generations",
+        "relevance_base_inheritances",
+        "relevance_vector_artifacts",
+        "relevance_vector_payloads",
+        "relevance_artifact_terms",
+        "relevance_vector_memberships",
+        "relevance_vector_changes",
+        "relevance_vector_batch_completions",
+    }
+)
 _SUBSTRATE_TABLES = (
     _LEGACY_SUBSTRATE_TABLES
     | _STRUCTURED_CONTENT_TABLES
     | _MESSAGE_VECTOR_TABLES
+    | _VECTOR_ARTIFACT_TABLES
     | _MEMORY_CORPUS_TABLES
     | _RECORD_FIELD_TABLES
+    | {"external_authorization_registration_selection_slots", "oauth_recipient_rejections"}
+    | {
+        "oauth_ceremony_approvals",
+        "oauth_ceremony_custody",
+        "oauth_ceremony_disconnects",
+        "oauth_ceremony_effects",
+        "oauth_ceremony_heads",
+        "oauth_ceremony_operations",
+        "oauth_ceremony_projection_state",
+        "oauth_ceremony_quarantines",
+        "oauth_ceremony_validations",
+        "oauth_resource_use_current",
+        "oauth_resource_use_bindings",
+        "oauth_resource_use_projection_state",
+        "oauth_resource_use_global",
+        "routing_profile_heads",
+        "routing_profile_projection_state",
+        "routing_profile_global",
+        "core_schema_current",
+        "conversation_relevance_state",
+        "local_identity_fact_state",
+        "scoped_grant_fact_state",
+        "settings_fact_state",
+        "scheduled_current_events",
+        "scoped_grant_invalid_state",
+    }
 )
 
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _USER = re.compile(r"[a-z][a-z0-9_]{0,31}\Z")
+SESSION_SQL_MODE = (
+    "ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES,ONLY_FULL_GROUP_BY,"
+    "NO_ZERO_DATE,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,6 +346,35 @@ class MySQLCleanupReceipt:
     confirmed: bool = False
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class MySQLRuntimeBinding:
+    """Fresh private custody inputs, compared only inside the resource owner."""
+
+    password: str
+    trust: tuple
+    context: ssl.SSLContext | None = field(compare=False)
+
+
+def resolve_runtime_binding(destination):
+    context = _tls_context(destination)
+    password = destination.password()
+    if type(password) is not str or not password or "\x00" in password:
+        raise ConversationStorageError("MySQL credential is unavailable.")
+    trust = (
+        ()
+        if context is None
+        else (
+            context.verify_mode,
+            context.verify_flags,
+            context.check_hostname,
+            context.minimum_version,
+            context.maximum_version,
+            tuple(sorted(context.get_ca_certs(binary_form=True))),
+        )
+    )
+    return MySQLRuntimeBinding(password, trust, context)
+
+
 @contextmanager
 def open_connection(
     destination: MySQLDestination,
@@ -303,6 +383,8 @@ def open_connection(
     namespace_required: bool = True,
     maintenance: bool = False,
     select_database: bool = True,
+    runtime_binding: MySQLRuntimeBinding | None = None,
+    strict_cleanup: bool = False,
 ) -> Iterator[pymysql.Connection]:
     if (
         type(namespace_required) is not bool
@@ -318,13 +400,13 @@ def open_connection(
             "Unselected MySQL sessions are restricted to credential probing."
         )
     connection = None
+    yielded = False
+    primary = None
     if cleanup_receipt is not None:
         cleanup_receipt.confirmed = False
     try:
-        context = _tls_context(destination)
-        password = destination.password()
-        if type(password) is not str or not password or "\x00" in password:
-            raise ConversationStorageError("MySQL credential is unavailable.")
+        binding = runtime_binding or resolve_runtime_binding(destination)
+        context, password = binding.context, binding.password
         connection = pymysql.connect(
             host=destination.host,
             port=destination.port,
@@ -341,11 +423,7 @@ def open_connection(
             write_timeout=5,
             ssl=context,
             ssl_disabled=destination.local_tcp,
-            sql_mode=(
-                "ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES,ONLY_FULL_G"
-                "ROUP_BY,NO_ZERO_DATE,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBS"
-                "TITUTION"
-            ),
+            sql_mode=SESSION_SQL_MODE,
         )
         # FOUND_ROWS makes UPDATE counts describe matched rows, including exact
         # idempotent readback. INSERT/upsert callers must not equate it to changed rows.
@@ -388,17 +466,29 @@ def open_connection(
             }
             if not present >= required_tables:
                 raise ConversationStorageError("Selected MySQL substrate is incomplete.")
+        yielded = True
         yield connection
     except pymysql.Error:
-        raise ConversationStorageError("MySQL storage is unavailable.") from None
+        primary = ConversationStorageError("MySQL storage is unavailable.")
+        raise primary from None
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        primary = sys.exception()
         if connection is not None:
             try:
                 connection.close()
                 if cleanup_receipt is not None:
                     cleanup_receipt.confirmed = True
             except BaseException as error:
+                if strict_cleanup:
+                    if not yielded:
+                        raise ConnectionOpenCleanupError(
+                            "MySQL failed-open cleanup could not be confirmed."
+                        ) from None
+                    raise ConversationStorageError(
+                        "MySQL connection cleanup could not be confirmed."
+                    ) from None
                 if primary is not None:
                     primary.add_note("MySQL connection cleanup could not be confirmed.")
                 else:

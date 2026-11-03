@@ -57,7 +57,7 @@ class SQLServerCapabilityTests(CapabilityContract, SQLServerVectorFixture, unitt
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleCapabilityTests(CapabilityContract, OracleVectorFixture, unittest.TestCase):
-    expected_kinds = ("oracle.ivf.float32.cosine.v1",)
+    expected_kinds = ("oracle.hnsw.float32.cosine.v1",)
 
     def test_discovery_neither_prepares_layout_nor_adds_privilege_or_intent(self):
         from branespace.data_layer.oracle.database.connection import open_connection
@@ -151,7 +151,7 @@ class OracleCapabilityPlannerTests(unittest.TestCase):
         self.assertTrue(
             all(
                 tuple(value.index_kind_id for value in request.storage_index_capabilities)
-                == ("oracle.ivf.float32.cosine.v1",)
+                == ("oracle.hnsw.float32.cosine.v1",)
                 for request in self.planner_requests
             )
         )

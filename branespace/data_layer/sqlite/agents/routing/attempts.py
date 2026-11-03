@@ -41,7 +41,7 @@ class SQLiteRoutingAttemptStore:
         return (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         )
 
     def _writer(self, scope):

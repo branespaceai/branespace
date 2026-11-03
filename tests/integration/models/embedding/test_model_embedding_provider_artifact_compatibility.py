@@ -110,11 +110,13 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 app_home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
                 child=fresh_child,
+                _own_runtime=self.enterContext,
             )
             stale = bound_invocations._inspect_current_embedding_child(
                 app_home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
                 child=stale_child,
+                _own_runtime=self.enterContext,
             )
 
             self.assertIs(

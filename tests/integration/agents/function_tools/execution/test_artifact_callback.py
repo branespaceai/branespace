@@ -6,11 +6,14 @@ import base64
 import hashlib
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution import (
     artifact_callback,
 )
@@ -20,11 +23,15 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.contracts im
 from branespace.app.services.agents.runs.sequential.callbacks.model.ledger import (
     SequentialAgentModelFactLedgerAdapter,
 )
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
+    SequentialAgentMoveLifecycleOwner,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleUnavailable,
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.computer.resources.artifact_acquisition import (
     COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
@@ -35,10 +42,13 @@ from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.integration.agents.runs.sequential.execution import test_move_lifecycle
 from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
     _lifecycle_harness,
     _move_metadata,
 )
+from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 
 class _Operation:
@@ -83,6 +93,9 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        self.enterContext(
+            patch.object(test_move_lifecycle, "initialize_database", initialize_selected_core)
+        )
         self.h = self.enterContext(
             _lifecycle_harness(
                 Path(temporary.name), execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
@@ -116,13 +129,59 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
             worker_generation_id=str(uuid4()),
             execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
         )
-        self.ledger = SequentialAgentModelFactLedgerAdapter(
-            transactions=self.h.facts._transactions,
-            events=self.h.facts._events,
-            relation_writer=self.h.facts._branes,
-            relation_store=self.h.facts._relations,
+        history = sqlite_session(self.h.connection, self.h.facts._transactions).history.current()
+        provider = sqlite_storage_provider(
+            Path(temporary.name) / ".branespace", expected_history=history
+        )
+        self.active_sessions = 0
+
+        @contextmanager
+        def tracked_session(*, _phase=False, **values):
+            self.active_sessions += 1
+            try:
+                acquire = provider.phase_session if _phase else provider.session
+                with acquire(**values) as session:
+                    yield session
+            finally:
+                self.active_sessions -= 1
+
+        self.storage = RunStorage(
+            SimpleNamespace(
+                session=tracked_session,
+                phase_session=lambda **values: tracked_session(_phase=True, **values),
+            ),
+            history,
+        )
+        self.addCleanup(self.storage.close)
+
+        def admit(*, scope, role, callback_ordinal, storage_phase):
+            self.storage.require_phase(storage_phase, scope=scope)
+            if not self.h.session.current:
+                raise RuntimeError("fixture session is not current")
+            self.h.session.admissions.append((role, callback_ordinal))
+            return self.h.session.revision
+
+        self.h.owner = SequentialAgentMoveLifecycleOwner(
+            job=self.h.owner._job,
+            run=self.h.owner._run,
+            actor_id=self.h.owner._actor_id,
+            storage=self.storage,
+            session=SimpleNamespace(
+                require_callback_admission_in_current_transaction=admit,
+                callback_delivery_is_current=lambda storage_phase, **values: (
+                    self.h.session.callback_delivery_is_current(**values)
+                ),
+            ),
         )
         self.operation = _Operation()
+        acquire = self.operation.acquire
+
+        def dispatch(**values):
+            self.assertIsNone(self.storage._phase)
+            self.assertEqual(self.active_sessions, 0)
+            return acquire(**values)
+
+        self.operation.acquire = dispatch
         source = SimpleNamespace(
             binding_digest=metadata["role_binding_digest"],
             projection={
@@ -146,16 +205,18 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
             source=source,
             approvals=SimpleNamespace(
                 review_read=lambda **_: str(uuid4()),
-                consume_read=lambda scope, **_: self.ledger.require_active(scope),
+                consume_read=lambda scope, phase, **_: self.ledger(phase).require_active(scope),
                 review_disclosure=lambda _: self.fail("No disclosure review after lost delivery"),
             ),
             model=SimpleNamespace(
                 _ledger=self.ledger,
-                _transactions=self.h.facts._transactions,
-                _bound=SimpleNamespace(identity=identity, require_current=lambda scope: None),
+                _storage=self.storage,
+                _bound=SimpleNamespace(
+                    identity=identity, require_current=lambda phase: phase.require()
+                ),
             ),
             live=SimpleNamespace(
-                read_current_boundary=lambda scope, _: self.ledger.require_active(scope),
+                read_current_boundary=lambda scope, _, phase: phase.require(scope=scope),
                 require_callback_delegation_revision=lambda **_: 1,
                 _turn_cancellation_requested=lambda: False,
             ),
@@ -173,6 +234,21 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
             return self.facts
 
         self.enterContext(patch.object(artifact_callback, "ComputerArtifactFacts", capture))
+
+    def ledger(self, phase):
+        self.storage.require_phase(phase)
+        session = phase.session
+        return SequentialAgentModelFactLedgerAdapter(
+            transactions=session.transactions,
+            events=session.events,
+            relation_writer=BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            ),
+            relation_store=session.relations,
+        )
 
     def invoke(self):
         return self.callback.invoke({"schema_version": 1, "path": "/synthetic/fixture.txt"})
@@ -197,13 +273,13 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
         self.assertEqual(self.callback._facts, {})
 
     def test_missing_terminal_readback_keeps_quarantine_and_stops_without_retry(self):
-        get_relation = self.h.facts._relations.get_relation
+        get_relation = SQLiteRelationStore.get_relation
         with (
             patch.object(
-                self.h.facts._relations,
+                SQLiteRelationStore,
                 "get_relation",
-                side_effect=lambda key: (
-                    get_relation(key) if self.h.connection.in_transaction else None
+                new=lambda store, key: (
+                    get_relation(store, key) if self.storage._phase.scope is not None else None
                 ),
             ),
             self.assertRaises(SequentialMoveOutcomeUnknown),

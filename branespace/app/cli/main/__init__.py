@@ -37,8 +37,17 @@ from branespace.app.cli.commands.common import (
     web_shell,
 )
 from branespace.app.cli.main import backups, inspection, node, plugin_commands
-from branespace.app.cli.main.storage import conversation_storage, invocation_storage_arguments
-from branespace.app.cli.sequential import function_tool_presets, sequential_agent_runs
+from branespace.app.cli.main.storage import (
+    command_uses_conversation_storage,
+    command_uses_selected_storage,
+    conversation_storage,
+    dispatch_with_storage,
+    invocation_storage_arguments,
+)
+from branespace.app.cli.sequential import (
+    function_tool_presets,
+    sequential_agent_runs,
+)
 from branespace.app.runtime.inspection.environment import tls_trust_store_status
 from branespace.app.runtime.storage.selection import SelectedCoreStorage, select_core_storage
 from branespace.app.server.application.main import run_server
@@ -818,45 +827,33 @@ def run_serve(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     resolved_argv = tuple(sys.argv[1:] if argv is None else argv)
     args = parse_args(resolved_argv)
-    try:
-        if args.func is administration.run_plugins_activate:
-            return plugin_commands.activate_with_maintenance(args)
-        if getattr(args, "oauth_action", None) == "recover-tool-use":
-            from branespace.bootstrap.home.paths import resolve_home
-            from branespace.bootstrap.storage.runtime import personal_storage_runtime
-
-            selected_home = resolve_home(args.home)
-            with personal_storage_runtime(selected_home, require_existing=True):
-                selected_storage = select_core_storage(selected_home)
-            # Recovery later requires exclusive custody; release startup custody first.
-            return _dispatch(args, selected_storage=selected_storage)
-        if (
-            hasattr(args, "home")
-            and args.command
-            not in {"storage-maintain", "storage-provider", "managed-service", "backup"}
-            and not node.owns_native_runtime_admission(args)
-        ):
-            from branespace.bootstrap.home.paths import resolve_home
-            from branespace.bootstrap.storage.runtime import personal_storage_runtime
-
-            selected_home = resolve_home(args.home)
-            if selected_home.exists():
-                with personal_storage_runtime(selected_home):
-                    selected_storage = (
-                        None
-                        if args.command in {"init", "dev", "doctor"}
-                        else select_core_storage(selected_home)
-                    )
-                    return _dispatch(args, selected_storage=selected_storage)
-        return _dispatch(args, selected_storage=None)
-    except CoreStorageUnavailable as exc:
-        print(f"Branespace storage recovery required: {exc}", file=sys.stderr)
-        return 1
+    return dispatch_with_storage(
+        args,
+        dispatch=_dispatch,
+        selector=select_core_storage,
+        activation_handler=plugin_commands.activate_with_maintenance,
+    )
 
 
 def _dispatch(args: argparse.Namespace, *, selected_storage: SelectedCoreStorage | None) -> int:
     from . import conversation_commands
 
+    if command_uses_selected_storage(args.func):
+        return args.func(args, selected_storage=selected_storage)
+    if command_uses_conversation_storage(args.func):
+        return args.func(args, storage_provider=conversation_storage(selected_storage))
+    if args.func in (
+        agents.run_agent_runs_invoke,
+        agents.run_model_provider_options_list, agents.run_model_provider_account_catalog_list,
+    ):
+        return args.func(args, **invocation_storage_arguments(selected_storage))
+    if args.func in plugin_registries.STORAGE_COMMANDS:
+        provider = (
+            conversation_storage(None)
+            if selected_storage is None
+            else selected_storage.plugin_configuration_storage()
+        )
+        return args.func(args, storage_provider=provider)
     if args.func in conversation_commands.COMMANDS:
         return conversation_commands.dispatch(args, selected_storage=selected_storage)
     if args.func in plugin_commands.COMMANDS:

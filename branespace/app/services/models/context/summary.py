@@ -1,7 +1,9 @@
 """Separately authorized, journaled summary inference on the resolved model leaf."""
 
+from contextlib import ExitStack
 from dataclasses import asdict
 
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.capabilities.invocations.handler_selection import (
     selected_provider_handler,
 )
@@ -196,19 +198,25 @@ class BoundSummaryModel:
 
     def require_current(self):
         self._outer()
-        observed = _inspect_current_inference_child(
-            app_home=self.home, plugin_source_roots=self.roots, child=self.child
-        )
-        if (
-            observed.state is not _CurrentInferenceChildState.READY
-            or observed.runtime is not self.runtime
-            or _exact_grant_state(
-                app_home=self.home, child=self.child, runtime_snapshot=self.runtime
+        with ExitStack() as owned:
+            observed = _inspect_current_inference_child(
+                app_home=self.home,
+                plugin_source_roots=self.roots,
+                child=self.child,
+                _own_runtime=lambda runtime: owned.enter_context(
+                    runtime_result_scope(runtime, owned=True)
+                ),
             )
-            is not _CurrentInferenceChildState.READY
-        ):
-            raise ContextBudgetError("summary model authority changed")
-        return True
+            if (
+                observed.state is not _CurrentInferenceChildState.READY
+                or observed.runtime is not self.runtime
+                or _exact_grant_state(
+                    app_home=self.home, child=self.child, runtime_snapshot=self.runtime
+                )
+                is not _CurrentInferenceChildState.READY
+            ):
+                raise ContextBudgetError("summary model authority changed")
+            return True
 
     def invoke(self, payload, plan, require_plan_current, selected):
         if self.journal is None:

@@ -169,14 +169,9 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
                     self.subTest(home=home, roots=roots),
                     patch.object(
                         queries,
-                        "lifecycle_records_for_home",
-                        side_effect=AssertionError("host substitution reached lifecycle"),
-                    ) as lifecycle,
-                    patch.object(
-                        queries,
-                        "activation_statuses_for_home",
-                        side_effect=AssertionError("host substitution reached activation"),
-                    ) as activation,
+                        "configuration_facts_for_home",
+                        side_effect=AssertionError("host substitution reached configuration"),
+                    ) as configuration,
                     self.assertRaises(MemoryProviderDatabaseFacetUnavailable),
                 ):
                     queries._prepare_memory_profile_active_generation_pin_database(
@@ -195,8 +190,7 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
                         limits_digest=digest,
                         operation_nonce="61339dcf-5944-428d-88ba-39777613497e",
                     )
-                lifecycle.assert_not_called()
-                activation.assert_not_called()
+                configuration.assert_not_called()
 
     def test_selected_load_result_requires_the_exact_outer_sidecar_object(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

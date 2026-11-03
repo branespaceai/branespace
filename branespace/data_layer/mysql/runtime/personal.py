@@ -27,6 +27,7 @@ from branespace.data_layer.mysql.runtime.provider_selection import (
     require_selected_revision,
     require_session_admission,
 )
+from branespace.data_layer.mysql.transactions.connections import runtime_session
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.plugin_api.infrastructure.maintenance_v1 import (
@@ -56,9 +57,13 @@ def _require_personal_namespace(connection):
 
 
 class MySQLPersonalCoreStorageBootstrap:
-    def __init__(self, operator, runtime, *, expected_history=None):
+    def __init__(
+        self, operator, runtime, *, expected_history=None, expected_revision=None, resources=None
+    ):
         self._operator, self._runtime = operator, runtime
         self._history = expected_history
+        self._revision = expected_revision
+        self._resources = resources
 
     def _require_history(self, connection, transactions, identity):
         _require_history_admission(
@@ -86,25 +91,50 @@ class MySQLPersonalCoreStorageBootstrap:
         return applied
 
     def require_ready(self, identity):
-        MySQLCoreStorageBootstrap(self._runtime).require_ready(identity)
-        with open_connection(self._runtime) as connection:
-            transactions = MySQLUnitOfWork(connection, readonly=True)
-            with transactions.read_snapshot():
-                _require_personal_namespace(connection)
-                require_runtime_privileges(connection, self._runtime)
+        MySQLCoreStorageBootstrap(
+            self._runtime,
+            resources=self._resources,
+            expected_revision=self._revision,
+            expected_history=self._history,
+        ).require_ready(identity)
+        with (
+            runtime_session(
+                self._runtime,
+                resources=self._resources,
+                readonly=True,
+                expected_revision=self._revision,
+                expected_history=self._history,
+            ) as (
+                connection,
+                transactions,
+            ),
+            transactions.read_snapshot(),
+        ):
+            _require_personal_namespace(connection)
+            require_runtime_privileges(connection, self._runtime)
 
     def require_revision(self, revision):
-        with open_connection(self._runtime) as connection:
-            transactions = MySQLUnitOfWork(connection, readonly=True)
-            with transactions.read_snapshot():
-                _require_personal_namespace(connection)
-                require_session_admission(
-                    connection,
-                    expected_store_id=revision.identity.store_id,
-                    expected_revision=revision,
-                    expected_history=self._history,
-                    transactions=transactions,
-                )
+        with (
+            runtime_session(
+                self._runtime,
+                resources=self._resources,
+                readonly=True,
+                expected_revision=revision,
+                expected_history=self._history,
+            ) as (
+                connection,
+                transactions,
+            ),
+            transactions.read_snapshot(),
+        ):
+            _require_personal_namespace(connection)
+            require_session_admission(
+                connection,
+                expected_store_id=revision.identity.store_id,
+                expected_revision=revision,
+                expected_history=self._history,
+                transactions=transactions,
+            )
 
     def require_maintenance_target(self, identity):
         with open_connection(self._operator, maintenance=True) as connection:

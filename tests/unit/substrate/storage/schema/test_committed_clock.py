@@ -1,0 +1,223 @@
+"""Real SQLite all-table committed evidence, independent of local write counts."""
+
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
+from branespace.data_layer.sqlite.transactions.change_tracking import (
+    CLOCK_TABLE,
+    MAX_REVISION,
+    decode_revision,
+    revision_query_parts,
+    trigger_name,
+    trigger_sql,
+)
+from branespace.data_layer.transactions.query_parts import statement
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+class SQLiteCommittedClockTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = initialize_database(Path(self.directory))
+        self.writer = connect_existing_database(self.path, statement_cache=False)
+        self.reader = connect_existing_database(self.path, statement_cache=False)
+        self.addCleanup(self.reader.close)
+        self.addCleanup(self.writer.close)
+
+    def revision(self, connection=None):
+        sql, parameters = statement((revision_query_parts(),), dialect="sqlite", maximum_rows=1)
+        return decode_revision((connection or self.reader).execute(sql, parameters).fetchall())
+
+    def test_every_final_application_table_has_all_three_exact_triggers(self):
+        tables = {
+            row[0]
+            for row in self.reader.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        } - {CLOCK_TABLE}
+        triggers = {
+            row[0]: row[1]
+            for row in self.reader.execute(
+                "SELECT name,sql FROM sqlite_schema WHERE type='trigger'"
+            )
+        }
+        for table in tables:
+            for action in ("INSERT", "UPDATE", "DELETE"):
+                self.assertEqual(
+                    triggers.get(trigger_name(table, action)), trigger_sql(table, action)
+                )
+
+    def test_projection_only_update_delete_and_other_process_commit_advance(self):
+        before = self.revision()
+        self.writer.execute(
+            "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+        )
+        self.assertGreater(self.revision(), before)
+        before = self.revision()
+        self.writer.execute(
+            "INSERT INTO native_stat_metrics VALUES('fixture.clock','Clock','items','integer')"
+        )
+        self.writer.execute("DELETE FROM native_stat_metrics WHERE metric_id='fixture.clock'")
+        self.assertGreater(self.revision(), before)
+        before = self.revision()
+        code = (
+            "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); "
+            "c.execute(\"UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'\"); "
+            "c.commit(); c.close()"
+        )
+        subprocess.run([sys.executable, "-c", code, str(self.path)], check=True, timeout=10)
+        self.assertGreater(self.revision(), before)
+
+    def test_uncommitted_and_savepoint_rollback_do_not_publish_revision(self):
+        before = self.revision()
+        local = self.writer.total_changes
+        self.writer.execute("BEGIN IMMEDIATE")
+        self.writer.execute("SAVEPOINT fixture")
+        self.writer.execute(
+            "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+        )
+        self.assertGreater(self.revision(self.writer), before)
+        self.assertEqual(self.revision(), before)
+        self.writer.execute("ROLLBACK TO fixture")
+        self.assertEqual(self.revision(self.writer), before)
+        self.assertGreater(self.writer.total_changes, local)
+        self.writer.execute("COMMIT")
+        self.assertEqual(self.revision(), before)
+
+    def test_runtime_clock_tampering_and_missing_or_overflowed_clock_fail_closed(self):
+        self.writer.set_authorizer(runtime_authorizer)
+        for sql in (
+            f"UPDATE {CLOCK_TABLE} SET revision=0",
+            f"DELETE FROM {CLOCK_TABLE}",
+            f"INSERT OR REPLACE INTO {CLOCK_TABLE} VALUES(1,0)",
+        ):
+            with self.assertRaises(sqlite3.DatabaseError):
+                self.writer.execute(sql)
+        self.writer.execute(
+            "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+        )
+        self.writer.set_authorizer(None)
+        self.writer.execute(f"UPDATE {CLOCK_TABLE} SET revision=?", (MAX_REVISION,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.writer.execute(
+                "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+            )
+        self.assertEqual(self.revision(), MAX_REVISION)
+        self.writer.execute(f"DELETE FROM {CLOCK_TABLE}")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.writer.execute(
+                "UPDATE native_stat_metrics SET label=label WHERE metric_id='ai.tokens.input'"
+            )
+        with self.assertRaises(TransactionScopeError):
+            self.revision()
+
+    def test_generated_record_tables_include_clock_in_exact_manifest(self):
+        from branespace.data_layer.domain_record_fields.layout import compile_record_layout
+        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import (
+            record_schema_objects,
+        )
+        from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
+
+        layout = compile_record_layout(PLUGIN, record_declaration())
+        objects = record_schema_objects(layout, declarations=(layout,))
+        by_name = {item.name: item for item in objects}
+        for table in (layout.root.name + "_id", *(t.name for t in layout.tables)):
+            for action in ("INSERT", "UPDATE", "DELETE"):
+                item = by_name[trigger_name(table, action)]
+                self.assertEqual((item.kind, item.sql), ("trigger", trigger_sql(table, action)))
+                self.assertEqual(
+                    runtime_authorizer(
+                        sqlite3.SQLITE_UPDATE, CLOCK_TABLE, "revision", "main", item.name
+                    ),
+                    sqlite3.SQLITE_OK,
+                )
+
+    def test_pre_clock_dynamic_layout_refuses_migration_without_rewriting_receipts(self):
+        from branespace.data_layer.sqlite.database.manager import (
+            MigrationError,
+            load_migrations,
+            run_migrations,
+        )
+
+        migrations = tuple(load_migrations())
+        with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
+            connection.row_factory = sqlite3.Row
+            run_migrations(connection, migrations[:-1])
+            connection.execute("CREATE TABLE dr_fixture(canonical_receipt TEXT NOT NULL)")
+            connection.execute("INSERT INTO dr_fixture VALUES('original layout receipt')")
+            before = connection.execute(
+                "SELECT * FROM kernel_migrations ORDER BY version"
+            ).fetchall()
+            with self.assertRaisesRegex(MigrationError, "fresh_dynamic_layouts"):
+                run_migrations(connection, migrations)
+            self.assertEqual(
+                connection.execute("SELECT * FROM dr_fixture").fetchone()[0],
+                "original layout receipt",
+            )
+            self.assertEqual(
+                connection.execute("SELECT * FROM kernel_migrations ORDER BY version").fetchall(),
+                before,
+            )
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT name FROM sqlite_schema WHERE name=?", (CLOCK_TABLE,)
+                ).fetchone()
+            )
+
+    def test_record_preparation_failure_stays_nonready_until_verified_retry(self):
+        from unittest.mock import patch
+
+        from branespace.data_layer.sqlite.database.manager import database_path
+        from branespace.data_layer.sqlite.extensions.domain_records.preparation import SchemaJournal
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+        from tests.integration.domain_records.test_selected_records import SQLiteSelectedRecordTests
+
+        fixture = SQLiteSelectedRecordTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        with (
+            patch.object(SchemaJournal, "settle", side_effect=RuntimeError("fixture DDL outcome")),
+            self.assertRaisesRegex(RuntimeError, "fixture DDL outcome"),
+        ):
+            fixture.prepare()
+        with closing(connect_existing_database(database_path(fixture.home))) as connection:
+            before = connection.execute(
+                "SELECT revision,complete FROM core_schema_current"
+            ).fetchone()
+            self.assertEqual(before["complete"], 0)
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'dr_*' LIMIT 1"
+                ).fetchone()
+            )
+        with (
+            self.assertRaises(ConversationStorageError),
+            fixture.storage.runtime_session(readonly=True),
+        ):
+            self.fail("ordinary runtime admitted an incomplete profile")
+        fixture.prepare_record_schema()
+        with closing(connect_existing_database(database_path(fixture.home))) as connection:
+            after = connection.execute(
+                "SELECT revision,complete FROM core_schema_current"
+            ).fetchone()
+            self.assertEqual(after["complete"], 1)
+            self.assertGreater(after["revision"], before["revision"])
+            self.assertIsNotNone(
+                connection.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'dr_*' LIMIT 1"
+                ).fetchone()
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

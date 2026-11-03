@@ -78,10 +78,11 @@
 .onboarding__provider-table th:nth-child(3), .onboarding__provider-table td:nth-child(3) { text-align: center; }
 .onboarding__provider-table td:last-child { width: 2.5rem; }
 .onboarding__provider-table .onboarding__provider-options-cell { padding: 0 0.85rem 1rem; }
-.onboarding__provider-options { align-items: start; padding: 0.8rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); background: var(--br-inset); }
-.onboarding__provider-model { display: flex; gap: 0.5rem; align-items: flex-start; grid-column: 1 / -1; min-width: 0; }
-.onboarding__provider-model > button { margin-top: 1.7rem; flex-shrink: 0; }
-.onboarding__model-combobox { flex: 1; min-width: 0; }
+.onboarding__provider-options { padding: 0.8rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); background: var(--br-inset); }
+.onboarding__provider-model { grid-column: 1 / -1; min-width: 0; }
+.onboarding__model-combobox { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
+.onboarding__model-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.onboarding__model-actions > .system-action { margin-inline-start: auto; }
 .onboarding__model-label { display: flex; align-items: center; gap: 0.35rem; height: 1.4rem; margin-bottom: 0.3rem; }
 .onboarding__model-label .br-label { display: block; margin: 0; font-size: 0.7rem; white-space: nowrap; }
 
@@ -90,9 +91,11 @@
 .onboarding__model-popup .br-listbox { max-height: 16rem; overflow-y: auto; }
 .onboarding__model-empty { display: none; padding: 0.7rem; color: var(--br-text-muted); font-size: 0.75rem; }
 .onboarding__model-popup:has(.br-listbox:empty) .onboarding__model-empty { display: block; }
-.onboarding__provider-field { display: grid; gap: 0.3rem; }
+.onboarding__provider-field { display: grid; gap: 0.3rem; align-content: start; min-width: 0; }
 .onboarding__model-combobox .br-combobox[data-invalid] { border-color: var(--br-danger); }
-.onboarding__provider-field > .br-error { color: var(--br-danger); font-weight: 400; font-size: 0.68rem; }
+.onboarding__provider-field > .br-error, .onboarding__provider-issue { color: var(--br-danger); font-weight: 400; font-size: 0.68rem; }
+/* Detailed help and structured settings get a complete row, alongside the model picker. */
+.onboarding__provider-options > :is(.br-field:has(.schema-field__description), fieldset, .onboarding__provider-issue) { grid-column: 1 / -1; }
 .onboarding__row-chevron { display: flex; transform: rotate(-90deg); }
 .onboarding__row-chevron.is-expanded { transform: none; }
 
@@ -109,9 +112,12 @@
 .onboarding__fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem;
-  align-items: end;
+  gap: 1rem 0.85rem;
+  align-items: start;
 }
+
+.onboarding__fields > .br-field { gap: 0.3rem; }
+.onboarding__fields .br-label, .onboarding__provider-field > label { min-height: 1.4rem; margin: 0; font-size: 0.7rem; }
 
 .onboarding__fields label {
   display: grid;
@@ -387,8 +393,10 @@
   .onboarding__provider-table th, .onboarding__provider-table td { padding-inline: 0.5rem; }
   .onboarding__provider-table thead th { white-space: normal; }
   .onboarding__provider-table .onboarding__provider-options-cell { padding-inline: 0.5rem; }
-  .onboarding__provider-model { flex-direction: column; align-items: stretch; }
-  .onboarding__provider-model > button { margin-top: 0; align-self: flex-end; }
 }
 
 }
+
+.onboarding__runtime-setup { grid-column: 1 / -1; min-width: 0; }
+.onboarding__runtime-setup .br-accordion__content { display: grid; gap: var(--br-space-3); }
+.onboarding__runtime-setup p { margin: 0; overflow-wrap: anywhere; }

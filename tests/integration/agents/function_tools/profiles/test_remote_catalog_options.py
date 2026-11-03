@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetConflict,
+    FunctionToolPresetConnectionReviewRequired,
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
@@ -251,7 +252,7 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
         )
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("stale selection retried")),
-            self.assertRaises(FunctionToolPresetUnavailable),
+            self.assertRaises(FunctionToolPresetConnectionReviewRequired),
         ):
             self.service.create(
                 document=preset_fixture.FunctionToolPresetCommandTests.body(self),
@@ -276,12 +277,12 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
         with patch(
             "socket.getaddrinfo", side_effect=AssertionError("expired catalog rediscovered")
         ):
-            with self.assertRaises(FunctionToolPresetUnavailable):
+            with self.assertRaises(FunctionToolPresetConnectionReviewRequired):
                 self.options(observed.operation_id)
             selected = next(
                 item.binding_id for item in options.options if item.source_class == "remote_mcp"
             )
-            with self.assertRaises(FunctionToolPresetUnavailable):
+            with self.assertRaises(FunctionToolPresetConnectionReviewRequired):
                 self.service.create(
                     document=preset_fixture.FunctionToolPresetCommandTests.body(self),
                     tool_options_snapshot_id=options.tool_options_snapshot_id,

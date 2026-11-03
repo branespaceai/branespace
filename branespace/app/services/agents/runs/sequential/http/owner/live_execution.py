@@ -62,6 +62,9 @@ from branespace.app.services.agents.runs.sequential.http.commands.projections im
     project_sequential_http_cancellation_control_result,
     project_sequential_http_outcome_unknown,
 )
+from branespace.app.services.agents.runs.sequential.inspection.events import (
+    SelectedSequentialEventReader,
+)
 from branespace.app.services.agents.runs.sequential.inspection.selected import (
     SelectedSequentialInspectionReader,
 )
@@ -703,23 +706,24 @@ class ProductionSequentialHttpConsumedRunExecutor:
             live_control.publish(composite)
 
         try:
-            with self._storage_provider.session(readonly=True) as storage:
-                with storage.read_snapshot():
-                    history = storage.history.require_current(self._history)
-                operation_workspace = self._generated_artifact_handoff.expected_operation_workspace(
-                    invocation_id=identity.invocation_id,
-                )
-                execution = _execute_consumed_sequential_agent_run_foreground(
-                    live_custody=live_custody,
-                    computer_process_gates=self._computer_process_gates,
-                    event_reader=storage.events,
-                    cancellation_slot=cancellation_slot,
-                    approval_presenter_factory=approval_presenter_factory,
-                    live_control_ready=publish_live_control,
-                    activity_sink=exact_activity_sink,
-                    output_workspace=operation_workspace,
-                    model_input_capture=self._model_input_capture,
-                )
+            with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+                history = storage.history.require_current(self._history)
+            operation_workspace = self._generated_artifact_handoff.expected_operation_workspace(
+                invocation_id=identity.invocation_id,
+            )
+            execution = _execute_consumed_sequential_agent_run_foreground(
+                live_custody=live_custody,
+                computer_process_gates=self._computer_process_gates,
+                event_reader=SelectedSequentialEventReader(
+                    storage_provider=self._storage_provider, expected_history=history
+                ),
+                cancellation_slot=cancellation_slot,
+                approval_presenter_factory=approval_presenter_factory,
+                live_control_ready=publish_live_control,
+                activity_sink=exact_activity_sink,
+                output_workspace=operation_workspace,
+                model_input_capture=self._model_input_capture,
+            )
             if execution.job_id != identity.job_id or execution.run_id != identity.run_id:
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
             projected = project_sequential_execution_start_result(

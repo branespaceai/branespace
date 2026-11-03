@@ -313,7 +313,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             guard()
             maintenance.assert_called_once_with(
                 authority_scope=scope,
-                storage=resolver._storage.open.return_value.__enter__.return_value,
+                storage=resolver._storage.read.return_value.__enter__.return_value,
             )
             embedding.assert_called_once_with(
                 caller_plugin_id="example.vector",
@@ -383,8 +383,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
     def test_old_job_is_retired_before_requiring_new_target_maintenance_permission(self):
         planner = object.__new__(RelevanceHostProjectionPlanner)
         item = SimpleNamespace(source_plugin_id="example.records")
-        planner.source_catalogs = MagicMock(return_value=((item,), {}))
-        planner.prepare_authorization_route = MagicMock(
+        planner._prepare_record_authorization = MagicMock(
             return_value=SimpleNamespace(
                 maintenance_authority_scope=SimpleNamespace(digest=_digest("b")),
             )
@@ -484,7 +483,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             granted_at="2026-09-22T00:00:00Z",
         )
         storage = MagicMock()
-        reader = storage.open.return_value.__enter__.return_value.permission_record
+        reader = storage.read.return_value.__enter__.return_value.permission_record
         request = dict(
             storage=storage,
             caller_plugin_id=record.caller_plugin_id,
@@ -592,7 +591,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         resolver = object.__new__(_ProductionRelevanceResolver)
         resolver._app_home = Path("/tmp/production-relevance-cardinality-test")
         resolver._storage = MagicMock()
-        storage = resolver._storage.open.return_value.__enter__.return_value
+        storage = resolver._storage.read.return_value.__enter__.return_value
         store = storage.source.domain_records
         store.count_active_records_for_declarations.return_value = (3000,)
         item_bound = resolver._source_item_upper_bound(

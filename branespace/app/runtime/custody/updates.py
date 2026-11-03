@@ -340,7 +340,7 @@ class _WindowsPackagePreparation:
     def admit(self):
         """Admit the inspected storage only after the native parent publishes files."""
         from branespace.app.runtime.desktop.application import RELEASE_FILES
-        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.app.runtime.storage.selection import selected_core_binding
         from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
         from branespace.bootstrap.storage.maintenance import capture_settled_binding
         from branespace.bootstrap.storage.runtime import require_storage_maintenance
@@ -381,7 +381,7 @@ class _WindowsPackagePreparation:
                     )
                 if (
                     capture_settled_binding(home) != plan.storage_after
-                    or select_core_storage(home).binding != plan.storage_after
+                    or selected_core_binding(home) != plan.storage_after
                 ):
                     raise DesktopServiceError("storage_selection_changed")
             preparation.snapshot.require_current()

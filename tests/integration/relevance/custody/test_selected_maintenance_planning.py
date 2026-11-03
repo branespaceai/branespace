@@ -24,6 +24,7 @@ from branespace.app.services.relevance.maintenance.authorization_ceremony import
 from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjection,
     RelevanceHostProjectionMaintenanceUnavailable,
+    RelevanceHostProjectionRouteDrifted,
 )
 from branespace.app.services.relevance.maintenance.custody import RelevanceHostProjectionJobCustody
 from branespace.app.services.relevance.maintenance.planning import RelevanceHostProjectionPlanner
@@ -139,6 +140,98 @@ class SelectedMaintenancePlanningContract:
         self.assertGreater(self.preplans[-1]["source_coordinate"].corpus_revision, previous)
         disable_plugin(**self.arguments)
         self.assertEqual(self.planner.source_catalogs(), ((), {}))
+
+    def test_catalogs_share_activation_facts_and_match_independent_readers(self):
+        from branespace.app.services.extensions.domain_records.catalog import (
+            list_activated_domain_record_types,
+        )
+        from branespace.app.services.relevance.maintenance import planning
+        from branespace.app.services.relevance.sources.catalog import (
+            list_activated_relevance_sources,
+        )
+
+        self.prepare()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            arguments = dict(
+                app_home=self.home, plugin_source_roots=(self.root,), storage_session=session
+            )
+            expected_sources = list_activated_relevance_sources(**arguments)
+            expected_records = list_activated_domain_record_types(**arguments)
+        with patch.object(
+            planning,
+            "configuration_facts_for_session",
+            wraps=planning.configuration_facts_for_session,
+        ) as read:
+            sources, records = self.planner.source_catalogs()
+        self.assertEqual(sources, expected_sources)
+        self.assertEqual(
+            tuple(item for group in records.values() for item in group), expected_records
+        )
+        self.assertLessEqual(read.call_count, 1, "The two catalogs must not reload activation facts.")
+        disable_plugin(**self.arguments)
+        self.assertEqual(self.planner.source_catalogs(), ((), {}))
+
+    def test_record_preparation_closes_host_snapshot_before_provider_and_reads_fresh_next_time(
+        self,
+    ):
+        self.prepare()
+        record = SimpleNamespace(
+            authorization=SimpleNamespace(target_generation=SimpleNamespace(generation=1))
+        )
+        read = self.planner._read_storage
+        active = []
+
+        @contextmanager
+        def observed_read(**options):
+            with read(**options) as storage:
+                active.append(storage)
+                try:
+                    yield storage
+                finally:
+                    active.pop()
+
+        def provider(**values):
+            self.assertEqual(active, [], "Provider planning must not hold the host snapshot.")
+            self.preplans.append(values)
+            self.message(self.focus, text="Synthetic source change during provider planning")
+            raise PreplanReached
+
+        with (
+            patch.object(self.planner, "_read_storage", observed_read),
+            patch.object(self.planner, "_resolve_embedding_preplan", provider),
+        ):
+            for _ in range(2):
+                with self.assertRaises(PreplanReached):
+                    self.planner._prepare_record_authorization(
+                        record, source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID
+                    )
+        self.assertGreater(
+            self.preplans[1]["source_coordinate"].corpus_revision,
+            self.preplans[0]["source_coordinate"].corpus_revision,
+        )
+        disable_plugin(**self.arguments)
+        with self.assertRaises(RelevanceHostProjectionRouteDrifted):
+            self.planner._prepare_record_authorization(
+                record, source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID
+            )
+        self.assertEqual(len(self.preplans), 2)
+
+    def test_admission_callback_source_change_is_rejected_before_provider_planning(self):
+        self.prepare()
+        sources, records = self.planner.source_catalogs()
+        source = next(item for item in sources if item.source_plugin_id == MESSAGE_SOURCE_PLUGIN_ID)
+
+        def change_source(route, coordinate):
+            self.message(self.focus, text="Synthetic source change during route admission")
+
+        with self.assertRaises(RelevanceHostProjectionRouteDrifted):
+            self.planner.prepare_authorization_route(
+                source=source,
+                records=records.get(source.source_plugin_id, ()),
+                generation=None,
+                admit_route=change_source,
+            )
+        self.assertEqual(self.preplans, [])
 
     def test_history_mismatch_is_unavailable_before_provider_planning(self):
         self.prepare()
@@ -262,9 +355,9 @@ class SelectedMaintenancePlanningContract:
         barrier = Barrier(2, timeout=5)
         mutate = self.ceremony._mutate
 
-        def simultaneous(operation, *, failure):
+        def simultaneous(operation, **values):
             barrier.wait()
-            mutate(operation, failure=failure)
+            return mutate(operation, **values)
 
         with patch.object(self.ceremony, "_mutate", simultaneous), ThreadPoolExecutor(2) as pool:
             responses = tuple(pool.map(lambda _: self.request(active=True), range(2)))
@@ -291,6 +384,7 @@ class SelectedMaintenancePlanningContract:
             sealed_route=authorization.sealed_route,
             source_coordinate=authorization.source_coordinate,
             maintenance_authority_scope=scope,
+            embedding_preplan=authorization.embedding_preplan,
             provider_plan=SimpleNamespace(
                 ranking_descriptor=replace(
                     metadata(1).ranking_descriptor,
@@ -334,7 +428,7 @@ class SQLiteSelectedMaintenancePlanningTests(
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
 
 class PostgreSQLSelectedMaintenancePlanningTests(

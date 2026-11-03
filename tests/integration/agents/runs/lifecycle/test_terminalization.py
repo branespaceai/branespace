@@ -357,20 +357,20 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 grant_fixture_authority(app_home, source_root)
                 open_count = 0
 
-                original_select = terminalization.select_permission_storage
+                original_select = terminalization.permission_storage_scope
 
                 def fail_first_terminal_open(
-                    home, storage_provider=None, original_select=original_select
+                    home, storage_provider=None, original_select=original_select, **kwargs
                 ):
                     nonlocal open_count
                     open_count += 1
                     if open_count == 2:
                         raise RuntimeError("fault-injected pretransaction connection failure")
-                    return original_select(home, storage_provider)
+                    return original_select(home, storage_provider, **kwargs)
 
                 with patch.object(
                     terminalization,
-                    "select_permission_storage",
+                    "permission_storage_scope",
                     side_effect=fail_first_terminal_open,
                 ):
                     result = invoke_fixture(app_home, source_root)

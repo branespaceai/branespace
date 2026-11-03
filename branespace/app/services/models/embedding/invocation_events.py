@@ -35,9 +35,10 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     model_embedding_terminal_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.substrate.events import CanonicalEventAppend
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
-from .bound_storage import embedding_fact_storage
+from .bound_storage import embedding_storage_binding
 
 __all__ = (
     "MODEL_EMBEDDING_AUTHORITY_DENIED_REASON",
@@ -190,32 +191,17 @@ def _append_and_confirm_event(
     readback_error: str,
     runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event:
-    committed = False
+    provider, history = embedding_storage_binding(app_home, runtime_snapshot)
+    command = CanonicalEventAppend(history, event_type, actor_id, MODEL_EMBEDDING_EVENT_SOURCE, payload)
     try:
-        with embedding_fact_storage(app_home, runtime_snapshot) as (session, require_current):
-            with session.transaction() as scope:
-                require_current(scope)
-                written = session.events.append(
-                    event_type=event_type,
-                    actor_id=actor_id,
-                    source=MODEL_EMBEDDING_EVENT_SOURCE,
-                    payload=payload,
-                )
-                require_current(scope)
-            committed = True
-            with session.read_snapshot():
-                session.require_coherent_read()
-                require_current()
-                readback = session.events.get_event(written.id)
-                if readback != written:
-                    raise TransactionOutcomeUnknownError(readback_error)
-                return readback
-    except TransactionOutcomeUnknownError:
-        raise
-    except Exception as exc:
-        if committed:
-            raise TransactionOutcomeUnknownError(readback_error) from exc
-        raise
+        event = provider.append_canonical_event(command)
+        if type(event) is not Event or (
+            event.event_type, event.actor_id, event.source, event.payload
+        ) != (command.event_type, command.actor_id, command.source, command.payload):
+            raise TransactionOutcomeUnknownError("Embedding event command returned no exact result.")
+        return event
+    except TransactionOutcomeUnknownError as error:
+        raise TransactionOutcomeUnknownError(readback_error) from error
 
 
 def _started_payload(context: ModelEmbeddingInvocationEventContext):

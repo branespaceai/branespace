@@ -16,6 +16,7 @@ from branespace.app.services.memory.provider_databases.dtos import (
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
+    TransactionScopeError,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.integration.memory.provider_database.test_selected_corpus import MemoryCorpusContract
@@ -27,7 +28,14 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
     publish = MemoryCorpusContract.publish
 
     def controller(
-        self, facts, *, purpose="observe", pin=None, authority=lambda: None, provider=None
+        self,
+        facts,
+        *,
+        purpose="observe",
+        pin=None,
+        authority=lambda: None,
+        provider=None,
+        session_authority=None,
     ):
         owner, observation, _generation, _items = facts
         return SelectedMemoryCorpusController(
@@ -38,7 +46,100 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
             causal_exclusion_id=observation.causal_exclusion_id,
             observation=observation if purpose == "observe" else None,
             require_authority=authority,
+            require_session_authority=session_authority,
         )
+
+    def test_session_authority_uses_callback_transaction_and_retires_with_it(self):
+        facts, sessions, receipts = self.facts(), [], []
+
+        def authority(session):
+            session.require_coherent_read()
+            sessions.append(session)
+            receipts.append(
+                session.memory_corpus.read_receipt(
+                    owner=facts[0], observation_id=facts[1].observation_id
+                )
+            )
+
+        with self.controller(facts, session_authority=authority) as operation:
+            operation.provider_context.with_transaction(lambda view: view.reserve())
+        self.assertEqual(len(sessions), 1)
+        self.assertIsNone(receipts[0])
+        with self.assertRaises(TransactionScopeError):
+            sessions[0].require_coherent_read()
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.KNOWN_COMMITTED)
+
+    def test_generic_session_authority_keeps_full_outer_guard(self):
+        outside, inside = [], []
+
+        class GenericCheck:
+            def require_selected_provider(self, provider):
+                raise AssertionError("A generic callback cannot opt into the closed guard")
+
+            def __call__(self, session):
+                session.require_coherent_read()
+                inside.append(True)
+
+        with self.controller(
+            self.facts(), authority=lambda: outside.append(True), session_authority=GenericCheck()
+        ) as operation:
+            operation.provider_context.with_transaction(lambda view: view.reserve())
+        self.assertEqual((len(outside), len(inside)), (4, 1))
+
+    def test_session_authority_rejection_after_callback_rolls_back(self):
+        facts, calls, allowed = self.facts(), [], [True]
+
+        def authority(session):
+            session.require_coherent_read()
+            calls.append(True)
+
+        def fresh_authority():
+            if not allowed[0]:
+                raise PermissionError("synthetic current authority changed")
+
+        def work(view):
+            view.reserve()
+            allowed[0] = False
+
+        with (
+            self.controller(
+                facts, authority=fresh_authority, session_authority=authority
+            ) as operation,
+            self.assertRaises(MemoryCorpusUnavailable),
+        ):
+            operation.provider_context.with_transaction(work)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            operation.freeze_and_revoke().sessions[0].outcome, Outcome.KNOWN_ROLLED_BACK
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(
+                session.memory_corpus.read_receipt(
+                    owner=facts[0], observation_id=facts[1].observation_id
+                )
+            )
+
+    def test_session_authority_keeps_fresh_post_commit_rejection(self):
+        facts, outside, inside = self.facts(), [], []
+
+        def outside_authority():
+            outside.append(True)
+            if len(outside) == 4:
+                raise PermissionError("synthetic post-commit denial")
+
+        def inside_authority(session):
+            session.require_coherent_read()
+            inside.append(True)
+
+        with (
+            self.controller(
+                facts, authority=outside_authority, session_authority=inside_authority
+            ) as operation,
+            self.assertRaises(MemoryCorpusUnavailable),
+        ):
+            operation.provider_context.with_transaction(lambda view: view.reserve())
+        self.assertEqual((len(outside), len(inside)), (4, 1))
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.KNOWN_COMMITTED)
 
     def test_committed_state_reopens_without_sql_or_owner_selection(self):
         facts = self.facts()
@@ -534,3 +635,66 @@ class CorpusControllerTests(SQLiteVectorFixture, unittest.TestCase):
                     self.assertRaises(MemoryCorpusUnavailable),
                 ):
                     operation.provider_context.with_transaction(action)
+
+    def test_read_transport_release_failure_withholds_result(self):
+        self._release_failure('pin')
+
+    def test_committed_transport_release_failure_is_unknown_without_retry(self):
+        self._release_failure('observe')
+
+    def test_primary_interrupt_survives_release_interrupt_and_marks_unknown(self):
+        class Primary(BaseException):
+            pass
+        class Cleanup(BaseException):
+            pass
+        primary = Primary()
+        @contextmanager
+        def session(**kwargs):
+            with self.provider.session(**kwargs) as native:
+                yield native
+            raise Cleanup()
+        def work(view):
+            view.snapshot()
+            raise primary
+        with (
+            self.controller(self.facts(), provider=SimpleNamespace(session=session)) as operation,
+            self.assertRaises(Primary) as caught,
+        ):
+            operation.provider_context.with_transaction(work)
+        self.assertIs(caught.exception, primary)
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
+
+    def test_release_interrupt_is_preserved_and_commit_stays_unknown(self):
+        class Cleanup(BaseException):
+            pass
+        failure = Cleanup()
+        @contextmanager
+        def session(**kwargs):
+            with self.provider.session(**kwargs) as native:
+                yield native
+            raise failure
+        with (
+            self.controller(self.facts(), provider=SimpleNamespace(session=session)) as operation,
+            self.assertRaises(Cleanup) as caught,
+        ):
+            operation.provider_context.with_transaction(lambda view: view.reserve())
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)
+
+    def _release_failure(self, purpose):
+        called = []
+        @contextmanager
+        def session(**kwargs):
+            with self.provider.session(**kwargs) as native:
+                yield native
+            raise RuntimeError('synthetic native release acknowledgement failure')
+        def work(view):
+            called.append(True)
+            return view.reserve() if purpose == 'observe' else view.snapshot()
+        with (
+            self.controller(self.facts(), purpose=purpose, provider=SimpleNamespace(session=session)) as operation,
+            self.assertRaises(MemoryCorpusUnavailable),
+        ):
+            operation.provider_context.with_transaction(work)
+        self.assertEqual(called, [True])
+        self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.OUTCOME_UNKNOWN)

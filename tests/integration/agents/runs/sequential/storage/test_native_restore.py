@@ -1,6 +1,7 @@
 """Populated sequential metadata survives actual native same-deployment restore."""
 
 import tempfile
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +36,9 @@ class PostgreSQLSequentialRestoreTests(fixture.PostgreSQLRestoreFixture):
     def test_completed_lifecycle_prefix_and_delegation_roundtrip_without_new_work(self):
         history, namespace, departed, path, tools = self.prepare()
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        consent = consent_fixture._prepared_fixture(Path(directory))
+        consent = consent_fixture._prepared_fixture(
+            Path(directory), resources=self.enterContext(ExitStack())
+        )
         challenge = consent.prepared.challenge
         prepared = consent.prepared.token_custody.prepare_result
         provider = self.provider(history, operator=True)

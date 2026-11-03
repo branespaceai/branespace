@@ -16,6 +16,7 @@ from pathlib import Path
 from threading import RLock, get_ident
 from typing import NoReturn
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.memory.execution.callback_adr121 import (
     SequentialADR121MemoryRecallOwner,
 )
@@ -284,7 +285,8 @@ class SequentialBoundMemoryRunCustody:
         self,
         *,
         session: InitializedSequentialAgentSessionClaim,
-        event_reader: object,
+        event_reader: object = None,
+        storage: RunStorage | None = None,
         vault: object | None,
     ) -> _SequentialBoundMemoryRuntimeTransfer:
         """Bind the exact transferred pair to the one consumed Run."""
@@ -295,8 +297,14 @@ class SequentialBoundMemoryRunCustody:
                 or self._claimed
                 or self._revoked
                 or type(session) is not InitializedSequentialAgentSessionClaim
-                or not callable(getattr(event_reader, "get_event", None))
-                or not callable(getattr(event_reader, "list_events_by_type", None))
+                or (
+                    (
+                        not callable(getattr(event_reader, "get_event", None))
+                        or not callable(getattr(event_reader, "list_events_by_type", None))
+                    )
+                    if storage is None
+                    else type(storage) is not RunStorage or event_reader is not None
+                )
             ):
                 raise RuntimeError(_MEMORY_OWNER_UNAVAILABLE)
             challenge = self._consumed_claim.challenge
@@ -349,6 +357,7 @@ class SequentialBoundMemoryRunCustody:
                 command_origin=challenge.payload["command_origin"],
                 vault=vault,
                 event_reader=event_reader,
+                storage=storage,
                 revalidate=revalidate_memory,
                 pair_currentness=currentness,
             )
@@ -361,6 +370,7 @@ class SequentialBoundMemoryRunCustody:
                 command_origin=challenge.payload["command_origin"],
                 vault=vault,
                 event_reader=event_reader,
+                storage=storage,
                 original_input=self._envelope.request.text_inputs,
                 identity=SequentialMemoryObservationIdentity(
                     invocation_id=challenge.payload["invocation_id"],

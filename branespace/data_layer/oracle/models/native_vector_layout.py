@@ -18,9 +18,9 @@ from branespace.kernel.ports.relevance.native_vector_layouts import (
     supports_message_text_layout,
 )
 
-INDEX_KIND = "oracle.ivf.float32.cosine.v1"
-INDEX_RECIPE = {
-    "index_kind": INDEX_KIND,
+IVF_INDEX_KIND = "oracle.ivf.float32.cosine.v1"
+IVF_INDEX_RECIPE = {
+    "index_kind": IVF_INDEX_KIND,
     "representation": "float32",
     "metric": "cosine",
     "algorithm": "ivf",
@@ -29,9 +29,22 @@ INDEX_RECIPE = {
     "target_accuracy": 95,
     "layout_version": 1,
 }
+IVF_INDEX_DIGEST = "sha256:" + storage_payload_digest(IVF_INDEX_RECIPE)
+INDEX_KIND = "oracle.hnsw.float32.cosine.v1"
+INDEX_RECIPE = {
+    "index_kind": INDEX_KIND,
+    "representation": "float32",
+    "metric": "cosine",
+    "algorithm": "hnsw",
+    "neighbors": 16,
+    "ef_construction": 64,
+    "ef_search": 64,
+    "target_accuracy": 95,
+    "layout_version": 1,
+}
 INDEX_DIGEST = "sha256:" + storage_payload_digest(INDEX_RECIPE)
 INDEX_CAPABILITY = NativeVectorIndexCapability(
-    INDEX_KIND, INDEX_DIGEST, "ivf", "float32", "cosine", "unit_l2", 1, 8192
+    INDEX_KIND, INDEX_DIGEST, "hnsw", "float32", "cosine", "unit_l2", 1, 8192
 )
 
 
@@ -82,7 +95,7 @@ def require_job(request, record, *, allow_finalize=False):
         raise NativeVectorLayoutUnavailable("Native vector preparation differs from its Job.")
 
 
-def request_facts(request, revision, history, runtime_user):
+def request_facts(request, revision, history, runtime_user, *, scope_digest, slot):
     # Acquisition changes are checked live, not used to give an old intent a
     # different identity when a replacement maintenance owner reconciles it.
     return {
@@ -93,19 +106,31 @@ def request_facts(request, revision, history, runtime_user):
         "history": history.to_payload(),
         "runtime_user": runtime_user,
         "index_recipe": INDEX_RECIPE,
+        "scope_digest": scope_digest,
+        "slot": slot,
     }
 
 
-def create_layout_sql(request):
+def create_layout_sql(request, *, scope_digest):
+    if (
+        type(scope_digest) is not str
+        or len(scope_digest) != 71
+        or not scope_digest.startswith("sha256:")
+        or any(char not in "0123456789abcdef" for char in scope_digest[7:])
+    ):
+        raise NativeVectorLayoutUnavailable("Native serving scope is invalid.")
     table = layout_name(request.job_id)
     return (
         f'CREATE TABLE "{table}" ('
-        f'job_id VARCHAR2(36 CHAR) CONSTRAINT "{table}_J" NOT NULL, '
+        f'scope_digest VARCHAR2(71 CHAR) CONSTRAINT "{table}_S" NOT NULL, '
         f'message_id VARCHAR2(36 CHAR) CONSTRAINT "{table}_M" NOT NULL, '
+        f'artifact_digest VARCHAR2(71 CHAR) CONSTRAINT "{table}_A" NOT NULL, '
         f"vector_data VECTOR({request.vector_space.dimensions}, FLOAT32, DENSE) "
         f'CONSTRAINT "{table}_V" NOT NULL, '
-        f'CONSTRAINT "{table}_P" PRIMARY KEY(job_id,message_id), '
-        f"CONSTRAINT \"{table}_S\" CHECK(job_id='{request.job_id}'), "
-        f'CONSTRAINT "{table}_F" FOREIGN KEY(job_id,message_id) '
-        "REFERENCES relevance_message_vectors(job_id,message_id) ON DELETE CASCADE)"
+        f'CONSTRAINT "{table}_P" PRIMARY KEY(scope_digest,message_id), '
+        f"CONSTRAINT \"{table}_C\" CHECK(scope_digest='{scope_digest}'), "
+        f'CONSTRAINT "{table}_F" FOREIGN KEY(artifact_digest,message_id) '
+        "REFERENCES relevance_vector_payloads(artifact_digest,version_id) ON DELETE CASCADE, "
+        f'CONSTRAINT "{table}_G" FOREIGN KEY(artifact_digest,scope_digest) '
+        "REFERENCES relevance_vector_artifacts(artifact_digest,scope_digest))"
     )

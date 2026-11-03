@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from threading import RLock, get_ident
 from typing import Any, Protocol
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveCallbackResult,
     SequentialMoveEffect,
@@ -86,6 +88,14 @@ class SequentialNativeToolCallbackUnavailable(RuntimeError):
         projected = "unavailable" if reason_code == "request_invalid" else reason_code
         self.reason_code = projected if projected in _CALLBACK_FAILURE_REASONS else "unavailable"
         super().__init__("sequential native-tool callback is unavailable.")
+
+
+def _require_ledger_ownership(storage, ledger, ledger_for_phase):
+    if storage is None:
+        if ledger is None or ledger_for_phase is not None:
+            raise TypeError("Legacy native-tool callback requires its explicit ledger.")
+    elif type(storage) is not RunStorage or ledger is not None or not callable(ledger_for_phase):
+        raise TypeError("Native-tool callback requires its logical storage and phase ledger.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -201,6 +211,7 @@ class SequentialNativeToolSessionCustody(Protocol):
         delegation_scope_digest: str,
         binding_digest: str,
         worker_generation_id: str,
+        storage_phase=None,
     ) -> int: ...
 
     def native_tool_effect_currentness(
@@ -234,8 +245,10 @@ class SequentialNativeToolMoveFacts:
         "_display_name",
         "_identity",
         "_ledger",
+        "_ledger_for_phase",
         "_prompt_or_query",
         "_session",
+        "_storage",
     )
 
     def __init__(
@@ -243,11 +256,15 @@ class SequentialNativeToolMoveFacts:
         *,
         identity: SequentialNativeToolCallbackIdentity,
         session: SequentialNativeToolSessionCustody,
-        ledger: SequentialNativeToolFactLedger,
+        ledger: SequentialNativeToolFactLedger | None = None,
+        storage: RunStorage | None = None,
+        ledger_for_phase=None,
         custody: SequentialNativeToolEffectCustody,
         prompt_or_query: str,
         display_name: str | None,
     ) -> None:
+        _require_ledger_ownership(storage, ledger, ledger_for_phase)
+        self._storage, self._ledger_for_phase = storage, ledger_for_phase
         self._identity = identity
         self._session = session
         self._ledger = ledger
@@ -256,6 +273,14 @@ class SequentialNativeToolMoveFacts:
         self._display_name = display_name
         self._captured_intent: Event | None = None
         self._captured_terminal: tuple[Event, Relation | None] | None = None
+
+    def _phase_ledger(self, storage_phase, *, scope=None):
+        if self._storage is None:
+            if storage_phase is not None:
+                raise ValueError("Legacy native-tool facts cannot receive a Run storage phase.")
+            return self._ledger
+        self._storage.require_phase(storage_phase, scope=scope)
+        return self._ledger_for_phase(storage_phase)
 
     def append_image_generation_intent_in_current_transaction(self, **values: Any):
         return self._append_intent(role=SequentialMoveRole.IMAGE_GENERATION, **values)
@@ -281,6 +306,24 @@ class SequentialNativeToolMoveFacts:
     def require_web_search_terminal_readback(self, **values: Any) -> None:
         self._require_terminal(role=SequentialMoveRole.WEB_SEARCH, **values)
 
+    def prepare_start_command(self, *, history, job, run, prefix, actor_id, move_metadata):
+        from branespace.kernel.ports.tools.native_start import FunctionToolNativeStartCommand
+
+        return FunctionToolNativeStartCommand(
+            history=history, job=job, run=run, prefix=prefix, actor_id=actor_id,
+            move_metadata=move_metadata,
+            intent_fields=_native_tool_intent_fields(self._identity, self._custody.prepared),
+        )
+
+    def accept_started_intent(self, result, *, role, callback_ordinal):
+        self._require_running_move(result.move, role=role, callback_ordinal=callback_ordinal)
+        if result.intent.payload != native_tool_intent_payload(
+            self._identity, prepared=self._custody.prepared, move=result.move,
+        ):
+            raise SequentialMoveOutcomeUnknown("native-tool T1 result is uncertain.")
+        self._captured_intent = result.intent
+        return SequentialMoveIntentEvidence(role=role, intent_event_id=result.intent.id)
+
     def _append_intent(
         self,
         *,
@@ -288,10 +331,12 @@ class SequentialNativeToolMoveFacts:
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
+        storage_phase=None,
     ) -> SequentialMoveIntentEvidence:
-        self._ledger.require_active(scope)
+        ledger = self._phase_ledger(storage_phase, scope=scope)
+        ledger.require_active(scope)
         self._require_running_move(move, role=role, callback_ordinal=callback_ordinal)
-        intent = self._ledger.append(
+        intent = ledger.append(
             event_type=SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
             actor_id=self._identity.agent_provider_plugin_id,
             source=SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
@@ -310,9 +355,11 @@ class SequentialNativeToolMoveFacts:
         role: SequentialMoveRole,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
+        storage_phase=None,
     ) -> None:
+        ledger = self._phase_ledger(storage_phase)
         intent = self._captured_intent
-        matching = self._ledger.list_events_by_type(
+        matching = ledger.list_events_by_type(
             event_types=(SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,), limit=2, move_id=move.id
         )
         if (
@@ -320,7 +367,7 @@ class SequentialNativeToolMoveFacts:
             or evidence.role is not role
             or evidence.intent_event_id != intent.id
             or evidence.supporting_event_ids
-            or self._ledger.get_event(intent.id) != intent
+            or ledger.get_event(intent.id) != intent
             or matching != (intent,)
             or intent.payload
             != native_tool_intent_payload(
@@ -453,8 +500,10 @@ class SequentialNativeToolMoveFacts:
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
+        storage_phase=None,
     ) -> SequentialMoveTerminalEvidence:
-        self._ledger.require_active(scope)
+        ledger = self._phase_ledger(storage_phase, scope=scope)
+        ledger.require_active(scope)
         known = effect.value
         if (
             type(known) is not KnownNativeToolEffect
@@ -464,7 +513,7 @@ class SequentialNativeToolMoveFacts:
             or intent.intent_event_id != self._captured_intent.id
         ):
             raise ValueError("native-tool terminal effect is invalid.")
-        trace = self._ledger.append(
+        trace = ledger.append(
             event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
             actor_id=self._identity.agent_provider_plugin_id,
             source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
@@ -477,7 +526,7 @@ class SequentialNativeToolMoveFacts:
         )
         relation = None
         if effect.terminal_state is MoveState.COMPLETED:
-            relation = self._ledger.create_relation_in_current_transaction(
+            relation = ledger.create_relation_in_current_transaction(
                 scope=scope,
                 relation_type=SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
                 participants=sequential_native_tool_relation_participants(
@@ -502,12 +551,14 @@ class SequentialNativeToolMoveFacts:
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
+        storage_phase=None,
     ) -> None:
+        ledger = self._phase_ledger(storage_phase)
         captured = self._captured_terminal
         if captured is None:
             raise SequentialMoveOutcomeUnknown("native-tool T2 readback is uncertain.")
         trace, relation = captured
-        matching = self._ledger.list_events_by_type(
+        matching = ledger.list_events_by_type(
             event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
             limit=2,
             invocation_id=move.id,
@@ -520,7 +571,7 @@ class SequentialNativeToolMoveFacts:
             or terminal.role is not role
             or terminal.terminal_event_ids != (trace.id,)
             or terminal.relation_id != expected_relation
-            or self._ledger.get_event(trace.id) != trace
+            or ledger.get_event(trace.id) != trace
             or matching != (trace,)
             or parse_capability_invocation_trace_payload_union(trace.payload) != trace.payload
             or trace.payload
@@ -533,7 +584,7 @@ class SequentialNativeToolMoveFacts:
         ):
             raise SequentialMoveOutcomeUnknown("native-tool T2 trace readback is uncertain.")
         if relation is not None and (
-            self._ledger.get_relation(relation.id) != relation
+            ledger.get_relation(relation.id) != relation
             or relation.relation_type != SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE
             or relation.participants
             != sequential_native_tool_relation_participants(
@@ -574,11 +625,13 @@ class _SequentialNativeToolCallback:
         "_identity",
         "_in_flight",
         "_ledger",
+        "_ledger_for_phase",
         "_lifecycle",
         "_lock",
         "_owner_thread_id",
         "_poisoned",
         "_session",
+        "_storage",
         "_terminal_move",
     )
 
@@ -587,10 +640,14 @@ class _SequentialNativeToolCallback:
         *,
         identity: SequentialNativeToolCallbackIdentity,
         session: SequentialNativeToolSessionCustody,
-        ledger: SequentialNativeToolFactLedger,
+        ledger: SequentialNativeToolFactLedger | None = None,
+        storage: RunStorage | None = None,
+        ledger_for_phase=None,
         lifecycle: SequentialNativeToolMoveLifecycle,
         custody: SequentialNativeToolEffectCustody,
     ) -> None:
+        _require_ledger_ownership(storage, ledger, ledger_for_phase)
+        self._storage, self._ledger_for_phase = storage, ledger_for_phase
         expected_capability = {
             SequentialMoveRole.IMAGE_GENERATION: IMAGE_GENERATE_CAPABILITY_NAME,
             SequentialMoveRole.WEB_SEARCH: WEB_SEARCH_CAPABILITY_NAME,
@@ -623,13 +680,18 @@ class _SequentialNativeToolCallback:
                 raise SequentialNativeToolCallbackUnavailable("unavailable")
             self._in_flight = True
         try:
-            revision = self._session.require_callback_delegation_revision(
-                run_id=self._identity.run_id,
-                delegation_id=self._identity.delegation_id,
-                delegation_scope_digest=self._identity.delegation_scope_digest,
-                binding_digest=self._identity.binding_digest,
-                worker_generation_id=self._identity.worker_generation_id,
-            )
+            with (
+                nullcontext(None) if self._storage is None
+                else self._storage.read("native.callback.delegation")
+            ) as phase:
+                revision = self._session.require_callback_delegation_revision(
+                    run_id=self._identity.run_id,
+                    delegation_id=self._identity.delegation_id,
+                    delegation_scope_digest=self._identity.delegation_scope_digest,
+                    binding_digest=self._identity.binding_digest,
+                    worker_generation_id=self._identity.worker_generation_id,
+                    **({} if phase is None else {"storage_phase": phase}),
+                )
             identity = replace(
                 self._identity,
                 delegation_revision_at_admission=revision,
@@ -638,6 +700,8 @@ class _SequentialNativeToolCallback:
                 identity=identity,
                 session=self._session,
                 ledger=self._ledger,
+                storage=self._storage,
+                ledger_for_phase=self._ledger_for_phase,
                 custody=self._custody,
                 prompt_or_query=prompt_or_query,
                 display_name=display_name,
@@ -778,32 +842,34 @@ def native_tool_intent_payload(
     prepared: PreparedSequentialNativeTool,
     move: Move,
 ) -> Mapping[str, Any]:
-    binding = prepared.binding
-    return sequential_native_tool_intent_payload(
-        {
-            "schema_id": "agent.run.sequential.native_tool_intent.v1",
-            "schema_version": 1,
-            "invocation_id": identity.invocation_id,
-            "job_id": identity.job_id,
-            "run_id": identity.run_id,
-            "move_id": move.id,
-            "move_role": identity.role.value,
-            "capability_name": binding.payload["capability_name"],
-            "agent_provider_id": identity.agent_provider_id,
-            "agent_provider_plugin_id": identity.agent_provider_plugin_id,
-            "provider_id": binding.payload["provider_id"],
-            "provider_plugin_id": binding.payload["provider_plugin_id"],
-            "model_id": binding.payload["model_id"],
-            "execution_profile": identity.execution_profile,
-            "binding_digest": identity.binding_digest,
-            "role_binding_digest": binding.digest,
-            "authority_scope_schema_id": binding.payload["authority_scope_schema_id"],
-            "authority_scope_digest": binding.payload["authority_scope_digest"],
-            "payload_persisted": False,
-            "response_data_persisted": False,
-        }
-    )
+    return sequential_native_tool_intent_payload({
+        **_native_tool_intent_fields(identity, prepared), "move_id": move.id,
+    })
 
+
+def _native_tool_intent_fields(identity, prepared):
+    binding = prepared.binding
+    return {
+        "schema_id": "agent.run.sequential.native_tool_intent.v1",
+        "schema_version": 1,
+        "invocation_id": identity.invocation_id,
+        "job_id": identity.job_id,
+        "run_id": identity.run_id,
+        "move_role": identity.role.value,
+        "capability_name": binding.payload["capability_name"],
+        "agent_provider_id": identity.agent_provider_id,
+        "agent_provider_plugin_id": identity.agent_provider_plugin_id,
+        "provider_id": binding.payload["provider_id"],
+        "provider_plugin_id": binding.payload["provider_plugin_id"],
+        "model_id": binding.payload["model_id"],
+        "execution_profile": identity.execution_profile,
+        "binding_digest": identity.binding_digest,
+        "role_binding_digest": binding.digest,
+        "authority_scope_schema_id": binding.payload["authority_scope_schema_id"],
+        "authority_scope_digest": binding.payload["authority_scope_digest"],
+        "payload_persisted": False,
+        "response_data_persisted": False,
+    }
 
 def _trace_payload(
     *,

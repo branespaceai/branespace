@@ -4,7 +4,11 @@ import json
 from contextlib import closing, contextmanager
 from datetime import date, timedelta
 
-from branespace.data_layer.oracle.database.connection import OracleDestination, open_connection
+from branespace.data_layer.oracle.database.connection import (
+    OracleCleanupReceipt,
+    OracleDestination,
+    open_connection,
+)
 from branespace.data_layer.oracle.database.migrations import require_migration_history
 from branespace.data_layer.oracle.database.statements import (
     execute as native_execute,
@@ -56,6 +60,7 @@ class OracleNativeStatsRepository:
         expected_identity: CoreStoreIdentity,
         expected_revision: CoreStorageRevision | None = None,
         expected_history: CoreHistoryAdmission | None = None,
+        connection_owner=None,
     ) -> None:
         if (
             type(destination) is not OracleDestination
@@ -70,6 +75,7 @@ class OracleNativeStatsRepository:
         ):
             raise CoreStorageUnavailable("Native statistics storage binding is invalid.")
         self._destination = destination
+        self._connection_owner = connection_owner
         self._identity = expected_identity
         self._revision = expected_revision
         self._history = expected_history
@@ -95,16 +101,33 @@ class OracleNativeStatsRepository:
 
     @contextmanager
     def _read(self):
-        with open_connection(self._destination) as connection:
+        cleanup = OracleCleanupReceipt()
+        with open_connection(
+            self._destination,
+            connection_owner=self._connection_owner,
+            expected_revision=self._revision,
+            expected_history=self._history,
+            cleanup_receipt=cleanup,
+            readonly=True,
+        ) as connection:
             transactions = OracleUnitOfWork(connection, readonly=True)
+            cleanup.transactions = transactions
             with transactions.read_snapshot():
                 self._require_identity(connection, transactions=transactions)
                 yield connection
 
     @contextmanager
     def _write(self):
-        with open_connection(self._destination) as connection:
+        cleanup = OracleCleanupReceipt()
+        with open_connection(
+            self._destination,
+            connection_owner=self._connection_owner,
+            expected_revision=self._revision,
+            expected_history=self._history,
+            cleanup_receipt=cleanup,
+        ) as connection:
             transactions = OracleUnitOfWork(connection)
+            cleanup.transactions = transactions
             with transactions.transaction(defer_unstarted=True) as scope:
                 self._require_identity(connection, transactions=transactions, scope=scope)
                 yield (connection, OracleEventStore(connection, transactions))

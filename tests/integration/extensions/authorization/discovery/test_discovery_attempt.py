@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import socket as network_socket
 import sqlite3
 import time
 import unittest
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
@@ -21,7 +23,7 @@ from branespace.app.services.governance.authorizations.ceremony.review import (
 )
 from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
 from branespace.app.services.governance.connections import update_connection
-from branespace.data_layer.authorization_journal.metadata_effects import (
+from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
@@ -36,9 +38,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthPublicMetadataDocument,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
-from tests.integration.extensions.authorization.registration.test_registration_journal import (
-    _LostCommitConnection,
-)
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
@@ -93,8 +92,13 @@ class OAuthDiscoveryScenario:
     selection_patch = staticmethod(source_fixture.OAuthDiscoverySourceTests.selection_patch)
 
     def open_attempt(self, source, *, replace_existing=False):
+        runtime = self.commands._mounted.loading_result_for_host(
+            app_home=self.home, source_roots=self.roots
+        )
         return discovery.open_oauth_metadata_discovery(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=sqlite_storage_provider(
+                self.home, expected_history=runtime._publication_metadata.history
+            ),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -138,6 +142,43 @@ class OAuthDiscoveryScenario:
                 "connection.authorization.oauth.authorization_code_pkce.v1",
             )
 
+    def assert_durable_current(self, current, *, history=None):
+        """Compare bounded command facts with independently audited history."""
+        history = self.inspect() if history is None else history
+        for field in (
+            "authorization_id",
+            "lifecycle",
+            "lease",
+            "binding",
+            "pointer",
+            "binding_revision",
+            "pointer_revision",
+            "disconnect_requested",
+        ):
+            self.assertEqual(getattr(current, field), getattr(history, field), field)
+        for field in (
+            "operations",
+            "approvals",
+            "effects",
+            "custody",
+            "callbacks",
+            "validations",
+            "quarantines",
+            "disconnects",
+        ):
+            for item in getattr(current, field):
+                self.assertIn(item, getattr(history, field), field)
+        self.assertEqual(
+            current.initial_operation_id, history.operations[0].record.payload["operation_id"]
+        )
+        self.assertEqual(
+            current.latest_operation_id, history.operations[-1].record.payload["operation_id"]
+        )
+        self.assertEqual(
+            current.maximum_generation,
+            max((item.record["generation"] for item in history.custody), default=0),
+        )
+
     def documents(self):
         return (
             {
@@ -176,7 +217,12 @@ class OAuthDiscoveryScenario:
 
         with (
             patch.object(_ProbeTransport, "probe_once", probe),
-            patch("socket.getaddrinfo", side_effect=public_dns),
+            # Keep the native storage driver's DNS real. Only OAuth's public
+            # HTTPS transport belongs to this simulated network.
+            patch(
+                "branespace.app.runtime.oauth.metadata_http.socket",
+                SimpleNamespace(**(vars(network_socket) | {"getaddrinfo": public_dns})),
+            ),
             patch.object(OAuthMetadataHttpTransport, "_open_connection", side_effect=connect),
         ):
             yield
@@ -231,12 +277,14 @@ class OAuthDiscoveryScenario:
                 callback_uri=params["redirect_uri"][0],
             )
             result = token_attempt.exchange_authorization_code(attempt, validated)
-        self.assertEqual(self.inspect(), result)
+        self.assert_durable_current(result)
         self.assertEqual(len(self.sockets), 3)
         self.assertEqual(len(self.sockets[-1][1].sent), 1)
         return result, vault
 
     def assert_lost_commit(self, stage):
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
         source, *_ = self.selected()
         owner = (
             SQLiteAuthorizationCeremonyStore
@@ -244,26 +292,28 @@ class OAuthDiscoveryScenario:
             else AuthorizationMetadataEffectStore
         )
         original = getattr(owner, stage)
+        commit = SQLiteUnitOfWork._execute_owned_transaction
+        lost_manager = None
 
         def lose(store, **kwargs):
+            nonlocal lost_manager
             result = original(store, **kwargs)
-            db = store._db if stage == "consume" else store._journal._db
-            db.lose_commit = True
+            journal = store if stage == "consume" else store._journal
+            lost_manager = journal._transactions
             return result
 
-        def connect(path, **kwargs):
-            db = sqlite3.connect(path, isolation_level=None, factory=_LostCommitConnection)
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys = ON")
-            return db
+        def lose_acknowledgement(manager, statement):
+            nonlocal lost_manager
+            result = commit(manager, statement)
+            if manager is lost_manager and statement == "COMMIT":
+                lost_manager = None
+                raise sqlite3.OperationalError("synthetic_commit_acknowledgement_lost")
+            return result
 
         with (
             self.presenter(),
             self.network(),
-            patch(
-                "branespace.data_layer.sqlite.database.manager.connect_existing_database",
-                side_effect=connect,
-            ),
+            patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", lose_acknowledgement),
             patch.object(owner, stage, lose),
             self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown) as caught,
             self.open_attempt(source) as attempt,
@@ -386,8 +436,10 @@ class OAuthDiscoveryScenario:
                 operation_id=operation_id,
             )
             self.assertEqual(result.lifecycle.state, "ready")
-            self.assertEqual(result.validations, interrupted.validations)
-            self.assertEqual(result.effects, interrupted.effects)
+            audited = self.inspect()
+            self.assertEqual(audited.validations, interrupted.validations)
+            self.assertEqual(audited.effects, interrupted.effects)
+            self.assert_durable_current(result, history=audited)
             self.assertEqual(len(vault.values), 2 if replace_existing else 1)
             with patch.object(
                 OAuthCredentialVault,
@@ -402,7 +454,8 @@ class OAuthDiscoveryScenario:
                     core_port=8765,
                     operation_id=operation_id,
                 )
-            self.assertEqual(again, result)
+            self.assertEqual(again, audited)
+            self.assert_durable_current(result, history=again)
 
 
 class OAuthDiscoveryAttemptTests(OAuthDiscoveryScenario, unittest.TestCase):

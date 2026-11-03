@@ -75,6 +75,37 @@ class MemoryRebuildContract:
                 )
             )
 
+    def test_rebuild_page_reads_and_publication_batches_do_not_grow_per_candidate(self):
+        observed = []
+        for count in (1, 8, 32):
+            facts, state = self.setup_build(count=min(count, 8))
+            owner, _, source, _ = facts
+            for _ in range(max(0, count // 8 - 1)):
+                self.publish(
+                    self.facts(owner=owner, generation=source, count=8),
+                    expected_pin=source.generation_pin,
+                )
+            page = self.call("read_rebuild_page", owner, expected=state, limit=32)
+            self.assertEqual(len(page), count)
+            vectors = tuple(struct.pack("<4f", 0, 1, 0, 0) for _ in page)
+            with self.provider.session() as session, session.transaction() as scope:
+                store = session.memory_corpus
+                with (
+                    patch.object(store, "_row", wraps=store._row) as one,
+                    patch.object(store, "_rows", wraps=store._rows) as many,
+                    patch.object(store, "_many", wraps=store._many) as writes,
+                ):
+                    advanced = store.commit_rebuild_page(
+                        owner=owner, expected=state, page=page, vectors=vectors, scope=scope
+                    )
+                observed.append((one.call_count, many.call_count))
+                self.assertEqual(writes.call_count, 1)
+                self.assertEqual(advanced.cursor, page[-1].cursor)
+            ready = self.call("ready_rebuild", owner, expected=advanced)
+            self.assertEqual(ready.state, "ready")
+            self.assertEqual(ready.checkpoint_sequence, page[-1].mutation_sequence)
+        self.assertEqual(len(set(observed)), 1, observed)
+
     def test_reopen_resume_keeps_source_readable_until_atomic_promotion(self):
         facts, state = self.setup_build()
         owner, observation, source, _ = facts

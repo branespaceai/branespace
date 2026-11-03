@@ -6,7 +6,7 @@ from uuid import UUID, uuid5
 
 from branespace.data_layer.mysql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.mysql.agents.routing.attempts import MySQLRoutingAttemptStore
-from branespace.data_layer.mysql.database.event_queries import identity_key, identity_match
+from branespace.data_layer.mysql.database.event_queries import identity_match
 from branespace.data_layer.mysql.database.records import insert, project
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import (
@@ -93,6 +93,22 @@ class MySQLScheduleStore:
         ):
             raise ScheduleConflict("Schedule canonical authority is invalid.")
         return event
+
+    def read_claim_facts(self, request, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_reads import read_claim
+
+        return read_claim(self, request, scope=scope, engine="mysql")
+
+    def apply_claim(self, facts, plan, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_writes import apply_claim
+
+        return apply_claim(self, facts, plan, scope=scope, engine="mysql")
+
+    def read_collection(self, request):
+        from branespace.data_layer.agent_custody.scheduling.collection import read_collection
+
+        with self._snapshot():
+            return read_collection(self, request, "mysql")
 
     def definition(self, definition_id):
         identity(definition_id)
@@ -219,12 +235,9 @@ class MySQLScheduleStore:
             )
             latest = native_row(
                 self._connection,
-                (
-                    f"SELECT id FROM events WHERE event_type=%(kind)s AND "
-                    f"{identity_match(key, 'identity')}"
-                    f" ORDER BY sequence DESC LIMIT 1"
-                ),
-                {"kind": SOURCE + "." + kind, "identity": value_id},
+                "SELECT latest_event_id AS id FROM scheduled_current_events "
+                "WHERE kind=%(kind)s AND record_key=%(identity)s AND record_id=%(identity)s",
+                {"kind": kind, "identity": value_id},
             )
             brane = self._branes.get_brane(value_id)
             if row is None and latest is None and (brane is None):
@@ -281,61 +294,31 @@ class MySQLScheduleStore:
             else (key, order_key, "state")
         )
 
-        def column(field):
-            if field.endswith("_id"):
-                return identity_key(field) + " AS " + field
-            return (
-                f"(CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$."
-                f"{field}"
-                f"')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN "
-                f"(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$."
-                f"{field}"
-                f"')) COLLATE utf8mb4_0900_bin) END)<=64 THEN CASE WHEN "
-                f"(JSON_TYPE(JSON_EXTRACT(payload_json, '$."
-                f"{field}"
-                f"')) COLLATE utf8mb4_0900_bin) NOT IN ('NULL','ARRAY','OBJECT') THEN "
-                f"(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$."
-                f"{field}"
-                f"')) COLLATE utf8mb4_0900_bin) END END) AS "
-                f"{field}"
-            )
-
-        columns = ", ".join(column(field) for field in fields)
-        query = (
-            f"WITH ranked AS (SELECT "
-            f"{columns}"
-            f", ROW_NUMBER() OVER (PARTITION BY "
-            f"{identity_key(key)}"
-            f" ORDER BY sequence DESC) AS current_rank FROM events WHERE "
-            f"event_type=%(kind)s), candidates AS (SELECT "
-            f"{', '.join(fields)}"
-            f" FROM ranked WHERE current_rank=1 UNION SELECT "
-            f"{', '.join(fields)}"
-            f" FROM "
-            f"{table}"
-            f") SELECT "
-            f"{key}"
-            f" AS identity,MIN("
-            f"{order_key}"
-            f") AS ordering FROM candidates WHERE ("
-            f"{predicate}"
-            f") OR "
-            f"{key}"
-            f" IS NULL GROUP BY "
-            f"{key}"
-            f" ORDER BY ordering IS NOT NULL, ordering "
-            f"{direction}"
-            f", "
-            f"{key}"
-            f" COLLATE utf8mb4_0900_bin LIMIT %(limit)s"
+        columns = ", ".join(
+            f"record_id AS {field}"
+            if field == key
+            else f"ordering AS {field}"
+            if field == order_key
+            else field
+            for field in fields
         )
-        params = {"kind": SOURCE + "." + kind, "limit": limit} | args
+        query = f"""WITH canonical AS (
+            SELECT {columns} FROM scheduled_current_events WHERE kind=%(kind)s
+        ), candidates AS (
+            SELECT {", ".join(fields)} FROM canonical WHERE ({predicate}) OR {key} IS NULL
+            UNION SELECT {", ".join(fields)} FROM {table} WHERE ({predicate}) OR {key} IS NULL
+        ) SELECT {key} AS identity, MIN({order_key}) AS ordering FROM candidates
+        GROUP BY {key} ORDER BY ordering IS NOT NULL, ordering {direction},
+        {key} COLLATE utf8mb4_0900_bin LIMIT %(limit)s"""
+        params = {"kind": kind, "limit": limit} | args
         if limit is None:
             query = query.removesuffix(" LIMIT %(limit)s")
             params.pop("limit")
         yield from iter_rows(self._connection, query, params)
 
-    def list(self):
+    def list(self, *, due_at=None):
+        if due_at is not None:
+            utc_time(due_at)
         with self._snapshot():
             rows = tuple(
                 self._inventory(
@@ -343,8 +326,12 @@ class MySQLScheduleStore:
                     key="schedule_id",
                     table="scheduled_tasks",
                     order_key="next_at",
-                    predicate="state != 'deleted'",
-                    args={},
+                    predicate=(
+                        "state != 'deleted'"
+                        if due_at is None
+                        else "state='active' AND next_at<=%(due_at)s"
+                    ),
+                    args={} if due_at is None else {"due_at": due_at},
                     limit=MAX_SCHEDULES + 1,
                 )
             )

@@ -159,6 +159,28 @@ def _write_lock_boundary(
         transactions.transaction = original_transaction  # type: ignore[method-assign]
 
 
+class _LogicalComputerPredicate:
+    def __init__(self, storage, claim):
+        self.storage, self.claim = storage, claim
+        self.phases = []
+
+    def require_callback_admission_in_current_transaction(
+        self, *, scope, role, callback_ordinal, storage_phase
+    ):
+        self.storage.require_phase(storage_phase, scope=scope)
+        self.phases.append(storage_phase)
+        current = storage_phase.session.sequential_delegations.get(self.claim.delegation.delegation_id)
+        if current != self.claim.delegation or callback_ordinal != 1:
+            raise RuntimeError("fixture callback delegation changed")
+        return current.revision + 1
+
+    def callback_delivery_is_current(self, *, role, callback_ordinal, move_id, storage_phase):
+        self.storage.require_phase(storage_phase, scope=None)
+        self.phases.append(storage_phase)
+        move = storage_phase.session.runtime.get_move(move_id)
+        return move is not None and move.state is MoveState.COMPLETED and move.sequence == callback_ordinal
+
+
 class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
     def test_known_launch_failure_is_one_completed_move_and_deferred_delivery(self) -> None:
         self._assert_known_launch_failure()
@@ -166,7 +188,10 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
     def test_policy_tightening_after_t1_preserves_the_admitted_effects_settlement(self):
         self._assert_known_launch_failure(tighten_policy_after_admission=True)
 
-    def _assert_known_launch_failure(self, *, tighten_policy_after_admission=False):
+    def test_logical_phases_close_before_effect_and_deferred_delivery(self):
+        self._assert_known_launch_failure(logical=True)
+
+    def _assert_known_launch_failure(self, *, tighten_policy_after_admission=False, logical=False):
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
@@ -212,19 +237,39 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                     events=events,
                     transactions=transactions,
                 )
-                predicate = claim.bind_move_session_predicate(
-                    currentness=prepared.currentness,
-                    storage=sqlite_session(connection, transactions),
-                )
-                lifecycle = SequentialAgentMoveLifecycleOwner(
-                    job=claim.job,
-                    run=claim.run,
-                    actor_id=metadata["agent_provider_plugin_id"],
-                    runtime_store=runtime_store,
-                    runtime=runtime,
-                    transactions=transactions,
-                    session=predicate,
-                )
+                logical_storage = None
+                if logical:
+                    from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+                        RunStorage,
+                    )
+
+                    reader = claim._storage_provider.preparation_reader()
+                    try:
+                        history = reader.observe_current().history
+                    finally:
+                        reader.close()
+                    logical_storage = RunStorage(claim._storage_provider, history)
+                    self.addCleanup(logical_storage.close)
+                    predicate = _LogicalComputerPredicate(logical_storage, claim)
+                    lifecycle = SequentialAgentMoveLifecycleOwner(
+                        job=claim.job, run=claim.run,
+                        actor_id=metadata["agent_provider_plugin_id"],
+                        storage=logical_storage, session=predicate,
+                    )
+                else:
+                    predicate = claim.bind_move_session_predicate(
+                        currentness=prepared.currentness,
+                        storage=sqlite_session(connection, transactions),
+                    )
+                    lifecycle = SequentialAgentMoveLifecycleOwner(
+                        job=claim.job,
+                        run=claim.run,
+                        actor_id=metadata["agent_provider_plugin_id"],
+                        runtime_store=runtime_store,
+                        runtime=runtime,
+                        transactions=transactions,
+                        session=predicate,
+                    )
                 callback = SequentialAgentComputerCallback(
                     identity=SequentialComputerCallbackIdentity(
                         invocation_id=metadata["invocation_id"],
@@ -242,7 +287,8 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                         computer_plan=computer_plan,
                     ),
                     currentness=prepared.currentness,
-                    persistence=SequentialComputerCallbackPersistence(
+                    persistence=SequentialComputerCallbackPersistence(storage=logical_storage)
+                    if logical else SequentialComputerCallbackPersistence(
                         transactions=transactions,
                         delegations=delegations,
                         approvals=approvals,
@@ -264,6 +310,9 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                 execute_effect = SequentialComputerMoveFacts.execute_effect
 
                 def execute_after_policy_change(facts, **values):
+                    if logical:
+                        self.assertIsNone(logical_storage._phase)
+                        self.assertEqual(claim._storage_provider.connection_owner.state().active, 0)
                     if tighten_policy_after_admission:
                         self.assertTrue(facts.t1_confirmed)
                         self.assertFalse(connection.in_transaction)
@@ -284,6 +333,12 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
                             "cwd": "/tmp",
                         }
                     )
+                if logical:
+                    self.assertEqual(claim._storage_provider.connection_owner.state().active, 0)
+                    def delivered_without_lease(_value):
+                        self.assertIsNone(logical_storage._phase)
+                        self.assertEqual(claim._storage_provider.connection_owner.state().active, 0)
+                    deferred.observe_delivery(delivered_without_lease)
                 delivered = to_json_compatible(deferred.materialize_for_callback_delivery())
                 with self.assertRaisesRegex(RuntimeError, "unavailable"):
                     deferred.materialize_for_callback_delivery()

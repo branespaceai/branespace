@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from branespace.app.services.extensions.runtime import (
@@ -347,3 +348,57 @@ def _validate_child_evidence(child: _PresealedModelInferenceChild) -> None:
         or scope["data_egress"]["class"] == DATA_EGRESS_CLASS_DELEGATED
     ):
         raise ValueError
+
+
+_BOUND_INFERENCE_SUCCEEDED_REASON = "Bound model inference succeeded."
+_BOUND_INFERENCE_AUTHORITY_DENIED_REASON = "Bound model inference authority denied."
+_BOUND_INFERENCE_UNAVAILABLE_REASON = "Bound model inference unavailable."
+_BOUND_INFERENCE_REQUEST_INVALID_REASON = "Bound model inference request invalid."
+_BOUND_INFERENCE_PROVIDER_FAILED_REASON = "Bound model inference provider failed."
+_BOUND_INFERENCE_RESPONSE_INVALID_REASON = "Bound model inference response invalid."
+_BOUND_INFERENCE_OUTCOME_UNKNOWN_REASON = "Bound model inference outcome is unknown."
+
+_BOUND_RESULT_REASONS = {
+    "max_output_tokens": "Bound model inference reached its output limit.",
+    "provider_stopped": "Bound model inference stopped before completion.",
+    "refused": "Bound model inference was refused.",
+    "succeeded": _BOUND_INFERENCE_SUCCEEDED_REASON,
+    "authority_denied": _BOUND_INFERENCE_AUTHORITY_DENIED_REASON,
+    "unavailable": _BOUND_INFERENCE_UNAVAILABLE_REASON,
+    "request_invalid": _BOUND_INFERENCE_REQUEST_INVALID_REASON,
+    "provider_failed": _BOUND_INFERENCE_PROVIDER_FAILED_REASON,
+    "response_invalid": _BOUND_INFERENCE_RESPONSE_INVALID_REASON,
+    "outcome_unknown": _BOUND_INFERENCE_OUTCOME_UNKNOWN_REASON,
+}
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _BoundModelInferenceInvocationResult:
+    invocation_state: str
+    invocation_reason: str
+    response: ModelInferenceResponse | ModelInferenceStructuredResponse | None = field(repr=False)
+
+    def __post_init__(self) -> None:
+        expected_reason = (
+            _BOUND_RESULT_REASONS.get(self.invocation_state)
+            if type(self.invocation_state) is str
+            else None
+        )
+        if (
+            expected_reason is None
+            or type(self.invocation_reason) is not str
+            or self.invocation_reason != expected_reason
+            or (
+                self.invocation_state == "succeeded"
+                and (
+                    type(self.response)
+                    not in (ModelInferenceResponse, ModelInferenceStructuredResponse)
+                    or (
+                        type(self.response) is ModelInferenceStructuredResponse
+                        and self.response.outcome != "complete"
+                    )
+                )
+            )
+            or (self.invocation_state != "succeeded" and self.response is not None)
+        ):
+            raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON)

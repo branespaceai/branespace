@@ -10,7 +10,13 @@ const image = {
   model_id: "exact-image-target",
 };
 
+const catalogDigest = `sha256:${"c".repeat(64)}`;
+const cursor = `${catalogDigest}:256`;
+
 function client(value: unknown) {
+  if (value && typeof value === "object" && "options" in value) {
+    value = { catalog_digest: catalogDigest, next_cursor: null, ...value };
+  }
   return {
     get: vi.fn().mockResolvedValue(value),
     post: vi.fn().mockResolvedValue(value), put: vi.fn(), delete: vi.fn(),
@@ -25,7 +31,7 @@ describe("native image and web role options", () => {
     }] });
     const signal = new AbortController().signal;
     const options = await createOnboardingOperations(transport).listNativeToolOptions!({ signal });
-    expect(options).toEqual([
+    expect(options.options).toEqual([
       { capabilityName: "image.generate", providerId: "fixture.image", providerPluginId: "fixture.provider", modelId: "exact-image-target", compatibility: "supported", checkScopeDigest: null },
       { capabilityName: "web.search", providerId: "independent.search", providerPluginId: "fixture.provider", modelId: "search-v1", compatibility: "supported", checkScopeDigest: null },
     ]);
@@ -59,15 +65,15 @@ describe("native image and web role options", () => {
 
   test("empty current options stay empty", async () => {
     await expect(createOnboardingOperations(client({ schema_version: 1, options: [] })).listNativeToolOptions!())
-      .resolves.toEqual([]);
+      .resolves.toEqual({ options: [], catalogDigest, nextCursor: null });
   });
 
   test("keeps unverified models visible and permits 256 options per tool", async () => {
     const values = ["image.generate", "web.search"].flatMap(capability_name => Array.from({ length: 256 }, (_, index) =>
       ({ ...image, capability_name, model_id: `model-${index}`, compatibility: "unverified" })));
     const result = await createOnboardingOperations(client({ schema_version: 1, options: values })).listNativeToolOptions!();
-    expect(result).toHaveLength(512);
-    expect(result.every(item => item.compatibility === "unverified")).toBe(true);
+    expect(result.options).toHaveLength(512);
+    expect(result.options.every(item => item.compatibility === "unverified")).toBe(true);
   });
 
   const operationId = "77777777-7777-4777-8777-777777777777";
@@ -102,5 +108,46 @@ describe("native image and web role options", () => {
     const transport = client({});
     await expect(createOnboardingOperations(transport).checkNativeToolCompatibility!({ ...check, expectedScopeDigest: undefined as never })).rejects.toThrow();
     expect(transport.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("native tool catalogue pages", () => {
+  const fullPage = Array.from({ length: 256 }, (_, i) => ({ ...image, model_id: `model-${i}` }));
+  test("returns a bounded first page and sends only the explicitly requested continuation", async () => {
+    const transport = client({ schema_version: 1, options: fullPage, next_cursor: cursor });
+    const operations = createOnboardingOperations(transport);
+    const first = await operations.listNativeToolOptions!();
+    expect(first.options).toHaveLength(256);
+    expect(first.nextCursor).toBe(cursor);
+    expect(transport.post).toHaveBeenCalledOnce();
+    transport.post.mockResolvedValue({ schema_version: 1, options: [image], catalog_digest: catalogDigest, next_cursor: null });
+    const second = await operations.listNativeToolOptions!({ cursor: first.nextCursor });
+    expect(second.options).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+    expect(transport.post).toHaveBeenLastCalledWith("/api/v1/onboarding/native-tool-options/query", {
+      body: { cursor }, signal: undefined, maxResponseBytes: 1_048_576,
+    });
+  });
+  test.each(["invalid", `${catalogDigest}:0`, `${catalogDigest}:1`, `${catalogDigest}:0256`, `${catalogDigest}:2147483648`])(
+    "rejects invalid input cursor %s before transport", async invalid => {
+      const transport = client({});
+      await expect(createOnboardingOperations(transport).listNativeToolOptions!({ cursor: invalid })).rejects.toThrow();
+      expect(transport.post).not.toHaveBeenCalled();
+    },
+  );
+  test.each([
+    { catalog_digest: "invalid", next_cursor: null },
+    { catalog_digest: `sha256:${"d".repeat(64)}`, next_cursor: null },
+    { catalog_digest: catalogDigest, next_cursor: cursor },
+    { catalog_digest: catalogDigest, next_cursor: `${catalogDigest}:768` },
+    { catalog_digest: catalogDigest, next_cursor: `sha256:${"d".repeat(64)}:512` },
+  ])("rejects changed, repeating or skipped continuation metadata", async metadata => {
+    const transport = client({ schema_version: 1, options: fullPage, ...metadata });
+    await expect(createOnboardingOperations(transport).listNativeToolOptions!({ cursor })).rejects.toThrow();
+    expect(transport.post).toHaveBeenCalledOnce();
+  });
+  test("rejects an empty continuation and an incomplete page claiming more results", async () => {
+    await expect(createOnboardingOperations(client({ schema_version: 1, options: [] })).listNativeToolOptions!({ cursor })).rejects.toThrow();
+    await expect(createOnboardingOperations(client({ schema_version: 1, options: [image], next_cursor: cursor })).listNativeToolOptions!()).rejects.toThrow();
   });
 });

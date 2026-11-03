@@ -66,11 +66,26 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
             imports, _, body = tools.WORKER_SOURCE.partition("def handle(request, context):\n")
             source = imports + source[: source.index("    return")] + body
         elif "model_after_computer" in self._testMethodName:
+            from tests.integration.models.context.agent_fixture import (
+                with_context_install,
+                with_context_profile,
+            )
+
+            profile = computer.test_preparation
+            self.enterContext(patch.object(
+                profile.FunctionToolProfilePreparationTests, "harness",
+                with_context_profile(profile.FunctionToolProfilePreparationTests.harness),
+            ))
+            self.enterContext(patch.object(
+                profile.options_fixture, "_install",
+                with_context_install(profile.options_fixture._install),
+            ))
             source = source.replace(
                 "    return",
                 "    base = context.seal_base_blocks(tuple(request['goal']))\n"
                 "    context.invoke_bound_tool_model_inference(\n"
-                "        layout=base, generation={}, transcript=None)\n"
+                "        layout=(*context.conversation_history_handles, *base), "
+                "generation={}, transcript=None)\n"
                 "    return",
                 1,
             )

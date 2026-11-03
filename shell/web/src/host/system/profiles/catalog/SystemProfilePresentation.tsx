@@ -3,7 +3,7 @@ export { humanizeCapability, providerDisplayName, providerOptionLabel } from "..
 import { Badge, Button, DialogWindow } from "@brane-uikit";
 import { Show, createContext, createSignal, useContext, type JSX } from "solid-js";
 
-import { UiAlert } from "../../../ui/UiPrimitives";
+import { UiAlert, UiTooltip } from "../../../ui/UiPrimitives";
 import { ProfileIconAction } from "../configuration/ProfileControls";
 
 export function ProfileHelpTip(props: { ariaLabel: string; label: string }) {
@@ -14,9 +14,16 @@ export function ProfileStatus(props: {
   isDefault: boolean;
   availability: "available" | "unavailable" | "indeterminate";
 }) {
-  return <Badge class="br-badge profile-availability" data-status={props.availability} data-tone={props.availability === "available" ? "success" : props.availability === "unavailable" ? "danger" : "warning"}>
-    {props.availability === "available" ? "Active" : props.availability === "unavailable" ? "Unavailable" : "Unknown"}
-  </Badge>;
+  const explanation = () => props.availability === "available"
+    ? "The configured providers are available. Permissions are checked separately."
+    : props.availability === "unavailable" ? "Review this profile’s settings, plugins and connections."
+      : "Availability could not be determined. Refresh profiles to try again.";
+  return <UiTooltip label={explanation()}>{id =>
+    <Badge class="br-badge profile-availability" data-status={props.availability} data-tone={props.availability === "available" ? "success" : props.availability === "unavailable" ? "danger" : "warning"}
+      aria-describedby={id} tabIndex={0}>
+      {props.availability === "available" ? "Available" : props.availability === "unavailable" ? "Unavailable" : "Unknown"}
+    </Badge>
+  }</UiTooltip>;
 }
 
 export function sequentialModelKey(

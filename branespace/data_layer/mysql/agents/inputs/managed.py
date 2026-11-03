@@ -43,7 +43,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.ports.agents.pending_inputs import PendingInputHead
+from branespace.kernel.ports.agents.pending_inputs import PendingInputHead, PendingInputInspection
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
 _ACTIVE = "('pending', 'dispatching', 'running', 'applied', 'held')"
@@ -98,6 +98,10 @@ class MySQLPendingInputStore:
 
     def get(self, session_id, input_id, *, scope):
         return self._read_input(session_id, input_id, scope=scope)[0]
+
+    def inspect(self, session_id, input_id, *, scope):
+        fact, capture = self._read_input(session_id, input_id, scope=scope)
+        return None if fact is None else PendingInputInspection(fact, capture)
 
     def _read_input(self, session_id, input_id, *, scope, capture=None):
         self._active(scope)
@@ -159,6 +163,9 @@ class MySQLPendingInputStore:
         return (PendingInputFact(record, latest.id, latest.sequence), capture)
 
     def list_active(self, session_id, *, scope):
+        return tuple(item.input for item in self.list_active_inspections(session_id, scope=scope))
+
+    def list_active_inspections(self, session_id, *, scope):
         current = self._current(scope)
         require_uuid(session_id)
         candidates = native_rows(
@@ -196,14 +203,14 @@ class MySQLPendingInputStore:
             raise PendingInputConflict("Managed queue active projections need repair.")
         records = tuple(
             (
-                item
+                PendingInputInspection(item, capture)
                 for item, capture in facts
                 if capture.authority_scope.history_id == current.history_id
             )
         )
         if len(records) > MAX_PENDING_INPUTS:
             raise PendingInputConflict("Managed queue exceeds its active input bound.")
-        return tuple(sorted(records, key=lambda item: (item.record.position, item.record.input_id)))
+        return tuple(sorted(records, key=lambda item: (item.input.record.position, item.input.record.input_id)))
 
     def get_capture(self, session_id, input_id, *, scope):
         self._active(scope)

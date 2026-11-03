@@ -29,11 +29,37 @@ _SOURCES = (
     "baseline/0013_guards_memory_settings",
     "baseline/0014_mutation_clock",
     "context/0015_context_compaction",
+    "oauth/0016_oauth_registration_current",
+    "oauth/0017_oauth_recipient_index",
+    "oauth/0018_remote_source_current",
+    "oauth/0019_oauth_ceremony_current",
+    "substrate/0020_current_admission",
+    "lifecycle/0021_plugin_activation_current",
+    "oauth/0022_oauth_refresh_grant_current",
+    "oauth/0023_oauth_resource_current",
+    "agents/0024_routing_profile_current",
+    "substrate/0025_schema_current",
+    "substrate/0026_identity_space_index",
+    "relevance/0027_message_source_state",
+    "substrate/0028_retained_fact_heads",
+    "substrate/0029_settings_fact_state",
+    "substrate/0030_fail_closed_mutation_tracking",
+    "substrate/0031_record_guard_atomicity",
+    "substrate/0032_atomic_after_guards",
+    "context/0033_context_operation_lookup",
+    "agents/0034_schedule_current_heads",
+    "relevance/0035_vector_artifact_membership",
+    "agents/0036_current_intake_heads",
+    "substrate/0037_notification_projection_state",
+    "relevance/0038_projection_source_coordinate",
+    "relevance/0039_projection_plugin_latest",
+    "relevance/0040_projection_physical_selectors",
+    "relevance/0041_projection_selector_custody",
 )
 
-# Trigger execution defaults XACT_ABORT to ON even when the calling session
-# uses OFF. Each native guard sets OFF explicitly: a rejection must remain
-# recoverable through the owning store's savepoint or outer transaction.
+# INSTEAD OF validation guards retain their existing savepoint behavior. An
+# AFTER trigger failure must abort its already-applied source writes, including
+# mutation clocks, dependency heads, and immutable projection guards.
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,10 +143,21 @@ def _require_operator_scope(connection, require_custody):
 
 def run_forward_migrations(connection, *, require_custody, migrations=None):
     _require_operator_scope(connection, require_custody)
-    migrations = load_migrations() if migrations is None else migrations
+    migrations = load_migrations() if migrations is None else tuple(migrations)
     pending = require_migration_history(connection, complete=False, migrations=migrations)
+    if pending:
+        from branespace.data_layer.transactions.schema_maintenance import invalidate
+
+        invalidate(connection, "sqlserver")
     for item in pending:
         _require_operator_scope(connection, require_custody)
+        if item.name == "substrate/0031_record_guard_atomicity":
+            from branespace.data_layer.sqlserver.extensions.record_recovery import (
+                preflight_guard_revision,
+            )
+
+            preflight_guard_revision(connection)
+            _require_operator_scope(connection, require_custody)
         execute(
             connection,
             (
@@ -150,6 +187,34 @@ def run_forward_migrations(connection, *, require_custody, migrations=None):
         ):
             raise CoreStorageUnavailable("SQLServer DDL receipt is unavailable.")
     require_migration_history(connection, complete=True, migrations=migrations)
+    if any(item.name.endswith("plugin_activation_current") for item in migrations):
+        from branespace.data_layer.sqlserver.extensions.plugins import (
+            complete_activation_projection,
+        )
+
+        complete_activation_projection(connection, require_custody=require_custody)
+    if any(item.name.endswith("oauth_ceremony_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+            complete_projection,
+        )
+
+        complete_projection(connection, dialect="sqlserver", require_custody=require_custody)
+    if any(item.name.endswith("oauth_resource_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.resource.current_projection import (
+            complete_projection as complete_resource_projection,
+        )
+
+        complete_resource_projection(
+            connection, dialect="sqlserver", require_custody=require_custody
+        )
+    if any(item.name.endswith("routing_profile_current") for item in migrations):
+        from branespace.data_layer.agent_custody.routing_profiles.maintenance import (
+            complete_projection as complete_routing_projection,
+        )
+
+        complete_routing_projection(
+            connection, dialect="sqlserver", require_custody=require_custody
+        )
     return len(pending)
 
 

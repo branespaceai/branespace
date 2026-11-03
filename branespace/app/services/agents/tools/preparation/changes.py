@@ -7,10 +7,11 @@ advances a hidden cursor when a caller's compilation fails.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.app.services.extensions.management.persistence.storage import (
-    plugin_configuration_storage,
+    plugin_configuration_storage_scope,
 )
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
@@ -46,9 +47,13 @@ class ProfilePreparationChangeTracker:
             or type(runtime_only) is not bool
         ):
             raise ValueError("profile_preparation_change_tracker_invalid")
-        self._reader = (
-            plugin_configuration_storage(home) if storage_provider is None else storage_provider
-        ).preparation_reader()
+        with ExitStack() as lifetime:
+            provider = lifetime.enter_context(
+                plugin_configuration_storage_scope(home, storage_provider)
+            )
+            self._reader = provider.preparation_reader()
+            lifetime.callback(self._reader.close)
+            self._lifetime = lifetime.pop_all()
         self._max_events = max_events
         self._runtime_only = runtime_only
 
@@ -68,4 +73,4 @@ class ProfilePreparationChangeTracker:
 
     def close(self) -> None:
         """Permanently release this owner's transport after its leases retire."""
-        self._reader.close()
+        self._lifetime.close()

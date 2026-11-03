@@ -41,6 +41,15 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     ceremony_requested_scopes,
     network_binding,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_environment import (
+    OAuthRefreshEnvironment,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.source_environment import (
+    OAuthSourceEnvironment,
+    refresh_activation_coordinates,
+    refresh_source_coordinates,
+    require_saved_parent_values,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
     ADAPTER_SELECTION_SCHEMA_ID,
     APPROVAL_FIELDS,
@@ -76,59 +85,98 @@ def require_saved_ceremony_inputs(*, inputs, operation, approval, pending):
     """Reopen a consumed ceremony against canonical live parents, without recreating consent."""
     if type(approval) is not OAuthCeremonyApproval or approval.payload["state"] != "consumed":
         raise OAuthDiscoveryReviewUnavailable
-    p, origin, registration = approval.payload["parents"], inputs.origin, inputs.registration
-    r = registration.payload
-    expected = {
-        "connection_id": origin.connection_id,
-        "connection_revision": origin.connection_revision,
-        "connection_binding_digest": origin.connection_digest,
-        "registration_selection_id": inputs.selection.payload["selection_id"],
-        "registration_selection_digest": inputs.selection.digest,
-        "registration_record": registration.payload,
-        "registration_record_digest": registration.digest,
-        **{
-            k: r[k]
-            for k in (
-                "registration_id",
-                "authorization_profile_id",
-                "authorization_profile_digest",
-                "connection_type_id",
-                "connection_type_declaration_digest",
-            )
-        },
-    }
-    if any(p[k] != v for k, v in expected.items()):
-        raise OAuthDiscoveryReviewUnavailable
-    choice = p["adapter_choice"]
+    choice = approval.payload["parents"]["adapter_choice"]
     facets = tuple(
         f for f in inputs.adapter_options if f.descriptor.digest == choice["descriptor_digest"]
     )
-    if len(facets) != 1 or any(
-        choice[k] != v
-        for k, v in {
-            "descriptor_record": facets[0].descriptor.payload,
-            "activated_manifest_digest": facets[0].activated_manifest_digest,
-            "runtime_artifact_revision": facets[0].runtime_artifact_revision,
-        }.items()
-    ):
+    if len(facets) != 1:
         raise OAuthDiscoveryReviewUnavailable
-    indicator = OAuthResourceIndicator.from_registration(registration, inputs.selection)
-    endpoint = origin.oauth_endpoint_projection
-    binding = OAuthResourceEndpointBinding.from_parents(
-        authorization_id=operation.payload["authorization_id"],
-        generation=pending.payload["generation"],
-        connection_binding_digest=origin.connection_digest,
-        indicator=indicator,
-        endpoint_projection=endpoint,
+    try:
+        require_saved_parent_values(
+            registration=inputs.registration, selection=inputs.selection,
+            endpoint_projection=inputs.origin.oauth_endpoint_projection,
+            metadata_adapter=facets[0].descriptor,
+            adapter_activated_manifest_digest=facets[0].activated_manifest_digest,
+            adapter_runtime_artifact_revision=facets[0].runtime_artifact_revision,
+            connection_id=inputs.origin.connection_id,
+            connection_revision=inputs.origin.connection_revision,
+            connection_digest=inputs.origin.connection_digest,
+            network_policy_digest=PUBLIC_METADATA_POLICY_DIGEST,
+            token_policy_digest=PUBLIC_TOKEN_POLICY_DIGEST,
+            bearer_response_guard_digest=BEARER_RESPONSE_GUARD_DIGEST,
+            operation=operation, approval=approval, pending=pending,
+        )
+    except (TypeError, ValueError, KeyError):
+        raise OAuthDiscoveryReviewUnavailable from None
+
+
+def prepare_refresh_environment(
+    *, inputs, approval, activation_facts, runtime_cursor, runtime_history,
+    publication_plugin_ids, refresh_provider, refresh_caller,
+):
+    """Detach exact expected values; each closed writer still proves currentness."""
+    return OAuthRefreshEnvironment(
+        **_source_environment_values(
+            inputs=inputs, approval=approval, activation_facts=activation_facts,
+            runtime_cursor=runtime_cursor, runtime_history=runtime_history,
+            publication_plugin_ids=publication_plugin_ids,
+        ),
+        refresh_provider=refresh_provider, refresh_caller=refresh_caller,
     )
-    if (
-        p["resource_indicator_digest"] != indicator.digest
-        or p["resource_endpoint_binding_digest"] != binding.digest
-        or p["network_policy_digest"] != PUBLIC_METADATA_POLICY_DIGEST
-        or p["network_binding"]["token_policy_digest"] != PUBLIC_TOKEN_POLICY_DIGEST
-        or p["bearer_response_guard_digest"] != BEARER_RESPONSE_GUARD_DIGEST
-    ):
+
+
+def prepare_source_environment(
+    *, inputs, approval, activation_facts, runtime_cursor, runtime_history,
+    publication_plugin_ids, caller_plugin_id,
+):
+    """Detach the source and caller expectations for the fixed direct command."""
+    if type(caller_plugin_id) is not str or not caller_plugin_id:
         raise OAuthDiscoveryReviewUnavailable
+    return OAuthSourceEnvironment(**_source_environment_values(
+        inputs=inputs, approval=approval, activation_facts=activation_facts,
+        runtime_cursor=runtime_cursor, runtime_history=runtime_history,
+        publication_plugin_ids=publication_plugin_ids, caller_plugin_id=caller_plugin_id,
+    ))
+
+
+def _source_environment_values(
+    *, inputs, approval, activation_facts, runtime_cursor, runtime_history,
+    publication_plugin_ids, caller_plugin_id=None,
+):
+    from branespace.kernel.domain.tools.remote.sources import CustomRemoteSource
+
+    if type(inputs) is not OAuthDiscoverySourceInputs or type(approval) is not OAuthCeremonyApproval:
+        raise OAuthDiscoveryReviewUnavailable
+    choice = approval.payload["parents"]["adapter_choice"]
+    facets = tuple(f for f in inputs.adapter_options if f.descriptor.digest == choice["descriptor_digest"])
+    if len(facets) != 1:
+        raise OAuthDiscoveryReviewUnavailable
+    facet, origin = facets[0], inputs.origin
+    source = origin.source if type(origin.source) is CustomRemoteSource else None
+    owners = {origin.connection_owner_plugin_id, origin.profile.plugin_id, facet.plugin_id}
+    if caller_plugin_id is not None:
+        owners.add(caller_plugin_id)
+    provenance = inputs.registration.payload["origin"]
+    if provenance["origin_class"] == "plugin_declaration":
+        owners.add(provenance["declaring_plugin_id"])
+    if origin.consumer_class == "typed_capability":
+        owners.update((
+            origin.consumer_binding["provider_plugin_id"],
+            origin.consumer_binding["contract_steward_plugin_id"],
+        ))
+    return dict(
+        registration=inputs.registration, selection=inputs.selection,
+        endpoint_projection=origin.oauth_endpoint_projection, metadata_adapter=facet.descriptor,
+        adapter_activated_manifest_digest=facet.activated_manifest_digest,
+        adapter_runtime_artifact_revision=facet.runtime_artifact_revision,
+        source_coordinates=refresh_source_coordinates(source),
+        activation_coordinates=refresh_activation_coordinates(activation_facts, tuple(sorted(owners))),
+        publication_plugin_ids=publication_plugin_ids,
+        runtime_cursor=runtime_cursor, runtime_history=runtime_history,
+        network_policy_digest=PUBLIC_METADATA_POLICY_DIGEST,
+        token_policy_digest=PUBLIC_TOKEN_POLICY_DIGEST,
+        bearer_response_guard_digest=BEARER_RESPONSE_GUARD_DIGEST,
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -180,10 +228,7 @@ class OAuthDiscoveryOptions:
                 "operation_kind": "reauthorize" if replace_existing else "authorize",
                 "predecessor_state": state.state,
                 "authorization_generation": 1
-                + max(
-                    (c.record["generation"] for c in (() if current is None else current.custody)),
-                    default=0,
-                ),
+                + (0 if current is None else current.maximum_generation),
                 "presenter_origin": "local.cli" if presenter_session_id is None else "local.http",
                 "presenter_session_id": presenter_session_id,
                 "issued_at_epoch_ms": now,

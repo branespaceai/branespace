@@ -360,6 +360,13 @@ class ChannelRuntimeTests(unittest.TestCase):
             ],
         )
 
+    def test_fixed_permission_bracket_rejects_a_substituted_storage_owner(self):
+        self.paired()
+        with (patch.object(self.calls, "_storage_provider", object()),
+                self.assertRaises(RemoteChannelUnavailable)):
+            self.calls.require_current(CHANNEL_SEND_CAPABILITY)
+        self.assertEqual(self.invocations, [])
+
     def test_canonical_dispatch_is_sent_once_and_survives_reopening(self):
         transport, source = self.paired()
         first = transport.send(
@@ -385,6 +392,65 @@ class ChannelRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(again, result)
         self.assertEqual(self.invocations, [CHANNEL_SEND_CAPABILITY])
+
+    def test_send_keeps_fresh_authority_after_contributed_string_validation(self):
+        transport, source = self.paired()
+        grant = dict(
+            home=self.home,
+            storage_provider=self.storage_provider,
+            caller_plugin_id=_PLUGIN,
+            capability_name=CHANNEL_SEND_CAPABILITY,
+            risk_class="high",
+            command_origin="local.cli",
+        )
+
+        class RevokingText(str):
+            def startswith(self, *args, **kwargs):
+                revoke_permission(**grant)
+                return super().startswith(*args, **kwargs)
+
+        with (
+            patch(
+                "branespace.kernel.services.permissions.remote_channels."
+                "RemoteChannelAuthority.begin_delivery"
+            ) as begin,
+            self.assertRaises(RemoteChannelUnavailable),
+        ):
+            transport.send(
+                source_event_id=source.id, purpose="answer",
+                text=RevokingText("[Branespace] result"),
+            )
+        begin.assert_not_called()
+        self.assertEqual(self.invocations, [])
+
+    def test_send_rechecks_revocation_after_intent_without_replaying_its_dispatch(self):
+        transport, source = self.paired()
+        invoke = self.calls.invoke
+        grant = dict(
+            home=self.home,
+            storage_provider=self.storage_provider,
+            caller_plugin_id=_PLUGIN,
+            capability_name=CHANNEL_SEND_CAPABILITY,
+            risk_class="high",
+            command_origin="local.cli",
+        )
+
+        def revoked(*args, **kwargs):
+            revoke_permission(**grant)
+            return invoke(*args, **kwargs)
+
+        with patch.object(self.calls, "invoke", side_effect=revoked):
+            result = transport.send(
+                source_event_id=source.id, purpose="answer", text="[Branespace] result"
+            )
+        self.assertEqual(result.state, "outcome_unknown")
+        self.assertEqual(self.invocations, [])
+        grant_permission(**grant)
+        again = transport.send(
+            source_event_id=source.id, purpose="answer", text="[Branespace] result"
+        )
+        self.assertEqual(again, result)
+        self.assertEqual(self.invocations, [])
 
     def test_receiver_failure_pauses_canonical_route_and_closes_send_authority(self):
         transport, source = self.paired()
@@ -499,3 +565,30 @@ class PostgreSQLChannelRuntimeTests(ChannelRuntimeTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChannelParticipantLifetimeTests(unittest.TestCase):
+    def test_permission_cleanup_cannot_release_a_closed_channel_participant(self):
+        # Closing a mount must not retire the shared class fixture of other tests.
+        fixture = type("IsolatedChannelLifetimeFixture", (ChannelRuntimeTests,), {})
+        fixture.setUpClass()
+        self.addCleanup(fixture.doClassCleanups)
+        case = fixture()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.paired()
+        provider = case.calls._storage_provider
+        acquire = type(provider).permission_admission_facts
+        observed = []
+
+        def close_after_read(owner, request):
+            facts = acquire(owner, request)
+            observed.append(facts)
+            case.calls.mounted._close_profile_preparations()
+            return facts
+
+        with (patch.object(type(provider), "permission_admission_facts", close_after_read),
+                self.assertRaises(ValueError)):
+            case.calls.require_current(CHANNEL_SEND_CAPABILITY)
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(case.invocations, [])

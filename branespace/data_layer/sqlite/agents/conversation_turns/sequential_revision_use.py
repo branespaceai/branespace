@@ -40,7 +40,7 @@ class SQLiteSequentialPresetRevisionUse:
         with (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         ):
             current = self._history.require_current(self._expected_history)
             used = False

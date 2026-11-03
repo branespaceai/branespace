@@ -601,11 +601,14 @@ class SQLiteSelectedPolicyTests(SelectedPolicyContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
         self.initialize_policy_case()
 
     def test_default_endpoint_retains_selected_provider_after_first_admission(self):
         endpoint = AppAgentRunPolicyEndpoint(app_home=self.home)
+        self.addCleanup(endpoint.close)
         target = "branespace.app.server.features.governance.agent_run_policy.endpoint.select_core_storage"
         with patch(target, wraps=select_core_storage) as selection:
             self.assertIsNone(endpoint.inspect().revision)

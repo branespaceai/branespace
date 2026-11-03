@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 import webbrowser
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from branespace.app.runtime.oauth.discovery_http import OAuthMetadataDiscoveryTransport
@@ -25,6 +25,7 @@ from branespace.app.services.extensions.runtime.facets.authorization_metadata im
     normalize_authorization_metadata,
 )
 from branespace.app.services.extensions.runtime.loading.queries import (
+    _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
 from branespace.app.services.governance.authorizations.custody.browser import OAuthBrowserCustody
@@ -66,7 +67,7 @@ from .review import (
     OAuthCeremonyReview,
     OAuthDiscoveryOptions,
 )
-from .writer import write_discovery_attempt
+from .writer import read_discovery_attempt, write_discovery_attempt
 
 _COMMAND = "connection.authorization.oauth.connect"
 _POLICY = CommandPolicy(descriptors=(CommandDescriptor(_COMMAND, ("local.cli", "local.http")),))
@@ -160,6 +161,10 @@ class _DiscoveryAttempt:
         self._replace_existing = False
         self._options = None
         self._require_presenter_current = lambda: None
+        self._resources = ExitStack()
+        self._source_storage = self._source_read_storage = None
+        self._source_check_storage = None
+        self._source_reader = self._source_confirmation = None
 
     @property
     def operation_id(self):
@@ -187,7 +192,7 @@ class _DiscoveryAttempt:
 
         def prepare_options(store, effects, admission, scope, resolve):
             inputs = resolve()
-            current = store.get_for_connection(
+            current = store.get_current_for_connection(
                 inputs.origin.connection_id, inputs.registration.payload["authorization_profile_id"]
             )
             return OAuthDiscoveryOptions.prepare(
@@ -197,7 +202,7 @@ class _DiscoveryAttempt:
                 presenter_session_id=presenter_session_id,
             )
 
-        self._options = self._writer(prepare_options)
+        self._options = read_discovery_attempt(self, prepare_options)
         return self._options
 
     def _load_runtime(self):
@@ -262,7 +267,11 @@ class _DiscoveryAttempt:
         if not accepted:
             self._reason = "denied"
             raise OAuthDiscoveryDeclined
-        return decided.approvals[-1]
+        return next(
+            item
+            for item in decided.approvals
+            if item.payload["approval_id"] == review.approval.payload["approval_id"]
+        )
 
     def consume_discovery(self, approved):
         options = self._options
@@ -281,8 +290,13 @@ class _DiscoveryAttempt:
     def _writer(self, work, *, live=True):
         return write_discovery_attempt(self, work, live=live)
 
+    def _reader(self, work, *, live=True):
+        return read_discovery_attempt(self, work, live=live)
+
     def _current(self, store):
-        current = store.get_authorization(self._operation.payload["authorization_id"])
+        return self._current_facts(store.get_current_operation(self.operation_id))
+
+    def _current_facts(self, current):
         operation = next(
             o for o in current.operations if o.record.payload["operation_id"] == self.operation_id
         )
@@ -298,17 +312,36 @@ class _DiscoveryAttempt:
         return current, operation, approval
 
     def _check_current(self, *, dispatched=False):
-        def check(store, effects, admission, scope, resolve):
-            current, operation, approval = self._current(store)
-            admission.require_current(self._invocation, operation, approval, current.lease, scope)
-            actual = effects.get(
-                authorization_id=current.authorization_id,
-                effect_id=self._invocation.payload["effect_id"],
-            )
-            if actual != self._effect or (dispatched and actual.state.stage != "dispatched"):
-                raise OAuthDiscoveryUnavailable
+        from .current import check_discovery_current
 
-        self._writer(check)
+        return check_discovery_current(self, dispatched=dispatched)
+
+    def _require_custody_active(self, route):
+        """Local protocol checks only; effect and vault callbacks admit durable authority."""
+        def inspect():
+            if self._closed or self._uncertain or self._owner is None:
+                raise OAuthDiscoveryUnavailable
+            self._owner.require_current()
+            self._require_presenter_current()
+            _revalidate_exact_provider_runtime_route(runtime_snapshot=self._runtime, seal=route)
+            if self._pending is None:
+                self._require_discovery_budget()
+                maximum = 60000
+            else:
+                maximum = 30000
+                if (
+                    self._effect_monotonic_end is None
+                    or time.monotonic() >= self._effect_monotonic_end
+                ):
+                    raise OAuthDiscoveryUnavailable
+            remaining = self._invocation.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000
+            if not 0 < remaining <= maximum:
+                raise OAuthDiscoveryUnavailable
+            _POLICY.require_allowed(CommandRequest(
+                _COMMAND, self._invocation.payload["initiator"]["origin"], "local.node.operator"
+            ))
+
+        self._runtime_scope._run_while_active(inspect)
 
     def read(self, metadata_role):
         if (
@@ -387,7 +420,7 @@ class _DiscoveryAttempt:
             request=request,
             metadata_role=metadata_role,
             source_uri=source_uri,
-            require_current=self._check_current,
+            require_current=lambda: self._require_custody_active(self._route),
             mark_dispatch=mark,
             read_metadata=transport.get_once,
         )
@@ -448,7 +481,7 @@ class _DiscoveryAttempt:
             admission.require_current(self._invocation, operation, approval, current.lease, scope)
             return proof
 
-        proof = self._writer(prepare)
+        proof = self._reader(prepare)
         self._issuer_proof_monotonic_end = (
             started
             + (proof.payload["expires_at_epoch_ms"] - proof.payload["issued_at_epoch_ms"]) / 1000
@@ -528,7 +561,7 @@ class _DiscoveryAttempt:
                 generation=self._review.options.snapshot["authorization_generation"],
             ), approval
 
-        (material, self._pending), approved = self._writer(prepare)
+        (material, self._pending), approved = self._reader(prepare)
         self._pending_monotonic_end = (
             time.monotonic()
             + max(0, self._pending.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000)
@@ -563,9 +596,20 @@ class _DiscoveryAttempt:
 
             snapshot, route = self._writer(reserve)
             self._consume_expected = None
-            self._effect = snapshot.effects[-1]
-            consumed = snapshot.approvals[-1]
-            item = snapshot.custody[-1]
+            self._effect = next(
+                effect for effect in snapshot.effects if effect.record == self._invocation
+            )
+            consumed = next(
+                approval
+                for approval in snapshot.approvals
+                if approval.payload["approval_id"] == self._pending.payload["approval_id"]
+            )
+            item = next(
+                item
+                for item in snapshot.custody
+                if item.record["operation_id"] == self.operation_id
+                and item.record["bundle_kind"] == "pending"
+            )
             evidence = self._vault.write_pending(
                 connection_id=self._operation.payload["connection_id"],
                 pending=self._pending,
@@ -600,12 +644,18 @@ class _DiscoveryAttempt:
             finally:
                 value.close()
 
+        def open_url(url):
+            self._check_current(dispatched=True)
+            accepted = webbrowser.open(url, new=2, autoraise=True)
+            self._check_current(dispatched=True)
+            return accepted
+
         custody = OAuthBrowserCustody(
             request=request,
-            require_current=self._check_current,
+            require_current=lambda: self._require_custody_active(route),
             mark_dispatch=mark,
             load_parameters=parameters,
-            open_url=lambda url: webbrowser.open(url, new=2, autoraise=True),
+            open_url=open_url,
         )
         try:
             response = route._handler_callable(request, custody.context)
@@ -672,10 +722,10 @@ class _DiscoveryAttempt:
             store._require_live(scope, operation.record, approval)
             return operation, approval
 
-        expected = self._writer(current)
+        expected = self._reader(current)
 
         def still_current():
-            self._writer(current)
+            self._reader(current)
 
         material = self._vault.read_pending(
             connection_id=expected[0].record.payload["connection_id"],
@@ -736,7 +786,7 @@ class _DiscoveryAttempt:
                 None,
             )
 
-        item = self._writer(held, live=False)
+        item = self._reader(held, live=False)
         if item is None or item.state.status == "proven_deleted":
             return
         if item.state.status != "deletion_pending":
@@ -745,7 +795,7 @@ class _DiscoveryAttempt:
             )
 
         def current():
-            if self._writer(held, live=False) != item:
+            if self._reader(held, live=False) != item:
                 raise OAuthDiscoveryUnavailable
 
         proof = self._vault.delete_pending(
@@ -822,9 +872,12 @@ class _DiscoveryAttempt:
             try:
                 self._finish_context()
             finally:
-                if self._owner is not None:
-                    self._owner.close()
-                    self._owner = None
+                try:
+                    self._resources.close()
+                finally:
+                    if self._owner is not None:
+                        self._owner.close()
+                        self._owner = None
         except OAuthDiscoveryUnavailable, OAuthDiscoveryOutcomeUnknown:
             raise
         except Exception:

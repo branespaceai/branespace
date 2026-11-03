@@ -76,6 +76,52 @@ API = "/api/v1/domain-record-authorities/" + PLUGIN
 class SelectedAuthoritySwitchingContract:
     arrange = sources.SelectedSourcesContract.arrange
 
+    def prepare_record_schema(self):
+        from branespace.app.runtime.plugins.sources import (
+            discover_activation_manifest_candidates,
+            discover_source_plugins,
+        )
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            activation_runtime_artifact_phase_result,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.services.extensions.plugins.activation import (
+            activation_candidate_for,
+            manifest_contract_digest,
+        )
+
+        if not hasattr(self, "namespace"):
+            from branespace.app.services.extensions.management.lifecycle.record_preparation import (
+                prepare_record_schema_under_maintenance,
+            )
+            from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+
+            with personal_storage_maintenance(self.home.resolve()) as custody:
+                prepare_record_schema_under_maintenance(
+                    home=self.home,
+                    plugin_id=PLUGIN,
+                    plugin_source_roots=(self.catalog,),
+                    custody=custody,
+                )
+            return
+        candidates = discover_activation_manifest_candidates(
+            discover_source_plugins((self.catalog,))
+        )
+        manifest = activation_candidate_for(PLUGIN, candidates).manifest
+        phase = activation_runtime_artifact_phase_result(
+            app_home=self.home, plugin_id=PLUGIN, activation_candidates=candidates
+        )
+        request = RecordSchemaRequest(
+            PLUGIN,
+            manifest.version,
+            manifest_contract_digest(manifest),
+            phase.runtime_artifact_revision,
+            manifest.domain_record_types,
+        )
+        self.namespace.drain()
+        with self.namespace.maintenance() as custody:
+            custody.prepare_record_schema(request)
+
     def prepare(self):
         root = os.environ.get("BRANESPACE_RELEVANCE_PLUGIN_ROOT")
         if not root:
@@ -98,6 +144,7 @@ class SelectedAuthoritySwitchingContract:
         )
         install_plugin(plugin_source_roots=(self.catalog,), **values)
         enable_plugin(**values)
+        self.prepare_record_schema()
         activated = activate_plugin(plugin_source_roots=(self.catalog,), **values)
         self.assertTrue(activated.activated, activated.failure_code)
         loaded = load_plugin_runtime_providers(

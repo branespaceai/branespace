@@ -1,10 +1,13 @@
-import { Button, Combobox, Icon } from "@brane-uikit";
-import { createMemo, createSignal, onMount, Show } from "solid-js";
+import { Button, Combobox, Icon, TextField } from "@brane-uikit";
+import { createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
 import { UiTooltip } from "../ui/UiPrimitives";
 import { providerModelLabel, isSelectableModel, type ProviderModelOption, type ProviderRole } from "./providerSelection";
 
 export function ProviderModelCombobox(props: {
   role: ProviderRole;
+  allowManual?: boolean;
+  manual?: boolean;
+  onManualChange?: (manual: boolean) => void;
   value: string;
   options: readonly ProviderModelOption[];
   suggestions: readonly string[];
@@ -12,10 +15,13 @@ export function ProviderModelCombobox(props: {
   error: string | undefined;
   help?: string;
   helpLabel?: string;
+  actions?: JSX.Element;
   onChange: (value: string) => void;
   onBlur: () => void;
 }) {
   let root!: HTMLDivElement;
+  const [localManual, setManual] = createSignal(false);
+  const manual = () => props.manual ?? localManual();
   let interactedOutside = false;
   const [portalOwner, setPortalOwner] = createSignal<HTMLElement>();
   onMount(() => setPortalOwner(root.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? root));
@@ -29,6 +35,7 @@ export function ProviderModelCombobox(props: {
   });
   return (
     <div ref={root} class="onboarding__model-combobox">
+      <Show when={!manual()}>
       <Combobox<ProviderModelOption>
         options={options()}
         optionValue="modelId"
@@ -97,6 +104,26 @@ export function ProviderModelCombobox(props: {
           </Combobox.Content>
         </Combobox.Portal>
       </Combobox>
+      </Show>
+      <Show when={manual()}>
+        <TextField class="br-field" value={props.value} onChange={props.onChange} disabled={props.disabled} required
+          validationState={props.error ? "invalid" : "valid"}>
+          <TextField.Label class="br-label">{props.role === "inference" ? "Inference" : "Embedding"} model ID</TextField.Label>
+          <TextField.Input class="br-input" onBlur={props.onBlur} />
+          <TextField.Description class="br-caption">Use the exact model ID or deployment name supplied by your provider.</TextField.Description>
+          <TextField.ErrorMessage class="br-error">{props.error}</TextField.ErrorMessage>
+        </TextField>
+      </Show>
+      <Show when={props.allowManual || props.actions}>
+        <div class="onboarding__model-actions">
+          <Show when={props.allowManual}>
+            <Button variant="secondary" size="small" disabled={props.disabled} onClick={() => { const next = !manual(); setManual(next); props.onManualChange?.(next); }}>
+              {manual() ? "Choose from model list" : "Enter model ID manually"}
+            </Button>
+          </Show>
+          {props.actions}
+        </div>
+      </Show>
     </div>
   );
 }

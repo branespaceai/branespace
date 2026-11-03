@@ -1,6 +1,6 @@
 """The existing local inbox composed from one selected persistence session."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.notifications import NotificationsUnavailable
@@ -21,34 +21,47 @@ def notification_session(provider, *, readonly=False, expected_history=None, req
     if require_active is not None:
         require_active()
     options = {} if require_active is None else {"wait_for_locks": False}
-    with provider.session(readonly=readonly, **options) as storage:
-        if require_active is not None:
-            require_active()
+    admitted_read = readonly and expected_history is not None and require_active is None
+    with ExitStack() as resources:
+        if admitted_read:
+            owner = resources.enter_context(provider.phase_session(
+                readonly=True, expected_history=expected_history
+            ))
+            storage, _ = resources.enter_context(owner.admitted_read())
+            scope = None
+        else:
+            storage = resources.enter_context(provider.session(readonly=readonly, **options))
+            if require_active is not None:
+                require_active()
+            owner = storage.read_snapshot() if readonly else storage.transactions.transaction()
+            scope = resources.enter_context(owner)
         # We own both participant checks. No further validation query may run
         # between a callback's final active check and dispatching COMMIT.
-        owner = storage.read_snapshot() if readonly else storage.transactions.transaction()
-        with owner as scope:
-            if not readonly:
-                storage.require_participants(scope)
-            history = storage.history.require_current(
-                (storage.admitted_history if expected_history is None else expected_history),
-                scope=scope,
-            )
-            require_local_notification_scope(storage)
-            if require_active is not None:
-                require_active()
-            yield (
-                NotificationService(
-                    store=storage.notifications,
-                    events=storage.events,
-                    branes=storage.branes,
-                    relations=storage.relations,
-                    transactions=storage.transactions,
-                ),
-                scope,
-            )
-            storage.history.require_current(history, scope=scope)
-            if not readonly:
-                storage.require_participants(scope)
-            if require_active is not None:
-                require_active()
+        if not readonly:
+            storage.require_participants(scope)
+        history = storage.history.require_current(
+            (storage.admitted_history if expected_history is None else expected_history),
+            scope=scope,
+        )
+        require_local_notification_scope(storage)
+        if require_active is not None:
+            require_active()
+        yield (
+            NotificationService(
+                store=storage.notifications,
+                events=storage.events,
+                branes=storage.branes,
+                relations=storage.relations,
+                transactions=storage.transactions,
+            ),
+            scope,
+        )
+        storage.history.require_current(history, scope=scope)
+        if not readonly:
+            storage.require_participants(scope)
+        if require_active is not None:
+            require_active()
+    if admitted_read:
+        cleanup = getattr(storage, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise NotificationsUnavailable("Notification read cleanup is unconfirmed.")

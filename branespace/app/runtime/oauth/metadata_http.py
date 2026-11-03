@@ -299,7 +299,8 @@ class OAuthMetadataHttpTransport:
                 and response.content_type != "application/json"
             ):
                 raise OAuthMetadataTransportUnavailable
-            self._require_dispatch()
+            # _resolve checks current dispatch before the final DNS effect.
+            # Its post-response check also gates this result-release sequence.
             if self._resolve() != pin:
                 raise OAuthMetadataTransportUnavailable
             self._require_dispatch()

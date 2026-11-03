@@ -15,7 +15,7 @@ from branespace.app.server.features.extensions.domain_records.composition import
 from branespace.app.services.extensions.domain_records.catalog import (
     list_activated_domain_record_types,
 )
-from branespace.app.services.extensions.domain_records.queries import (
+from branespace.app.services.extensions.domain_records.semantic_snapshots import (
     read_domain_record_semantic_snapshot,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
@@ -60,6 +60,7 @@ class HttpDomainRecordTests(unittest.TestCase):
             app_home=app_home, plugin_source_roots=(sources,)
         )
         endpoint = AppDomainRecordEndpoint(app_home=app_home, plugin_source_roots=(sources,))
+        self.addCleanup(endpoint.close)
         client = self.enterContext(TestClient(_route_app(endpoint)))
         identity = {
             "declaring_plugin_id": record_fixture.PLUGIN_ID,

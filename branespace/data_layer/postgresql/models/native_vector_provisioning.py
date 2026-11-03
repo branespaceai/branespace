@@ -11,6 +11,7 @@ from branespace.data_layer.postgresql.database.connection import (
     open_connection,
 )
 from branespace.data_layer.postgresql.database.schema import _custody_lock, _initialization_lock
+from branespace.data_layer.postgresql.models.artifacts import PostgreSQLVectorArtifacts
 from branespace.data_layer.postgresql.models.native_vector_catalog import (
     extension_profile,
     inspect_grants,
@@ -19,6 +20,7 @@ from branespace.data_layer.postgresql.models.native_vector_catalog import (
 )
 from branespace.data_layer.postgresql.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.postgresql.models.native_vector_layout import (
+    INDEX_RECIPE,
     create_index_sql,
     create_layout_sql,
     layout_name,
@@ -26,17 +28,19 @@ from branespace.data_layer.postgresql.models.native_vector_layout import (
     request_facts,
     require_job,
 )
+from branespace.data_layer.postgresql.models.native_vector_publication import binding
 from branespace.data_layer.postgresql.relevance.projections import (
     PostgreSQLRelevanceHostProjectionCoordinationStore,
 )
 from branespace.data_layer.postgresql.runtime.personal import _require_personal_namespace
 from branespace.data_layer.postgresql.runtime.privileges import require_runtime_privileges
 from branespace.data_layer.postgresql.runtime.provider_selection import require_session_admission
+from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.data_layer.relevance.vectors.artifact_values import digest, scope_coordinates
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorIndexReceipt,
@@ -73,11 +77,7 @@ def require_separate_targets(operator, runtime, revision):
 
 
 class PostgreSQLNativeVectorLayoutProvisioner:
-    """Inert constructor; opening this port requires an explicit acquired Job.
-
-    This first slice admits personal namespaces only. Managed namespace barrier
-    integration is required before exposing the port to a managed host.
-    """
+    """Two exact physical origins per scope; all later generation work is DML."""
 
     def __init__(self, operator, runtime, revision, *, expected_history=None):
         require_separate_targets(operator, runtime, revision)
@@ -85,55 +85,59 @@ class PostgreSQLNativeVectorLayoutProvisioner:
         self._history = expected_history
 
     def prepare_message_layout(self, request):
-        with self._custody(request) as (connection, transactions, journal, require_current):
-            # The operator connection owns no content writer during DDL.
+        with self._custody(request) as owner:
+            connection, transactions, journal = owner.connection, owner.transactions, owner.journal
+            origin = journal.request
             _step(
                 connection,
                 transactions,
                 journal,
                 "table",
-                require_current,
+                owner.require_current,
                 lambda: inspect_layout(
-                    connection, request, allow_index=journal.read("index") is not None
+                    connection, origin, allow_index=journal.read("index") is not None
                 ),
-                create_layout_sql(request, extension_profile(connection)["schema"]),
+                create_layout_sql(
+                    origin,
+                    journal.facts["extension_schema"],
+                    scope_digest=owner.selected["scope_digest"],
+                ),
+                entered_here=owner.new_table,
             )
             completion = _step(
                 connection,
                 transactions,
                 journal,
                 "grant",
-                require_current,
-                lambda: inspect_grants(connection, request, self._runtime.user),
+                owner.require_current,
+                lambda: inspect_grants(connection, origin, self._runtime.user),
                 sql.SQL("GRANT SELECT, INSERT, DELETE ON {} TO {}").format(
-                    sql.Identifier(layout_name(request.job_id)), sql.Identifier(self._runtime.user)
+                    sql.Identifier(layout_name(origin.job_id)), sql.Identifier(self._runtime.user)
                 ),
             )
-            return NativeVectorLayoutReceipt(request.job_id, journal.digest, completion)
+            with transactions.transaction():
+                parent, _ = owner.require_current()
+                self._catch_up(connection, parent, owner.selected)
+            return NativeVectorLayoutReceipt(
+                request.job_id, self._receipt_digest(owner), completion
+            )
 
     def build_message_index(self, request):
-        with self._custody(request, building_index=True) as (
-            connection,
-            transactions,
-            journal,
-            require_current,
-        ):
+        with self._custody(request, building_index=True) as owner:
+            connection, transactions, journal = owner.connection, owner.transactions, owner.journal
+            origin = journal.request
             with transactions.transaction():
-                require_current()
+                owner.require_current()
                 for step in ("table", "grant"):
                     retained = journal.read(step)
                     if retained is None or retained["completion_event_id"] is None:
-                        raise NativeVectorLayoutUnavailable(
-                            "Native vector layout must be prepared before index construction."
-                        )
+                        raise NativeVectorLayoutUnavailable("Native vector layout is not prepared.")
                 if not inspect_layout(
-                    connection, request, allow_index=journal.read("index") is not None
+                    connection, origin, allow_index=journal.read("index") is not None
                 ):
                     raise NativeVectorLayoutUnavailable("Native vector layout is missing.")
-                if not inspect_grants(connection, request, self._runtime.user):
-                    raise NativeVectorLayoutUnavailable("Native vector layout grants are missing.")
-            # A bounded operator call may outlive an HTTP request. Losing its
-            # acknowledgement never triggers an automatic rebuild or drop.
+                if not inspect_grants(connection, origin, self._runtime.user):
+                    raise NativeVectorLayoutUnavailable("Native vector layout grants differ.")
             connection.execute("SET statement_timeout=60000")
             connection.execute("SET maintenance_work_mem='64MB'")
             connection.execute("SET max_parallel_maintenance_workers=0")
@@ -142,149 +146,253 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                 transactions,
                 journal,
                 "index",
-                require_current,
-                lambda: inspect_index(connection, request),
-                create_index_sql(request, extension_profile(connection)["schema"]),
+                owner.require_current,
+                lambda: inspect_index(connection, origin),
+                create_index_sql(origin, journal.facts["extension_schema"]),
             )
-            return NativeVectorIndexReceipt(request.job_id, journal.digest, completion)
-
-    def retire_message_layout(self, request, *, reconcile_only=False):
-        """Explicit cleanup; reconciliation cannot enter a new DDL step."""
-        if type(reconcile_only) is not bool:
-            raise NativeVectorLayoutUnavailable("Native reconciliation mode is invalid.")
-        with self._retirement_custody(request) as custody:
-            if custody is None:
-                return None
-            connection, transactions, journal, layout, require_current = custody
             with transactions.transaction():
-                require_current()
-                retained = journal.read("retire")
-                present = inspect_layout(
-                    connection, layout, allow_index=journal.read("index") is not None
+                owner.require_current()
+                selected = binding(connection, request.job_id)
+                if selected != owner.selected:
+                    raise NativeVectorLayoutUnavailable("Native serving binding changed.")
+                connection.execute(
+                    "UPDATE relevance_native_vector_slot_state SET ready=TRUE "
+                    "WHERE scope_digest=%s AND slot=%s AND current_job_id=%s AND serving_revision=%s",
+                    (
+                        selected["scope_digest"],
+                        selected["slot"],
+                        request.job_id,
+                        selected["serving_revision"],
+                    ),
                 )
-                if retained is not None:
-                    if present:
-                        raise NativeVectorLayoutUnavailable(
-                            "Native retirement outcome is unresolved; DDL is not replayed."
-                        )
-                    completion = journal.settle("retire")
-                    return NativeVectorRetirementReceipt(
-                        request.job_id, request.request_digest, completion
-                    )
-                if not present:
-                    raise NativeVectorLayoutUnavailable(
-                        "Native object disappeared without retirement intent."
-                    )
-                if reconcile_only:
-                    raise NativeVectorLayoutUnavailable("Native cleanup has not entered DDL.")
-                granted = inspect_grants(connection, layout, self._runtime.user)
-                indexed = inspect_index(connection, layout)
-                if granted != (journal.read("grant") is not None) or indexed != (
-                    journal.read("index") is not None
-                ):
-                    raise NativeVectorLayoutUnavailable(
-                        "Native retirement catalog differs from its intent."
-                    )
-                if (
-                    connection.execute(
-                        "SELECT 1 FROM pg_depend d JOIN pg_class c ON c.oid=d.refobjid "
-                        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() "
-                        "AND c.relname=%s AND d.classid='pg_rewrite'::regclass UNION ALL "
-                        "SELECT 1 FROM pg_constraint WHERE confrelid=to_regclass(%s)",
-                        (layout_name(layout.job_id), layout_name(layout.job_id)),
-                    ).fetchone()
-                    is not None
-                ):
-                    raise NativeVectorLayoutUnavailable(
-                        "Native retirement has external dependents."
-                    )
-                journal.enter("retire")
-            # Exact-object custody excludes native readers; logical retirement
-            # fences writes. No CASCADE removes an unrelated relation.
-            if connection.info.transaction_status != TransactionStatus.IDLE:
-                raise NativeVectorLayoutUnavailable(
-                    "Native vector DDL cannot commit a content writer."
-                )
-            connection.execute("SET lock_timeout=2000")
-            connection.execute("SET statement_timeout=30000")
-            execute_ddl(
+            return NativeVectorIndexReceipt(request.job_id, self._receipt_digest(owner), completion)
+
+    def _receipt_digest(self, owner):
+        selected = owner.selected
+        return digest(
+            [
+                "native.serving.preparation.v1",
+                owner.target.job_id,
+                owner.target.authorization_digest,
+                owner.target.vector_space.digest,
+                selected["scope_digest"],
+                selected["slot"],
+                selected["serving_revision"],
+                owner.journal.digest,
+            ]
+        )
+
+    def _choose(self, connection, parent):
+        existing = binding(connection, parent.job_id)
+        if existing is not None:
+            if (
+                existing["scope_digest"] != scope_coordinates(parent)[0]
+                or existing["current_job_id"] != parent.job_id
+                or existing["current_revision"] != existing["serving_revision"]
+            ):
+                raise NativeVectorLayoutUnavailable("Native serving binding is no longer owned.")
+            return existing["slot"]
+        rows = connection.execute(
+            "SELECT o.slot,s.current_job_id,c.lifecycle_state,r.completion_event_id,g.published_epoch "
+            "FROM relevance_native_vector_slots o "
+            "JOIN relevance_native_vector_slot_state s USING(scope_digest,slot) "
+            "JOIN relevance_host_projection_coordination c ON c.job_id=s.current_job_id "
+            "LEFT JOIN relevance_artifact_generations g ON g.job_id=s.current_job_id "
+            "LEFT JOIN relevance_native_binding_retirements r ON r.job_id=s.current_job_id "
+            "WHERE o.scope_digest=%s ORDER BY o.slot",
+            (scope_coordinates(parent)[0],),
+        ).fetchall()
+        occupied = {row["slot"] for row in rows}
+        for slot in (0, 1):
+            if slot not in occupied:
+                return slot
+        for row in rows:
+            if (
+                row["lifecycle_state"] == "invalidated" and row["published_epoch"] is not None
+            ) or row["completion_event_id"] is not None:
+                return row["slot"]
+        raise NativeVectorLayoutUnavailable(
+            "Both native serving slots retain current or unfinished work."
+        )
+
+    def _assign(self, connection, transactions, request, parent, history, extension, slot):
+        artifacts = PostgreSQLVectorArtifacts(connection)
+        generation = artifacts.ensure(parent)
+        artifacts.retain_generation(request.job_id, request.vector_space)
+        current = binding(connection, request.job_id)
+        if current is not None:
+            return (
+                current,
+                self._origin_journal(connection, transactions, request, current, extension),
+                False,
+            )
+        old = connection.execute(
+            "SELECT o.origin_job_id,s.*,g.job_id AS artifact_job_id,g.published_epoch "
+            "FROM relevance_native_vector_slots o "
+            "JOIN relevance_native_vector_slot_state s USING(scope_digest,slot) "
+            "LEFT JOIN relevance_artifact_generations g ON g.job_id=s.current_job_id "
+            "WHERE o.scope_digest=%s AND o.slot=%s",
+            (generation["scope_digest"], slot),
+        ).fetchone()
+        if old is not None and old["artifact_job_id"] is None:
+            raise NativeVectorLayoutUnavailable("Native prior membership custody is unavailable.")
+        new_table = old is None
+        if new_table:
+            facts = {
+                **request_facts(request, self._revision, history, self._runtime.user),
+                "extension_schema": extension["schema"],
+                "extension_version": extension["extversion"],
+                "scope_digest": generation["scope_digest"],
+                "slot": slot,
+            }
+            journal = LayoutJournal(connection, transactions, request, facts)
+            # Origin, exact table intent, slot reservation and binding commit
+            # together. Only this call may enter the ensuing DDL once.
+            journal.enter("table")
+            connection.execute(
+                "INSERT INTO relevance_native_vector_slots VALUES (%s,%s,%s)",
+                (generation["scope_digest"], slot, request.job_id),
+            )
+            connection.execute(
+                "INSERT INTO relevance_native_vector_slot_state "
+                "(scope_digest,slot,current_job_id,serving_revision,lineage_id,applied_epoch) "
+                "VALUES (%s,%s,%s,1,%s,0)",
+                (generation["scope_digest"], slot, request.job_id, request.job_id),
+            )
+            revision = 1
+        else:
+            previous = binding(connection, old["current_job_id"])
+            journal = self._origin_journal(connection, transactions, request, previous, extension)
+            if not inspect_layout(
+                connection, journal.request, allow_index=journal.read("index") is not None
+            ) or not inspect_grants(connection, journal.request, self._runtime.user):
+                raise NativeVectorLayoutUnavailable("Native reusable slot custody differs.")
+            # Reused slots need no DDL. Repair their bounded delta before the
+            # new binding commits, so a crash cannot lose the previous owner.
+            self._catch_up(
                 connection,
-                sql.SQL("DROP TABLE {} RESTRICT").format(
-                    sql.Identifier(layout_name(layout.job_id))
-                ),
+                parent,
+                previous,
+                state=old,
+                previous_job_id=old["current_job_id"] if old["published_epoch"] is None else None,
             )
-            with transactions.transaction():
-                require_current()
-                if inspect_layout(connection, layout, allow_index=True):
-                    raise NativeVectorLayoutUnavailable("Native retirement has not been confirmed.")
-                completion = journal.settle("retire")
-            return NativeVectorRetirementReceipt(request.job_id, request.request_digest, completion)
+            revision = old["serving_revision"] + 1
+            connection.execute(
+                "UPDATE relevance_native_vector_slot_state SET current_job_id=%s,serving_revision=%s,ready=FALSE "
+                "WHERE scope_digest=%s AND slot=%s",
+                (request.job_id, revision, generation["scope_digest"], slot),
+            )
+        connection.execute(
+            "INSERT INTO relevance_native_vector_bindings VALUES (%s,%s,%s,%s)",
+            (request.job_id, generation["scope_digest"], slot, revision),
+        )
+        selected = binding(connection, request.job_id)
+        if not new_table:
+            journal = self._origin_journal(connection, transactions, request, selected, extension)
+        return selected, journal, new_table
 
-    def inspect_message_retirement(self, request):
-        with self._retirement_custody(request) as custody:
-            if custody is None:
-                return None
-            connection, transactions, journal, layout, require_current = custody
-            with transactions.transaction():
-                require_current()
-                retained = journal.read("retire")
-                present = inspect_layout(
-                    connection, layout, allow_index=journal.read("index") is not None
-                )
-                if (retained is None and not present) or (
-                    retained is not None and retained["completion_event_id"] is not None and present
-                ):
-                    raise NativeVectorLayoutUnavailable(
-                        "Native cleanup catalog contradicts its intent."
-                    )
-                if present and (
-                    inspect_grants(connection, layout, self._runtime.user)
-                    != (journal.read("grant") is not None)
-                    or inspect_index(connection, layout) != (journal.read("index") is not None)
-                ):
-                    raise NativeVectorLayoutUnavailable("Native cleanup catalog changed.")
-                return NativeVectorRetirementInspection(
-                    request.job_id,
-                    request.request_digest,
-                    present,
-                    None if retained is None else retained["intent_event_id"],
-                    None if retained is None else retained["completion_event_id"],
-                )
+    def _origin_journal(self, connection, transactions, request, selected, extension):
+        row = connection.execute(
+            "SELECT intent_event_id FROM relevance_native_vector_steps WHERE job_id=%s AND step='table'",
+            (selected["origin_job_id"],),
+        ).fetchone()
+        event = (
+            None
+            if row is None
+            else PostgreSQLEventStore(connection, transactions).get_event(row["intent_event_id"])
+        )
+        if event is None:
+            raise NativeVectorLayoutUnavailable("Native origin intent is unavailable.")
+        facts = {
+            key: value
+            for key, value in event.payload.items()
+            if key not in {"request_digest", "step"}
+        }
+        if (
+            facts.get("scope_digest") != selected["scope_digest"]
+            or facts.get("slot") != selected["slot"]
+            or facts.get("vector_space") != request.vector_space.payload
+            or facts.get("extension_schema") != extension["schema"]
+            or facts.get("extension_version") != extension["extversion"]
+            or facts.get("index_recipe") != INDEX_RECIPE
+            or facts.get("runtime_user") != self._runtime.user
+        ):
+            raise NativeVectorLayoutUnavailable(
+                "Native origin differs from its exact serving scope."
+            )
+        origin = NativeVectorLayoutRequest(
+            selected["origin_job_id"],
+            facts["authorization_digest"],
+            request.acquisition_generation,
+            request.vector_space,
+        )
+        return LayoutJournal(connection, transactions, origin, facts)
 
-    def list_pending_message_retirements(self, *, after_job_id="", limit=100):
-        if type(after_job_id) is not str or type(limit) is not int or not 1 <= limit <= 100:
-            raise NativeVectorLayoutUnavailable("Native cleanup page is invalid.")
-        with open_connection(self._operator) as connection, postgresql_read_snapshot(connection):
-            _require_personal_namespace(connection)
-            require_session_admission(
-                connection,
-                expected_store_id=self._revision.identity.store_id,
-                expected_revision=self._revision,
-                expected_history=self._history,
-            )
-            retained = connection.execute(
-                "SELECT r.job_id,r.request_digest FROM relevance_projection_retirements r "
-                "JOIN relevance_native_vector_layouts n ON n.job_id=r.job_id "
-                "JOIN relevance_host_projection_abandonments a ON a.job_id=r.job_id "
-                "LEFT JOIN relevance_native_vector_steps s ON s.job_id=r.job_id AND s.step='retire' "
-                "WHERE r.job_id>%s AND s.completion_event_id IS NULL ORDER BY r.job_id LIMIT %s",
-                (after_job_id, limit),
-            ).fetchall()
-            return tuple(
-                ProjectionRetirementRecord(item["job_id"], item["request_digest"])
-                for item in retained
-            )
+    def _catch_up(self, connection, parent, selected, *, state=None, previous_job_id=None):
+        target = PostgreSQLVectorArtifacts(connection).generation(parent.job_id, lock=True)
+        if state is None:
+            state = binding(connection, parent.job_id)
+        table = sql.Identifier(layout_name(selected["origin_job_id"]))
+        base_epoch = 0
+        if parent.base_generation is not None:
+            base = PostgreSQLVectorArtifacts(connection).generation(parent.base_generation.job_id)
+            active = binding(connection, parent.base_generation.job_id)
+            if (
+                base is None
+                or base["published_epoch"] is None
+                or active is None
+                or not active["ready"]
+                or active["current_job_id"] != parent.base_generation.job_id
+                or active["current_revision"] != active["serving_revision"]
+                or active["scope_digest"] != selected["scope_digest"]
+                or active["slot"] == selected["slot"]
+            ):
+                raise NativeVectorLayoutUnavailable("Native inherited base is unavailable.")
+            base_epoch = base["published_epoch"]
+            source = sql.Identifier(layout_name(active["origin_job_id"]))
+            if state["lineage_id"] != target["lineage_id"]:
+                connection.execute(sql.SQL("DELETE FROM {}").format(table))
+                connection.execute(sql.SQL("INSERT INTO {} SELECT * FROM {}").format(table, source))
+            elif state["applied_epoch"] <= base_epoch and (
+                state["applied_epoch"] < base_epoch or previous_job_id is not None
+            ):
+                keys = sql.SQL(
+                    "SELECT d.source_id FROM relevance_vector_changes d "
+                    "JOIN relevance_artifact_generations g ON g.job_id=d.job_id "
+                    "WHERE g.lineage_id=%s AND g.epoch>%s AND g.epoch<=%s "
+                    "AND g.published_epoch IS NOT NULL "
+                    "UNION SELECT source_id FROM relevance_vector_changes WHERE job_id=%s"
+                )
+                args = (target["lineage_id"], state["applied_epoch"], base_epoch, previous_job_id)
+                connection.execute(
+                    sql.SQL("DELETE FROM {} WHERE message_id IN ({})").format(table, keys), args
+                )
+                connection.execute(
+                    sql.SQL("INSERT INTO {} SELECT * FROM {} WHERE message_id IN ({})").format(
+                        table, source, keys
+                    ),
+                    args,
+                )
+            elif state["applied_epoch"] != base_epoch:
+                raise NativeVectorLayoutUnavailable("Native inherited frontier moved backwards.")
+        elif state["lineage_id"] != target["lineage_id"]:
+            connection.execute(sql.SQL("DELETE FROM {}").format(table))
+        connection.execute(
+            "UPDATE relevance_native_vector_slot_state SET lineage_id=%s,applied_epoch=%s "
+            "WHERE scope_digest=%s AND slot=%s",
+            (target["lineage_id"], base_epoch, selected["scope_digest"], selected["slot"]),
+        )
 
     @contextmanager
-    def _retirement_custody(self, request):
-        if type(request) is not ProjectionRetirementRecord:
-            raise NativeVectorLayoutUnavailable("Native retirement request is invalid.")
+    def _custody(self, request, *, building_index=False):
+        if type(request) is not NativeVectorLayoutRequest:
+            raise NativeVectorLayoutUnavailable("Native vector preparation request is invalid.")
         with open_connection(self._runtime) as runtime, postgresql_read_snapshot(runtime):
             require_runtime_privileges(runtime, self._runtime)
+            extension_profile(runtime)
         with (
             open_connection(self._operator) as connection,
             _initialization_lock(connection, self._operator.namespace, shared=True),
-            _custody_lock(connection, object_lock_key(self._operator.namespace, request.job_id)),
         ):
             extension = extension_profile(connection)
             if not connection.execute(
@@ -292,114 +400,7 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                 (self._operator.namespace,),
             ).fetchone()["owned"]:
                 raise NativeVectorLayoutUnavailable(
-                    "Native vector operator does not own the selected schema."
-                )
-            transactions = PostgreSQLUnitOfWork(connection)
-            coordination = PostgreSQLRelevanceHostProjectionCoordinationStore(
-                connection, transactions=transactions
-            )
-            journal = LayoutJournal(
-                connection, transactions, SimpleNamespace(job_id=request.job_id), {}
-            )
-
-            def require_current():
-                _require_personal_namespace(connection)
-                history = require_session_admission(
-                    connection,
-                    expected_store_id=self._revision.identity.store_id,
-                    expected_revision=self._revision,
-                    expected_history=self._history,
-                )
-                if (
-                    journal.retirement_facts()["retirement_request_digest"]
-                    != request.request_digest
-                ):
-                    raise NativeVectorLayoutUnavailable(
-                        "Native retirement request differs from canonical abandonment."
-                    )
-                return history
-
-            with transactions.transaction():
-                history = require_current()
-                retained = connection.execute(
-                    "SELECT intent_event_id FROM relevance_native_vector_steps WHERE job_id=%s AND step='table'",
-                    (request.job_id,),
-                ).fetchone()
-                if retained is None:
-                    if (
-                        connection.execute(
-                            "SELECT to_regclass(%s) AS object", (layout_name(request.job_id),)
-                        ).fetchone()["object"]
-                        is not None
-                        or connection.execute(
-                            "SELECT 1 FROM relevance_native_vector_layouts WHERE job_id=%s",
-                            (request.job_id,),
-                        ).fetchone()
-                        is not None
-                    ):
-                        raise NativeVectorLayoutUnavailable(
-                            "Native object has no retained preparation intent."
-                        )
-                    yield None
-                    return
-                event = journal.events.get_event(retained["intent_event_id"])
-                if event is None:
-                    raise NativeVectorLayoutUnavailable("Native preparation event is missing.")
-                record = coordination.get(request.job_id)
-                layout = NativeVectorLayoutRequest(
-                    request.job_id,
-                    record.authorization_digest,
-                    record.acquisition_generation,
-                    ModelEmbeddingVectorSpace.from_payload(event.payload["vector_space"]),
-                )
-                if layout.vector_space.digest != record.ranking_descriptor.vector_space_digest:
-                    raise NativeVectorLayoutUnavailable(
-                        "Native retirement space differs from its Job."
-                    )
-                facts = request_facts(layout, self._revision, history, self._runtime.user)
-                facts.update(
-                    extension_schema=extension["schema"], extension_version=extension["extversion"]
-                )
-                journal = LayoutJournal(connection, transactions, layout, facts)
-                previous = None
-                for step in ("table", "grant", "index"):
-                    retained = journal.read(step)
-                    if (step == "table" and retained is None) or (
-                        retained is not None
-                        and (
-                            retained["completion_event_id"] is None
-                            or (step != "table" and previous is None)
-                        )
-                    ):
-                        raise NativeVectorLayoutUnavailable(
-                            "Uncertain native preparation cannot be retired automatically."
-                        )
-                    previous = retained
-            yield connection, transactions, journal, layout, require_current
-
-    @contextmanager
-    def _custody(self, request, *, building_index=False):
-        if type(request) is not NativeVectorLayoutRequest:
-            raise NativeVectorLayoutUnavailable("Native vector preparation request is invalid.")
-        namespace = self._operator.namespace
-        with (
-            open_connection(self._runtime) as runtime_connection,
-            postgresql_read_snapshot(runtime_connection),
-        ):
-            require_runtime_privileges(runtime_connection, self._runtime)
-            extension_profile(runtime_connection)
-        with (
-            open_connection(self._operator) as connection,
-            _initialization_lock(connection, namespace, shared=True),
-            _custody_lock(connection, object_lock_key(namespace, request.job_id)),
-        ):
-            extension = extension_profile(connection)
-            if not connection.execute(
-                "SELECT nspowner=current_user::regrole::oid AS owned FROM pg_namespace WHERE nspname=%s",
-                (namespace,),
-            ).fetchone()["owned"]:
-                raise NativeVectorLayoutUnavailable(
-                    "Native vector operator does not own the selected schema."
+                    "Native operator does not own the selected schema."
                 )
             transactions = PostgreSQLUnitOfWork(connection)
             coordination = PostgreSQLRelevanceHostProjectionCoordinationStore(
@@ -414,51 +415,221 @@ class PostgreSQLNativeVectorLayoutProvisioner:
                     expected_revision=self._revision,
                     expected_history=self._history,
                 )
-                require_job(
-                    request, coordination.get(request.job_id), allow_finalize=building_index
-                )
+                parent = coordination.get(request.job_id)
+                require_job(request, parent, allow_finalize=building_index)
                 job = connection.execute(
                     "SELECT state FROM jobs WHERE id=%s", (request.job_id,)
                 ).fetchone()
                 if job is None or job["state"] not in ("queued", "running"):
-                    raise NativeVectorLayoutUnavailable("Native vector preparation Job has ended.")
-                return history
+                    raise NativeVectorLayoutUnavailable("Native preparation Job has ended.")
+                return parent, history
 
             with transactions.transaction():
-                history = require_current()
-                if (
-                    connection.execute(
-                        "SELECT 1 FROM relevance_message_vectors WHERE job_id=%s LIMIT 1",
-                        (request.job_id,),
-                    ).fetchone()
-                    is not None
+                parent, _ = require_current()
+                scope = scope_coordinates(parent)[0]
+            with _custody_lock(
+                connection, object_lock_key(self._operator.namespace, scope + ":allocation")
+            ):
+                with transactions.transaction():
+                    parent, _ = require_current()
+                    slot = self._choose(connection, parent)
+                with _custody_lock(
+                    connection, object_lock_key(self._operator.namespace, scope + ":" + str(slot))
                 ):
-                    # Initial preparation precedes publication. Reinspection of a
-                    # completed layout after publication is permitted below.
-                    ready = connection.execute(
-                        "SELECT completion_event_id FROM relevance_native_vector_steps "
-                        "WHERE job_id=%s AND step='grant' AND completion_event_id IS NOT NULL",
-                        (request.job_id,),
-                    ).fetchone()
-                    if ready is None:
-                        raise NativeVectorLayoutUnavailable(
-                            "Native vector generation already has data."
+                    with transactions.transaction():
+                        parent, history = require_current()
+                        if building_index and binding(connection, request.job_id) is None:
+                            raise NativeVectorLayoutUnavailable(
+                                "Native vector layout is not prepared."
+                            )
+                        selected, journal, new_table = self._assign(
+                            connection, transactions, request, parent, history, extension, slot
                         )
-                journal = LayoutJournal(
-                    connection,
-                    transactions,
-                    request,
-                    {
-                        **request_facts(request, self._revision, history, self._runtime.user),
-                        "extension_schema": extension["schema"],
-                        "extension_version": extension["extversion"],
-                    },
+                    yield SimpleNamespace(
+                        connection=connection,
+                        transactions=transactions,
+                        journal=journal,
+                        selected=selected,
+                        new_table=new_table,
+                        target=request,
+                        require_current=require_current,
+                    )
+
+    @contextmanager
+    def _retirement_custody(self, request):
+        if type(request) is not ProjectionRetirementRecord:
+            raise NativeVectorLayoutUnavailable("Native binding retirement request is invalid.")
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.namespace, shared=True),
+        ):
+            transactions = PostgreSQLUnitOfWork(connection)
+            with transactions.transaction():
+                selected = binding(connection, request.job_id)
+            if selected is None:
+                yield None
+                return
+            key = object_lock_key(
+                self._operator.namespace, selected["scope_digest"] + ":" + str(selected["slot"])
+            )
+            with _custody_lock(connection, key):
+                yield connection, transactions, selected
+
+    def _retirement_facts(self, connection, transactions, request, selected):
+        history = require_session_admission(
+            connection,
+            expected_store_id=self._revision.identity.store_id,
+            expected_revision=self._revision,
+            expected_history=self._history,
+        )
+        coordination = PostgreSQLRelevanceHostProjectionCoordinationStore(
+            connection, transactions=transactions
+        )
+        parent = coordination.get(request.job_id)
+        retained = connection.execute(
+            "SELECT request_digest FROM relevance_projection_retirements WHERE job_id=%s",
+            (request.job_id,),
+        ).fetchone()
+        abandoned = None if parent is None else coordination.read_abandonment(parent)
+        if (
+            parent is None
+            or parent.lifecycle_state.value != "outcome_unknown"
+            or retained is None
+            or retained["request_digest"] != request.request_digest
+            or abandoned is None
+            or abandoned.payload["request_digest"] != request.request_digest
+        ):
+            raise NativeVectorLayoutUnavailable(
+                "Native binding retirement authority is unavailable."
+            )
+        return dict(
+            job_id=request.job_id,
+            retirement_request_digest=request.request_digest,
+            abandonment_event_id=abandoned.id,
+            scope_digest=selected["scope_digest"],
+            slot=selected["slot"],
+            serving_revision=selected["serving_revision"],
+            origin_job_id=selected["origin_job_id"],
+            history=history.to_payload(),
+        )
+
+    def _retirement(self, connection, transactions, request, facts):
+        row = connection.execute(
+            "SELECT request_digest,completion_event_id FROM relevance_native_binding_retirements WHERE job_id=%s",
+            (request.job_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        event = PostgreSQLEventStore(connection, transactions).get_event(row["completion_event_id"])
+        if (
+            row["request_digest"] != request.request_digest
+            or event is None
+            or event.event_type != "kernel.storage.native_vector_binding.retired.v1"
+            or event.source != "kernel.storage.native_vector_layout"
+            or event.actor_id != "local.node.operator"
+            or event.payload != facts
+        ):
+            raise NativeVectorLayoutUnavailable("Native binding retirement receipt differs.")
+        return NativeVectorRetirementReceipt(request.job_id, request.request_digest, event.id)
+
+    def retire_message_binding(self, request, *, reconcile_only=False):
+        if type(reconcile_only) is not bool:
+            raise NativeVectorLayoutUnavailable("Native reconciliation mode is invalid.")
+        with self._retirement_custody(request) as owner:
+            if owner is None:
+                return None
+            connection, transactions, selected = owner
+            with transactions.transaction():
+                facts = self._retirement_facts(connection, transactions, request, selected)
+                retained = self._retirement(connection, transactions, request, facts)
+                if retained is not None:
+                    return retained
+                if reconcile_only:
+                    raise NativeVectorLayoutUnavailable("Native binding cleanup has not settled.")
+                current = binding(connection, request.job_id)
+                if (
+                    current["current_job_id"] == request.job_id
+                    and current["current_revision"] == selected["serving_revision"]
+                ):
+                    connection.execute(
+                        sql.SQL(
+                            "DELETE FROM {} WHERE message_id IN (SELECT source_id "
+                            "FROM relevance_vector_changes WHERE job_id=%s)"
+                        ).format(sql.Identifier(layout_name(selected["origin_job_id"]))),
+                        (request.job_id,),
+                    )
+                    connection.execute(
+                        "UPDATE relevance_native_vector_slot_state SET ready=FALSE "
+                        "WHERE scope_digest=%s AND slot=%s",
+                        (selected["scope_digest"], selected["slot"]),
+                    )
+                event = PostgreSQLEventStore(connection, transactions).append(
+                    event_type="kernel.storage.native_vector_binding.retired.v1",
+                    source="kernel.storage.native_vector_layout",
+                    actor_id="local.node.operator",
+                    payload=facts,
                 )
-            yield connection, transactions, journal, require_current
+                connection.execute(
+                    "INSERT INTO relevance_native_binding_retirements VALUES (%s,%s,%s)",
+                    (request.job_id, request.request_digest, event.id),
+                )
+                return NativeVectorRetirementReceipt(
+                    request.job_id, request.request_digest, event.id
+                )
+
+    def inspect_message_retirement(self, request):
+        with self._retirement_custody(request) as owner:
+            if owner is None:
+                return None
+            connection, transactions, selected = owner
+            with transactions.transaction():
+                facts = self._retirement_facts(connection, transactions, request, selected)
+                receipt = self._retirement(connection, transactions, request, facts)
+                current = binding(connection, request.job_id)
+                present = (
+                    receipt is None
+                    and current["current_job_id"] == request.job_id
+                    and current["current_revision"] == selected["serving_revision"]
+                )
+                event = None if receipt is None else receipt.completion_event_id
+                return NativeVectorRetirementInspection(
+                    request.job_id, request.request_digest, present, event, event
+                )
+
+    def list_pending_message_retirements(self, *, after_job_id="", limit=100):
+        if type(after_job_id) is not str or type(limit) is not int or not 1 <= limit <= 100:
+            raise NativeVectorLayoutUnavailable("Native cleanup page is invalid.")
+        with open_connection(self._operator) as connection, postgresql_read_snapshot(connection):
+            require_session_admission(
+                connection,
+                expected_store_id=self._revision.identity.store_id,
+                expected_revision=self._revision,
+                expected_history=self._history,
+            )
+            rows = connection.execute(
+                "SELECT r.job_id,r.request_digest FROM relevance_projection_retirements r "
+                "JOIN relevance_native_vector_bindings b ON b.job_id=r.job_id "
+                "JOIN relevance_host_projection_abandonments a ON a.job_id=r.job_id "
+                "LEFT JOIN relevance_native_binding_retirements n ON n.job_id=r.job_id "
+                "WHERE r.job_id>%s AND n.job_id IS NULL ORDER BY r.job_id LIMIT %s",
+                (after_job_id, limit),
+            ).fetchall()
+            return tuple(
+                ProjectionRetirementRecord(row["job_id"], row["request_digest"]) for row in rows
+            )
 
 
-def _step(connection, transactions, journal, step, require_current, inspect, statement):
-    entered_here = False
+def _step(
+    connection,
+    transactions,
+    journal,
+    step,
+    require_current,
+    inspect,
+    statement,
+    *,
+    entered_here=False,
+):
     with transactions.transaction():
         require_current()
         retained = journal.read(step)
@@ -472,7 +643,7 @@ def _step(connection, transactions, journal, step, require_current, inspect, sta
             if not present:
                 raise NativeVectorLayoutUnavailable("Prepared native vector object is missing.")
             return retained["completion_event_id"]
-        elif not present:
+        elif not present and not entered_here:
             raise NativeVectorLayoutUnavailable(
                 "Native vector DDL outcome is unresolved; absence does not authorize replay."
             )

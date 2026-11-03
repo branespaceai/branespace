@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 
 from pymysql import Connection
 
+from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.mysql.agents.conversations.debugging import MySQLProfileHistoryReader
 from branespace.data_layer.mysql.agents.conversations.deletions import (
     MySQLAgentSessionDeletionStore,
@@ -39,11 +40,6 @@ from branespace.data_layer.mysql.computer.approvals import MySQLSequentialComput
 from branespace.data_layer.mysql.computer.direct_store import MySQLComputerExecutionStore
 from branespace.data_layer.mysql.computer.operations import MySQLSequentialComputerOperationStore
 from branespace.data_layer.mysql.computer.quarantine import MySQLComputerQuarantineReader
-from branespace.data_layer.mysql.database.connection import (
-    MySQLCleanupReceipt,
-    MySQLDestination,
-    open_connection,
-)
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.extensions.agent_activity import (
     MySQLPluginLifecycleActivityReader,
@@ -57,7 +53,6 @@ from branespace.data_layer.mysql.extensions.plugin_registry_sources import (
 )
 from branespace.data_layer.mysql.extensions.plugins import MySQLPluginLifecycleStore
 from branespace.data_layer.mysql.extensions.preparation_changes import (
-    MySQLProfilePreparationChangeReader,
     MySQLProfilePreparationSessionReader,
 )
 from branespace.data_layer.mysql.extensions.runtime import MySQLRuntimeStore
@@ -112,7 +107,7 @@ from branespace.data_layer.mysql.relevance.projections import (
 from branespace.data_layer.mysql.relevance.queries import MySQLRelevanceQueryOperationStore
 from branespace.data_layer.mysql.relevance.spatial_candidates import MySQLSpatialCandidateReader
 from branespace.data_layer.mysql.runtime.history import MySQLHistoryReader
-from branespace.data_layer.mysql.runtime.provider_selection import require_session_admission
+from branespace.data_layer.mysql.runtime.provider_selection import require_current_session_admission
 from branespace.data_layer.mysql.sequential.artifact_approvals import (
     MySQLComputerArtifactApprovalStore,
 )
@@ -153,15 +148,61 @@ from branespace.data_layer.mysql.tools.remote_client_selections import (
 )
 from branespace.data_layer.mysql.tools.remote_sources import MySQLRemoteSourceStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.turn_custody.idle_proof import NoWorkProof
-from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
+from branespace.data_layer.transactions.admission import (
+    participant_admission,
+    require_admitted_participants,
+)
+from branespace.data_layer.transactions.runtime_jobs import ObservedRuntimeJobCommands
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 
 
 class MySQLConversationSession:
+    def oauth_resource_reader(self):
+        from branespace.data_layer.authorization_journal.phase.components import components
+        from branespace.data_layer.authorization_journal.resource.observation import (
+            ResourcePhaseReader,
+        )
+
+        return ResourcePhaseReader(self, components(dialect="mysql"))
+
+    def oauth_source_reader(self):
+        """Bind native sign-in input routines to this session's captured admission."""
+        from branespace.data_layer.authorization_journal.phase.components import components
+        from branespace.data_layer.authorization_journal.phase.source_observation import (
+            SourcePhaseReader,
+        )
+
+        return SourcePhaseReader(self, components(dialect="mysql"))
+
+    def oauth_refresh_reader(self):
+        """Bind closed native refresh routines to this session's captured admission."""
+        from branespace.data_layer.authorization_journal.phase.acquisition import RefreshPhaseReader
+        from branespace.data_layer.authorization_journal.phase.components import components
+
+        return RefreshPhaseReader(self, components(dialect="mysql"))
+
     @property
     def admitted_history(self):
         return self._expected_history
+
+    def require_observed_history(
+        self, expected: CoreHistoryAdmission | None
+    ) -> CoreHistoryAdmission:
+        """Check an exact phase observation, or inspect history outside an owned phase."""
+        phase = self.transactions._storage_phase
+        if phase is None:
+            return self.history.require_current(expected)
+        if phase.session is not self:
+            raise TransactionScopeError("Storage observation belongs to another session.")
+        phase.require_scope(phase.scope)
+        if type(expected) is not CoreHistoryAdmission or phase.observation.history != expected:
+            raise CoreStorageUnavailable("Core history differs from its admitted history.")
+        return phase.observation.history
 
     def __init__(
         self,
@@ -173,12 +214,15 @@ class MySQLConversationSession:
         idle_proof=None,
         readonly=False,
         wait_for_locks=True,
+        transactions=None,
     ) -> None:
         self._connection = connection
         self._idle_proof = idle_proof
         self._preparation_snapshot_active = False
-        self.transactions = MySQLUnitOfWork(
-            connection, readonly=readonly, wait_for_locks=wait_for_locks
+        self.transactions = (
+            transactions
+            if transactions is not None
+            else MySQLUnitOfWork(connection, readonly=readonly, wait_for_locks=wait_for_locks)
         )
         self.agent_run_policy = MySQLAgentRunPolicyStore(connection, transactions=self.transactions)
         self.computer_delegation_policy = MySQLComputerDelegationPolicyStore(
@@ -187,7 +231,10 @@ class MySQLConversationSession:
         self.response_construction_selection = MySQLResponseConstructionSelectionStore(
             connection, transactions=self.transactions
         )
+        self._expected_store_id = expected_store_id
         self._expected_history = expected_history
+        self._expected_revision = expected_revision
+        self._checked_admission = None
         self.history = MySQLHistoryReader(
             connection, self.transactions, expected_store_id=expected_store_id
         )
@@ -208,14 +255,16 @@ class MySQLConversationSession:
         self.relations = MySQLRelationStore(connection, self.transactions)
         self.notifications = MySQLNotificationRepository(connection, self.transactions)
         self.idempotency = MySQLCommandIdempotencyRegistry(connection, self.transactions)
-        self.ownership = MySQLResourceOwnershipStore(connection, self.transactions)
+        self.local_identity = MySQLLocalIdentityStore(connection, transactions=self.transactions)
+        self.ownership = MySQLResourceOwnershipStore(
+            connection, self.transactions, local_identity=self.local_identity
+        )
         self.domain_records = MySQLDomainRecordProjectionStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
         self.record_fields = MySQLDomainRecordFieldStore(
             connection, transactions=self.transactions, ownership=self.ownership
         )
-        self.local_identity = MySQLLocalIdentityStore(connection, transactions=self.transactions)
         self.origin_attempts = MySQLOriginAttemptStore(connection, transactions=self.transactions)
         self.managed_contexts = MySQLManagedContextStore(connection, transactions=self.transactions)
         self.local_node_bindings = MySQLLocalNodeBindingStore(
@@ -243,6 +292,7 @@ class MySQLConversationSession:
             history=self.history,
             no_work_proof=idle_proof,
             expected_history=expected_history,
+            read_adapter=_PERSONAL_READS,
         )
         self.profile_history = MySQLProfileHistoryReader(connection, self.transactions)
         self.presets = MySQLAgentRunCompositionPresetStore(connection, self.transactions)
@@ -284,6 +334,9 @@ class MySQLConversationSession:
             challenges=self.sequential_challenges,
         )
         self.runtime = MySQLRuntimeStore(connection, self.transactions)
+        self.runtime_jobs = ObservedRuntimeJobCommands(
+            runtime=self.runtime, events=self.events, transactions=self.transactions
+        )
         self.memory_authorizations = MySQLMemoryRevectorizeJobAuthorizationStore(
             connection, self.transactions
         )
@@ -390,8 +443,16 @@ class MySQLConversationSession:
             delegations=self.sequential_delegations,
         )
         self.relevance_queries = MySQLRelevanceQueryOperationStore(connection, self.transactions)
-        self.relevance_messages = MySQLMessageRelevanceSource(connection)
+        self.relevance_messages = MySQLMessageRelevanceSource(
+            connection, transactions=self.transactions
+        )
         self.relevance_journal = MySQLRelevanceProjectionJournalStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
+        self.message_vectors = MySQLMessageVectorStore(
             connection,
             self.transactions,
             coordination=self.relevance_projections,
@@ -402,12 +463,7 @@ class MySQLConversationSession:
             self.transactions,
             coordination=self.relevance_projections,
             journal=self.relevance_journal,
-            require_readable=self.require_coherent_read,
-        )
-        self.message_vectors = MySQLMessageVectorStore(
-            connection,
-            self.transactions,
-            coordination=self.relevance_projections,
+            vectors=self.message_vectors,
             require_readable=self.require_coherent_read,
         )
         self.record_vectors = MySQLRecordVectorStore(self.message_vectors)
@@ -459,24 +515,25 @@ class MySQLConversationSession:
     @contextmanager
     def _transaction(self, *, defer_unstarted=False):
         try:
-            with self.transactions.transaction(defer_unstarted=defer_unstarted) as scope:
-                self.require_participants(scope)
+            with (
+                self.transactions.transaction(defer_unstarted=defer_unstarted) as scope,
+                participant_admission(self, scope),
+            ):
                 yield scope
-                self.require_participants(scope)
         except BaseException:
             if self._idle_proof is not None:
                 self._idle_proof.fail()
             raise
 
     def transaction_utc_timestamp(self, scope):
-        self.require_participants(scope)
+        self.require_active(scope)
         return native_row(
             self._connection,
             "SELECT CONCAT(REPLACE(CAST(UTC_TIMESTAMP(0) AS CHAR), ' ', 'T'), 'Z') AS value FROM dual",
         )["value"]
 
     def sequential_initialization_runtime(self, *, scope, job_id, run_id):
-        self.require_participants(scope)
+        self.require_active(scope)
         return MySQLSequentialInitializationRuntimeStore(
             self._connection,
             transactions=self.transactions,
@@ -486,7 +543,8 @@ class MySQLConversationSession:
         )
 
     def require_active(self, scope):
-        self.require_participants(scope)
+        if not require_admitted_participants(self, scope):
+            self.require_participants(scope)
 
     def require_rolled_back(self, scope):
         if self.transactions._connection is not self._connection:
@@ -527,103 +585,53 @@ class MySQLConversationSession:
             require_choice_current=require_choice_current,
         )
 
+    def require_participant_lifetime(self, scope: TransactionScope) -> None:
+        """Check helper custody locally; never substitute for boundary admission."""
+        self._require_read_participants()
+        if self.transactions._connection is not self._connection:
+            raise TransactionScopeError("Transaction owner belongs to another storage session.")
+        phase = self.transactions._storage_phase
+        if phase is not None:
+            if phase.session is not self:
+                raise TransactionScopeError("Storage observation belongs to another session.")
+            phase.require_scope(scope)
+        else:
+            self.transactions.require_active(scope)
+
     def require_participants(self, scope: TransactionScope) -> None:
-        for participant in (
+        # Participant identity is local; native transaction evidence belongs to
+        # their shared owner, not to each repository in this inventory.
+        self._require_read_participants()
+        phase = self.transactions._storage_phase
+        if phase is not None:
+            if phase.session is not self or self.transactions._connection is not self._connection:
+                raise TransactionScopeError("Storage observation belongs to another session.")
+            # The phase owns the current native check. Nothing executable runs
+            # between its check and this return; do not check the same owner
+            # again around these local participant comparisons.
+            phase.require_scope(scope)
+            return
+        self.transactions.require_active_for_connection(scope, connection=self._connection)
+        key = (
+            scope,
             self.history,
-            self.agent_run_policy,
-            self.computer_delegation_policy,
-            self.response_construction_selection,
-            self.deletions,
-            self.preparation_changes,
-            self.lifecycle,
-            self.settings,
-            self.settings_registry,
-            self.registry_sources,
-            self.operational_failures,
-            self.relevance_projections,
-            self.relevance_queries,
-            self.relevance_messages,
-            self.spatial_candidates,
-            self.domain_records,
-            self.record_fields,
-            self.structured_content,
-            self.message_vectors,
-            self.record_vectors,
-            self.memory_corpus,
-            self.relevance_journal,
-            self.relevance_generations,
-            self.managed_input_content,
-            self.domain_record_changes,
-            self.feedback,
-            self.notifications,
-            self.background_work,
-            self.profile_history,
-            self.turns,
-            self.personal_turns,
-            self.function_tool_turns,
-            self.presets,
-            self.routing_profiles,
-            self.routing_attempts,
-            self.schedules,
-            self.channel_records,
-            self.embedding_presets,
-            self.sequential_presets,
-            self.agent_profile_presets,
-            self.sequential_revision_use,
-            self.computer_quarantine,
-            self.computer_executions,
-            self.sequential_computer_operations,
-            self.sequential_computer_approvals,
-            self.runtime,
-            self.memory_authorizations,
-            self.tool_approvals,
-            self.artifact_approvals,
-            self.tool_invocations,
-            self.plugin_view_results,
-            self.direct_resource_invocations,
-            self.tool_rejections,
-            self.remote_sources,
-            self.remote_client_selections,
-            self.recipient_acceptance,
-            self.catalog_operations,
-            self.sequential_delegations,
-            self.sequential_challenges,
-            self.plugin_activity,
-            self.intake,
-            self.pending_inputs,
-            self.personal_inputs,
-            self.permissions,
-            self.scoped_permissions,
-            self.connections,
-            self.enrolled_nodes,
-            self.events,
-            self.branes,
-            self.relations,
-            self.idempotency,
-            self.conversations,
-            self.ownership,
-            self.local_identity,
-            self.managed_identities,
-            self.managed_contexts,
-            self.local_node_bindings,
-            self.origin_attempts,
-        ):
-            self.transactions.require_active_for_connection(
-                scope, connection=participant._connection
-            )
-        self.history.require_current(self._expected_history, scope=scope)
-        self.transactions.require_active_for_connection(
-            scope, connection=self.tool_approvals.remembered._db
+            self._expected_store_id,
+            self._expected_revision,
+            self._expected_history,
         )
-        self.transactions.require_active_for_connection(
-            scope, connection=self.tool_approvals.delegations._db
-        )
-        self.transactions.require_active_for_connection(
-            scope, connection=self.native_tool_checks._db
-        )
-        self.transactions.require_active_for_connection(scope, connection=self.client_setups._db)
-        self.transactions.require_active_for_connection(
-            scope, connection=self.sequential_diagnostics._db
+        if self._checked_admission != key or not self.transactions.pristine_writer(scope):
+            self._checked_admission = None
+            self._require_current_admission()
+            self._checked_admission = key
+        self.transactions.require_active_for_connection(scope, connection=self._connection)
+
+    def _require_current_admission(self):
+        return require_current_session_admission(
+            self._connection,
+            expected_store_id=self._expected_store_id,
+            expected_revision=self._expected_revision,
+            expected_history=self._expected_history,
+            transactions=self.transactions,
         )
 
     def _require_read_participants(self):
@@ -720,13 +728,95 @@ class MySQLConversationSession:
             if participant._connection is not self._connection:
                 raise TransactionScopeError("Read participant belongs to another storage session.")
 
+    def relevance_query_message_facts(self, request):
+        from branespace.data_layer.relevance.query.messages import read_relevance_query_messages
+
+        return read_relevance_query_messages(self, request, dialect="mysql")
+
+    def memory_participant_facts(self, request):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            read_memory_participant_facts,
+        )
+
+        return read_memory_participant_facts(self, request, dialect="mysql")
+
+    def prepare_context_publication(self, request, *, scope):
+        from branespace.data_layer.agent_custody.context_journal.publication import (
+            prepare_publication,
+        )
+
+        return prepare_publication(self, request, scope=scope)
+
+    def apply_context_publication(self, command, *, scope):
+        from branespace.data_layer.agent_custody.context_journal.publication import (
+            apply_publication,
+        )
+
+        return apply_publication(self, command, scope=scope, dialect="mysql")
+
+    def apply_sequential_terminal(self, command, *, scope):
+        from branespace.data_layer.agent_custody.terminal.command import apply_sequential_terminal
+
+        return apply_sequential_terminal(self, command, scope=scope)
+
+    def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
+        from branespace.data_layer.agent_custody.model_start.facts import prepare_model_start
+
+        return prepare_model_start(self, job_id=job_id, run_id=run_id,
+                                   delegation_id=delegation_id, scope=scope, dialect="mysql")
+
+    def apply_function_tool_model_start(self, command, *, scope):
+        from branespace.data_layer.agent_custody.model_start.command import apply_model_move
+
+        return apply_model_move(self, command, scope=scope, dialect="mysql")
+
+    def apply_function_tool_native_start(self, command, *, scope):
+        from branespace.data_layer.agent_custody.model_start.native import apply_native_move
+
+        return apply_native_move(self, command, scope=scope, dialect='mysql')
+
+    def observe_core_writer_reads(self, *, scope):
+        from branespace.data_layer.transactions.observations import (
+            observe_core_writer_reads,
+        )
+
+        return observe_core_writer_reads(self, scope=scope, dialect="mysql")
+
+
     def require_coherent_read(self):
         from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 
         self._require_read_participants()
+        phase = self.transactions._storage_phase
+        if phase is not None:
+            if phase.session is not self:
+                raise TransactionScopeError("Storage observation belongs to another session.")
+            phase.require_scope(phase.scope)
+            return
         self.transactions.require_readable(self._connection)
         with authority_snapshot(self._connection, self.transactions):
             pass
+
+    def observation_phase(self, acquire, confirm, *, writer=False, defer_unstarted=False):
+        if type(defer_unstarted) is not bool or (defer_unstarted and not writer):
+            raise TransactionScopeError("Only a writer can defer unstarted admission.")
+        from branespace.data_layer.transactions.phase import native_observation_phase
+
+        return native_observation_phase(
+            self,
+            acquire,
+            confirm,
+            writer=writer,
+            boundary=(
+                (lambda: self.transactions.transaction(defer_unstarted=True))
+                if defer_unstarted
+                else self.transactions.transaction
+            )
+            if writer
+            else self.transactions.read_snapshot,
+            read_active=lambda: self.transactions._reading,
+            write_active=self.transactions.require_active,
+        )
 
     @contextmanager
     def read_snapshot(self):
@@ -735,7 +825,7 @@ class MySQLConversationSession:
         try:
             self._require_read_participants()
             with self.transactions.read_snapshot():
-                self.history.require_current(self._expected_history)
+                self._require_current_admission()
                 self._preparation_snapshot_active = True
                 try:
                     yield
@@ -750,53 +840,28 @@ class MySQLConversationSession:
             if self._idle_proof is not None:
                 self._idle_proof.settle_snapshot()
 
-
-@dataclass(frozen=True, slots=True)
-class MySQLConversationProofProvider:
-    destination: MySQLDestination
-    expected_store_id: str
-    expected_revision: CoreStorageRevision | None = None
-    expected_history: CoreHistoryAdmission | None = None
-    _no_work_proof: NoWorkProof = field(
-        default_factory=NoWorkProof, init=False, repr=False, compare=False
-    )
-
-    @contextmanager
-    def session(
-        self, *, readonly: bool = False, wait_for_locks: bool = True
-    ) -> Iterator[MySQLConversationSession]:
-        proof = self._no_work_proof.lease(readonly=readonly)
-        cleanup = MySQLCleanupReceipt()
-        try:
-            with open_connection(self.destination, cleanup_receipt=cleanup) as connection:
-                require_session_admission(
-                    connection,
-                    expected_store_id=self.expected_store_id,
-                    expected_revision=self.expected_revision,
-                    expected_history=self.expected_history,
-                )
-                yield MySQLConversationSession(
-                    connection,
-                    self.expected_store_id,
-                    expected_revision=self.expected_revision,
-                    expected_history=self.expected_history,
-                    idle_proof=proof,
-                    readonly=readonly,
-                    wait_for_locks=wait_for_locks,
-                )
-        except BaseException:
-            proof.fail()
-            raise
-        else:
-            proof.finish_session(clean=cleanup.confirmed)
-
-    def runtime_session(self, *, readonly: bool = False):
-        return self.session(readonly=readonly)
-
-    def preparation_reader(self):
-        return MySQLProfilePreparationChangeReader(
-            self.destination,
-            self.expected_store_id,
-            expected_revision=self.expected_revision,
-            expected_history=self.expected_history,
+    def read_function_tool_invocation_currentness(self, request, *, scope, checkpoint=None):
+        from branespace.data_layer.agent_custody.currentness.invocation import (
+            read_invocation_currentness,
         )
+
+        return read_invocation_currentness(self, request, scope=scope, checkpoint=checkpoint, dialect="mysql",
+                                           graph_adapter=_INVOCATION_GRAPH)
+
+
+_INVOCATION_GRAPH = InvocationGraphAdapter(
+    "mysql", MySQLFunctionToolTurnStore, MySQLAgentSessionTurnStore,
+    MySQLLocalIdentityStore, MySQLSequentialRunChallengeStore,
+    MySQLPersonalTurnStore, MySQLHistoryReader, MySQLResourceOwnershipStore,
+)
+
+_CONTEXT_GRAPH = ContextGraphAdapter(
+    "mysql", MySQLPersonalTurnStore, MySQLAgentSessionTurnStore,
+    MySQLLocalIdentityStore, MySQLHistoryReader, MySQLResourceOwnershipStore,
+    MySQLBraneStore, MySQLEventStore, MySQLFunctionToolTurnStore,
+)
+
+_PERSONAL_READS = PersonalTurnReadAdapter(
+    "mysql", MySQLPersonalTurnStore, MySQLAgentSessionTurnStore,
+    MySQLLocalIdentityStore, MySQLResourceOwnershipStore, MySQLHistoryReader,
+)

@@ -22,7 +22,7 @@ from unittest.mock import patch
 from branespace.app.services.agents.sessions.contracts.dtos import AgentSessionCreateResult
 from branespace.app.services.agents.sessions.lifecycle.storage import create_conversation
 from branespace.app.services.agents.sessions.projections.queries import _summary
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -51,11 +51,54 @@ def command_events(store):
     )
 
 
+def assert_preparation_cursor_row_owned_reuse(case, provider):
+    """Raw cursor identity may be shared; distinct suffixes and phases may not."""
+    from dataclasses import replace
+    from importlib import import_module
+
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        cursor = session.preparation_changes.read().cursor
+        history = session.history.current()
+        reader_type = type(session.preparation_changes)
+    with provider.session() as session, session.transaction():
+        session.events.append(event_type="kernel.plugin_settings.replaced", actor_id=None,
+                              source="kernel.plugin_settings", payload={"plugin_id": "ai.fixture.cursor"})
+    module = import_module(reader_type.__module__)
+    original = module._cursor_head
+    with patch.object(module, "_cursor_head", wraps=original) as read:
+        for phase_index in range(2):
+            with (
+                provider.phase_session(readonly=True, expected_history=history) as owner,
+                owner.admitted_read() as (session, _),
+            ):
+                first = session.preparation_changes.read(cursor=cursor, runtime_only=True)
+                second = session.preparation_changes.read(cursor=cursor, runtime_only=False)
+                case.assertFalse(first.invalidate_all)
+                case.assertFalse(second.invalidate_all)
+                case.assertEqual(first.changed_keys, frozenset())
+                case.assertEqual(second.changed_keys, frozenset({("plugin", "ai.fixture.cursor")}))
+                case.assertEqual(read.call_count, phase_index + 1)
+                # Reuse is only raw identity: a contradictory expected event still fails.
+                changed = session.preparation_changes.read(cursor=replace(cursor, event_id=str(uuid.uuid4())))
+                case.assertTrue(changed.invalidate_all)
+                case.assertEqual(read.call_count, phase_index + 1)
+
+
 def _clock():
     return datetime(2026, 10, 5, 12, 0, 0, tzinfo=UTC)
 
 
 class ConversationStorageContract:
+    def test_shared_permission_and_embedding_reads_withhold_false_cleanup(self):
+        from tests.integration.models.provider_options.test_selected_storage import (
+            assert_shared_authority_read_cleanup,
+        )
+
+        assert_shared_authority_read_cleanup(self, self.provider)
+
+    def test_preparation_cursor_row_reuses_only_current_read_phase(self):
+        assert_preparation_cursor_row_owned_reuse(self, self.provider)
+
     @contextmanager
     def faulted_admission_session(self, statement):
         with self.provider.session() as original:
@@ -483,6 +526,55 @@ class _LostAcknowledgement:
 
 
 class SQLiteConversationStorageTests(ConversationStorageContract, unittest.TestCase):
+    def test_repeated_scope_checks_do_not_reread_pristine_admission(self):
+        with self.provider.session() as session, session.transaction() as scope:
+            statements = []
+            session._connection.set_trace_callback(statements.append)
+            try:
+                for _ in range(20):
+                    session.require_active(scope)
+                self.assertFalse(
+                    any(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements)
+                )
+                # Native schema witnesses are still checked; do not hide them
+                # by describing this as zero database statements.
+                self.assertLessEqual(len(statements), 20)
+            finally:
+                session._connection.set_trace_callback(None)
+
+    def test_own_mutation_and_savepoint_rollback_invalidate_admission(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with self.provider.session() as session, session.transaction() as scope:
+            db = session._connection
+            db.execute("SAVEPOINT changed_identity")
+            db.execute(
+                "UPDATE branes SET brane_type='fixture.invalid' WHERE id=?",
+                (session._expected_identity.store_id,),
+            )
+            with self.assertRaises(CoreStorageUnavailable):
+                session.require_active(scope)
+            db.execute("ROLLBACK TO changed_identity")
+            db.execute("RELEASE changed_identity")
+            statements = []
+            db.set_trace_callback(statements.append)
+            try:
+                session.require_active(scope)
+                self.assertTrue(
+                    any(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements)
+                )
+            finally:
+                db.set_trace_callback(None)
+
+    def test_foreign_and_expired_scopes_cannot_reuse_admission(self):
+        with self.provider.session() as session, self.provider.session() as other:
+            with session.transaction() as scope:
+                session.require_active(scope)
+                with self.assertRaises(TransactionScopeError):
+                    other.require_active(scope)
+            with self.assertRaises(TransactionScopeError):
+                session.require_active(scope)
+
     @contextmanager
     def faulted_admission_session(self, statement):
         import sqlite3
@@ -622,18 +714,18 @@ class PostgreSQLConversationStorageTests(ConversationStorageContract, unittest.T
         self.provider = self.reopen()
 
     def reopen(self):
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
 
         return PostgreSQLConversationProofProvider(self.destination, self.store_id)
 
     def test_missing_wrong_or_foreign_namespace_never_falls_back(self):
         from dataclasses import replace
 
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
 
         for provider in (
             PostgreSQLConversationProofProvider(self.destination, str(uuid.uuid4())),

@@ -40,7 +40,7 @@ export function SystemDatabaseMaintenance(props: { home: string; providerId: str
         "Save your work, wait for running agents to finish and pause queued prompts. Copy this walkthrough into a text editor before stopping Core; this page may disconnect.",
         `Open a terminal on the computer running this Core, using the same computer account you normally use for Branespace. ${PLATFORMS.find(option => option.value === platform())!.terminal}`,
         source()
-          ? `Open a terminal in your Branespace project folder (the one containing .venv and branespace). In an IDE, use its Terminal tab. If your Core run configuration uses a different Python path, use that path instead of ${interpreter()} in the command below.`
+          ? `Open a terminal in the Branespace folder containing .venv and branespace. Use the same Python executable as your usual launch command; if its path differs from ${interpreter()}, replace that path in the command below.`
           : "Use the branespace command supplied by your installation. If the command is not found, repair the installation’s command shortcut before continuing.",
       ],
     },
@@ -48,13 +48,12 @@ export function SystemDatabaseMaintenance(props: { home: string; providerId: str
       title: "Stop Core completely",
       paragraphs: [
         source()
-          ? "Core is the background process serving Branespace. If you started it in a terminal, return to that terminal, press Control + C and wait for the command prompt. In an IDE, click Stop for the Core run configuration and wait for it to finish."
+          ? "Core is the background process serving Branespace. If you started it in a terminal, return to that terminal, press Control + C and wait for the command prompt. If you use another launcher, stop Core there and wait for it to finish."
           : "If this Core was started with branespace shell launch, stop that launcher with the command below. Wait for the launcher to exit completely before continuing. If Core was started with branespace serve in a terminal, press Control + C in that terminal and wait for the command prompt instead.",
       ],
       command: source() ? undefined : `branespace shell shutdown --home ${homeArgument()}`,
       copyLabel: "Copy shutdown command",
-      after: "Closing the browser does not stop Core. Stop the launcher, including its supervisor, and any other Branespace commands using this home. Keep your database server running."
-        + (source() ? " A separately started Vite Web Shell can stay running." : ""),
+      after: "Closing the browser does not stop Core. Stop the launcher, including its supervisor, and any other Branespace commands using this home. Keep your database server running.",
     },
     {
       title: "Run database maintenance",
@@ -69,7 +68,7 @@ export function SystemDatabaseMaintenance(props: { home: string; providerId: str
       title: "Start Core again",
       paragraphs: [
         source()
-          ? "In your IDE, select the same Core run configuration and click Run. In the terminal that originally started Core, use Up Arrow to find your original serve or shell launch command, check it, then press Return."
+          ? "After maintenance succeeds, restart Core using the same launcher and complete command you used before. If you launch it in a terminal, recall the original serve or shell launch command, check it, then press Return."
           : "After maintenance succeeds, run your installation’s complete branespace shell launch command again with the same release files and options. If this Core was started directly with branespace serve, repeat that complete command instead.",
         source()
           ? "Keep the original command’s home, plugin folders, ports, Shell URL and environment settings so Branespace reopens the same instance. The storage-maintain command does not start Core."
@@ -118,7 +117,7 @@ export function SystemDatabaseMaintenance(props: { home: string; providerId: str
       <h4>How do you run Branespace?</h4>
       <SegmentedControl class="br-segmented" aria-label="Branespace installation" value={installation()}
         onChange={setInstallation}>
-        <For each={[{ value: "cli", label: "Installed command" }, { value: "source", label: "Development" }]}>{option =>
+        <For each={[{ value: "cli", label: "Installed command" }, { value: "source", label: "Python command" }]}>{option =>
           <SegmentedControl.Item class="br-segmented__item" value={option.value}>
             <SegmentedControl.ItemInput /><SegmentedControl.ItemLabel class="br-segmented__label">{option.label}</SegmentedControl.ItemLabel>
           </SegmentedControl.Item>

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import close_selected_storage
 from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetAvailabilityResult,
     SequentialAgentRunCompositionPresetCommandConflict,
@@ -77,14 +78,25 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         self._app_home = app_home
         if storage_context is not None and storage_provider is not None:
             raise ValueError("Profile storage composition is ambiguous.")
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._owns_storage_context = storage_context is None
         self._storage_context = (
             select_sequential_profile_storage(app_home, storage_provider)
             if storage_context is None
             else storage_context
         )
         self._storage_provider = self._storage_context.provider
-        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
+
+    def close(self):
+        if self._owns_storage_context:
+            self._storage_context.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        close_selected_storage(self, error=error)
 
     def list_presets(
         self,

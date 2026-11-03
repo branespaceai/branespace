@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import unittest
-from contextlib import closing
 from dataclasses import replace
 from threading import Event, Thread, current_thread
 from types import SimpleNamespace
@@ -19,6 +18,7 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
@@ -40,12 +40,11 @@ from branespace.app.services.agents.tools.authority.leaf import (
 from branespace.app.services.agents.tools.preparation.profile import (
     prepare_function_tool_profile,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolUnavailable,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
@@ -60,7 +59,6 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote_fixture,
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
-from tests.support.substrate.home import sqlite_session_arguments
 
 
 class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
@@ -93,16 +91,20 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
             binding=claim.binding,
             authority_scope=claim.authority_scope,
         )
-        connection = self.enterContext(closing(connect_existing_database(database_path(f.home))))
-        transactions = SQLiteUnitOfWork(connection)
-        live = FunctionToolRunCurrentness(
-            profile=profile,
-            claim=claim,
-            computer_proof=proof,
-            worker=worker,
-            session_id=str(uuid4()),
-            **sqlite_session_arguments(connection, transactions),
-        )
+        provider = runtime_storage_provider(profile.home, profile.agent.generation)
+        storage = RunStorage(provider, computer._storage_history)
+        self.addCleanup(storage.close)
+        with storage.read("test.run.initialize") as phase:
+            live = FunctionToolRunCurrentness(
+                phase=phase,
+                profile=profile,
+                claim=claim,
+                computer_proof=proof,
+                worker=worker,
+                session_id=str(uuid4()),
+                storage=storage,
+                expected_history=computer._storage_history,
+            )
         self.addCleanup(live.close)
         gate = FunctionToolRunAdmission(
             binding=claim.binding,
@@ -118,7 +120,8 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
             remote_tools=profile.remote_tools,
             read_current_boundary=live.read_current_boundary,
             read_settlement_boundary=live.read_settlement_boundary,
-            **sqlite_session_arguments(connection, transactions),
+            storage=storage,
+            expected_history=computer._storage_history,
         )
         self.addCleanup(gate.close)
         return f, live, gate
@@ -141,8 +144,8 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                 wraps=catalog._saved_run_source_observation_at,
             ) as run_read,
         ):
-            with live._transactions.transaction() as scope:
-                requirements = gate.derive_requirements(scope=scope)
+            with live._storage.write("fixture_checkpoint") as phase:
+                requirements = gate.derive_requirements(phase=phase, scope=phase.scope)
             self.assertEqual((read.call_count, run_read.call_count), (1, 1))
             self.assertEqual(
                 [item.payload["saved_profile_tool_binding_digest"] for item in requirements],
@@ -157,9 +160,10 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                 read.reset_mock()
                 run_read.reset_mock()
                 with self.subTest(selected=selected, settlement=settlement):
-                    with live._transactions.transaction() as scope:
+                    with live._storage.write("fixture_checkpoint") as phase:
                         current = gate._check(
-                            scope=scope,
+                            phase=phase,
+                            scope=phase.scope,
                             selected=selected,
                             model_only=model_only,
                             settlement=settlement,
@@ -179,7 +183,8 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                         ),
                     )
         self.assertEqual(f.events(), before)
-        self.assertEqual(live._runtime.list_moves_for_run(live._run.id), ())
+        with live._storage.read("fixture_moves") as phase:
+            self.assertEqual(phase.session.runtime.list_moves_for_run(live._run.id), ())
         self.assertEqual(f.f.owner.harness.requests(), [])
 
     def test_group_keeps_every_tool_deadline_route_and_exact_pinned_witness(self):
@@ -270,15 +275,15 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
         catalog = live._profile.remote_tools[0]._catalog
         before = f.events()
         first = live._profile.remote_tools[0]
-        grants = ScopedPermissionGrantService(
-            grants=live._selected.storage.scoped_permissions,
-            events=live._selected.storage.events,
-            transactions=live._transactions,
-        )
         boundary = gate._read_current_boundary
 
-        def revoke_after_boundary(scope, selected):
-            evidence = boundary(scope, selected)
+        def revoke_after_boundary(scope, selected, *, phase):
+            evidence = boundary(scope, selected, phase=phase)
+            grants = ScopedPermissionGrantService(
+                grants=phase.session.scoped_permissions,
+                events=phase.session.events,
+                transactions=phase.session.transactions,
+            )
             grants.revoke_in_current_transaction(
                 scope=scope,
                 caller_plugin_id=live._binding.payload["agent_provider_plugin_id"],
@@ -304,15 +309,16 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                 wraps=catalog._saved_run_source_observation_at,
             ) as run_read,
             self.assertRaisesRegex(FunctionToolAdmissionError, "tool_scoped_grant_required"),
-            live._transactions.transaction() as scope,
+            live._storage.write("fixture_revoke") as phase,
         ):
-            gate.derive_requirements(scope=scope)
+            gate.derive_requirements(phase=phase, scope=phase.scope)
         self.assertEqual((read.call_count, run_read.call_count), (1, 1))
         self.assertIsNone(gate._requirements)
         # The injected revocation and rejected derivation share the transaction;
         # nothing is published, and no subsequent effect can use a partial result.
         self.assertEqual(f.events(), before)
-        self.assertEqual(live._runtime.list_moves_for_run(live._run.id), ())
+        with live._storage.read("fixture_moves") as phase:
+            self.assertEqual(phase.session.runtime.list_moves_for_run(live._run.id), ())
         self.assertEqual(f.f.owner.harness.requests(), [])
 
 
@@ -359,7 +365,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
                             FunctionToolSessionUnavailable,
                             "^function_tool_session_binding_changed$",
                         ):
-                            self.live._read_composition(None, ())
+                            self.live._read_composition(None, (), phase=None)
             finally:
                 object.__setattr__(self.binding, "payload", original)
             self.assertEqual(self.current(), self.facts.binding_digest)
@@ -387,7 +393,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         _ = self.binding.digest
                     for effect in (
-                        self.live.model_effect_currentness,
+                        lambda **kwargs: self.live.model_effect_currentness(phase=None, **kwargs),
                         lambda **kwargs: self.live.native_tool_effect_currentness(
                             role=currentness_module.SequentialMoveRole.WEB_SEARCH, **kwargs
                         ),
@@ -489,7 +495,9 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             side_effect=FunctionToolSessionUnavailable("function_tool_session_profile_changed")
         )
         with self.assertRaisesRegex(FunctionToolSessionUnavailable, "profile_changed"):
-            self.live._read_composition(None, (), connection=object(), cancellation=True)
+            self.live._read_composition(
+                None, (), phase=None, connection=object(), cancellation=True
+            )
 
     def test_four_owner_entries_use_one_current_snapshot_without_digest_revalidation(self):
         live, value = self.live, self.binding.payload
@@ -553,8 +561,10 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             ),
             challenge=SimpleNamespace(payload={"delegation_id": "delegation"}),
         )
-        live._runtime = Mock()
-        live._runtime.get_move.return_value = SimpleNamespace(
+        phase = SimpleNamespace(
+            session=SimpleNamespace(runtime=Mock(), sequential_delegations=Mock())
+        )
+        phase.session.runtime.get_move.return_value = SimpleNamespace(
             id="move",
             run_id=live._run.id,
             sequence=1,
@@ -562,8 +572,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             state=currentness_module.MoveState.COMPLETED,
             payload={"binding_digest": self.facts.binding_digest},
         )
-        live._delegations = Mock()
-        live._delegations.get_move_prefix.return_value = SimpleNamespace(
+        phase.session.sequential_delegations.get_move_prefix.return_value = SimpleNamespace(
             delegation_id="delegation",
             move_count=1,
             last_move_id="move",
@@ -586,8 +595,8 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             ) as encoded,
         ):
             for name, invoke in (
-                ("composition", lambda: live._read_composition(live._delegation, ())),
-                ("turn", live._read_turn_claim),
+                ("composition", lambda: live._read_composition(live._delegation, (), phase=phase)),
+                ("turn", lambda: live._read_turn_claim(phase=phase)),
                 (
                     "affinity",
                     lambda: live._affinity(
@@ -596,7 +605,9 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
                 ),
                 (
                     "move",
-                    lambda: live._model_move("move", 1, currentness_module.MoveState.COMPLETED),
+                    lambda: live._model_move(
+                        "move", 1, currentness_module.MoveState.COMPLETED, phase=phase
+                    ),
                 ),
             ):
                 with self.subTest(entry=name):
@@ -613,4 +624,4 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             side_effect=FunctionToolSessionUnavailable("function_tool_session_profile_changed")
         )
         with self.assertRaisesRegex(FunctionToolSessionUnavailable, "profile_changed"):
-            self.live._read_composition(None, ())
+            self.live._read_composition(None, (), phase=None)

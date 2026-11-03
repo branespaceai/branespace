@@ -12,6 +12,9 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.governance.capabilities.admissions.observations import (
+    PermissionAdmissionObservation,
+)
 from branespace.app.services.governance.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
@@ -349,6 +352,19 @@ def _invoke_untyped_prepared_capability_provider(
     if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
         return handler_missing_result(preparation=preparation)
 
+    runtime = prepared.runtime_loading_result
+    if revalidate and pre_handler_check is None and type(runtime) is PluginRuntimeLoadingResult:
+        handler_ref = selected_provider_handler(runtime.provider_handlers, request_envelope=request_envelope)
+        if handler_ref is not None:
+            from .oauth import invoke_oauth_provider_if_selected
+
+            oauth_result = invoke_oauth_provider_if_selected(
+                prepared=prepared, runtime=runtime, handler=handler_ref,
+                pre_handler_check=None, _entry_revalidation_deferred=True,
+            )
+            if oauth_result is not None:
+                return oauth_result
+
     if revalidate:
         current_preparation = revalidate_prepared_invocation(
             prepared=prepared,
@@ -407,6 +423,7 @@ def revalidate_prepared_invocation(
     *,
     prepared: PreparedCapabilityProviderInvocation,
     request_envelope: CapabilityInvocationRequestEnvelope,
+    _permission_observation: PermissionAdmissionObservation | None = None,
 ) -> Any | None:
     current_preparation = prepare_capability_invocation_envelope(
         home=prepared.preparation.app_home,
@@ -418,6 +435,7 @@ def revalidate_prepared_invocation(
         plugin_source_roots=prepared.plugin_source_roots,
         runtime_loading_result=prepared.runtime_loading_result,
         storage_provider=prepared._storage_provider,
+        _permission_observation=_permission_observation,
     )
     if current_preparation.preparation_state != "ready":
         return current_preparation

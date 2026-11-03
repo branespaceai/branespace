@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { withDeadline } from "../../../composition/lifecycle";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
-import type { UpdateSetupItem, UpdateSetupOperations, UpdateSetupSnapshot } from "../../../contracts/plugins/updateSetup";
+import type { UpdatePermissionEntry, UpdateSetupItem, UpdateSetupOperations, UpdateSetupSnapshot } from "../../../contracts/plugins/updateSetup";
 import { readUpdateScope, updatePluginIds, updateScopeKey, writeUpdateScope } from "./scopePreference";
+import { createUpdatePermissionsController } from "./permissionsController";
 
 /** Presentation only. Every completion check comes from the existing owners. */
 export function createUpdateSetupController(options: {
@@ -45,6 +46,18 @@ export function createUpdateSetupController(options: {
     .filter(item => item.state === "unavailable").sort((a, b) => stage(a) - stage(b)));
   const pending = createMemo(() => [...needsReview(), ...unavailable()]);
   const selected = createMemo(() => pending().find(item => key(item) === selectedKey()) ?? pending()[0]);
+  const permissions = createUpdatePermissionsController({
+    operations: () => inspectionOperations()?.permissions,
+    enabled: () => opened() && enabled() && scope() !== "choose",
+    async context(signal) {
+      const ids = scope() === "update" ? [...updatedPluginIds()] : undefined;
+      if (ids && !ids.length) throw new Error("Choose the updated plugins before reviewing permissions.");
+      const controls = runControls();
+      const saved = controls ? await withDeadline(controls.refresh({ signal }), 8_000, "Read Run controls").catch(() => undefined) : undefined;
+      return { updatedPluginIds: ids, computerAllowance: saved?.controls.computerAllowance,
+        delegationLifetimeSeconds: saved?.controls.delegationLifetimeSeconds, focus: options.focus() };
+    },
+  });
 
   async function refresh(hideIfReady = false) {
     if (disposed) return;
@@ -119,6 +132,7 @@ export function createUpdateSetupController(options: {
     openUpdate(ids, ids !== undefined);
   }
   function openUpdate(ids: readonly string[] | undefined, hideIfReady: boolean) {
+    if (!permissions.close()) return;
     syncNamespace();
     if (!rememberUpdate(ids ?? [])) return;
     viewRevision += 1;
@@ -129,11 +143,13 @@ export function createUpdateSetupController(options: {
   }
   function openAll() {
     if (disposed) return;
+    if (!permissions.close()) return;
     viewRevision += 1;
     syncNamespace(); setScope("all"); setUpdatedPluginIds([]);
     setSelectedKey(undefined); setOpened(true); void refresh();
   }
   function close() {
+    if (!permissions.close()) return;
     viewRevision += 1;
     generation += 1; request?.abort(); request = undefined;
     setOpened(false); setSnapshot(undefined); setError(undefined); setBusy(false);
@@ -159,7 +175,18 @@ export function createUpdateSetupController(options: {
       }
     }
   }
+  function backFromPermissions() { if (permissions.close()) void refresh(); }
+  async function reviewPermissionAttention(entry: UpdatePermissionEntry) {
+    if (!permissions.close()) return;
+    await refresh();
+    const target = entry.target;
+    const item = pending().find(item => item.ownerKind === entry.ownerKind &&
+      item.target.profileId === target.profileId && item.target.pluginId === target.pluginId &&
+      item.target.connectionId === target.connectionId && item.target.sourcePluginId === target.sourcePluginId);
+    if (item) { setSelectedKey(key(item)); await review(); }
+  }
   createEffect(on([inspectionOperations, runControls, enabled, preferenceKey], () => {
+    permissions.invalidate();
     syncNamespace();
     generation += 1; request?.abort(); request = undefined;
     setSnapshot(undefined); setBusy(false);
@@ -169,6 +196,7 @@ export function createUpdateSetupController(options: {
   return { opened, navigating, busy, snapshot, error, pending, needsReview, unavailable, selected,
     scope, updatedPluginIds, hasPendingUpdate, rememberUpdate, open, openAll,
     chooseUpdate: (ids: readonly string[]) => openUpdate(ids, false), close, refresh, review,
+    permissions, backFromPermissions, reviewPermissionAttention,
     select: (item: UpdateSetupItem) => setSelectedKey(key(item)) };
 }
 

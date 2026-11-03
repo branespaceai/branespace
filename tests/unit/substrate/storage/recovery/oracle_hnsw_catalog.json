@@ -1,0 +1,673 @@
+{
+  "source": {
+    "oracle_version": "23.26.3.0.0",
+    "fixture": "Disposable synthetic HNSW recovery scenario; catalog definitions only."
+  },
+  "catalog": {
+    "owner": "BRANE_T_5AABE1E7C4EB",
+    "table": "BNV_8E8DB89757A12CC6028C0259",
+    "index": "BNV_8E8DB89757A12CC6028C0259_A",
+    "get_xml": "<?xml version=\"1.0\"?><ROWSET><ROW>\n  <VECTOR_INDEX_T>\n <VERS_MAJOR>1</VERS_MAJOR>\n <VERS_MINOR>0</VERS_MINOR>\n <SCHEMA_OBJ>\n  <OBJ_NUM>74327</OBJ_NUM>\n  <OWNER_NUM>136</OWNER_NUM>\n  <OWNER_NAME>BRANE_T_5AABE1E7C4EB</OWNER_NAME>\n  <NAME>BNV_8E8DB89757A12CC6028C0259_A</NAME>\n  <NAMESPACE>4</NAMESPACE>\n  <TYPE_NUM>1</TYPE_NUM>\n  <TYPE_NAME>INDEX</TYPE_NAME>\n  <CTIME>2026-10-31 01:44:00</CTIME>\n  <MTIME>2026-10-31 01:44:00</MTIME>\n  <STIME>2026-10-31 01:44:00</STIME>\n  <STATUS>1</STATUS>\n  <FLAGS>0</FLAGS>\n  <FLAGS2>0</FLAGS2>\n  <SPARE1>6</SPARE1>\n  <SPARE2>65535</SPARE2>\n  <SPARE3>136</SPARE3>\n  <OWNER_NAME2>BRANE_T_5AABE1E7C4EB</OWNER_NAME2>\n  <SPARE7>0</SPARE7>\n  <SPARE8>0</SPARE8>\n  <SPARE9>0</SPARE9>\n  <DFLCOLLNAME>USING_NLS_COMP</DFLCOLLNAME>\n </SCHEMA_OBJ>\n <IDX_OBJNUM>74327</IDX_OBJNUM>\n <IDX_OWNER_NUM>136</IDX_OWNER_NUM>\n <IDX_NAME>BNV_8E8DB89757A12CC6028C0259_A</IDX_NAME>\n <COL_LIST>\n  <COL_LIST_ITEM>\n   <OBJ_NUM>74327</OBJ_NUM>\n   <BO_NUM>74323</BO_NUM>\n   <INTCOL_NUM>4</INTCOL_NUM>\n   <COL>\n    <OBJ_NUM>74323</OBJ_NUM>\n    <COL_NUM>4</COL_NUM>\n    <INTCOL_NUM>4</INTCOL_NUM>\n    <SEGCOL_NUM>4</SEGCOL_NUM>\n    <PROPERTY>128</PROPERTY>\n    <PROPERTY2>0</PROPERTY2>\n    <NAME>VECTOR_DATA</NAME>\n    <TYPE_NUM>127</TYPE_NUM>\n    <EVALEDITION_NUM>0</EVALEDITION_NUM>\n    <UNUSABLEBEF_NUM>0</UNUSABLEBEF_NUM>\n    <UNUSABLEBEG_NUM>0</UNUSABLEBEG_NUM>\n    <ANNOTATION_LIST/>\n   </COL>\n   <POS_NUM>1</POS_NUM>\n   <SEGCOL_NUM>0</SEGCOL_NUM>\n   <SEGCOLLEN>0</SEGCOLLEN>\n   <OFFSET>0</OFFSET>\n   <FLAGS>0</FLAGS>\n   <SPARE2>0</SPARE2>\n   <SPARE3>0</SPARE3>\n   <OID_OR_SETID>0</OID_OR_SETID>\n   <EVALEDITION_NUM>0</EVALEDITION_NUM>\n   <UNUSABLEBEF_NUM>0</UNUSABLEBEF_NUM>\n   <UNUSABLEBEG_NUM>0</UNUSABLEBEG_NUM>\n  </COL_LIST_ITEM>\n </COL_LIST>\n <BASE_OBJ_NUM>74323</BASE_OBJ_NUM>\n <BASE_OBJ>\n  <OBJ_NUM>74323</OBJ_NUM>\n  <DATAOBJ_NUM>74323</DATAOBJ_NUM>\n  <OWNER_NUM>136</OWNER_NUM>\n  <OWNER_NAME>BRANE_T_5AABE1E7C4EB</OWNER_NAME>\n  <NAME>BNV_8E8DB89757A12CC6028C0259</NAME>\n  <NAMESPACE>1</NAMESPACE>\n  <TYPE_NUM>2</TYPE_NUM>\n  <TYPE_NAME>TABLE</TYPE_NAME>\n  <CTIME>2026-10-31 01:43:57</CTIME>\n  <MTIME>2026-10-31 01:43:59</MTIME>\n  <STIME>2026-10-31 01:43:57</STIME>\n  <STATUS>1</STATUS>\n  <FLAGS>0</FLAGS>\n  <FLAGS2>0</FLAGS2>\n  <SPARE1>6</SPARE1>\n  <SPARE2>1</SPARE2>\n  <SPARE3>136</SPARE3>\n  <OWNER_NAME2>BRANE_T_5AABE1E7C4EB</OWNER_NAME2>\n  <SIGNATURE>4F9BBD66D75A41F6E0D2C317DAC1CFF4</SIGNATURE>\n  <SPARE7>134233583</SPARE7>\n  <SPARE8>0</SPARE8>\n  <SPARE9>0</SPARE9>\n  <DFLCOLLNAME>USING_NLS_COMP</DFLCOLLNAME>\n </BASE_OBJ>\n <ANC_OBJ>\n  <OBJ_NUM>74323</OBJ_NUM>\n  <DATAOBJ_NUM>74323</DATAOBJ_NUM>\n  <OWNER_NUM>136</OWNER_NUM>\n  <OWNER_NAME>BRANE_T_5AABE1E7C4EB</OWNER_NAME>\n  <NAME>BNV_8E8DB89757A12CC6028C0259</NAME>\n  <NAMESPACE>1</NAMESPACE>\n  <TYPE_NUM>2</TYPE_NUM>\n  <TYPE_NAME>TABLE</TYPE_NAME>\n  <CTIME>2026-10-31 01:43:57</CTIME>\n  <MTIME>2026-10-31 01:43:59</MTIME>\n  <STIME>2026-10-31 01:43:57</STIME>\n  <STATUS>1</STATUS>\n  <FLAGS>0</FLAGS>\n  <FLAGS2>0</FLAGS2>\n  <SPARE1>6</SPARE1>\n  <SPARE2>1</SPARE2>\n  <SPARE3>136</SPARE3>\n  <OWNER_NAME2>BRANE_T_5AABE1E7C4EB</OWNER_NAME2>\n  <SIGNATURE>4F9BBD66D75A41F6E0D2C317DAC1CFF4</SIGNATURE>\n  <SPARE7>134233583</SPARE7>\n  <SPARE8>0</SPARE8>\n  <SPARE9>0</SPARE9>\n  <DFLCOLLNAME>USING_NLS_COMP</DFLCOLLNAME>\n </ANC_OBJ>\n <TYPE>HNSW</TYPE>\n <NUM_NEIGHBORS>16</NUM_NEIGHBORS>\n <DISTANCE>COSINE</DISTANCE>\n <ACCURACY>95</ACCURACY>\n <EFCONSTRUCTION>64</EFCONSTRUCTION>\n <VEC_TYPE>FLOAT32</VEC_TYPE>\n <VEC_DIMENSION>768</VEC_DIMENSION>\n <PARALLEL>1</PARALLEL>\n <IDX_SPARE1>111</IDX_SPARE1>\n</VECTOR_INDEX_T>\n</ROW></ROWSET>",
+    "objects": [
+      {
+        "object_name": "BNV_8E8DB89757A12CC6028C0259",
+        "object_type": "TABLE",
+        "object_id": 74323,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "BNV_8E8DB89757A12CC6028C0259_A",
+        "object_type": "INDEX",
+        "object_id": 74327,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "object_type": "TABLE",
+        "object_id": 74342,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_IDX",
+        "object_type": "INDEX",
+        "object_id": 74332,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_MAP",
+        "object_type": "TABLE",
+        "object_id": 74331,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "object_type": "TABLE",
+        "object_id": 74333,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "object_type": "TABLE PARTITION",
+        "object_id": 74334,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "object_type": "INDEX",
+        "object_id": 74340,
+        "status": "VALID",
+        "generated": "N"
+      },
+      {
+        "object_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "object_type": "INDEX PARTITION",
+        "object_id": 74341,
+        "status": "VALID",
+        "generated": "N"
+      }
+    ],
+    "tables": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "temporary": "N",
+        "partitioned": "NO",
+        "iot_type": null,
+        "nested": "NO",
+        "secondary": "N"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_MAP",
+        "temporary": "N",
+        "partitioned": "NO",
+        "iot_type": null,
+        "nested": "NO",
+        "secondary": "N"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "temporary": "N",
+        "partitioned": "YES",
+        "iot_type": null,
+        "nested": "NO",
+        "secondary": "N"
+      }
+    ],
+    "columns": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "column_name": "CHECKPOINT_ID",
+        "column_id": 1,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "column_name": "LAYER",
+        "column_id": 2,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "column_name": "UNIT_ID",
+        "column_id": 3,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "Y",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "column_name": "FLAG",
+        "column_id": 4,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "column_name": "DATA",
+        "column_id": 5,
+        "data_type": "BLOB",
+        "data_length": 4000,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "Y",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_MAP",
+        "column_name": "BASE_TABLE_ROWID",
+        "column_id": 1,
+        "data_type": "ROWID",
+        "data_length": 10,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "Y",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_MAP",
+        "column_name": "VERTEX_ID",
+        "column_id": 2,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "Y",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "USN",
+        "column_id": 1,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "SLOT",
+        "column_id": 2,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "SEQ",
+        "column_id": 3,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "XCN",
+        "column_id": 4,
+        "data_type": "NUMBER",
+        "data_length": 22,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "BASE_TABLE_ROWID",
+        "column_id": 5,
+        "data_type": "ROWID",
+        "data_length": 10,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "DML_OP",
+        "column_id": 6,
+        "data_type": "VARCHAR2",
+        "data_length": 10,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "N",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "DATA_VECTOR",
+        "column_id": 7,
+        "data_type": "VECTOR",
+        "data_length": 8200,
+        "data_precision": null,
+        "data_scale": null,
+        "nullable": "Y",
+        "hidden_column": "NO",
+        "virtual_column": "NO",
+        "vector_info": "VECTOR(768,FLOAT32,DENSE)"
+      }
+    ],
+    "constraints": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "constraint_name": "SYS_C0011224",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"CHECKPOINT_ID\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "constraint_name": "SYS_C0011225",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"LAYER\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "constraint_name": "SYS_C0011226",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"FLAG\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "FK_XID_74327",
+        "constraint_type": "R",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": "NO ACTION",
+        "search_condition_vc": null,
+        "r_owner": "SYS",
+        "r_constraint_name": "COMMIT_SCN_LOG_PK"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011217",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"USN\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011218",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"SLOT\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011219",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"SEQ\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011220",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"XCN\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011221",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"BASE_TABLE_ROWID\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011222",
+        "constraint_type": "C",
+        "status": "ENABLED",
+        "validated": "VALIDATED",
+        "deferrable": "NOT DEFERRABLE",
+        "delete_rule": null,
+        "search_condition_vc": "\"DML_OP\" IS NOT NULL",
+        "r_owner": null,
+        "r_constraint_name": null
+      }
+    ],
+    "constraint_columns": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "constraint_name": "SYS_C0011224",
+        "column_name": "CHECKPOINT_ID",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "constraint_name": "SYS_C0011225",
+        "column_name": "LAYER",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "constraint_name": "SYS_C0011226",
+        "column_name": "FLAG",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "FK_XID_74327",
+        "column_name": "USN",
+        "position": 1
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "FK_XID_74327",
+        "column_name": "SLOT",
+        "position": 2
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "FK_XID_74327",
+        "column_name": "SEQ",
+        "position": 3
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011217",
+        "column_name": "USN",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011218",
+        "column_name": "SLOT",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011219",
+        "column_name": "SEQ",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011220",
+        "column_name": "XCN",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011221",
+        "column_name": "BASE_TABLE_ROWID",
+        "position": null
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "SYS_C0011222",
+        "column_name": "DML_OP",
+        "position": null
+      }
+    ],
+    "indexes": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "index_name": "SYS_IL0000074342C00005$$",
+        "index_type": "LOB",
+        "uniqueness": "UNIQUE",
+        "status": "VALID",
+        "partitioned": "NO",
+        "visibility": "VISIBLE"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_MAP",
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_IDX",
+        "index_type": "NORMAL",
+        "uniqueness": "NONUNIQUE",
+        "status": "VALID",
+        "partitioned": "NO",
+        "visibility": "VISIBLE"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "index_name": "SYS_IL0000074333C00007$$",
+        "index_type": "LOB",
+        "uniqueness": "UNIQUE",
+        "status": "N/A",
+        "partitioned": "YES",
+        "visibility": "VISIBLE"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "index_type": "NORMAL",
+        "uniqueness": "NONUNIQUE",
+        "status": "N/A",
+        "partitioned": "YES",
+        "visibility": "VISIBLE"
+      }
+    ],
+    "index_columns": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_MAP",
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_ROWID_VID_IDX",
+        "column_name": "BASE_TABLE_ROWID",
+        "column_position": 1,
+        "descend": "ASC"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "column_name": "USN",
+        "column_position": 1,
+        "descend": "ASC"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "column_name": "SLOT",
+        "column_position": 2,
+        "descend": "ASC"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "column_name": "SEQ",
+        "column_position": 3,
+        "descend": "ASC"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "column_name": "DML_OP",
+        "column_position": 4,
+        "descend": "ASC"
+      }
+    ],
+    "triggers": [],
+    "grants": [],
+    "column_grants": [],
+    "lobs": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_CHECKPOINTS",
+        "column_name": "DATA",
+        "segment_name": "SYS_LOB0000074342C00005$$",
+        "index_name": "SYS_IL0000074342C00005$$"
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "column_name": "DATA_VECTOR",
+        "segment_name": "SYS_LOB0000074333C00007$$",
+        "index_name": "SYS_IL0000074333C00007$$"
+      }
+    ],
+    "references": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "FK_XID_74327",
+        "r_owner": "SYS",
+        "r_constraint_name": "COMMIT_SCN_LOG_PK",
+        "referenced_table": "COMMIT_SCN_LOG$",
+        "referenced_column": "USN",
+        "position": 1
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "FK_XID_74327",
+        "r_owner": "SYS",
+        "r_constraint_name": "COMMIT_SCN_LOG_PK",
+        "referenced_table": "COMMIT_SCN_LOG$",
+        "referenced_column": "SLOT",
+        "position": 2
+      },
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "constraint_name": "FK_XID_74327",
+        "r_owner": "SYS",
+        "r_constraint_name": "COMMIT_SCN_LOG_PK",
+        "referenced_table": "COMMIT_SCN_LOG$",
+        "referenced_column": "SQN",
+        "position": 3
+      }
+    ],
+    "partition_tables": [
+      {
+        "table_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "partitioning_type": "REFERENCE",
+        "subpartitioning_type": "NONE",
+        "partitioning_key_count": 3,
+        "subpartitioning_key_count": 0
+      }
+    ],
+    "partition_keys": [
+      {
+        "name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "object_type": "TABLE",
+        "column_name": "USN",
+        "column_position": 1
+      },
+      {
+        "name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "object_type": "TABLE",
+        "column_name": "SLOT",
+        "column_position": 2
+      },
+      {
+        "name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_CHANGE_LOG",
+        "object_type": "TABLE",
+        "column_name": "SEQ",
+        "column_position": 3
+      },
+      {
+        "name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "object_type": "INDEX",
+        "column_name": "USN",
+        "column_position": 1
+      },
+      {
+        "name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "object_type": "INDEX",
+        "column_name": "SLOT",
+        "column_position": 2
+      },
+      {
+        "name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "object_type": "INDEX",
+        "column_name": "SEQ",
+        "column_position": 3
+      }
+    ],
+    "subpartition_keys": [],
+    "subpartitions": [],
+    "partition_indexes": [
+      {
+        "index_name": "SYS_IL0000074333C00007$$",
+        "partitioning_type": "REFERENCE",
+        "subpartitioning_type": "NONE",
+        "partitioning_key_count": 3,
+        "subpartitioning_key_count": 0,
+        "locality": "LOCAL",
+        "alignment": "NON_PREFIXED"
+      },
+      {
+        "index_name": "VECTOR$BNV_8E8DB89757A12CC6028C0259_A$74323_74327_0$HNSW_SHARED_JOURNAL_IDX",
+        "partitioning_type": "REFERENCE",
+        "subpartitioning_type": "NONE",
+        "partitioning_key_count": 3,
+        "subpartitioning_key_count": 0,
+        "locality": "LOCAL",
+        "alignment": "PREFIXED"
+      }
+    ]
+  }
+}

@@ -34,7 +34,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistrationDeclaration,
 )
 from tests.contract.authorization.registrations.test_client_registrations import declaration_payload
-from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
+from tests.support.substrate.home import sqlite_session
 
 from .test_discovery_attempt import OAuthDiscoveryScenario
 
@@ -43,6 +43,7 @@ class PluginMcpOAuthTests(OAuthDiscoveryScenario, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         OAuthDiscoveryScenario.setUpClass.__func__(cls)
+        cls.runtime.close()
         source = cls.roots[0] / "integration.mcp"
         path = source / "plugin.json"
         data = json.loads(path.read_text())
@@ -112,12 +113,13 @@ class PluginMcpOAuthTests(OAuthDiscoveryScenario, unittest.TestCase):
         if not activate_plugin(**args).activated:
             raise AssertionError("plugin source activation failed")
         cls.runtime = load_plugin_runtime_providers(home=cls.home, plugin_source_roots=cls.roots)
+        cls.addClassCleanup(cls.runtime.close)
         cls.source_id = facet["source_id"]
         shutil.copyfile(database_path(cls.home), cls.template)
 
     def selected(self):
         commands = OAuthClientRegistrationSelectionCommands(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.commands._mounted.loading_result._publication_metadata.storage_provider,
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -135,8 +137,12 @@ class PluginMcpOAuthTests(OAuthDiscoveryScenario, unittest.TestCase):
         return self.source_id, selection
 
     def open_attempt(self, source, *, replace_existing=False):
+        publication = self.commands._mounted.loading_result_for_host(
+            app_home=self.home,
+            source_roots=self.roots,
+        )._publication_metadata
         return discovery.open_oauth_metadata_discovery(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=publication.storage_provider,
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,

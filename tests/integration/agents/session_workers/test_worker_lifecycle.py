@@ -134,9 +134,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertEqual(artifact_block["artifact_version_id"], imported.version_id)
         self.assertEqual(base64.b64decode(artifact_block["data"]), content)
 
-    def test_http_thread_wakes_the_process_owned_worker_without_waiting_for_its_poll_interval(
-        self,
-    ) -> None:
+    def test_http_thread_wakes_the_process_owned_worker_without_waiting_for_its_poll_interval(self):
+        self._exercise_thread_wake(shared=False)
+
+    def test_shared_polling_keeps_immediate_submission_and_fresh_durable_claims(self):
+        self._exercise_thread_wake(shared=True)
+
+    def _exercise_thread_wake(self, *, shared):
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
             created = service.create_session(
@@ -145,16 +149,24 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 idempotency_key="thread-wake-create",
             )
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
+            from branespace.app.server.features.agents.agent_sessions.polling import (
+                AgentWorkPolling,
+            )
+
+            polling = AgentWorkPolling(service._execution.provider) if shared else None
             worker = AgentSessionWorker(
                 service=service,
                 command=command,
                 authority_scope=AUTHORITY_SCOPE,
                 generation_id=new_worker_generation_id(),
                 poll_seconds=30.0,
+                work_poll=None if polling is None else polling.subscribe(),
             )
             endpoint = AppAgentSessionEndpoint(service=service, worker=worker)
 
             async def exercise() -> str:
+                if polling is not None:
+                    polling.start()
                 await worker.start()
                 try:
                     await asyncio.sleep(0.05)
@@ -179,6 +191,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     self.fail("cross-thread wake did not dispatch before the 30s poll")
                 finally:
                     await worker.stop()
+                    if polling is not None:
+                        polling.stop()
 
             turn_id = asyncio.run(exercise())
             completed = service.get_turn(
@@ -578,7 +592,7 @@ class WorkerUpdatePauseTests(unittest.IsolatedAsyncioTestCase):
         service = SimpleNamespace(
             reconcile_pending_content_deletions=lambda: None,
             reconcile_interrupted_turns=lambda: SimpleNamespace(outcome_unknown_turn_ids=()),
-            claim_next_turn=claim,
+            poll_next_turn=claim,
         )
         return AgentSessionWorker(
             service=service,
@@ -592,6 +606,36 @@ class WorkerUpdatePauseTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(2):
             while not worker.update_pause_settled(hold):
                 await asyncio.sleep(0.001)
+
+    async def test_idle_consumers_share_one_claim_observation(self):
+        entered, release = Event(), Event()
+        calls = []
+
+        def claim(**_kwargs):
+            calls.append(None)
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError("claim was not released")
+            return None
+
+        worker = self.worker(claim)
+        worker._poll_seconds = 1.0
+        await worker.start()
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            await asyncio.sleep(0.02)
+            self.assertEqual(len(calls), 1)
+            release.set()
+            await asyncio.sleep(0.02)
+            self.assertEqual(len(calls), 1, "idle siblings repeated the same observation")
+            self.assertEqual(worker._active_claims, 0)
+            worker.wake()
+            async with asyncio.timeout(1):
+                while len(calls) != 2:
+                    await asyncio.sleep(0.001)
+        finally:
+            release.set()
+            await asyncio.wait_for(worker.stop(), timeout=2)
 
     async def test_issued_database_claim_must_return_before_pause_is_settled(self):
         entered, release = Event(), Event()

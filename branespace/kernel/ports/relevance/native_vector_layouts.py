@@ -139,7 +139,12 @@ class NativeVectorIndexReceipt:
 
 @dataclass(frozen=True, slots=True)
 class NativeVectorRetirementReceipt:
-    """Physical cleanup after canonical retirement; original effect stays uncertain."""
+    """Exact generation binding retired; original effect remains uncertain.
+
+    Reusable shared serving tables/indexes and their construction facts may
+    remain. This receipt does not attest physical object absence or resolve
+    any earlier uncertain embedding or database operation.
+    """
 
     job_id: str
     request_digest: str
@@ -148,17 +153,22 @@ class NativeVectorRetirementReceipt:
 
 @dataclass(frozen=True, slots=True)
 class NativeVectorRetirementInspection:
-    """Read-only native facts; neither inspection nor absence authorizes DDL."""
+    """Exact generation binding facts, not shared physical object existence.
+
+    A false binding_present means this Job no longer owns its private slot
+    binding. It does not mean the reusable slot/table/index has been dropped.
+    Inspection or absence never authorizes another retirement or DDL action.
+    """
 
     job_id: str
     request_digest: str
-    object_present: bool
+    binding_present: bool
     intent_event_id: str | None = None
     completion_event_id: str | None = None
 
     def __post_init__(self):
         ProjectionRetirementRecord(self.job_id, self.request_digest)
-        if type(self.object_present) is not bool or (
+        if type(self.binding_present) is not bool or (
             self.completion_event_id is not None and self.intent_event_id is None
         ):
             raise ValueError("Native cleanup inspection is invalid.")
@@ -189,21 +199,25 @@ class NativeVectorLayoutProvisioner(Protocol):
         """
         ...
 
-    def retire_message_layout(
+    def retire_message_binding(
         self, request: ProjectionRetirementRecord, *, reconcile_only: bool = False
     ) -> NativeVectorRetirementReceipt | None:
-        """Remove only an exact, canonically abandoned unpublished generation.
+        """Revoke one canonically abandoned generation's private serving binding.
 
-        None means the adapter never retained native preparation intent. A lost
-        response reconciles existing retirement intent; it never repeats DDL.
-        reconcile_only may confirm retained intent but cannot start any DDL.
+        Take exclusive custody, clear only its private serving rows/binding and
+        retain reusable shared objects plus original construction evidence.
+        Preserve current/base bindings and immutable artifact custody, subject
+        to authorized source deletion. The original operation stays uncertain.
+        None means no native binding/preparation custody exists for this Job.
+        A lost response reconciles retained exact intent; reconcile_only cannot
+        start or repeat a mutation. Shared physical object retirement is separate.
         """
         ...
 
     def inspect_message_retirement(
         self, request: ProjectionRetirementRecord
     ) -> NativeVectorRetirementInspection | None:
-        """Read exact native facts without changing the journal or physical objects."""
+        """Read exact binding custody without changing journals or shared objects."""
         ...
 
     def list_pending_message_retirements(

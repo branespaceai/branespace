@@ -127,6 +127,21 @@ class OAuthProtectedResourceCompatibility:
     def digest(self):
         return value_digest(OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID, self.payload)
 
+    def activated_digest(self, *, provider_plugin_id, activated_manifest_digest, runtime_artifact_revision):
+        """Bind this inert declaration to the exact activated provider artifact."""
+        _identifier(provider_plugin_id)
+        digest(activated_manifest_digest)
+        digest(runtime_artifact_revision)
+        return value_digest(
+            OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID + ".activated",
+            {
+                "descriptor_digest": self.digest,
+                "provider_plugin_id": provider_plugin_id,
+                "activated_manifest_digest": activated_manifest_digest,
+                "runtime_artifact_revision": runtime_artifact_revision,
+            },
+        )
+
 
 def require_protected_resource_target(target, *, endpoint):
     """Canonical target and segment confinement; DNS admission remains a host operation."""

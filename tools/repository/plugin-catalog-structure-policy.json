@@ -117,6 +117,22 @@
     {
       "name": "README.md",
       "reason": "Root plugin documentation alongside its implementation and tests; counted and line-checked."
+    },
+    {
+      "name": "LICENSE",
+      "reason": "Plugin root licensing metadata required by release packaging; exempt only from mixed-content, still counted and line-checked."
+    },
+    {
+      "name": "catalog.json",
+      "reason": "Inert root publication metadata required by the plugin catalogue; exempt only from mixed-content, still counted and line-checked."
+    },
+    {
+      "name": "pyproject.toml",
+      "reason": "Root Python tool configuration; exempt only from mixed-content, still counted and line-checked."
+    },
+    {
+      "name": ".gitignore",
+      "reason": "Root source-control ignore rules; exempt only from mixed-content, still counted and line-checked."
     }
   ],
   "excluded_paths": [],
@@ -124,9 +140,9 @@
     {
       "path": ".",
       "rule": "max-entries",
-      "limit": 56,
-      "reason": "Independent branespace_plugins catalog: 55 existing entries plus context.compaction. This policy applies with that repository as --root; no other legacy violation is approved.",
-      "approved_by": "Ivan Sivak (explicit approval in compaction implementation conversation, 2026-10-25)",
+      "limit": 62,
+      "reason": "Independent branespace_plugins catalog: reconcile the existing 61 tracked top-level source entries and add provider.vllm as entry 62. This policy applies with that repository as --root; no other legacy violation is approved.",
+      "approved_by": "Ivan Sivak (explicit corrected 62-entry catalogue approval, 2026-10-26)",
       "review_on": "2026-11-01"
     }
   ]

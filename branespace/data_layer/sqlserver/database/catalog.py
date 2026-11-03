@@ -4,7 +4,7 @@ import json
 import re
 
 from branespace.data_layer.native_files import resources
-from branespace.data_layer.sqlserver.database.connection import _SUBSTRATE_TABLES
+from branespace.data_layer.sqlserver.database.connection import _SUBSTRATE_TABLES, _SUBSTRATE_VIEWS
 from branespace.data_layer.sqlserver.database.migrations import (
     manifest_digest,
     require_migration_history,
@@ -14,6 +14,43 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
 )
+
+_CURRENT_FUNCTIONS = frozenset(
+    {
+        "core_json_number",
+        "core_json_equal",
+        "core_json_type",
+        "core_json_scalar",
+        "core_json_fragment",
+        "core_scoped_grant_coordinate",
+        "core_context_operation_coordinate",
+        "core_event_selector_prefix",
+    }
+)
+
+
+def migration_functions(migrations):
+    """Names from an already trusted native prefix, never from observed objects.
+
+    Every declared function body is still included in the exact catalog hash.
+    The current closed migration format creates or replaces, never drops functions.
+    """
+    if migrations is None:
+        return _CURRENT_FUNCTIONS
+    names = set()
+    for item in migrations:
+        if re.search(r"^DROP FUNCTION", item.source, re.MULTILINE):
+            raise CoreStorageUnavailable("Historical function migration format is unsupported.")
+        names.update(
+            re.findall(
+                r"^CREATE (?:OR ALTER )?FUNCTION \[__core__\]\.([a-z][a-z0-9_]*)\(",
+                item.source,
+                re.MULTILINE,
+            )
+        )
+    if not names or not names <= _CURRENT_FUNCTIONS:
+        raise CoreStorageUnavailable("Historical function inventory is unavailable.")
+    return frozenset(names)
 
 
 def sequence_states(connection):
@@ -36,7 +73,24 @@ def _normalize_definition(text, namespace):
     return "".join(parts)
 
 
-def read_catalog(connection, *, record_tables=(), tables=None):
+def _normalize_index_names(indexes):
+    """Keep explicit names; identify generated unique keys by complete structure."""
+    generated = {}
+    for item in indexes:
+        system_named = item.pop("is_system_named")
+        if item["is_primary_key"]:
+            item["index_name"] = "<primary:" + item["table_name"] + ">"
+        elif item["is_unique_constraint"] and system_named:
+            generated.setdefault((item["table_name"], item["index_name"]), []).append(item)
+    for group in generated.values():
+        semantic = [{k: v for k, v in item.items() if k != "index_name"} for item in group]
+        semantic.sort(key=lambda item: item["index_column_id"])
+        name = "<unique:" + storage_payload_digest(semantic) + ">"
+        for item in group:
+            item["index_name"] = name
+
+
+def read_catalog(connection, *, record_tables=(), tables=None, functions=None):
     # An exact trusted plan bounds inspection; this does not admit these objects.
     # Production admission separately checks canonical receipts, hashes and grants.
     if (
@@ -155,36 +209,35 @@ def read_catalog(connection, *, record_tables=(), tables=None):
         connection,
         "SELECT t.name AS table_name,i.name AS index_name,i.type,i.is_unique,i.is_primary_key,i.is_unique_constraint,"
         "i.is_disabled,i.is_hypothetical,i.has_filter,i.filter_definition,c.name AS column_name,"
-        "ic.key_ordinal,ic.is_descending_key,ic.is_included_column,ic.index_column_id "
+        "ic.key_ordinal,ic.is_descending_key,ic.is_included_column,ic.index_column_id,kc.is_system_named "
         "FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id "
         "JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id "
         "JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id "
+        "LEFT JOIN sys.key_constraints kc ON kc.parent_object_id=i.object_id AND kc.unique_index_id=i.index_id "
         "WHERE t.schema_id=SCHEMA_ID() AND i.type<>0 ORDER BY t.name,i.index_id,ic.index_column_id",
     )
     if any(i["type"] not in {1, 2} or i["is_disabled"] or i["is_hypothetical"] for i in indexes):
         raise CoreStorageUnavailable("SQL Server recovery index profile is unsupported.")
-    for item in indexes:
-        if item["is_primary_key"]:
-            item["index_name"] = "<primary:" + item["table_name"] + ">"
+    _normalize_index_names(indexes)
     programs = rows(
         connection,
-        "SELECT o.name,o.type,m.definition,m.uses_ansi_nulls,m.uses_quoted_identifier,"
+        "SELECT o.name,RTRIM(o.type) AS type,m.definition,m.uses_ansi_nulls,m.uses_quoted_identifier,"
         "m.is_schema_bound,m.execute_as_principal_id,tr.is_disabled,tr.is_instead_of_trigger,"
         "OBJECT_NAME(tr.parent_id) AS table_name FROM sys.objects o JOIN sys.sql_modules m ON m.object_id=o.object_id "
         "LEFT JOIN sys.triggers tr ON tr.object_id=o.object_id WHERE o.schema_id=SCHEMA_ID() ORDER BY o.type,o.name",
     )
     if any(
-        p["type"] not in {"TR", "FN"} or p["definition"] is None or p["is_disabled"]
+        p["type"] not in {"TR", "FN", "V"} or p["definition"] is None or p["is_disabled"]
         for p in programs
     ):
         raise CoreStorageUnavailable("SQL Server recovery program inventory is unsupported.")
-    if {p["name"] for p in programs if p["type"] == "FN"} != {
-        "core_json_number",
-        "core_json_equal",
-        "core_json_type",
-        "core_json_scalar",
-        "core_json_fragment",
-    }:
+    expected_views = (
+        _SUBSTRATE_VIEWS if "relevance_artifact_generations" in fixed_tables else frozenset()
+    )
+    if {p["name"] for p in programs if p["type"] == "V"} != expected_views:
+        raise CoreStorageUnavailable("SQL Server recovery view inventory differs.")
+    expected_functions = _CURRENT_FUNCTIONS if functions is None else frozenset(functions)
+    if {p["name"] for p in programs if p["type"] == "FN"} != expected_functions:
         raise CoreStorageUnavailable("SQL Server recovery function inventory differs.")
     identities = [
         {"table_name": c["table_name"], "column_name": c["column_name"]}
@@ -228,7 +281,10 @@ def catalog_profile(catalog, *, migrations=None):
 def require_catalog(connection, *, migrations=None, expected_profile=None):
     from contextlib import nullcontext
 
-    from branespace.data_layer.sqlserver.extensions.record_recovery import admitted_catalog
+    from branespace.data_layer.sqlserver.extensions.record_recovery import (
+        admitted_catalog,
+        historical_guard_admission,
+    )
     from branespace.data_layer.sqlserver.transactions.unit_of_work import (
         SQLServerUnitOfWork,
         in_transaction,
@@ -242,7 +298,10 @@ def require_catalog(connection, *, migrations=None, expected_profile=None):
     with scope:
         require_migration_history(connection, complete=True, migrations=migrations)
         catalog = admitted_catalog(
-            connection, tables=None if expected_profile is None else expected_profile["tables"]
+            connection,
+            tables=None if expected_profile is None else expected_profile["tables"],
+            _before_guard_revision=historical_guard_admission(migrations, expected_profile),
+            functions=migration_functions(migrations),
         )
     try:
         expected = (

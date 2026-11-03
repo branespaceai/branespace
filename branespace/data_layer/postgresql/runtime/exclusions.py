@@ -4,7 +4,6 @@ from uuid import UUID, uuid5
 
 from branespace.data_layer.postgresql.runtime.history import (
     PostgreSQLHistoryReader,
-    inspect_current_history,
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.substrate.graph import (
@@ -51,7 +50,7 @@ def current_exclusions(connection, transactions):
     Reading a resource cannot turn a missing exclusion index into permission.
     Caller owns a coherent read snapshot or writer; no admission is created here.
     """
-    current = inspect_current_history(connection)
+    current = PostgreSQLHistoryReader(connection, transactions).current()
     if current.transition_event_id is None:
         return ()
     events = PostgreSQLEventStore(connection, transactions)

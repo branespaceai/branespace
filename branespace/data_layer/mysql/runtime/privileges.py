@@ -6,6 +6,7 @@ from hashlib import sha256
 from branespace.data_layer.mysql.database.connection import (
     _RECORD_FIELD_TABLES,
     _SUBSTRATE_TABLES,
+    _VECTOR_VIEWS,
     MySQLDestination,
     open_connection,
 )
@@ -14,6 +15,18 @@ from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 CORE_PROTECTED_TABLES = (
+    "notification_projection_state",
+    "conversation_intake_heads",
+    "scheduled_current_events",
+    "conversation_relevance_state",
+    "local_identity_fact_state",
+    "scoped_grant_fact_state",
+    "settings_fact_state",
+    "scoped_grant_invalid_state",
+    "oauth_ceremony_projection_state",
+    "oauth_resource_use_projection_state",
+    "routing_profile_projection_state",
+    "core_schema_current",
     *sorted(_RECORD_FIELD_TABLES),
     "core_write_serialization",
     "managed_namespace_history",
@@ -71,13 +84,17 @@ def require_runtime_privileges(
         if (
             match is None
             or match[1] != runtime.database
-            or match[2] not in _SUBSTRATE_TABLES | record_tables
+            or match[2] not in _SUBSTRATE_TABLES | _VECTOR_VIEWS | record_tables
         ):
             raise CoreStorageUnavailable("MySQL runtime has authority outside its selected tables.")
         table = match[2]
         allowed = (
-            {"SELECT"} if table in protected_tables else {"SELECT", "INSERT", "UPDATE", "DELETE"}
+            {"SELECT"}
+            if table in set(protected_tables) | _VECTOR_VIEWS
+            else {"SELECT", "INSERT", "UPDATE", "DELETE"}
         )
+        if table in {"oauth_resource_use_global", "routing_profile_global"}:
+            allowed = {"SELECT", "UPDATE"}
         if table == "events" or table in record_tables:
             allowed = {"SELECT", "INSERT"}
         if not privileges <= allowed:
@@ -178,6 +195,12 @@ def require_maintenance_privileges(connection, runtime):
 
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
+    from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+    from branespace.data_layer.transactions.schema_maintenance import (
+        begin_profile_change,
+        complete_profile_change,
+    )
+
     if in_transaction(connection):
         raise CoreStorageUnavailable("MySQL grants cannot commit an application transaction.")
     require_maintenance_privileges(connection, runtime)
@@ -189,7 +212,7 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         )
     }
     native_tables = set()
-    if present - _SUBSTRATE_TABLES:
+    if present - (_SUBSTRATE_TABLES | _VECTOR_VIEWS):
         from branespace.data_layer.mysql.extensions.record_recovery import (
             manifest_objects,
             read_record_objects,
@@ -200,13 +223,20 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
             for obj, _, _ in manifest_objects(read_record_objects(connection, runtime=runtime))
             if obj.kind == "table"
         }
-    if present != _SUBSTRATE_TABLES | native_tables:
+    if present != _SUBSTRATE_TABLES | _VECTOR_VIEWS | native_tables:
         raise CoreStorageUnavailable("MySQL runtime schema inventory differs.")
+    change = begin_profile_change(connection, "mysql")
     # Dynamic grants keep their own exact journal; never broaden them here.
     for table in sorted(present - native_tables):
-        privileges = "SELECT" if table in protected_tables else "SELECT, INSERT, UPDATE, DELETE"
+        privileges = (
+            "SELECT"
+            if table in set(protected_tables) | _VECTOR_VIEWS
+            else "SELECT, INSERT, UPDATE, DELETE"
+        )
         if table == "events":
             privileges = "SELECT, INSERT"
+        if table in {"oauth_resource_use_global", "routing_profile_global"}:
+            privileges = "SELECT, UPDATE"
         # Never revoke unrelated grants speculatively. The independent runtime
         # probe rejects any excess authority, including inherited roles.
         execute(
@@ -218,4 +248,11 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
         execute(
             connection,
             f"GRANT EXECUTE ON PROCEDURE `{runtime.database}`.`{routine}` TO {_account(runtime)}",
+        )
+    with open_connection(runtime) as check:
+        require_runtime_privileges(check, runtime, protected_tables=protected_tables)
+    transactions = MySQLUnitOfWork(connection)
+    with transactions.transaction() as scope:
+        complete_profile_change(
+            connection, "mysql", change, transactions=transactions, scope=scope
         )

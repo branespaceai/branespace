@@ -30,6 +30,9 @@ from branespace.kernel.domain.tools.remote.client_selections import (
     remote_client_selection_event,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.tools.remote_client_selections import (
+    RemoteClientSelectionPersistenceError,
+)
 from tests.integration.extensions.mcp_gateway.catalog import (
     test_catalog_discovery as catalog_fixture,
 )
@@ -81,6 +84,27 @@ class RemoteClientSelectionTests(unittest.TestCase):
 
     def read(self):
         return self.f.catalog.read_selection(**self.f.query)
+
+    def test_native_snapshot_joins_history_and_parents_without_per_event_reads(self):
+        saved = self.save().selection
+        with closing(connect_existing_database(database_path(self.f.home))) as database:
+            store = SQLiteRemoteClientSelectionStore(database, transactions=SQLiteUnitOfWork(database))
+            for expected in (saved, None):
+                if expected is None:
+                    self.clear()
+                    expected = self.read()
+                statements = []
+                database.set_trace_callback(statements.append)
+                try:
+                    self.assertEqual(store.get(saved.payload["selection_id"]), expected)
+                finally:
+                    database.set_trace_callback(None)
+                reads = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))]
+                self.assertEqual(len(reads), 1)
+            with patch.object(store._events, "get_event", return_value=None) as custom:
+                with self.assertRaises(RemoteClientSelectionPersistenceError):
+                    store.get(saved.payload["selection_id"])
+                self.assertTrue(custom.called)
 
     def test_saved_choice_restarts_as_intent_and_duplicate_cannot_reverse_clear(self):
         before = last_event_sequence(self.f.home)

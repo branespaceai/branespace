@@ -8,6 +8,10 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from typing import Any
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import (
+    read_invocation_dependencies,
+    read_invocation_rows,
+)
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
     SQLiteRememberedToolApprovalStore,
 )
@@ -24,6 +28,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -80,18 +85,25 @@ class SQLiteToolInvocationStore:
 
     def __init__(self, connection: sqlite3.Connection, *, transactions: SQLiteUnitOfWork):
         self._connection, self._transactions = connection, transactions
-        self._events = SQLiteEventStore(connection)
+        self._events = SQLiteEventStore(connection, transactions=transactions)
         self._branes = SQLiteBraneStore(connection)
         self._relations = SQLiteRelationStore(connection)
         self._runtime = SQLiteRuntimeStore(connection)
         self._approvals = SQLiteToolOperationApprovalStore(connection, transactions=transactions)
+
+    def apply_command(self, command, *, scope):
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            apply_invocation_command,
+        )
+
+        return apply_invocation_command(self, command, scope=scope, dialect="sqlite")
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with (
             self._read_boundary(),
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection),
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             require_correlation_id(invocation_id)
             if not self._memo_eligible():
@@ -182,7 +194,7 @@ class SQLiteToolInvocationStore:
             self._read_boundary(),
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection),
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             # Keep the full lineage predicate beside the exact dispatch type:
             # it admits the existing partial lineage index for the joined probe.
@@ -224,7 +236,7 @@ class SQLiteToolInvocationStore:
             self._read_boundary(),
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection),
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             rows = self._connection.execute(
                 """SELECT id, source, json_extract(payload_json, '$.invocation_id') AS invocation_id
@@ -264,16 +276,26 @@ class SQLiteToolInvocationStore:
     ) -> ToolInvocationRecord | None:
         require_correlation_id(invocation_id)
         # Fixed predicates let SQLite prove the existing partial lineage index applies.
-        rows = self._connection.execute(
+        lineage_sql = (
             """SELECT id, event_type, payload_json FROM events WHERE source = 'kernel.agent_tools'
-               AND event_type IN (
-                   'kernel.agent_tool.invocation.reserved',
-                   'kernel.agent_tool.invocation.dispatch_started',
-                   'kernel.agent_tool.invocation.settled'
-               ) AND json_extract(payload_json, '$.invocation_id') = ?
-               ORDER BY sequence LIMIT 4""",
-            (invocation_id,),
-        ).fetchall()
+            AND event_type IN (
+            'kernel.agent_tool.invocation.reserved',
+            'kernel.agent_tool.invocation.dispatch_started',
+            'kernel.agent_tool.invocation.settled'
+            ) AND json_extract(payload_json, '$.invocation_id') = ?
+            ORDER BY sequence LIMIT 4"""
+        )
+        acquired = read_invocation_rows(
+            self, invocation_id, dialect="sqlite", implementations=_READBACK_READERS,
+            lineage_sql=lineage_sql,
+        )
+        if acquired is None:
+            rows = self._connection.execute(
+                lineage_sql,
+                (invocation_id,),
+            ).fetchall()
+        else:
+            rows = acquired["invocation"]
         if not rows:
             return None
         if len(rows) > 3 or rows[0]["event_type"] != TOOL_INVOCATION_RESERVED_EVENT:
@@ -305,8 +327,14 @@ class SQLiteToolInvocationStore:
                 settlement_id = row["id"]
             else:
                 raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
-        brane = self._branes.get_brane(invocation_id)
-        relation = self._relations.get_relation(invocation_id)
+        dependencies = read_invocation_dependencies(
+            self, reservation, dialect="sqlite", implementations=_READBACK_READERS, groups=acquired,
+        )
+        if dependencies is None:
+            brane = self._branes.get_brane(invocation_id)
+            relation = self._relations.get_relation(invocation_id)
+        else:
+            brane, relation, consumed_approval, move = dependencies
         if (
             brane is None
             or brane.brane_type != TOOL_INVOCATION_RESERVATION_SCHEMA_ID
@@ -321,9 +349,12 @@ class SQLiteToolInvocationStore:
         consumed = approval.transition(
             "consumed", expected_revision=2, now=reservation.payload["issued_at"]
         )
-        if self._approvals.get_by_id(approval.payload["approval_id"]) != consumed:
+        if dependencies is None:
+            consumed_approval = self._approvals.get_by_id(approval.payload["approval_id"])
+        if consumed_approval != consumed:
             raise ToolInvocationPersistenceError("tool_invocation_approval_missing")
-        move = self._runtime.get_move(reservation.payload["move_id"])
+        if dependencies is None:
+            move = self._runtime.get_move(reservation.payload["move_id"])
         if (
             move is None
             or move.run_id != approval.payload["run_id"]
@@ -429,7 +460,7 @@ class SQLiteToolInvocationStore:
             with (
                 nullcontext()
                 if self._connection.in_transaction
-                else sqlite_read_snapshot(self._connection)
+                else sqlite_read_snapshot(self._connection, transactions=self._transactions)
             ):
                 require_resource_reservation(
                     self._connection, self._transactions, reservation, kind="tool"
@@ -466,7 +497,7 @@ class SQLiteToolInvocationStore:
         with (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         ):
             return inspect_tool_recipient_rejection(
                 self._connection, self._transactions, invocation_id
@@ -494,7 +525,7 @@ class SQLiteToolInvocationStore:
         with (
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection)
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions)
         ):
             return inspect_tool_custody_closure(
                 self._connection, self._transactions, invocation_id, required=required
@@ -642,7 +673,7 @@ class SQLiteToolInvocationStore:
             self._read_boundary(),
             nullcontext()
             if self._connection.in_transaction
-            else sqlite_read_snapshot(self._connection),
+            else sqlite_read_snapshot(self._connection, transactions=self._transactions),
         ):
             return self._available_call_ordinal(
                 job_id=job_id,
@@ -783,6 +814,16 @@ class SQLiteToolInvocationStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary():
             self._connection.execute("SAVEPOINT agent_tool_invocation_mutation")
             try:
@@ -817,3 +858,11 @@ def _participants(
             1,
         )
     )
+
+
+_READBACK_READERS = graph_reader_implementations(
+    SQLiteToolInvocationStore, SQLiteToolOperationApprovalStore, SQLiteBraneStore,
+    SQLiteBraneStore, SQLiteRelationStore, SQLiteRuntimeStore,
+    SQLiteToolDelegationStore, SQLiteRememberedToolApprovalStore,
+    SQLiteEventStore, SQLiteBraneStore, SQLiteEventStore, SQLiteBraneStore,
+)

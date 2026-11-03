@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
-from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.sqlite.runtime.provider_selection import (
+    require_current_session_admission,
+    require_selected_revision,
+)
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.http_command_authority import replay_browser_binding_events
@@ -25,6 +28,7 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingQuotaExceededError,
     BindingStoreError,
     LocalShellBrowserBindingMutation,
+    canonical_binding_is_active,
 )
 
 from .records import (
@@ -58,30 +62,50 @@ class SQLiteLocalShellBrowserBindingStore:
         expected_identity=None,
         expected_revision=None,
         expected_history=None,
+        connection_owner=None,
     ) -> None:
         if not isinstance(database_file, Path):
             raise TypeError("database_file must be a Path.")
-        self._database_file = database_file.expanduser().resolve()
+        # A composed facet keeps the owner's exact selected path. Physical
+        # resolution and inode checks belong to that owner's fresh checkout.
+        self._database_file = (
+            database_file if connection_owner is not None else database_file.expanduser().resolve()
+        )
         self._expected_identity = expected_identity
         self._expected_revision = expected_revision
         self._expected_history = expected_history
+        self._connection_owner = connection_owner
 
     @contextmanager
     def _session(self, *, readonly=False):
+        retirement = []
         try:
-            with closing(connect_existing_database(self._database_file)) as connection:
+            with ordinary_connection(
+                self._database_file, owner=self._connection_owner, readonly=readonly,
+                retirement=retirement,
+                expected_identity=self._expected_identity, expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+            ) as connection:
                 transactions = SQLiteUnitOfWork(connection)
+                retirement.append(transactions)
                 with sqlite_read_snapshot(connection) if readonly else transactions.transaction():
-                    if self._expected_identity is not None:
+                    current_read = readonly and self._expected_revision is not None
+                    if current_read:
+                        history = require_current_session_admission(
+                            connection, expected_identity=self._expected_identity,
+                            expected_revision=self._expected_revision,
+                            expected_history=self._expected_history, transactions=transactions,
+                        )
+                    elif self._expected_identity is not None:
                         require_core_store_identity(connection, self._expected_identity)
-                    if self._expected_revision is not None:
+                    if not current_read and self._expected_revision is not None:
                         require_selected_revision(
                             connection,
                             self._expected_revision,
                             expected_history=self._expected_history,
                         )
-                    cutoff = 0
-                    if any(
+                    cutoff = (history.transition_sequence or 0) if current_read else 0
+                    if not current_read and any(
                         value is not None
                         for value in (
                             self._expected_identity,
@@ -109,14 +133,7 @@ class SQLiteLocalShellBrowserBindingStore:
                 connection, "registration_request_id", registration_request_id, cutoff=cutoff
             )
 
-    def is_active(self, binding_id: str, *, installation_id: str, shell_origin: str) -> bool:
-        binding = self.get(binding_id)
-        return (
-            binding is not None
-            and binding.active
-            and binding.installation_id == installation_id
-            and binding.shell_origin == shell_origin
-        )
+    is_active = canonical_binding_is_active
 
     def list_for_installation(
         self, installation_id: str, *, limit: int = 16
@@ -311,7 +328,8 @@ def _verified_binding_by_column(connection, column, value, *, cutoff=0):
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
             raise BindingProjectionError("browser-binding registration identity is invalid.")
-        canonical = _registered_candidates(connection, identity_column, identity_value)
+        canonical = (facts if (identity_column, identity_value) == (column, value) else
+                     _registered_candidates(connection, identity_column, identity_value))
         if len(canonical) != 1 or canonical[0] != facts[0]:
             raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
     revoked = connection.execute(
@@ -342,7 +360,8 @@ def _verified_binding_by_column(connection, column, value, *, cutoff=0):
         )
     except ValueError, TypeError, KeyError:
         raise BindingProjectionError("browser-binding canonical history is invalid.") from None
-    binding = _binding_by_column(connection, "binding_id", binding_id)
+    binding = (projected if (column, value) == ("binding_id", binding_id) else
+               _binding_by_column(connection, "binding_id", binding_id))
     if (
         binding is None
         or projected != binding

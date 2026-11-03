@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 
 from branespace.app.runtime.plugins.artifacts import (
@@ -16,7 +17,7 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import close_selected_storage, select_core_storage
 from branespace.app.services.operational_failures.fallback import (
     capture_runtime_failure,
     report_runtime_loading,
@@ -111,14 +112,12 @@ def inspect_plugin_runtime_loading(
     storage_provider: PluginRuntimeStorageProvider | None = None,
 ) -> PluginRuntimeInspectionResult:
     source_roots = tuple(plugin_source_roots)
-    return runtime_inspection_from_loading_result(
-        load_plugin_runtime_providers(
-            home=home,
-            plugin_source_roots=source_roots,
-            storage_provider=storage_provider,
-        ),
-        source_roots=source_roots,
-    )
+    with load_plugin_runtime_providers(
+        home=home,
+        plugin_source_roots=source_roots,
+        storage_provider=storage_provider,
+    ) as runtime:
+        return runtime_inspection_from_loading_result(runtime, source_roots=source_roots)
 
 
 def load_plugin_runtime_providers(
@@ -131,18 +130,47 @@ def load_plugin_runtime_providers(
     native_stats_repository: NativeStatsRepository | None = None,
     memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> PluginRuntimeLoadingResult:
-    """Load activated runtimes, optionally narrowed by a host-owned pre-import set."""
+    """Retain fallback selection until the loading result's explicit close."""
+    app_home = resolve_home(home)
+    owned = None
+    try:
+        if storage_provider is None:
+            owned = select_core_storage(app_home)
+            storage_provider = owned.conversation_storage()
+            if memory_native_vector_layouts is None:
+                memory_native_vector_layouts = owned.memory_native_vector_layouts()
+            if native_stats_repository is None:
+                native_stats_repository = owned.native_statistics_repository()
+        loaded = _load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            included_plugin_ids=included_plugin_ids,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
+            native_stats_repository=native_stats_repository,
+            memory_native_vector_layouts=memory_native_vector_layouts,
+        )
+        return replace(loaded, _owned_storage=owned)
+    except BaseException as error:
+        if owned is not None:
+            close_selected_storage(owned, error=error)
+        raise
 
+
+def _load_plugin_runtime_providers(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    included_plugin_ids: Iterable[str] | None = None,
+    storage_provider: PluginRuntimeStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
+    native_stats_repository: NativeStatsRepository | None = None,
+    memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
+) -> PluginRuntimeLoadingResult:
+    """Load one generation using the supplied exact storage facets."""
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
     included = _included_plugin_ids(included_plugin_ids)
-    if storage_provider is None:
-        selected = select_core_storage(app_home)
-        storage_provider = selected.conversation_storage()
-        if memory_native_vector_layouts is None:
-            memory_native_vector_layouts = selected.memory_native_vector_layouts()
-        if native_stats_repository is None:
-            native_stats_repository = selected.native_statistics_repository()
     from .storage import require_prepared_record_schemas, selected_runtime_facts
 
     publication_cursor, lifecycle_records, activation_statuses, publication_history = (

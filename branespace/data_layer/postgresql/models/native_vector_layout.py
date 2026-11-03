@@ -105,28 +105,36 @@ def index_name(job_id):
     return layout_name(job_id) + "_a"
 
 
-def create_layout_sql(request, extension_schema):
+def create_layout_sql(request, extension_schema, *, scope_digest):
+    from branespace.data_layer.postgresql.transactions.change_tracking import tracked_create_sql
+
     table = layout_name(request.job_id)
-    return sql.SQL(
-        'CREATE TABLE {} (job_id TEXT COLLATE "C" NOT NULL, '
-        'message_id TEXT COLLATE "C" NOT NULL, vector_data {}.vector({}) NOT NULL, '
-        "CONSTRAINT {} PRIMARY KEY(job_id,message_id), "
-        "CONSTRAINT {} CHECK(job_id={}), CONSTRAINT {} FOREIGN KEY(job_id,message_id) "
-        "REFERENCES relevance_message_vectors(job_id,message_id) ON DELETE CASCADE)"
+    statement = sql.SQL(
+        'CREATE TABLE {} (scope_digest TEXT COLLATE "C" NOT NULL, '
+        'message_id TEXT COLLATE "C" NOT NULL, artifact_digest TEXT COLLATE "C" NOT NULL, '
+        "vector_data {}.vector({}) NOT NULL, "
+        "CONSTRAINT {} PRIMARY KEY(scope_digest,message_id), "
+        "CONSTRAINT {} CHECK(scope_digest={}), "
+        "CONSTRAINT {} FOREIGN KEY(artifact_digest,message_id) "
+        "REFERENCES relevance_vector_payloads(artifact_digest,version_id) ON DELETE CASCADE, "
+        "CONSTRAINT {} FOREIGN KEY(artifact_digest,scope_digest) "
+        "REFERENCES relevance_vector_artifacts(artifact_digest,scope_digest))"
     ).format(
         sql.Identifier(table),
         sql.Identifier(extension_schema),
         sql.Literal(request.vector_space.dimensions),
         sql.Identifier(table + "_p"),
         sql.Identifier(table + "_s"),
-        sql.Literal(request.job_id),
+        sql.Literal(scope_digest),
         sql.Identifier(table + "_f"),
+        sql.Identifier(table + "_c"),
     )
+    return tracked_create_sql(table, statement)
 
 
 def create_index_sql(request, extension_schema):
     return sql.SQL(
-        "CREATE INDEX {} ON {} USING hnsw (vector_data {}.vector_cosine_ops) "
+        "CREATE INDEX CONCURRENTLY {} ON {} USING hnsw (vector_data {}.vector_cosine_ops) "
         "WITH (m=16, ef_construction=64)"
     ).format(
         sql.Identifier(index_name(request.job_id)),

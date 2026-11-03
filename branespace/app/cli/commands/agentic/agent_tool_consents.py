@@ -4,6 +4,9 @@ import json
 import sys
 from functools import partial
 
+from branespace.app.cli.storage.lifetime import run_storage_command
+from branespace.app.runtime.storage.selection import select_core_storage
+
 
 def register_consent_parsers(groups, *, add_home_argument, service_factory):
     commands = groups.add_parser(
@@ -22,9 +25,20 @@ def register_consent_parsers(groups, *, add_home_argument, service_factory):
             parser.add_argument("--expected-revision", type=int, required=True)
 
 
-def run_consents(args, *, service_factory):
+def run_consents(args, *, service_factory, selected_storage=None):
+    return run_storage_command(
+        args,
+        partial(_run_consents, service_factory=service_factory),
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_consents(args, *, service_factory, selected_storage):
     try:
-        service = service_factory(args.home)
+        service = service_factory(
+            args.home, storage_provider=selected_storage.conversation_storage()
+        )
         values = {"profile_id": args.profile}
         result = (
             service.list(**values, after_id=args.after_id)

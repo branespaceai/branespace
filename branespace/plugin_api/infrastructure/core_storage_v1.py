@@ -4,10 +4,14 @@ The host verifies the artifact and captures its selection before calling a
 factory. Constructing these values grants no admission or maintenance authority.
 Factories return ports without opening or initializing storage. Individual port
 operations retain the exact revision and the adapter's transaction guarantees.
+The pre-release Python API is admitted by its exact API digest. Mandatory
+lifecycle additions change that digest; a package with the old digest cannot
+load under the new host, even though immutable storage contract IDs stay fixed.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from inspect import iscoroutinefunction
 from pathlib import Path
 from typing import Protocol
 
@@ -88,6 +92,15 @@ class CoreStorageContext:
 
 @dataclass(frozen=True, slots=True)
 class CoreStorageServices:
+    """One selected owner, including the lifetime of all ordinary storage facets.
+
+    ``close`` fences new leases and closes owned resources after consumers have
+    settled. It is idempotent only after successful closure; active leases or
+    failed cleanup remain failures. Closure must work after authority/history
+    withdrawal and must not resolve credentials for an unused owner. Returning
+    a facet does not transfer closure authority to its feature consumer.
+    """
+
     bootstrap: CoreStorageBootstrap
     conversations: ConversationStorageProvider
     configuration: PluginConfigurationProvider
@@ -99,6 +112,7 @@ class CoreStorageServices:
     require_maintenance_target: Callable[[], None]
     maintain: Callable[[CoreStorageRevision, CoreStorageRevision, str], int]
     location: str
+    close: Callable[[], None] = field(repr=False, compare=False)
     record_schemas: RecordSchemaMaintenance | None = None
     native_vector_layouts: NativeVectorLayoutProvisioner | None = None
     memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None
@@ -114,6 +128,14 @@ class CoreStorageServices:
     backup_for_update: Callable[[CoreStorageMaintenanceScope], PersonalCoreStorageBackup] | None = (
         None
     )
+
+    def __post_init__(self):
+        if (
+            not callable(self.close)
+            or iscoroutinefunction(self.close)
+            or iscoroutinefunction(type(self.close).__call__)
+        ):
+            raise CoreStorageUnavailable("Core storage lifecycle is unavailable.")
 
 
 CoreStorageFactory = Callable[[CoreStorageContext], CoreStorageServices]

@@ -3,7 +3,7 @@
 from hashlib import sha256
 
 from branespace.data_layer.sqlserver.database.connection import _SUBSTRATE_TABLES
-from branespace.data_layer.sqlserver.database.statements import execute, rows
+from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 
 
 def _name(table):
@@ -12,11 +12,11 @@ def _name(table):
 
 def _definition(table):
     return (
-        "CREATE TRIGGER "
+        "CREATE OR ALTER TRIGGER "
         + _name(table)
         + " ON "
         + table
-        + " AFTER INSERT,UPDATE,DELETE AS BEGIN SET XACT_ABORT OFF; SET NOCOUNT ON; "
+        + " AFTER INSERT,UPDATE,DELETE AS BEGIN SET XACT_ABORT ON; SET NOCOUNT ON; "
         "IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted) RETURN; "
         "UPDATE sqlserver_storage_changes SET revision=revision+1 WHERE singleton=1; "
         "IF @@ROWCOUNT<>1 THROW 50023,'Core mutation clock is unavailable',1; "
@@ -32,6 +32,93 @@ def change_tracking_statements(*, tables=_SUBSTRATE_TABLES):
 def install_change_tracking(connection):
     for statement in change_tracking_statements():
         execute(connection, statement)
+
+
+def revision_query_parts():
+    """Compose the clock only inside an eligible, owned fixed read."""
+    return (
+        ["committed_change_input AS (SELECT 1 AS singleton)"],
+        ["SELECT 'committed_change' AS record_role,'1' AS record_key,"
+         "CAST(NULL AS int) AS record_position FROM committed_change_input"],
+        ["committed_clock.revision AS committed_change_revision",
+         "CASE WHEN k.record_role='committed_change' THEN CONCAT(DB_NAME(),'.',SCHEMA_NAME()) "
+         "END AS committed_change_namespace"],
+        ["LEFT JOIN sqlserver_storage_changes committed_clock "
+         "ON k.record_role='committed_change' AND committed_clock.singleton=1"],
+        {},
+    )
+
+
+def decode_revision(records):
+    """Decode raw clock evidence; native witness custody remains independent."""
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    records = tuple(records)
+    if len(records) != 1:
+        raise TransactionScopeError("Committed-change evidence is missing or ambiguous.")
+    record = records[0]
+    try:
+        namespace = record["committed_change_namespace"]
+        revision = record["committed_change_revision"]
+        selector = record["record_role"], record["record_key"], record["record_position"]
+    except (KeyError, TypeError):
+        raise TransactionScopeError("Committed-change evidence is invalid.") from None
+    if (
+        selector != ("committed_change", "1", None)
+        or type(namespace) is not str or not namespace
+        or type(revision) is not int or revision < 0
+    ):
+        raise TransactionScopeError("Committed-change evidence is invalid.")
+    return namespace, revision
+
+
+def revision_witness(connection, transactions):
+    """Return the original native witness, or disable retained clock use."""
+    if transactions._connection is not connection or transactions._scope is not None:
+        return None
+    witness = transactions._observation_witness()
+    if witness is None:
+        return None
+    return witness
+
+
+def require_revision_witness(connection, transactions, witness):
+    """Withhold a composed read if its original native ownership changed."""
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    if (
+        witness is None
+        or transactions._connection is not connection
+        or transactions._scope is not None
+        or transactions._observation_witness() is not witness
+    ):
+        raise TransactionScopeError("Committed-change observation ownership changed.")
+
+
+def readonly_revision(connection, transactions):
+    """Read under this phase's exact, freshly admitted structural generation."""
+    if transactions._connection is not connection or transactions._scope is not None:
+        return None
+    # The SQL Server read witness already requires the complete runtime grant
+    # and trigger profile under its current phase's maintenance exclusion.
+    witness = transactions._observation_witness()
+    if witness is None:
+        return None
+    record = row(
+        connection,
+        "SELECT revision,CONCAT(DB_NAME(),'.',SCHEMA_NAME()) AS namespace "
+        "FROM sqlserver_storage_changes WHERE singleton=1",
+    )
+    if (
+        record is None
+        or type(record["revision"]) is not int
+        or record["revision"] < 0
+        or type(record["namespace"]) is not str
+        or not record["namespace"]
+        or transactions._observation_witness() is not witness
+    ):
+        return None
+    return record["namespace"], record["revision"]
 
 
 def change_tracking_eligible(connection):
@@ -52,11 +139,18 @@ def change_tracking_eligible(connection):
         )
     }
     for table in _SUBSTRATE_TABLES - {"sqlserver_storage_changes"}:
-        if programs.get(_name(table)) != {
+        definition = _definition(table)
+        expected = {
             "name": _name(table),
-            "definition": _definition(table),
+            "definition": definition,
             "is_disabled": False,
             "is_instead_of_trigger": False,
-        }:
+        }
+        # The observed SQL Server 17 catalog renders CREATE OR ALTER with this prefix.
+        # Admit that native rendering only; every body byte and flag stays exact.
+        rendered = expected | {
+            "definition": definition.replace("CREATE OR ALTER TRIGGER ", "CREATE   TRIGGER ", 1)
+        }
+        if programs.get(_name(table)) not in (expected, rendered):
             return False
     return True

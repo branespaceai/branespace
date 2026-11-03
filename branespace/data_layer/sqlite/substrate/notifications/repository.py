@@ -22,6 +22,7 @@ from branespace.kernel.domain.substrate.notifications import (
     identity,
 )
 from branespace.kernel.services.status.notifications import (
+    notification_evidence_links,
     notification_from_event,
     project_notification_links,
     require_notification_evidence,
@@ -38,7 +39,8 @@ _EVENT_COLUMNS = (
 )
 _SELECT = (
     "SELECT n.*,a.recipient_scope,a.read_event_sequence,a.dismissed_event_sequence,"
-    "a.revision,a.last_event_sequence,b.brane_type,b.source_event_id,"
+    "a.revision,a.last_event_sequence,a.published_event_sequence AS attention_published_sequence,"
+    "b.brane_type,b.source_event_id,"
     + ",".join(
         f"{prefix}.{name} AS {prefix}_{name}"
         for prefix in ("p", "r", "d")
@@ -70,22 +72,20 @@ class SQLiteNotificationRepository:
                 self._connection.execute("ROLLBACK")
 
     def require_ready(self) -> None:
-        """Verify indexed projection evidence without replaying the canonical ledger."""
+        self._ready()
+
+    def _ready(self):
+        """Verify physical counters and indexed heads in the current snapshot."""
         try:
             row = self._connection.execute(
                 """SELECT p.*,
                   (SELECT COALESCE(MAX(sequence),0) FROM events
                      WHERE source='kernel.notifications') AS canonical_sequence,
-                  (SELECT COUNT(*) FROM notifications) AS actual_notices,
-                  (SELECT COUNT(*) FROM notification_attention) AS actual_attention,
-                  (SELECT COUNT(*) FROM notification_attention
-                     WHERE dismissed_event_sequence IS NULL) AS actual_inbox,
-                  (SELECT COUNT(*) FROM notification_attention
-                     WHERE read_event_sequence IS NULL AND dismissed_event_sequence IS NULL)
-                     AS actual_unread,
+                  s.actual_notices,s.actual_attention,s.actual_inbox,s.actual_unread,
                   (SELECT COALESCE(MAX(last_event_sequence),0)
                      FROM notification_attention) AS latest_attention
-                FROM notification_projection p WHERE singleton=1"""
+                FROM notification_projection p LEFT JOIN notification_projection_state s
+                  ON s.singleton=p.singleton WHERE p.singleton=1"""
             ).fetchone()
             if row is None or any(
                 row[left] != row[right]
@@ -99,6 +99,7 @@ class SQLiteNotificationRepository:
                 )
             ):
                 raise NotificationsUnavailable("notification projection is incomplete")
+            return row
         except sqlite3.Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
@@ -108,20 +109,28 @@ class SQLiteNotificationRepository:
             row = self._connection.execute(
                 _SELECT + " WHERE n.notification_id=?", (notification_id,)
             ).fetchone()
-            return None if row is None else self._decode(row)
+            if row is None:
+                return None
+            notice = self._decode(row)
+            self._require_evidence((notice,))
+            return notice
 
     def unread_count(self) -> int:
         with self._read_snapshot():
-            self.require_ready()
-            return self._connection.execute(
-                "SELECT unread_count FROM notification_projection WHERE singleton=1"
-            ).fetchone()[0]
+            return self._ready()["unread_count"]
 
     def list_page(
-        self, *, limit: int = 50, before: str | None = None, include_dismissed: bool = False
+        self,
+        *,
+        limit: int = 50,
+        before: str | None = None,
+        include_dismissed: bool = False,
+        attention_filter: str | None = None,
     ) -> NotificationPage:
         if type(limit) is not int or not 1 <= limit <= 100 or type(include_dismissed) is not bool:
             raise ValueError("notification page is invalid")
+        if attention_filter not in (None, "unread", "dismissed"):
+            raise ValueError("notification attention filter is invalid")
         if before is not None and (
             type(before) is not str
             or not before.isascii()
@@ -132,25 +141,34 @@ class SQLiteNotificationRepository:
         ):
             raise ValueError("notification cursor is invalid")
         with self._read_snapshot():
-            self.require_ready()
+            marker = self._ready()
             conditions = []
             arguments = []
-            if not include_dismissed:
-                conditions.append("a.dismissed_event_sequence IS NULL")
+            if attention_filter == "dismissed":
+                conditions.append("a.inbox_state=0")
+            elif attention_filter == "unread":
+                conditions.append("a.unread_state=1")
+            elif not include_dismissed:
+                conditions.append("a.inbox_state=1")
             if before is not None:
-                conditions.append("n.published_event_sequence<?")
+                conditions.append("a.published_event_sequence<?")
                 arguments.append(int(before))
             rows = self._connection.execute(
-                _SELECT
-                + (" WHERE " + " AND ".join(conditions) if conditions else "")
-                + " ORDER BY n.published_event_sequence DESC LIMIT ?",
+                _SELECT.replace(
+                    " FROM notifications n",
+                    " FROM (SELECT a.notification_id,a.published_event_sequence "
+                    "FROM notification_attention a"
+                    + (" WHERE " + " AND ".join(conditions) if conditions else "")
+                    + " ORDER BY a.published_event_sequence DESC LIMIT ?) selected "
+                    "JOIN notifications n ON n.notification_id=selected.notification_id",
+                    1,
+                )
+                + " ORDER BY selected.published_event_sequence DESC",
                 (*arguments, limit + 1),
             ).fetchall()
             notices = tuple(self._decode(row) for row in rows)
+            self._require_evidence(notices)
             items, has_more = notices[:limit], len(notices) > limit
-            marker = self._connection.execute(
-                "SELECT unread_count,event_sequence FROM notification_projection WHERE singleton=1"
-            ).fetchone()
             return NotificationPage(
                 items=items,
                 next_cursor=str(items[-1].published_sequence) if has_more else None,
@@ -188,8 +206,9 @@ class SQLiteNotificationRepository:
             )
             self._connection.execute(
                 "INSERT INTO notification_attention"
-                "(notification_id,recipient_scope,revision,last_event_sequence) VALUES(?,?,1,?)",
-                (notification.notification_id, NOTIFICATION_SCOPE, event.sequence),
+                "(notification_id,recipient_scope,revision,last_event_sequence,published_event_sequence) "
+                "VALUES(?,?,1,?,?)",
+                (notification.notification_id, NOTIFICATION_SCOPE, event.sequence, event.sequence),
             )
         else:
             self._connection.execute(
@@ -236,6 +255,19 @@ class SQLiteNotificationRepository:
             self.put(notice, event=event)
         self.require_ready()
 
+    def _require_evidence(self, notices):
+        try:
+            identities = tuple(
+                identity
+                for notice in notices
+                for identity, _ in notification_evidence_links(notice)
+            )
+            relations = SQLiteRelationStore(self._connection).get_relations(identities)
+            for notice in notices:
+                require_notification_evidence(notice, relations)
+        except (TypeError, ValueError, KeyError, IndexError) as exc:
+            raise NotificationsUnavailable("notification evidence is invalid") from exc
+
     def _decode(self, row) -> Notification:
         try:
             draft = NotificationDraft(
@@ -275,11 +307,11 @@ class SQLiteNotificationRepository:
                 or row["notification_id"] != result.notification_id
                 or row["revision"] != result.revision
                 or row["last_event_sequence"] != result.last_event_sequence
+                or row["attention_published_sequence"] != result.published_sequence
                 or row["brane_type"] != NOTIFICATION_BRANE_TYPE
                 or row["source_event_id"] != result.published_event_id
             ):
                 raise ValueError("notification projection differs from its canonical facts")
-            require_notification_evidence(result, SQLiteRelationStore(self._connection))
             return result
         except (TypeError, ValueError, KeyError, IndexError) as exc:
             raise NotificationsUnavailable("notification projection is invalid") from exc

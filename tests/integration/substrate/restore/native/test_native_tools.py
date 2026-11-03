@@ -66,6 +66,7 @@ class PostgreSQLNativeToolsTests(fixture.PostgreSQLRestoreFixture):
                 "pg_restore", ["--list"], source=archive, deadline=time.monotonic() + 10
             )
         roster = normalized_archive_roster(raw, self.operator.namespace)
+        self.assertIn(["FUNCTION", "<core>", "core_admit_refresh_writer(text)"], roster)
         expected = json.loads(
             resources.files("branespace.data_layer.postgresql.database")
             .joinpath("archive_profile.json")
@@ -86,6 +87,11 @@ class PostgreSQLNativeToolsTests(fixture.PostgreSQLRestoreFixture):
         with self.assertRaises(CoreStorageUnavailable):
             normalized_archive_roster(
                 raw.replace(b" FUNCTION ", b" EXTENSION "), self.operator.namespace
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            normalized_archive_roster(
+                raw.replace(b"core_admit_refresh_writer(text)", b"core_admit_refresh_writer(integer)"),
+                self.operator.namespace,
             )
 
     def test_real_native_replacement_exact_fingerprint_new_history_and_cohost_survival(self):

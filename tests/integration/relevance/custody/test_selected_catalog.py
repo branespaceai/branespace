@@ -83,9 +83,15 @@ class SelectedCatalogContract:
     conversation = SelectedSourcesContract.conversation
     message = SelectedSourcesContract.message
 
-    def prepare(self):
+    def prepare_record_schema(self):
+        from tests.integration.domain_records.test_selected_records import SelectedRecordContract
+
+        SelectedRecordContract.prepare_record_schema(self)
+
+    def prepare(self, *, with_message=True):
         self.arrange()
-        self.message(self.focus, text="Synthetic private focus")
+        if with_message:
+            self.message(self.focus, text="Synthetic private focus")
         self.root = self.home / "plugins"
         self.source_root = self.root / "core.conversations"
         shutil.copytree(
@@ -272,7 +278,7 @@ class SelectedCatalogContract:
             self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
 
     def test_domain_declarations_and_settings_belong_to_the_supplied_snapshot(self):
-        self.prepare()
+        self.prepare(with_message=False)
         _write_plugin(self.root)
         path = self.root / "catalog_item" / "plugin.json"
         manifest = json.loads(path.read_text())
@@ -295,6 +301,9 @@ class SelectedCatalogContract:
         install_plugin(**args)
         enable_plugin(**args)
         activation = activate_plugin(**args)
+        if activation.failure_code == "activation_record_schema_preparation_required":
+            self.prepare_record_schema()
+            activation = activate_plugin(**args)
         self.assertTrue(activation.activated, activation.failure_code)
         with operations.query_storage(self.owner, readonly=True) as storage, storage.snapshot():
             (record,) = list_activated_domain_record_types(
@@ -394,6 +403,11 @@ class SelectedCatalogContract:
 
 
 class SQLiteSelectedCatalogTests(SelectedCatalogContract, unittest.TestCase):
+    def prepare_record_schema(self):
+        from tests.integration.domain_records.test_selected_records import SQLiteSelectedRecordTests
+
+        SQLiteSelectedRecordTests.prepare_record_schema(self)
+
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)

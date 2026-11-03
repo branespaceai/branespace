@@ -6,7 +6,7 @@ import os
 import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,7 +52,9 @@ CONSUMED_AT = "2026-08-01T12:00:03Z"
 
 class SelectedChallengeContract:
     def initialize_case(self):
-        self.consent = fixture._prepared_fixture(Path(self.temp.name) / "consent")
+        self.consent = fixture._prepared_fixture(
+            Path(self.temp.name) / "consent", resources=self.enterContext(ExitStack())
+        )
         self.challenge = self.consent.prepared.challenge
         self.prepare_result = self.consent.prepared.token_custody.prepare_result
         self.app_home = self.consent.app_home
@@ -563,6 +565,53 @@ class SelectedChallengeContract:
 
 
 class SQLiteSelectedChallengeTests(SelectedChallengeContract, unittest.TestCase):
+    def test_standalone_approval_retains_owner_through_readback_and_preserves_receipt_on_close_failure(
+        self,
+    ):
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        selected = select_core_storage(self.app_home)
+        closed = []
+
+        def close():
+            selected.close()
+            closed.append(True)
+            raise CoreStorageUnavailable("private native cleanup detail")
+
+        owned = replace(selected, _services=replace(selected._services, close=close))
+        read = app.read_durable_sequential_run_challenge
+
+        def confirm(**arguments):
+            self.assertEqual(closed, [])
+            self.assertIs(arguments["storage_provider"], selected.conversation_storage())
+            return read(**arguments)
+
+        with (
+            patch.object(app, "select_core_storage", return_value=owned) as choose,
+            patch.object(app, "read_durable_sequential_run_challenge", side_effect=confirm),
+            patch.object(app, "_transaction_utc_timestamp", return_value=fixture._AFTER_APPROVAL),
+            self.assertLogs("branespace.app.runtime.storage.selection", level="WARNING") as logs,
+        ):
+            receipt = app.apply_cli_sequential_run_challenge_decision_with_receipt(
+                app_home=self.app_home,
+                expected=self.challenge,
+                prepare_result=self.prepare_result,
+                approval_phrase=sequential_run_cli_approval_phrase(
+                    self.prepare_result.plan_commitment
+                ),
+                transitioned_at=fixture._ISSUED,
+            )
+        self.assertTrue(receipt.applied)
+        self.assertIs(receipt.challenge.state, State.APPROVED)
+        choose.assert_called_once_with(self.app_home.resolve())
+        self.assertEqual(closed, [True])
+        self.assertNotIn("private native", " ".join(logs.output))
+        self.assertEqual(
+            read(app_home=self.app_home, challenge_id=self.challenge.challenge_id),
+            receipt.challenge,
+        )
+
     def setUp(self):
         native.SQLiteConversationStorageTests.setUp(self)
         self.initialize_case()

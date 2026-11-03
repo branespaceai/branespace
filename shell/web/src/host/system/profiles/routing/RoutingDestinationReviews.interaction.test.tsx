@@ -111,6 +111,27 @@ async function openDestination() {
   return origin;
 }
 describe("router destination review round trip", () => {
+  test("update setup opens a native Agent through its own catalogue and permission owner", async () => {
+    const { setRequest, setSetupRequest, view, toolProfiles } = fixture(); setRequest(undefined);
+    await vi.waitFor(() => expect(button(`View details for ${NATIVE.displayName}`).disabled).toBe(false));
+    toolProfiles.inspectFunctionToolProfile.mockClear();
+    setSetupRequest({ id: "update-native", profileId: NATIVE.presetId, expectedRevision: NATIVE.revision,
+      family: "agent.run.composition_preset.sequential_trusted_host.v5", mode: "permissions" });
+    await vi.waitFor(() => expect(button("Allow model, context and native tools").disabled).toBe(false));
+    expect(view.listSequentialCompositionPresets).toHaveBeenCalled();
+    expect(toolProfiles.inspectFunctionToolProfile).not.toHaveBeenCalled();
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(button("Back to setup")).toBeTruthy();
+  });
+  test("update setup refuses a changed native Agent revision instead of opening another profile family", async () => {
+    const { setRequest, setSetupRequest, toolProfiles } = fixture(); setRequest(undefined);
+    await vi.waitFor(() => expect(button(`View details for ${NATIVE.displayName}`).disabled).toBe(false));
+    toolProfiles.inspectFunctionToolProfile.mockClear();
+    setSetupRequest({ id: "update-native", profileId: NATIVE.presetId, expectedRevision: "stale",
+      family: "agent.run.composition_preset.sequential_trusted_host.v5", mode: "permissions" });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("This profile changed. Return to setup"));
+    expect(toolProfiles.inspectFunctionToolProfile).not.toHaveBeenCalled();
+  });
   test("ordinary Agent details keep Allow and Done outside the scrolling permission list", async () => {
     const { setRequest, view } = fixture(); setRequest(undefined);
     await vi.waitFor(() => expect(button(`View details for ${NATIVE.displayName}`).disabled).toBe(false));
@@ -353,14 +374,15 @@ describe("Finish update saved profile navigation", () => {
     button("Back to setup").click();
     expect(onSetupClose).toHaveBeenCalledOnce();
   });
-  test("an Agent connection-tools detour keeps the setup workflow pending", async () => {
+  test.each(["authorization_required", "oauth_recovery_required"] as const)("an Agent %s detour keeps the setup workflow pending", async (reason) => {
     const target = { sourceId: GRANT_PROFILE.functionToolBindings[0]!.sourceId, connectionId: "conn_" + "a".repeat(32) };
     const profile = { ...GRANT_PROFILE, functionToolBindings: GRANT_PROFILE.functionToolBindings.map(tool => ({ ...tool, connectionId: target.connectionId })) };
     const { grants, onSetupClose, onOpenConnectionTools, toolProfiles } = fixture({ id: "agent-connection", family: profile.family, profileId: profile.presetId, expectedRevision: profile.revision, mode: "permissions" }, profile);
     await vi.waitFor(() => expect(button("Review current permissions").disabled).toBe(false));
-    grants.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("authorization_required", undefined, target));
+    grants.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError(reason, undefined, target));
     button("Review current permissions").click();
     await vi.waitFor(() => expect(button("Open connection setup").disabled).toBe(false));
+    if (reason === "oauth_recovery_required") expect(document.body.textContent).toContain("Check sign-in result");
     button("Open connection setup").click();
     await vi.waitFor(() => expect(onOpenConnectionTools).toHaveBeenCalledExactlyOnceWith(target));
     expect(toolProfiles.inspectFunctionToolProfile).toHaveBeenCalledTimes(2);

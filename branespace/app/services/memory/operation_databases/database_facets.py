@@ -10,12 +10,16 @@ from typing import Any, Self
 
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.authority_checks import (
-    _require_current_memory_observe_authority,
-    _require_current_memory_recall_authority,
+    _MemoryAuthorityRead,
+    _MemoryOperationAuthorityInspectionState,
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
+)
+from branespace.app.services.memory.operation_coordination.plans.participant_facts import (
+    FULL_READ_REQUIRED,
+    inspect_database_facet,
 )
 from branespace.app.services.memory.operation_coordination.plans.preparation import (
     revalidate_prepared_memory_observe_participant,
@@ -140,6 +144,7 @@ class _PreparedMemoryOperationDatabaseFacet:
     _app_home: Path = field(repr=False, compare=False)
     _plugin_source_roots: tuple[Path, ...] = field(repr=False, compare=False)
     _mounted_runtime: MountedPluginRuntime = field(repr=False, compare=False)
+    _input_owner: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         _validate_prepared_database_facet(
@@ -231,20 +236,11 @@ class _MemoryOperationDatabaseFacetOperation:
         task_7_operation: MemoryProviderDatabaseOperation | None = None
         try:
             current = _revalidate_database_facet_participant(self._prepared)
-            _require_current_database_facet_authority(
-                prepared=self._prepared,
-                participant=current,
-            )
             self._corpus_binding.require_participant(current)
             task_7_operation = _open_memory_provider_database(
                 self._prepared._provider_database, corpus_binding=self._corpus_binding
             )
             task_7_operation.__enter__()
-            current = _revalidate_database_facet_participant(self._prepared)
-            _require_current_database_facet_authority(
-                prepared=self._prepared,
-                participant=current,
-            )
             task_7_context = task_7_operation.provider_context
             context: _MemoryOperationDatabaseContext
 
@@ -344,10 +340,6 @@ class _MemoryOperationDatabaseFacetOperation:
                     memory_scope_id=sealed.selection.memory_scope.memory_scope_id,
                 )
             current = _revalidate_database_facet_participant(self._prepared)
-            _require_current_database_facet_authority(
-                prepared=self._prepared,
-                participant=current,
-            )
             with self._lock:
                 if self._closed:
                     raise _database_facet_unavailable() from None
@@ -383,6 +375,7 @@ def _prepare_memory_observe_database_facet(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryObserveParticipant,
+    input_owner=None,
 ) -> _PreparedMemoryOperationDatabaseFacet:
     """Prepare one write-mode facet from a current sealed observe participant."""
 
@@ -392,6 +385,7 @@ def _prepare_memory_observe_database_facet(
         mounted_runtime=mounted_runtime,
         participant=participant,
         participant_type=PreparedMemoryObserveParticipant,
+        input_owner=input_owner,
     )
 
 
@@ -401,6 +395,7 @@ def _prepare_memory_recall_database_facet(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryRecallParticipant,
+    input_owner=None,
 ) -> _PreparedMemoryOperationDatabaseFacet:
     """Prepare one read-mode facet from a current sealed recall participant."""
 
@@ -410,6 +405,7 @@ def _prepare_memory_recall_database_facet(
         mounted_runtime=mounted_runtime,
         participant=participant,
         participant_type=PreparedMemoryRecallParticipant,
+        input_owner=input_owner,
     )
 
 
@@ -437,6 +433,7 @@ def _prepare_memory_operation_database_facet(
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     participant_type: type[PreparedMemoryObserveParticipant]
     | type[PreparedMemoryRecallParticipant],
+    input_owner=None,
 ) -> _PreparedMemoryOperationDatabaseFacet:
     prepared: _PreparedMemoryOperationDatabaseFacet | None = None
     try:
@@ -449,7 +446,44 @@ def _prepare_memory_operation_database_facet(
             source_roots=source_roots,
         ):
             raise ValueError
-        if participant_type is PreparedMemoryObserveParticipant:
+        provider_database = None
+
+        def read_provider_database(session):
+            nonlocal provider_database
+            provider_database = _prepare_memory_provider_database(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                provider_id=participant.binding.provider_id,
+                capability_name=participant.binding.capability_name,
+                operation_binding_digest=participant.binding.digest,
+                storage_session=session,
+            )
+
+        if input_owner is not None:
+            from branespace.app.services.memory.operation_coordination.plans.participant_read import (
+                _MemoryParticipantRead,
+            )
+
+            if (
+                type(input_owner) is not _MemoryParticipantRead
+                or type(participant) is not participant_type
+            ):
+                raise ValueError
+            input_owner.require_match(
+                participant,
+                home=app_home,
+                roots=source_roots,
+                runtime=mounted_runtime.loading_result,
+            )
+            provider_database = inspect_database_facet(input_owner, mounted_runtime=mounted_runtime)
+            if provider_database is FULL_READ_REQUIRED:
+                with input_owner.acquire() as (session, state):
+                    if state is not None:
+                        raise ValueError
+                    read_provider_database(session)
+            current = participant
+        elif participant_type is PreparedMemoryObserveParticipant:
             if type(participant) is not PreparedMemoryObserveParticipant:
                 raise ValueError
             current = revalidate_prepared_memory_observe_participant(
@@ -457,6 +491,7 @@ def _prepare_memory_operation_database_facet(
                 plugin_source_roots=source_roots,
                 runtime_snapshot=mounted_runtime.loading_result,
                 prepared=participant,
+                _read_current_facts=read_provider_database,
             )
         elif participant_type is PreparedMemoryRecallParticipant:
             if type(participant) is not PreparedMemoryRecallParticipant:
@@ -466,25 +501,20 @@ def _prepare_memory_operation_database_facet(
                 plugin_source_roots=source_roots,
                 runtime_snapshot=mounted_runtime.loading_result,
                 prepared=participant,
+                _read_current_facts=read_provider_database,
             )
         else:
             raise ValueError
 
-        provider_database = _prepare_memory_provider_database(
-            home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            provider_id=current.binding.provider_id,
-            capability_name=current.binding.capability_name,
-            operation_binding_digest=current.binding.digest,
-        )
-        _revalidate_prepared_memory_provider_database(provider_database)
+        if provider_database is None:
+            raise ValueError
         prepared = _PreparedMemoryOperationDatabaseFacet(
             _participant=current,
             _provider_database=provider_database,
             _app_home=app_home,
             _plugin_source_roots=source_roots,
             _mounted_runtime=mounted_runtime,
+            _input_owner=input_owner,
         )
     except Exception:
         pass
@@ -517,19 +547,57 @@ def _validate_prepared_database_facet(
         participant=prepared._participant,
         provider_database=prepared._provider_database,
     )
+    if prepared._input_owner is not None:
+        from branespace.app.services.memory.operation_coordination.plans.participant_read import (
+            _MemoryParticipantRead,
+        )
+
+        if type(prepared._input_owner) is not _MemoryParticipantRead:
+            raise ValueError
+        prepared._input_owner.require_match(
+            prepared._participant,
+            home=prepared._app_home,
+            roots=prepared._plugin_source_roots,
+            runtime=prepared._mounted_runtime.loading_result,
+        )
 
 
 def _revalidate_database_facet_participant(
     prepared: _PreparedMemoryOperationDatabaseFacet,
 ) -> PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant:
     _validate_prepared_database_facet(prepared)
-    _revalidate_prepared_memory_provider_database(prepared._provider_database)
+    if prepared._input_owner is not None:
+        current = inspect_database_facet(
+            prepared._input_owner, mounted_runtime=prepared._mounted_runtime,
+            prepared=prepared._provider_database,
+        )
+        if current is FULL_READ_REQUIRED:
+            with prepared._input_owner.acquire() as (session, state):
+                if state is not None:
+                    raise _database_facet_unavailable()
+                _revalidate_prepared_memory_provider_database(
+                    prepared._provider_database, storage_session=session
+                )
+        return prepared._participant
+    authority = _MemoryAuthorityRead(
+        app_home=prepared._app_home,
+        runtime_snapshot=prepared._mounted_runtime.loading_result,
+        participant=prepared._participant,
+    )
+
+    def before_read(session):
+        _revalidate_prepared_memory_provider_database(
+            prepared._provider_database, storage_session=session
+        )
+
     if type(prepared._participant) is PreparedMemoryObserveParticipant:
         current = revalidate_prepared_memory_observe_participant(
             home=prepared._app_home,
             plugin_source_roots=prepared._plugin_source_roots,
             runtime_snapshot=prepared._mounted_runtime.loading_result,
             prepared=prepared._participant,
+            _before_current_facts=before_read,
+            _read_current_facts=authority.acquire,
         )
     elif type(prepared._participant) is PreparedMemoryRecallParticipant:
         current = revalidate_prepared_memory_recall_participant(
@@ -537,6 +605,8 @@ def _revalidate_database_facet_participant(
             plugin_source_roots=prepared._plugin_source_roots,
             runtime_snapshot=prepared._mounted_runtime.loading_result,
             prepared=prepared._participant,
+            _before_current_facts=before_read,
+            _read_current_facts=authority.acquire,
         )
     else:
         raise ValueError
@@ -544,6 +614,8 @@ def _revalidate_database_facet_participant(
         participant=current,
         provider_database=prepared._provider_database,
     )
+    if authority.inspect(current) is not _MemoryOperationAuthorityInspectionState.READY:
+        raise _database_facet_unavailable()
     return current
 
 
@@ -596,27 +668,6 @@ def _validate_database_facet_link(
         or database_binding.operation_binding_digest != memory_binding.digest
         or database_binding.mode is not mode
     ):
-        raise ValueError
-
-
-def _require_current_database_facet_authority(
-    *,
-    prepared: _PreparedMemoryOperationDatabaseFacet,
-    participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
-) -> None:
-    if type(participant) is PreparedMemoryObserveParticipant:
-        _require_current_memory_observe_authority(
-            app_home=prepared._app_home,
-            participant=participant,
-            runtime_snapshot=prepared._mounted_runtime.loading_result,
-        )
-    elif type(participant) is PreparedMemoryRecallParticipant:
-        _require_current_memory_recall_authority(
-            app_home=prepared._app_home,
-            participant=participant,
-            runtime_snapshot=prepared._mounted_runtime.loading_result,
-        )
-    else:
         raise ValueError
 
 

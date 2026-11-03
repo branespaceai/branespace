@@ -7,12 +7,14 @@ from oracledb import Error
 
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot, decode
 from branespace.data_layer.oracle.database.statements import rows
-from branespace.data_layer.oracle.governance.permissions.queries import inventory, latest_fact
+from branespace.data_layer.oracle.governance.permissions.batch import candidate_facts, split_facts
+from branespace.data_layer.oracle.governance.permissions.queries import latest_fact
 from branespace.kernel.domain.governance.permissions import (
     PERMISSION_EVENT_SOURCE,
     PERMISSION_GRANTED_EVENT_TYPE,
     PERMISSION_REVOKED_EVENT_TYPE,
     PermissionGrant,
+    PermissionGrantRecord,
     PermissionGrantStatus,
     parse_permission_grant_audit_payload,
     require_non_empty,
@@ -46,28 +48,28 @@ def get_current_grant(store, *, caller_plugin_id, capability_name, risk_class):
         latest = _latest(store, key)
         if record is None and latest is None:
             return None
-        if record is None or latest is None:
-            raise PermissionGrantReadError(_FAILED)
-        event = _canonical(latest, key)
-        expected = (
-            PermissionGrantStatus.ACTIVE
-            if event.event_type == PERMISSION_GRANTED_EVENT_TYPE
-            else PermissionGrantStatus.REVOKED
-        )
-        if record.status is not expected:
-            raise PermissionGrantReadError(_FAILED)
-        grant = (
-            event
-            if expected is PermissionGrantStatus.ACTIVE
-            else _canonical(_latest(store, key, grant_only=True), key)
-        )
-        if (
-            record.granted_by != grant.actor_id
-            or grant.sequence > event.sequence
-            or (expected is PermissionGrantStatus.REVOKED and record.revoked_by != event.actor_id)
-        ):
-            raise PermissionGrantReadError(_FAILED)
-        return record
+        return _validate_current(record, latest, lambda: _latest(store, key, grant_only=True), key)
+
+
+def _validate_current(record, latest, read_grant, key):
+    if record is None or latest is None:
+        raise PermissionGrantReadError(_FAILED)
+    event = _canonical(latest, key)
+    expected = (
+        PermissionGrantStatus.ACTIVE
+        if event.event_type == PERMISSION_GRANTED_EVENT_TYPE
+        else PermissionGrantStatus.REVOKED
+    )
+    if record.status is not expected:
+        raise PermissionGrantReadError(_FAILED)
+    grant = event if expected is PermissionGrantStatus.ACTIVE else _canonical(read_grant(), key)
+    if (
+        record.granted_by != grant.actor_id
+        or grant.sequence > event.sequence
+        or (expected is PermissionGrantStatus.REVOKED and record.revoked_by != event.actor_id)
+    ):
+        raise PermissionGrantReadError(_FAILED)
+    return record
 
 
 def _limit(value):
@@ -127,14 +129,17 @@ def list_current_grants(
         ("capability_name", capability_name),
     ):
         if value is not None:
-            filters[name] = require_non_empty(name, value)
+            require_non_empty(name, value)
+            filters[name] = value
     state = None if status is None else validate_grant_status(status).value
     with _snapshot(store):
-        candidates = inventory(store, filters, state, limit, _TYPES)
-        records = tuple(store.get(**dict(zip(_KEYS, key, strict=True))) for key in candidates)
-        if any(record is None for record in records):
-            raise PermissionGrantReadError(_FAILED)
-        return records
+        records = []
+        for values, facts in candidate_facts(store, filters, state, limit, _TYPES):
+            key = PermissionGrant(**dict(zip(_KEYS, values, strict=True)))
+            projection, latest, grant = split_facts(store, values, facts)
+            record = None if projection is None else PermissionGrantRecord(**projection)
+            records.append(_validate_current(record, latest, lambda grant=grant: grant, key))
+        return tuple(records)
 
 
 def read_audit_after(store, *, after_sequence, limit):

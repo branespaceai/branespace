@@ -13,6 +13,7 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
@@ -34,9 +35,9 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.persiste
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.runtime import function_tool_run_binding as binding
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
@@ -47,7 +48,7 @@ from branespace.kernel.domain.tools.agent.authority.initial_consent import (
 from tests.integration.agents.function_tool_preparation.initial_consent import (
     test_initial_authority as fixture,
 )
-from tests.support.substrate.home import sqlite_session_arguments, sqlite_storage_provider
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -249,30 +250,32 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
             binding=claim.binding,
             authority_scope=claim.authority_scope,
         )
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
+        provider = runtime_storage_provider(profile.home, profile.agent.generation)
+        storage = RunStorage(provider, computer._storage_history)
+        self.addCleanup(storage.close)
+        with storage.read("test.run.initialize") as phase:
             live = FunctionToolRunCurrentness(
+                phase=phase,
                 profile=profile,
                 claim=claim,
                 computer_proof=proof,
                 worker=worker,
                 session_id=str(uuid4()),
-                **sqlite_session_arguments(connection, transactions),
+                storage=storage,
+                expected_history=computer._storage_history,
             )
-            try:
-                self.assertEqual(live._turn, initialized.custody._turn)
-                with transactions.transaction() as scope:
-                    live.read_current_boundary(scope, ())
-                self.cancel()
-                for selected in ((), tuple(tool.binding.digest for tool in profile.remote_tools)):
-                    with (
-                        transactions.transaction() as scope,
-                        self.assertRaises(FunctionToolSessionUnavailable),
-                    ):
-                        live.read_current_boundary(scope, selected)
-                inspection = self.inspect(initialized.challenge)
-                self.assertEqual(inspection["record"]["move_count"], 0)
-                self.assertEqual(inspection["record"]["turn_state"], "cancellation_requested")
-            finally:
-                live.close()
+        self.addCleanup(live.close)
+        self.assertEqual(live._turn, initialized.custody._turn)
+        with storage.write("fixture_turn_boundary") as phase:
+            live.read_current_boundary(phase.scope, (), phase=phase)
+        self.cancel()
+        for selected in ((), tuple(tool.binding.digest for tool in profile.remote_tools)):
+            with (
+                storage.write("fixture_cancelled_boundary") as phase,
+                self.assertRaises(FunctionToolSessionUnavailable),
+            ):
+                live.read_current_boundary(phase.scope, selected, phase=phase)
+        inspection = self.inspect(initialized.challenge)
+        self.assertEqual(inspection["record"]["move_count"], 0)
+        self.assertEqual(inspection["record"]["turn_state"], "cancellation_requested")
         self.assertEqual(self.f.owner.harness.requests(), [])

@@ -8,6 +8,10 @@ This document fixes the mechanical contracts incorporated by ADR-160. It has
 no independent architecture authority. Implementation and release eligibility
 require separate conformance evidence. Existing published packages remain exact.
 
+Owner-approved 2026-10-31 ADR-160/175 amendment: operation-owned observations and
+fixed transitions below change host storage composition, not public package or
+credential authority. Native admission and proof remain engine-specific.
+
 ## Contract rules
 
 ### Authorization Is Separate From Connection And Tool Authority
@@ -4270,6 +4274,91 @@ Generic tracing reads back this terminal fact rather than appending a second
 ungoverned result. Currentness is checked at reservation, dispatch, token
 release, raw admission and normalized admission; settlement readback precedes
 ordinary caller disclosure.
+
+### Operation-owned observations and fixed transitions (2026-10-31)
+
+The host operation may retain detached raw facts under ADR-175's exact owner,
+store/history, artifact, full-selector and protected-dependency rules. Each
+authority boundary acquires one fresh complete coherent observation, including
+changed payload, and reevaluates local policy, clock and operation state. A cheap
+checkpoint followed by independently current getters is not one observation.
+This grants no cached permission decision, transferable permit, secret retention
+in shared facts, or plugin access to database handles or host transactions.
+
+The observation is current at its actual statement/snapshot visibility cut.
+It cannot extend an older MVCC snapshot by calling its last SELECT fresh.
+Nested checks may share it only in the same bounded host continuation without
+provider reentry, waiting, another external operation, expiry, owner closure or
+relevant mutation. A revocation visible at acquisition withholds the next action
+or release; a revocation racing after that cut cannot be promised to recall
+already-authorized I/O. No database lease or exclusion spans network or vault work.
+
+Reacquisition updates evidence, not sealed source/default/registration/generation/
+recipient/invocation expectations. Only an independently acknowledged owned
+transition may advance its corresponding expected state under the existing rule.
+Ordinary grants retain ADR-010 current policy; refresh's pinned maintenance-grant
+revision remains pinned. The existing disconnect-after-dispatch exception is
+limited to that exact held credential use and does not exempt ordinary revocation.
+
+For a direct typed protected-resource invocation, retain the public preparation
+observation and this closed authority schedule. Each row establishes fresh facts;
+“reuse” below means nested checks within that same host continuation only.
+
+| Boundary | Fresh observation owner | Permitted nested reuse |
+| --- | --- | --- |
+| Reservation and provider-context entry | Reservation writer, then exact independent committed acknowledgement with current authority | Context construction and immediate host setup |
+| Public endpoint property | Public property admission | Local immutable projection checks |
+| Public marker entry before preparation DNS | Marker admission | Immediately nested transport preparation |
+| After preparation DNS and dispatch marker | Dispatch writer, then exact independent acknowledgement with current authority | Post-DNS and post-marker checks |
+| Transport entry before DNS recheck | Transport entry admission | Immediately nested pre-DNS check |
+| After DNS before TLS | Post-DNS admission | Exact address consumption |
+| After TLS before final DNS recheck | Post-TLS admission | Local pin/lifetime checks |
+| After final DNS before vault access | Pre-vault admission | Transport, context, bearer and vault-entry validation |
+| After vault access before token release | Post-vault admission | Vault-exit and bearer-custody validation |
+| Immediately before authenticated send | Pre-send admission | Bounded request construction without provider reentry |
+| After response before raw bytes return | Receive admission | Private receive/reflection checks |
+| Public raw-response admission | Public response admission | Exact raw-response identity checks |
+| After provider parsing before successful disclosure | Success writer validates fresh facts and normalized admission, then independent committed acknowledgement | Pure bounded validation and journal checks |
+
+Public prepare, endpoint and raw-response admissions remain distinct because
+caller/provider code may execute between them. The public token accessor grants
+no authority usable after returning to provider code. Agent/MCP owners retain
+their additional approval, dispatch, normalization and disclosure authority;
+the direct schedule cannot substitute for those gates.
+
+Refresh retains its own preview, old-token vault, token-transport and candidate-
+vault boundaries, its maintenance grant, and five separately meaningful commits:
+reservation, dispatch, result trace, candidate custody/validation, and publication/
+settlement. Candidate eligibility remains independently durable before publication.
+Direct reservation, dispatch and settlement retain their three commits. Neither
+statement batching nor projection coalescing removes canonical events or changes
+intermediate reducer invariants, exact sequence/CAS or recovery outcomes.
+
+A closed refresh writer may replace its independent precommit confirmation with
+one independent postcommit acknowledgement only after the adapter proves fresh
+complete authority under existing writer/maintenance exclusion, fixed transition
+validation without arbitrary application/provider callbacks, and the original
+rollback-sensitive native mutation/transaction witness through completion. If
+that proof does not hold, precommit confirmation remains. Generic callback-bearing
+phases keep their existing confirmation contract. Acknowledgement validates the
+exact expected receipt, not any newer record, and may acquire current authority
+in the same coherent read. Committed receipt and current policy are separate:
+revocation after a proven commit withholds further action, but does not make the
+write aborted. An unknown commit retires its writer; missing acknowledgement
+never permits automatic retry or proves abort.
+
+Normalized response preparation may produce bounded canonical bytes and a pure
+comparison result before the settlement writer. The host holds these in exact,
+nonserializable, operation-affine custody; the result is not response admission.
+Fresh settlement facts validate the original raw handle, recipient, dispatch and
+normalized commitment before consuming final admission. A successful closed
+command records that admission with settlement. Reflection selects the existing
+rejection/recipient-invalidation command and preserves `outcome_unknown` after
+possible dispatch. The pure scanner cannot invoke the old invalidation callback
+inside another writer. Public guard return and disclosure still require the
+governed durable invalidation or successful admission and its acknowledgement;
+failed persistence releases neither bytes nor a usable digest. No new wrapper,
+public token API, repair path or cross-plugin transaction is introduced.
 
 For typed OAuth invocations only, the existing tool dispatch event additionally
 retains `protected_resource_dispatch`. The closed record has `schema_id`

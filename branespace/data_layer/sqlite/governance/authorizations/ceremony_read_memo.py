@@ -6,6 +6,9 @@ from collections import defaultdict
 from copy import copy
 from json import dumps
 
+from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+    ordinary_projection,
+)
 from branespace.data_layer.sqlite.database._dependency_memo import (
     _DependencyMemo,
     _detached,
@@ -16,7 +19,8 @@ from branespace.data_layer.sqlite.database._dependency_memo import (
     _typed,
     _Uncacheable,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 
 from .ceremony_graph import AuthorizationCeremonyGraph
 
@@ -187,7 +191,7 @@ def _renew_history(connection, reads):
         return _matches(connection, reads)
 
 
-def _ordinary_journal(journal):
+def _ordinary_journal(journal, *, _history=False):
     # Custom readers and instance adapters retain their ordinary call semantics.
     from .ceremonies import SQLiteAuthorizationCeremonyStore
 
@@ -198,19 +202,20 @@ def _ordinary_journal(journal):
             "_db",
             "_transactions",
             "_read_scope",
-            "_read_cache",
             "_parents",
             "_decision",
             "_start",
             "_events",
             "_graph",
+            "_projection",
         }
-        and type(journal._db) is sqlite3.Connection
+        and type(native_sqlite_connection(journal._db)) is sqlite3.Connection
         and type(journal._events) is SQLiteEventStore
-        and vars(journal._events) == {"_connection": journal._db}
+        and vars(journal._events) == {"_connection": journal._db, "_transactions": None}
         and type(journal._graph) is AuthorizationCeremonyGraph
         and journal._graph._db is journal._db
         and journal._graph.for_replay() is not journal._graph
+        and ordinary_projection(journal, dialect="sqlite", event=event_from_row, _history=_history)
     )
 
 
@@ -221,6 +226,48 @@ def _recorded(journal, connection, *, repair=False):
     recorded._graph = journal._graph if repair else AuthorizationCeremonyGraph(connection)
     recorded._events = SQLiteEventStore(connection)
     return recorded
+
+
+def history_dependencies(journal, facts):
+    """Use the original exact owner even when its existing memo records reads."""
+    original = journal
+    if type(journal._db) is _ReplayReader:
+        original = journal._projection._journal
+        if (
+            type(journal) is not type(original)
+            or set(vars(journal)) != set(vars(original))
+            or journal._db._connection is not original._db
+            or any(
+                getattr(journal, name) is not getattr(original, name)
+                for name in vars(original)
+                if name not in {"_db", "_events", "_graph"}
+            )
+            or type(journal._events) is not SQLiteEventStore
+            or vars(journal._events) != {"_connection": journal._db, "_transactions": None}
+            or (
+                journal._graph is not original._graph
+                and (
+                    type(journal._graph) is not AuthorizationCeremonyGraph
+                    or journal._graph._db is not journal._db
+                    or journal._graph.for_replay() is journal._graph
+                )
+            )
+        ):
+            return journal
+    if not _ordinary_journal(original, _history=True):
+        return journal
+    from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+        HistoryDependencies,
+    )
+    from branespace.data_layer.sqlite.serialization.json_codec import decode_json
+
+    from .ceremony_graph import _read_graph_rows
+
+    return HistoryDependencies(
+        journal, facts,
+        read=lambda sql, parameters, maximum: _read_graph_rows(journal._db, sql, parameters, None),
+        event=event_from_row, bind=lambda name: ":" + name, dialect="sqlite", decode=decode_json,
+    )
 
 
 def replay_unchanged(journal, authorization_id, replay, *, snapshot_only=False):
@@ -305,6 +352,19 @@ class ReplayFold:
         journal._require_single_identity(operation)
         if self.reader is not None:
             self.identity_reads.update(set(self.reader.reads) - before)
+
+    def dependencies_for(self, reader):
+        from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+            HistoryDependencies,
+        )
+
+        if type(reader) is HistoryDependencies:
+            # The complete current batch supersedes the narrower SQL sets in an
+            # old prefix checkpoint. Fold the canonical facts already acquired;
+            # the enclosing whole-result memo still retains its exact new reads.
+            # Renewing old subsets here would duplicate work and grow per history.
+            self.facts_read = None
+        return reader
 
     def restore(self, journal, facts):
         if self.facts_read is None:

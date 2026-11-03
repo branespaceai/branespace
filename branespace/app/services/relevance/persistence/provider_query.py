@@ -32,8 +32,9 @@ from .vector_sources import projection_source_kind
 class SelectedProjectionQueryController:
     """Host composition supplies exact history, promotion and live authority.
 
-    A worker-owned read scope reuses its connection, never an authorization
-    answer or an open transaction between callbacks. Model effects cannot occur
+    A worker-owned logical scope opens a fresh selected session per callback,
+    retaining neither authorization answers nor a lease between callbacks. The
+    selected resource owner reuses native connections. Model effects cannot occur
     inside these snapshots. Revocation fences result release; it makes no claim
     to interrupt a native driver call already in progress.
     """
@@ -139,9 +140,7 @@ class SelectedProjectionQueryController:
             or publication is None
             or publication.state is not ProjectionPublicationState.READY
             or publication.indexed_through_revision != self._promoted.indexed_through_revision
-            or (
-                publication.base_job_id is not None and not publication.inherited_state_materialized
-            )
+            or (publication.base_job_id is not None and not publication.base_inheritance_complete)
         ):
             raise ProjectionStorageUnavailable("Exact published projection generation changed.")
         if self._require_selected_authority(storage) is not None:
@@ -437,8 +436,7 @@ class _RecordQuerySnapshot:
                 after is not None and any(key <= after for key in keys)
             ):
                 raise ProjectionStorageUnavailable("Record vector page order is invalid.")
-            for record_id in {row.source.record_id for row in rows}:
-                self.__source.require_owned_record(record_id)
+            self.__source.require_owned_records(tuple(row.source.record_id for row in rows))
             self.__rows += len(rows)
             return rows
 

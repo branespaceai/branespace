@@ -4,10 +4,11 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.runs.managed.runtime_contracts import (
     ManagedRuntimeContractsUnavailable,
     load_managed_runtime_contracts,
@@ -576,7 +577,8 @@ class RuntimeStorageContract:
 
 
 class SQLiteRuntimeStorageTests(RuntimeStorageContract, unittest.TestCase):
-    reopen = base.SQLiteConversationStorageTests.reopen
+    def reopen(self):
+        return self.enterContext(select_core_storage(self.home)).conversation_storage()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -584,7 +586,7 @@ class SQLiteRuntimeStorageTests(RuntimeStorageContract, unittest.TestCase):
         self.home = Path(self.temp.name)
         initialize_selected_core(self.home)
         self.path = database_path(self.home)
-        self.provider = base.SQLiteConversationStorageTests.reopen(self)
+        self.provider = self.reopen()
 
 
 @unittest.skipUnless(
@@ -593,5 +595,14 @@ class SQLiteRuntimeStorageTests(RuntimeStorageContract, unittest.TestCase):
     "disposable PostgreSQL was not explicitly supplied",
 )
 class PostgreSQLRuntimeStorageTests(RuntimeStorageContract, unittest.TestCase):
-    setUp = base.PostgreSQLConversationStorageTests.setUp
-    reopen = base.PostgreSQLConversationStorageTests.reopen
+    def setUp(self):
+        base.PostgreSQLConversationStorageTests.setUp(self)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.catalog_history = session.history.current()
+        self.provider = replace(self.provider, expected_history=self.catalog_history)
+
+    def reopen(self):
+        provider = base.PostgreSQLConversationStorageTests.reopen(self)
+        if hasattr(self, "catalog_history"):
+            provider = replace(provider, expected_history=self.catalog_history)
+        return provider

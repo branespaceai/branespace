@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.branes import Brane
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -29,12 +29,11 @@ def list_branes(
     normalized_limit = validate_limit(limit)
     error = None
     try:
-        provider = (
-            select_core_storage(app_home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            conversation_storage_scope(app_home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             branes = session.branes.list_branes(limit=normalized_limit)
     except BraneReadError as exc:
         error = (

@@ -13,7 +13,7 @@ from branespace.app.services.memory.revectorizations.operator.cancel import (
     cancel_memory_revectorization_from_local_operator,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (

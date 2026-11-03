@@ -13,6 +13,7 @@ from ..maintenance.authorization import (
     require_relevance_host_projection_maintenance_authorization,
 )
 from ..maintenance.planner_protocol import RelevanceHostProjectionPlannerPhase
+from ..persistence.projections import uses_original_projection_reader
 from ..persistence.query_reads import RelevanceQueryStorageReads
 from ..query.local_execution import (
     RelevanceHostLocalExecutionUnavailable,
@@ -62,7 +63,12 @@ def resolve_query_binding(
             ),
         )
 
-        reads = RelevanceQueryStorageReads(lambda: resolver._storage.open(readonly=True))
+        reads = RelevanceQueryStorageReads(
+            lambda: resolver._storage.open(readonly=True),
+            open_projection=resolver._storage.query_snapshot,
+            open_read=(resolver._storage.read
+                       if uses_original_projection_reader(resolver._storage) else None),
+        )
 
         def revalidate_selected_storage_authority(storage) -> None:
             require_relevance_host_projection_maintenance_authorization(
@@ -134,7 +140,11 @@ def resolve_query_binding(
             revalidate_operation_authority=revalidate_operation_authority,
             semantic_facets=source.semantic_facets,
             selected_storage_history=resolver._storage.history,
-            selected_storage_snapshot=reads.snapshot,
+            selected_storage_snapshot=lambda: reads.projection_snapshot(
+                generation=promoted_record.as_promoted_base_generation(),
+                authorization_digest=promoted_record.authorization_digest,
+                vector_space=selected.binding.vector_space,
+            ),
             revalidate_selected_storage_authority=revalidate_selected_storage_authority,
             revalidate_release_currentness=revalidate_release_currentness,
             revalidate_recovery_currentness=revalidate_local_dependencies,

@@ -163,6 +163,12 @@ class ManagedQueueStorageContract:
         ):
             for scope in (None, foreign):
                 operations = (
+                    lambda scope=scope: session.pending_inputs.inspect(
+                        self.conversation, record.input_id, scope=scope
+                    ),
+                    lambda scope=scope: session.pending_inputs.list_active_inspections(
+                        self.conversation, scope=scope
+                    ),
                     lambda scope=scope: session.pending_inputs.get(
                         self.conversation, record.input_id, scope=scope
                     ),
@@ -865,6 +871,67 @@ class ManagedQueueStorageContract:
                     principal_scope=self.authority.principal_scope,
                     scope=scope,
                 )
+
+
+class ManagedQueueInspectionContract:
+    setUp = ManagedQueueStorageContract.setUp
+    transaction = ManagedQueueStorageContract.transaction
+    input_command = ManagedQueueStorageContract.input_command
+    command_id = ManagedQueueStorageContract.command_id
+    record = ManagedQueueStorageContract.record
+    create = ManagedQueueStorageContract.create
+
+    def test_inspection_preserves_exact_origin_order_mutations_and_scope(self):
+        from branespace.kernel.ports.agents.pending_inputs import PendingInputInspection
+
+        first = self.create(position=2)
+        second = self.create(position=1)
+        with self.transaction() as (session, scope):
+            store = session.pending_inputs
+            inspected = store.inspect(self.conversation, first.record.input_id, scope=scope)
+            self.assertIs(type(inspected), PendingInputInspection)
+            self.assertEqual(inspected.input, first)
+            self.assertEqual(
+                inspected.capture,
+                store.get_capture(self.conversation, first.record.input_id, scope=scope),
+            )
+            collection = store.list_active_inspections(self.conversation, scope=scope)
+            self.assertEqual(tuple(item.input for item in collection), (second, first))
+            self.assertEqual(
+                tuple(item.input for item in collection),
+                store.list_active(self.conversation, scope=scope),
+            )
+            updated = store.update(first.record.advance(position=3), previous=first, scope=scope)
+            fresh = store.inspect(self.conversation, first.record.input_id, scope=scope)
+            self.assertEqual(fresh.input, updated)
+            self.assertEqual(fresh.capture, inspected.capture)
+            self.assertEqual(inspected.input, first)
+            self.assertIsNone(store.inspect(self.conversation, str(uuid4()), scope=scope))
+            with self.assertRaises(PendingInputConflict):
+                PendingInputInspection(first, replace(inspected.capture, input_id=str(uuid4())))
+            with (
+                patch.object(store, "get_capture", return_value=None),
+                self.assertRaises(PendingInputConflict),
+            ):
+                store.inspect(self.conversation, first.record.input_id, scope=scope)
+        with self.provider.session() as session:
+            for operation in (
+                lambda: session.pending_inputs.inspect(self.conversation, first.record.input_id, scope=scope),
+                lambda: session.pending_inputs.list_active_inspections(self.conversation, scope=scope),
+            ):
+                with self.assertRaises(TransactionScopeError):
+                    operation()
+
+
+class SQLiteManagedQueueInspectionTests(ManagedQueueInspectionContract, unittest.TestCase):
+    prepare_storage = turn_fixture.SQLiteManagedTurnAdmissionTests.prepare_storage
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL not supplied"
+)
+class PostgreSQLManagedQueueInspectionTests(ManagedQueueInspectionContract, unittest.TestCase):
+    prepare_storage = turn_fixture.PostgreSQLManagedTurnAdmissionTests.prepare_storage
 
 
 class SQLiteManagedQueueStorageTests(ManagedQueueStorageContract, unittest.TestCase):

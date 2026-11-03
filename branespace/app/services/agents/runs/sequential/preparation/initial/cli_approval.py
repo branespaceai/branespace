@@ -68,6 +68,7 @@ _SIGNED_64_MAX = (2**63) - 1
 def approve_sequential_run_challenge_from_local_controlling_terminal(
     *,
     home: Path | None,
+    storage_provider=None,
 ) -> SequentialRunApprovalDecisionResult | None:
     """Read, present, and decide one pasted challenge through ``/dev/tty`` only."""
 
@@ -90,6 +91,7 @@ def approve_sequential_run_challenge_from_local_controlling_terminal(
 
             immutable = read_durable_sequential_run_challenge(
                 app_home=app_home,
+                storage_provider=storage_provider,
                 challenge_id=packet.challenge_id,
             )
             if immutable is None:
@@ -101,6 +103,7 @@ def approve_sequential_run_challenge_from_local_controlling_terminal(
 
             accessed = access_durable_sequential_run_challenge(
                 app_home=app_home,
+                storage_provider=storage_provider,
                 challenge_id=packet.challenge_id,
                 now=_current_utc_timestamp(),
             )
@@ -154,6 +157,7 @@ def approve_sequential_run_challenge_from_local_controlling_terminal(
     try:
         receipt = apply_cli_sequential_run_challenge_decision_with_receipt(
             app_home=app_home,
+            storage_provider=storage_provider,
             expected=accessed,
             prepare_result=prepare_result,
             approval_phrase=(expected_phrase.decode("ascii") if presenter_approved else None),

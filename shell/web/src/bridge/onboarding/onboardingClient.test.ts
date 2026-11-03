@@ -13,6 +13,37 @@ import type {
 } from "../transport/trustedRouteClient";
 
 describe("onboarding trusted route client", () => {
+  test("runtime setup refresh is read-only; approval uses exact reviewed identity and never retries", async () => {
+    const idle = { schema_version: 1, operation_id: null, state: "idle", plan: null,
+      plan_digest: null, progress: null, interrupted_previous: false };
+    const client = sharedDefaultClient(fixtureProfile());
+    client.get.mockResolvedValue(idle);
+    const runtime = createOnboardingOperations(client).runtimeSetup!;
+    await expect(runtime.inspect()).resolves.toEqual(idle);
+    expect(client.get).toHaveBeenLastCalledWith("/api/v1/onboarding/runtime-setup", expect.anything());
+    expect(client.post).not.toHaveBeenCalled();
+    client.post.mockRejectedValue(new Error("response lost"));
+    await expect(runtime.approve({ operationId: "11111111-1111-4111-8111-111111111111",
+      planDigest: `sha256:${"a".repeat(64)}`, acknowledgeInterrupted: true })).rejects.toThrow("response lost");
+    expect(client.post).toHaveBeenCalledOnce();
+    expect(client.post).toHaveBeenCalledWith("/api/v1/onboarding/runtime-setup/approve", expect.objectContaining({
+      body: { operation_id: "11111111-1111-4111-8111-111111111111", plan_digest: `sha256:${"a".repeat(64)}`,
+        approve: true, acknowledge_interrupted: true },
+    }));
+  });
+
+  test.each([
+    { state: "invented" }, { schema_version: 2 }, { operation_id: "not-a-job" },
+    { extra: "not-admitted" }, { plan_digest: `sha256:${"a".repeat(64)}` },
+    { progress: { stage: "pulling", model: "model:tag", completed_bytes: -1, total_bytes: 2 } },
+  ])("rejects malformed runtime setup status %j", async (invalid) => {
+    const client = sharedDefaultClient(fixtureProfile());
+    client.get.mockResolvedValue({ schema_version: 1, operation_id: null, state: "idle", plan: null,
+      plan_digest: null, progress: null, interrupted_previous: false, ...invalid });
+    await expect(createOnboardingOperations(client).runtimeSetup!.inspect()).rejects.toThrow();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
   test("resolves a shared Agent default outside the workspace-only catalog", async () => {
     const saved = fixtureProfile();
     const client = sharedDefaultClient(saved);
@@ -634,7 +665,7 @@ function onboarding() {
     runtime_loaded: true,
   };
   return {
-    schema_version: 6,
+    schema_version: 7,
     contribution_id: "ai.branespace.shell.onboarding",
     state: "needs_setup",
     has_default_preset: false,
@@ -661,6 +692,8 @@ function onboarding() {
         embedding_provider_id: "ai.branespace.provider.openai.embedding",
         connection_type_id: "ai.branespace.provider.openai.connection.account",
         required_secret_names: ["api_key"],
+        connection_settings_schema: {},
+        connection_secret_requirements: { api_key: { display_name: "API key", required: true, kind: "api_key" } },
         suggested_model_ids: ["gpt-5.5"],
         suggested_embedding_model_ids: [
           "text-embedding-3-small",
@@ -681,6 +714,8 @@ function onboarding() {
         embedding_provider_id: null,
         connection_type_id: "ai.branespace.provider.anthropic.connection.account",
         required_secret_names: ["api_key"],
+        connection_settings_schema: {},
+        connection_secret_requirements: { api_key: { display_name: "API key", required: true, kind: "api_key" } },
         suggested_model_ids: [],
         suggested_embedding_model_ids: [],
         suggested_base_url: null,

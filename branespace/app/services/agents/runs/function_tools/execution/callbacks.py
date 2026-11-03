@@ -361,12 +361,14 @@ class FunctionToolWorkerCallbacks:
         self._model._clock()
         journal._check()
         diagnostic = None
-        with journal._transaction() as scope:
-            self._model._require_storage(scope)
-            admission.require_model_release(scope=scope, source_binding_digests=())
-            prefix = self._proposal_prefix(source_move)
+        with journal._storage.read("tool.proposal.admission") as phase:
+            scope = phase.scope
+            journal._require_storage(phase)
+            self._model._require_storage(phase)
+            admission.require_model_release(phase=phase, scope=scope, source_binding_digests=())
+            prefix = self._proposal_prefix(source_move, phase=phase)
             try:
-                journal._store.available_call_ordinal(
+                phase.session.tool_invocations.available_call_ordinal(
                     job_id=admission._job_id,
                     run_id=journal._run_id,
                     worker_generation=journal._worker_generation,
@@ -392,13 +394,13 @@ class FunctionToolWorkerCallbacks:
                 diagnostic = "budget_exhausted"
             try:
                 admission.require_model_release(
-                    scope=scope, source_binding_digests=(binding.digest,)
+                    phase=phase, scope=scope, source_binding_digests=(binding.digest,)
                 )
             except FunctionToolAdmissionError:
                 # A failed leaf check cannot hide Root/model loss or an unknown
                 # effect. Reread the model boundary and unchanged settled prefix.
-                admission.require_model_release(scope=scope, source_binding_digests=())
-                if self._proposal_prefix(source_move) != prefix:
+                admission.require_model_release(phase=phase, scope=scope, source_binding_digests=())
+                if self._proposal_prefix(source_move, phase=phase) != prefix:
                     raise TransactionOutcomeUnknownError(
                         "tool_proposal_prefix_unconfirmed"
                     ) from None
@@ -406,9 +408,9 @@ class FunctionToolWorkerCallbacks:
             self._model._clock()
         return diagnostic
 
-    def _proposal_prefix(self, source_move):
+    def _proposal_prefix(self, source_move, *, phase):
         try:
-            prefix = self._model._completed_prefix()
+            prefix = self._model._completed_prefix(phase)
             if not prefix or prefix[-1].id != source_move:
                 raise ValueError
             return prefix

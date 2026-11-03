@@ -687,6 +687,11 @@ def start_web_shell(
     if type(spec) is not WebShellLaunchSpec or not callable(trusted_launch_sink):
         raise WebShellLaunchError("Web Shell launch configuration is invalid.")
     _validate_launch_spec(spec)
+    if sys.platform == "darwin":
+        from branespace.app.runtime.custody.homebrew.checkpoint import require_no_handoff
+        from branespace.app.runtime.desktop.selection import paths_for
+
+        require_no_handoff(paths_for(spec.app_home))
     try:
         release = verify_web_shell_release(
             compatibility_record_path=spec.compatibility_record_path,
@@ -736,17 +741,17 @@ def start_web_shell(
         if spec.rebind_origin:
             if installed_runtime is None:
                 raise WebShellLaunchError("installed Shell origin is unavailable for rebind.")
-            binding_store = select_core_storage(spec.app_home).browser_binding_storage()
-            if installed_runtime.initial_pairing_issued:
-                installed_runtime = replace_installed_runtime_metadata(
-                    spec.app_home,
-                    expected=installed_runtime,
-                    replacement=installed_runtime.require_initial_pairing(),
+            with select_core_storage(spec.app_home) as storage:
+                if installed_runtime.initial_pairing_issued:
+                    installed_runtime = replace_installed_runtime_metadata(
+                        spec.app_home,
+                        expected=installed_runtime,
+                        replacement=installed_runtime.require_initial_pairing(),
+                    )
+                revoke_browser_bindings_for_origin_rebind(
+                    installation_id=installed_runtime.installation_id,
+                    storage_provider=storage.browser_binding_storage(),
                 )
-            revoke_browser_bindings_for_origin_rebind(
-                installation_id=installed_runtime.installation_id,
-                storage_provider=binding_store,
-            )
             shell_listener = _reserve_different_loopback_listener(installed_runtime.shell_port)
             rebound_runtime = installed_runtime.rebind_shell_port(shell_listener.getsockname()[1])
             installed_runtime = replace_installed_runtime_metadata(

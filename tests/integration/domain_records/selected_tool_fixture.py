@@ -359,3 +359,356 @@ def insert_contact():
         record_type_id="crm.contact.v2",
         document={"full_name": "Selected private contact", "lifecycle_stage": "lead"},
     )
+
+
+class GenericApplicationFixture:
+    """Two unfamiliar declared apps using the unchanged public record SDK.
+
+    Callers supply their retained selected provider and admitted schema-maintenance
+    boundary. This fixture contains no engine selection or private database path.
+    """
+
+    PLUGINS = ("ai.fixture.spectrometry_a", "ai.fixture.spectrometry_b")
+    SAMPLE = "fixture.spectrometry.sample.v1"
+    OBSERVATION = "fixture.spectrometry.observation.v1"
+
+    def __init__(self, test, *, home, provider, prepare_schema, collide_declarations=False):
+        from branespace.app.runtime.plugins.sources import (
+            discover_activation_manifest_candidates,
+            discover_source_plugins,
+        )
+        from branespace.app.services.extensions.management.lifecycle.commands import (
+            activate_plugin,
+            activation_runtime_artifact_phase_result,
+            enable_plugin,
+            install_plugin,
+        )
+        from branespace.app.services.extensions.runtime.loading.runtime_loading import (
+            load_plugin_runtime_providers,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mount import mount_plugin_runtime
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
+        from branespace.kernel.services.extensions.plugins.activation import (
+            activation_candidate_for,
+            manifest_contract_digest,
+        )
+        from tests.integration.domain_records.test_domain_record_commands import (
+            _write_relational_plugin,
+        )
+
+        self.test, self.home, self.provider = test, home, provider
+        self.roots = tuple(home / "generic-app-sources" / str(index) for index in range(2))
+        for index, (plugin_id, root) in enumerate(zip(self.PLUGINS, self.roots, strict=True)):
+            _write_relational_plugin(root)
+            path = root / "catalog_item" / "plugin.json"
+            manifest = json.loads(path.read_text())
+            manifest = json.loads(
+                json.dumps(manifest)
+                .replace("example.account", f"spectrometry{index}.sample")
+                .replace("example.contact", f"spectrometry{index}.observation")
+            )
+            manifest.update(
+                id=plugin_id,
+                name=f"Disposable Spectrometry {index}",
+                entrypoints={"python": "spectrometer:register"},
+                runtime_artifacts=["spectrometer.py"],
+                settings_schema={
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "precision": {"type": "integer", "minimum": 0},
+                        "storage_mode": {"type": "string", "enum": ["local"]},
+                    },
+                    "required": ["storage_mode"],
+                },
+                domain_record_authority={
+                    "selector_setting": "/storage_mode",
+                    "default_mode": "local",
+                    "modes": [{"id": "local", "kind": "core_local"}],
+                },
+            )
+            for record, type_id in zip(
+                manifest["domain_record_types"], (self.SAMPLE, self.OBSERVATION), strict=True
+            ):
+                record["record_type_id"] = (
+                    type_id if collide_declarations else self.type_id(index, type_id)
+                )
+                record["record_schema_id"] = type_id.removesuffix(".v1") + ".schema.v1"
+                properties = record["record_schema"]["properties"]
+                properties["sample_label"] = properties.pop("name")
+                record["record_schema"]["required"][0] = "sample_label"
+                record["display"]["label_field"] = "/sample_label"
+                record["semantic_fields"] = ["/sample_label"]
+                properties.update(
+                    signal={"type": "integer"},
+                    enabled={"type": "boolean"},
+                    bands={
+                        "type": "array",
+                        "items": {"type": "string", "maxLength": 24},
+                        "maxItems": 4,
+                    },
+                )
+                if "account_id" in properties:
+                    properties["anchor_id"] = properties.pop("account_id")
+                    record["record_schema"]["required"][1] = "anchor_id"
+                    record["record_references"][0].update(
+                        field="anchor_id",
+                        target_record_type_id=(
+                            self.SAMPLE
+                            if collide_declarations
+                            else self.type_id(index, self.SAMPLE)
+                        ),
+                    )
+            path.write_text(json.dumps(manifest))
+            (path.parent / "spectrometer.py").write_text("def register(context):\n    pass\n")
+        test.assertEqual(discover_source_plugins(self.roots).errors, ())
+        for plugin in self.PLUGINS:
+            values = dict(
+                home=home,
+                plugin_source_roots=self.roots,
+                plugin_id=plugin,
+                command_origin="local.cli",
+                storage_provider=provider,
+            )
+            install_plugin(**values)
+            enable_plugin(**values)
+            candidates = discover_activation_manifest_candidates(
+                discover_source_plugins(self.roots)
+            )
+            manifest = activation_candidate_for(plugin, candidates).manifest
+            phase = activation_runtime_artifact_phase_result(
+                app_home=home, plugin_id=plugin, activation_candidates=candidates
+            )
+            prepare_schema(
+                RecordSchemaRequest(
+                    manifest.id,
+                    manifest.version,
+                    manifest_contract_digest(manifest),
+                    phase.runtime_artifact_revision,
+                    manifest.domain_record_types,
+                )
+            )
+            result = activate_plugin(**values)
+            if collide_declarations and plugin == self.PLUGINS[1]:
+                test.assertFalse(result.activated)
+                test.assertEqual(result.failure_code, "activation_declaration_identity_drift")
+                return
+            test.assertTrue(result.activated, result.failure_code)
+        with provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        self.loading = load_plugin_runtime_providers(
+            home=home, plugin_source_roots=self.roots, storage_provider=provider
+        )
+        self.mounted = mount_plugin_runtime(
+            home=home, source_roots=self.roots, loading_result=self.loading
+        )
+        test.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+        self.prepared = tuple(
+            prepare_domain_record_service(
+                home=home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted,
+                provider_plugin_id=plugin,
+                scope={
+                    "record_access": [
+                        {
+                            "record_type_id": self.type_id(index, record),
+                            "operations": [
+                                "describe",
+                                "query",
+                                "read",
+                                "create",
+                                "replace",
+                                "tombstone",
+                            ],
+                        }
+                        for record in (self.SAMPLE, self.OBSERVATION)
+                    ]
+                },
+                storage_provider=provider,
+            )
+            for index, plugin in enumerate(self.PLUGINS)
+        )
+        self.settings_revisions = [None, None]
+
+    @staticmethod
+    def type_id(index, record):
+        return record if index == 0 else record.replace("spectrometry.", "spectrometry_b.")
+
+    def open(self, index, *, invocation=None):
+        from uuid import uuid4
+
+        from branespace.plugin_api.runtime.domain_records.service_v1 import DomainRecordServiceV1
+        from tests.integration.domain_records.test_domain_record_tool_service import _Broker
+
+        effects = []
+        adapter = self.prepared[index].open(
+            invocation_id=invocation or str(uuid4()),
+            caller_plugin_id="fixture.public.consumer",
+            actor_id="fixture.public.consumer",
+            command_origin="agent.tool",
+            require_current=lambda: None,
+            on_effect=effects.append,
+        )
+        return adapter, DomainRecordServiceV1(_Broker(adapter)), effects
+
+    @staticmethod
+    def document(label):
+        return {
+            "sample_label": label,
+            "signal": 125,
+            "enabled": True,
+            "bands": ["infrared", "visible"],
+        }
+
+    def replace_settings(self, index, value):
+        from branespace.app.services.extensions.management.settings.commands import (
+            replace_plugin_settings,
+        )
+
+        result = replace_plugin_settings(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            plugin_id=self.PLUGINS[index],
+            settings={"precision": value, "storage_mode": "local"},
+            expected_revision=self.settings_revisions[index],
+            command_origin="local.cli",
+            storage_provider=self.provider,
+        )
+        self.settings_revisions[index] = result.revision
+        return result
+
+    def historical(self, index, record_id, revision):
+        prepared = self.prepared[index]
+        record_type = self.type_id(index, self.SAMPLE)
+        request = prepared._records[record_type].schema_request
+        with prepared._storage.snapshot() as session:
+            version = session.record_fields.resolve_version(
+                request=request, record_type_id=record_type, record_id=record_id, revision=revision
+            )
+            return session.record_fields.read(
+                request=request, record_type_id=record_type, version=version.key
+            )
+
+    def settings(self, index):
+        with self.provider.session(readonly=True) as session:
+            return session.settings.get(plugin_id=self.PLUGINS[index])
+
+    def make_shared_private_owner_ambiguous(self):
+        """Publish a competing canonical owner through the existing graph service."""
+        from branespace.kernel.domain.governance.identity import (
+            PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+        )
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+        from branespace.kernel.services.branes.service import BraneRegistryService
+
+        with self.provider.session() as session, session.transaction() as scope:
+            identity = session.local_identity.read()
+            registry = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session,
+            )
+            registry.create_relation_in_current_transaction(
+                scope=scope,
+                relation_type=PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+                participants=(
+                    RelationParticipant(
+                        "owner", RelationTargetType.BRANE, identity.principal_id, 1
+                    ),
+                    RelationParticipant(
+                        "space", RelationTargetType.BRANE, identity.private_space_id, 2
+                    ),
+                ),
+                actor_id="fixture.operator",
+            )
+
+
+def application_work_observer(apps, *, window):
+    """Count real selected-service work, without claiming profile compiler coverage."""
+    from collections import Counter
+    from contextlib import ExitStack, contextmanager
+    from functools import wraps
+    from importlib import import_module
+
+    from branespace.app.services.extensions.domain_records import tool_service
+    from branespace.data_layer.transactions.fact_readers import FactComponents
+    from tests.integration.relevance.performance.boundaries import BoundaryMeter
+
+    @contextmanager
+    def observe():
+        counts = Counter()
+        boundaries = BoundaryMeter(Path(__file__).resolve().parents[3], window)
+        with apps.provider.session(readonly=True) as session:
+            settings_type = type(session.settings)
+        dialect = type(apps.provider).__module__.split(".")[2]
+        identity = import_module(
+            "branespace.data_layer."
+            + dialect
+            + (
+                ".substrate.identity.current"
+                if dialect == "sqlite"
+                else ".governance.identity.current"
+            )
+        )
+        reader = apps.provider.preparation_reader()
+        try:
+            preparation = import_module(type(reader).__module__)
+        finally:
+            reader.close()
+
+        def counted(owner, name, label):
+            original = getattr(owner, name)
+
+            @wraps(original)
+            def call(*args, **kwargs):
+                if window() is not None:
+                    counts[label] += 1
+                return original(*args, **kwargs)
+
+            return patch.object(owner, name, call)
+
+        original_read = FactComponents.read
+
+        def read_facts(*args, **kwargs):
+            rows = original_read(*args, **kwargs)
+            if window() is not None:
+                counts["fact_acquisitions"] += 1
+                counts["fact_payload_rows"] += sum(
+                    not row["record_role"].startswith(("retention_", "storage_")) for row in rows
+                )
+            return rows
+
+        original_groups = identity._groups
+
+        def legacy_scope_facts(*args, **kwargs):
+            groups = original_groups(*args, **kwargs)
+            if window() is not None:
+                counts["legacy_scope_payload_reads"] += 1
+                counts["legacy_scope_payload_rows"] += sum(map(len, groups.values()))
+            return groups
+
+        with ExitStack() as resources:
+            for owner, name, label in (
+                (tool_service.PreparedDomainRecordService, "_capture", "service_captures"),
+                (
+                    tool_service,
+                    "_list_activated_domain_record_types_from_sources",
+                    "catalog_rebuilds",
+                ),
+                (tool_service, "resolve_domain_record_authority", "authority_acquisitions"),
+                (preparation, "_read", "preparation_feed_reads"),
+                (settings_type, "_read", "settings_payload_reads"),
+            ):
+                resources.enter_context(counted(owner, name, label))
+            resources.enter_context(patch.object(FactComponents, "read", read_facts))
+            resources.enter_context(patch.object(identity, "_groups", legacy_scope_facts))
+            for name in ("session", "phase_session"):
+                resources.enter_context(boundaries.observe(type(apps.provider), name, kind=name))
+            yield counts, boundaries
+
+    return observe()

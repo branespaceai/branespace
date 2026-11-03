@@ -4,7 +4,7 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+    sequential_preset_family,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
@@ -25,7 +25,7 @@ def read_inventory(storage_provider: ConversationStorageProvider, plugin_ids):
             ),
             (
                 "agent_profile",
-                SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+                None,
                 session.agent_profile_presets,
             ),
         ):
@@ -35,9 +35,11 @@ def read_inventory(storage_provider: ConversationStorageProvider, plugin_ids):
                     limit=100,
                     after_preset_id=after,
                     include_deleted=False,
-                    **({"function_tools_only": True} if kind == "agent_profile" else {}),
                 )
-                profiles.extend((kind, family, record) for record in page)
+                profiles.extend(
+                    (kind, family or sequential_preset_family(record.document), record)
+                    for record in page
+                )
                 if len(page) < 100:
                     break
                 after = page[-1].preset_id
@@ -56,6 +58,7 @@ def profile_dependencies(record):
     doc = record.document
     values = {doc.agent_provider_plugin_id, doc.model_provider_plugin_id}
     for name in (
+        "compaction_provider_plugin_id",
         "memory_plugin_id",
         "image_generation_provider_plugin_id",
         "web_search_provider_plugin_id",

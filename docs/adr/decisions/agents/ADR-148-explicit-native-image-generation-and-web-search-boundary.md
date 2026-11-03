@@ -6,6 +6,17 @@ Date: 2026-08-29
 
 Accepted
 
+Owner-requested in-place clarification, 2026-10-25: Gemini, Azure, Bedrock,
+Vertex and Cloudflare may contribute their own distinct `image.generate.v2`
+providers. Native protocol selection and bounded local image-format conversion
+remain adapter implementation details. A plugin may publish explicitly configured
+exact model/deployment targets as `adapter_supported` catalog candidates when
+account enumeration is unavailable. Such configuration proves neither account
+availability nor image compatibility: candidates remain `unverified` until the
+existing explicit synthetic check succeeds. It grants no effect or Profile
+mutation. Existing scope fingerprints bind settings changes and invalidate old
+compatibility observations; one invocation still requests only one image.
+
 Owner-approved in-place Web amendments on 2026-10-03, coordinated with ADR-081/159:
 replace fixed action-count rejection with a configurable finite request budget;
 preserve validated final answers using completed actions, discarding known unsuccessful

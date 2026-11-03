@@ -70,9 +70,17 @@ def inspect_sequential_agent_run_composition_preset_availability(
     if preset.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
         return _unavailable(PRESET_RETAINED_REASON)
     try:
-        context = (
-            select_sequential_profile_storage(home) if storage_context is None else storage_context
-        )
+        if storage_context is None:
+            with select_sequential_profile_storage(home) as context:
+                return inspect_sequential_agent_run_composition_preset_availability(
+                    preset,
+                    home=home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    vault=vault,
+                    storage_context=context,
+                )
+        context = storage_context
         if type(context) is not SequentialProfileStorage:
             raise ValueError("Profile storage context is unavailable.")
     except Exception:

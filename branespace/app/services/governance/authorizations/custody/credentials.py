@@ -163,9 +163,9 @@ class OAuthCredentialVault(_PrivateValue):
         except Exception:
             raise OAuthCredentialCustodyUnavailable from None
 
-    def read_candidate(self, *, connection_id, metadata, require_current):
+    def read_candidate(self, *, connection_id, metadata, require_current, require_before_read=None):
         try:
-            require_current()
+            (require_current if require_before_read is None else require_before_read)()
             result = OAuthCredentialSecrets.decode(
                 self._vault.read_secret(self._reference(connection_id, metadata)), metadata
             )

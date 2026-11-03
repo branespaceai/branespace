@@ -1,5 +1,6 @@
 """Canonical saved Agent configuration on an owned native Oracle snapshot."""
 
+from branespace.data_layer.agent_custody.currentness.profiles import iter_current_profiles
 from branespace.data_layer.oracle.database.statements import row, rows
 from branespace.data_layer.oracle.substrate.events import _event
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
@@ -10,7 +11,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 )
 from branespace.kernel.domain.agents.presets.sequential_preset_events import (
     require_sequential_preset_default,
-    require_sequential_preset_record,
 )
 
 _KINDS = {
@@ -24,17 +24,23 @@ _KEY = (
 )
 
 
+PROFILE_EVENT_MATCH = (
+    'JSON_EXISTS(payload_json, \'$?(@.preset_id.type() == "string" && @.preset_id == '
+        '$identity)\' PASSING w.preset_id AS "identity")'
+)
+
+
+def _currents(store, identities):
+    return iter_current_profiles(
+        store, identities, dialect='oracle', event_match=(
+            PROFILE_EVENT_MATCH
+        ),
+        event_decoder=_event,
+    )
+
+
 def _current(store, preset_id):
-    facts = rows(
-        store._connection,
-        "SELECT * FROM events WHERE event_type IN (:created,:replaced,:deleted) "
-        "AND JSON_EXISTS(payload_json, '$?(@.preset_id.type() == \"string\" && @.preset_id == $identity)' "
-        'PASSING :preset_id AS "identity") ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY',
-        _KINDS | {"preset_id": preset_id},
-    )
-    return require_sequential_preset_record(
-        store._get_projection(preset_id), tuple(_event(value) for value in facts)
-    )
+    return next(_currents(store, (preset_id,)))[1]
 
 
 def get_current(store, preset_id):
@@ -75,9 +81,8 @@ def list_current(store, *, limit, after_preset_id, include_deleted, function_too
             )
             if not candidates:
                 break
-            for value in candidates:
-                cursor = validate_preset_id(value["preset_id"])
-                record = _current(store, cursor)
+            for identity, record in _currents(store, (value["preset_id"] for value in candidates)):
+                cursor = identity
                 if record is None:
                     raise SequentialAgentRunCompositionPresetValidationError(
                         "Preset inventory lost canonical identity."

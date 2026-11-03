@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.domain.domain_records.changes import (
     DOMAIN_RECORD_EVENT_SOURCE,
     MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,
@@ -17,7 +18,7 @@ class SQLiteDomainRecordRelevanceChangeStore:
     """Bounded reader over append-only domain-record source events."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
-        if not isinstance(connection, sqlite3.Connection):
+        if not isinstance(native_sqlite_connection(connection), sqlite3.Connection):
             raise TypeError("connection must be a SQLite connection.")
         self._connection = connection
 

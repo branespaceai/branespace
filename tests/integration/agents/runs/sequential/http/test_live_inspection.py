@@ -53,7 +53,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.agents.delegations import (

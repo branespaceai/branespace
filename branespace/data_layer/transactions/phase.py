@@ -1,0 +1,967 @@
+"""Explicit selected-storage observation ownership, never cross-phase reuse."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from threading import get_ident
+
+from branespace.data_layer.transactions.admission import CurrentStorageObservation
+from branespace.data_layer.transactions.observations import TransactionObservations
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageUnavailable,
+    CoreStoreIdentity,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+@dataclass(frozen=True, slots=True)
+class _ConfirmedWriterExit:
+    issuer: object
+    transactions: object
+    connection: object
+    scope: object
+    native_witness: object
+    thread: int
+
+
+class _ClosedWriterExit:
+    """Private fixed-executor bookkeeping, never a public callback exemption.
+
+    The fixed owner seals only after checking its final native witness, then
+    closes without running application code before the UOW consumes the seal.
+    Private host internals are not a sandbox against Python introspection.
+    """
+
+    __slots__ = (
+        "transactions",
+        "connection",
+        "scope",
+        "thread",
+        "_closed",
+        "_receipt",
+        "_suspended",
+        "_command_phase",
+        "_pending_writes",
+    )
+
+    def __init__(self, transactions, scope, *, command_phase=None):
+        self.transactions, self.connection = transactions, transactions._connection
+        self.scope, self.thread = scope, get_ident()
+        self._closed, self._receipt, self._suspended = False, None, False
+        self._command_phase, self._pending_writes = command_phase, False
+        self._require_owner()
+        if command_phase is not None and (
+            type(command_phase) is not StorageObservationPhase
+            or command_phase.scope is not scope
+            or transactions._storage_phase is not command_phase
+        ):
+            raise TransactionScopeError("Fixed command belongs to another observation phase.")
+        if getattr(transactions, "_closed_writer_lifetime", None) is not None:
+            raise TransactionScopeError("A fixed writer lifetime is already registered.")
+        transactions._closed_writer_lifetime = self
+
+    def _require_owner(self):
+        if (
+            self.scope is None
+            or self.transactions._connection is not self.connection
+            or self.transactions._scope is not self.scope
+            or self.scope.manager is not self.transactions
+            or self.scope.connection is not self.connection
+            or self.scope.thread_id != self.thread
+            or self.scope.outcome != "active"
+            or self.thread != get_ident()
+            or self.transactions._uncertain
+            or self._command_phase is not None
+            and self.transactions._storage_phase is not self._command_phase
+        ):
+            raise TransactionScopeError("Closed writer exit belongs to an inactive owner.")
+
+    def seal(self, native_witness):
+        self._require_owner()
+        if (
+            self._closed
+            or self._suspended
+            or self._receipt is not None
+            or native_witness is None
+            or self._command_phase is not None
+        ):
+            raise TransactionScopeError("Closed writer exit cannot be sealed again.")
+        receipt = _ConfirmedWriterExit(
+            self, self.transactions, self.connection, self.scope, native_witness, self.thread
+        )
+        self._receipt = self.scope._closed_writer_exit = receipt
+
+    def suspend(self):
+        self._require_owner()
+        if self._closed or self._suspended:
+            raise TransactionScopeError("Fixed writer participant boundary is unavailable.")
+        self._suspended = True
+
+    def resume(self):
+        self._require_owner()
+        if self._closed or not self._suspended:
+            raise TransactionScopeError("Fixed writer participant boundary is unavailable.")
+        self._suspended = False
+
+    def observe_command(self, checkpoint):
+        """Reconcile known repository writes before a callback or command return.
+
+        The supplied checkpoint is freshly acquired by the phase owner. This
+        never acknowledges callback work: the lifetime is suspended while a
+        participant runs and its before/after witnesses must compare equal.
+        """
+        self._require_owner()
+        phase = self._command_phase
+        if (
+            phase is None
+            or self._closed
+            or self._suspended
+            or self.transactions._storage_phase is not phase
+            or type(checkpoint) is not tuple
+            or len(checkpoint) != 2
+            or checkpoint[0] is not phase
+            or checkpoint[1] is None
+        ):
+            raise TransactionScopeError("Fixed command observation is unavailable.")
+        if not self._pending_writes and checkpoint != phase._accepted:
+            raise TransactionScopeError("Fixed command changed outside its repository writes.")
+        phase._accepted, self._pending_writes = checkpoint, False
+
+    def close(self):
+        self._closed = True
+        if getattr(self.transactions, "_closed_writer_lifetime", None) is self:
+            self.transactions._closed_writer_lifetime = None
+
+
+class _ClosedCommandPhase:
+    """One fixed command's exact writer, never a marker for host callbacks."""
+
+    def __init__(self, session, scope, observation, dialect):
+        self.session, self.scope, self.observation = session, scope, observation
+        self._dialect, self._thread, self._closed = dialect, get_ident(), False
+        self._exit_owner = None if dialect == "sqlite" else _ClosedWriterExit(
+            session.transactions, scope,
+        )
+
+    def require_scope(self, scope):
+        transactions = self.session.transactions
+        if (
+            self._closed or scope is not self.scope or scope is None
+            or self._thread != get_ident() or transactions._storage_phase is not self
+        ):
+            raise TransactionScopeError("Closed resource writer is unavailable.")
+        transactions.require_active(scope)
+
+    def finish(self):
+        self.require_scope(self.scope)
+
+    def accept_owned_writes(self, scope):
+        self.require_scope(scope)
+
+    def witness(self):
+        self.finish()
+        transactions = self.session.transactions
+        value = transactions.mutation_witness() if self._dialect == "sqlite" else (
+            transactions._callback_witness()
+        )
+        if value is None:
+            raise ValueError("oauth_direct_native_witness_unavailable")
+        return value
+
+    def close(self):
+        self._closed = True
+        if self._exit_owner is not None:
+            self._exit_owner.close()
+
+
+
+def closed_writer_lifetime_active(transactions, scope):
+    """Recognize only the registered fixed owner between participant boundaries."""
+    issuer = getattr(transactions, "_closed_writer_lifetime", None)
+    if issuer is None:
+        return False
+    if type(issuer) is not _ClosedWriterExit or issuer.transactions is not transactions:
+        raise TransactionScopeError("Fixed writer lifetime is invalid.")
+    issuer._require_owner()
+    if issuer.scope is not scope:
+        raise TransactionScopeError("Fixed writer lifetime belongs to another scope.")
+    return not issuer._closed and not issuer._suspended and transactions._storage_phase is not None
+
+
+def _active_command_owner(phase):
+    transactions = getattr(phase.session, "transactions", None)
+    if not closed_writer_lifetime_active(transactions, phase.scope):
+        return None
+    issuer = transactions._closed_writer_lifetime
+    return issuer if issuer._command_phase is phase else None
+
+
+def consume_closed_writer_exit(transactions, scope):
+    """Consume the exact fixed owner's last check, once, at native UOW exit."""
+    receipt = getattr(scope, "_closed_writer_exit", None)
+    if receipt is None:
+        return False
+    scope._closed_writer_exit = None
+    if type(receipt) is not _ConfirmedWriterExit or type(receipt.issuer) is not _ClosedWriterExit:
+        raise TransactionScopeError("Closed writer exit evidence is invalid.")
+    issuer = receipt.issuer
+    registered, issuer._receipt = issuer._receipt, None
+    issuer._require_owner()
+    if (
+        registered is not receipt
+        or not issuer._closed
+        or receipt.transactions is not transactions
+        or receipt.connection is not transactions._connection
+        or receipt.scope is not scope
+        or receipt.thread != get_ident()
+        or receipt.native_witness is None
+        or transactions._storage_phase is not None
+    ):
+        raise TransactionScopeError("Closed writer exit evidence belongs to another owner.")
+    return True
+
+
+def require_observation(observation, *, identity, revision, history):
+    """A supplied phase observation must match the caller's prior admission."""
+    if (
+        type(identity) is not CoreStoreIdentity
+        or type(observation) is not CurrentStorageObservation
+        or observation.history.identity != identity
+        or observation.revision != revision
+        or history is not None
+        and observation.history != history
+        or history is None
+        and observation.history != CoreHistoryAdmission(identity, identity.history_id)
+        or (observation.cursor.store_id, observation.cursor.history_id)
+        != (identity.store_id, observation.history.history_id)
+    ):
+        raise CoreStorageUnavailable("The observation does not match this storage admission.")
+
+
+def read_history_pin(configured, requested):
+    """Add an owner's prior observation without relaxing configured admission.
+
+    An unpinned provider still requires its original, unenrolled history. The
+    supplied value is only an expectation; the new phase must prove it afresh.
+    """
+    if requested is None:
+        return configured
+    if type(requested) is not CoreHistoryAdmission or (
+        configured is not None
+        and requested != configured
+        or configured is None
+        and requested != CoreHistoryAdmission(requested.identity, requested.identity.history_id)
+    ):
+        raise CoreStorageUnavailable("The read owner cannot replace configured history.")
+    return requested
+
+
+def observed_current_history(reader, *, scope=None):
+    """Use the exact reader owner's admitted history only within its live phase.
+
+    This shares the phase's acquisition, not a cache across transactions. The
+    owner still verifies mutations and independently confirms current storage
+    before releasing its result. Standalone readers acquire their own evidence.
+    """
+    transactions = reader._transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    if phase is None:
+        return None
+    if (
+        type(phase) is not StorageObservationPhase
+        or type(phase.session.history) is not type(reader)
+        or phase.session.history._transactions is not transactions
+        or phase.session.history._connection is not reader._connection
+        or phase.session.transactions is not transactions
+        or phase.session._connection is not reader._connection
+        or transactions._connection is not reader._connection
+        or scope is not None
+        and scope is not phase.scope
+    ):
+        raise TransactionScopeError("History observation belongs to another storage owner.")
+    phase.require_scope(phase.scope)
+    history = phase.observation.history
+    expected_store_id = getattr(reader, "_expected_store_id", None)
+    if expected_store_id is not None and expected_store_id != history.identity.store_id:
+        raise CoreStorageUnavailable("History observation belongs to another store.")
+    return history
+
+
+def require_read_observation(transactions, connection, *, allow_writer=False):
+    """Join a getter's exact phase owner without repeating its native witness.
+
+    This is a getter lifetime check, never a callback or release checkpoint.
+    Those boundaries must still invoke the adapter's fresh native observation.
+    Writer getters may opt in; writes and explicit authority checks keep their
+    native guards. This shares ownership, never cached records across writes.
+    Input acquisition can share only that lifetime, before any admission or
+    record is reusable. Ordinary snapshots and closed specialized phases keep
+    their guards.
+    """
+    phase = getattr(transactions, "_storage_phase", None)
+    if phase is None:
+        phase = getattr(transactions, "_read_acquisition", None)
+    if type(phase) is not StorageObservationPhase or phase.scope is not None and not allow_writer:
+        return False
+    if (
+        transactions._connection is not connection
+        or phase.session._connection is not connection
+        or phase.session.transactions is not transactions
+        or transactions._scope is not phase.scope
+        or transactions._uncertain
+        or getattr(transactions, "_observation_retired", False)
+        or getattr(transactions, "_read_retired", False)
+    ):
+        raise TransactionScopeError("Read observation belongs to an unavailable storage owner.")
+    phase.require_scope(phase.scope)
+    return True
+
+
+def observed_preparation_cursor(reader):
+    """Lend admission and the event head to the same phase's invalidation reader.
+
+    Writers use fresh SQL so their own changes remain visible. Standalone
+    readers acquire fresh admission; only this exact immutable participant can
+    consume the already acquired history and head.
+    """
+    transactions = reader._transactions
+    if transactions is not None and (
+        getattr(transactions, "_connection", None) is not reader._connection
+    ):
+        raise TransactionScopeError("Preparation observation belongs to another storage owner.")
+    phase = getattr(transactions, "_storage_phase", None)
+    if phase is None:
+        return None
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.session.preparation_changes is not reader
+        or phase.session.transactions is not transactions
+        or phase.session._connection is not reader._connection
+        or transactions._connection is not reader._connection
+    ):
+        raise TransactionScopeError("Preparation observation belongs to another storage owner.")
+    phase.require_scope(phase.scope)
+    if phase.scope is not None:
+        return None
+    observation = phase.observation
+    for expected, actual in (
+        (getattr(reader, "_expected_identity", None), observation.history.identity),
+        (getattr(reader, "_expected_store_id", None), observation.history.identity.store_id),
+        (reader._expected_history, observation.history),
+        (reader._expected_revision, observation.revision),
+    ):
+        if expected is not None and expected != actual:
+            raise CoreStorageUnavailable("Preparation observation changed its storage admission.")
+    return observation
+
+
+def read_observed_record(reader, *, participant, key, read):
+    """Share pure records within one admitted immutable read, never a writer.
+
+    Native mutation checks remain at the phase's acquisition, participant and
+    release boundaries. Calling them again for every getter would turn a cache
+    hit into another database round trip. Writers use the ordinary reader so
+    their own changes are always visible; subsequent phases start empty.
+    """
+    transactions = reader._transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    if phase is None:
+        return read()
+    if type(phase) is not StorageObservationPhase:
+        raise TransactionScopeError("Record observation has no valid storage owner.")
+    registered = getattr(phase.session, participant, None)
+    if (
+        type(registered) is not type(reader)
+        or registered._transactions is not transactions
+        or registered._connection is not reader._connection
+        or phase.session.transactions is not transactions
+        or phase.session._connection is not reader._connection
+        or transactions._connection is not reader._connection
+    ):
+        raise TransactionScopeError("Record observation belongs to another storage owner.")
+    phase.require_scope(phase.scope)
+    if phase.scope is not None:
+        return read()
+    return phase._read_records.read((participant, key), read)
+
+
+@contextmanager
+def poison_failed_fragment(phase):
+    """A fixed adapter fragment's failure permanently aborts its enclosing owner."""
+    phase.require_scope(phase.scope)
+    try:
+        yield
+    except BaseException:
+        phase.close()
+        raise
+    phase.require_scope(phase.scope)
+
+
+@contextmanager
+def repository_write(store, scope):
+    """Acknowledge only a fixed adapter operation's successful writes.
+
+    Check for prior unowned changes before entering its savepoint. A failed
+    operation cannot erase mutation evidence even if its savepoint rolls back.
+    This boundary must never enclose provider or caller-supplied callbacks.
+    Ordinary sessions retain their existing transaction behavior.
+    """
+    transactions = store._transactions
+    phase = None if transactions is None else transactions._storage_phase
+    if phase is not None:
+        phase.require_scope(scope)
+        phase.finish()
+    yield
+    if phase is not None:
+        transactions.accept_phase_owned_writes(scope)
+
+
+class _AdmittedReadCompletion:
+    """Past read-release evidence, never authority for a later effect or phase."""
+
+    def __init__(self):
+        self._thread = get_ident()
+        self._unchanged = False
+
+    def unchanged(self):
+        return self._thread == get_ident() and self._unchanged
+
+
+class DeferredStorageSession:
+    """Opaque transport owner; ordinary participants are released only after admission.
+
+    Only a trusted, closed host acquisition receives the private session. It may
+    read supplied current facts but cannot authorize their release. The native
+    observation phase independently validates the previously captured pins.
+    """
+
+    __slots__ = (
+        "_session",
+        "_closed",
+        "_entered",
+        "_oauth_refresh_reader",
+        "_refresh_only",
+        "_oauth_source_reader",
+        "_source_only",
+        "_resource_only",
+        "_used",
+        "_thread",
+        "_acquire_current",
+        "_confirmation_factory",
+        "_current_confirmation",
+        "_writer_admission",
+    )
+
+    def __init__(self, session, *, acquire_current=None, confirmation_factory=None):
+        self._session, self._closed, self._entered = session, False, False
+        self._oauth_refresh_reader = None
+        self._oauth_source_reader = None
+        self._source_only = False
+        self._resource_only = False
+        self._refresh_only = self._used = False
+        self._thread = get_ident()
+        self._acquire_current = acquire_current
+        self._confirmation_factory = confirmation_factory
+        self._current_confirmation = None
+        self._writer_admission = self._writer_pin()
+
+    def _writer_pin(self):
+        session = self._session
+        return (session, *(getattr(session, name, None) for name in (
+            "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
+        )))
+
+    @contextmanager
+    def transaction(self):
+        """Admit a generic writer inside its native transaction, without a prior read.
+
+        The ordinary session owns entry/exit admission and native custody. This
+        installs no observation or command exemption: repository writes and
+        callback checkpoints retain their ordinary transaction semantics.
+        """
+        if (
+            self._closed or self._entered or self._refresh_only
+            or self._source_only or self._resource_only or self._thread != get_ident()
+        ):
+            raise TransactionScopeError("Storage writer owner is unavailable or active.")
+        if self._writer_pin() != self._writer_admission:
+            raise CoreStorageUnavailable("Storage writer changed its captured admission.")
+        session = self._session
+        self._entered = self._used = True
+        try:
+            with session.transaction() as scope:
+                yield session, scope
+                if self._closed:
+                    raise TransactionScopeError("Storage writer owner closed before commit.")
+                if self._writer_pin() != self._writer_admission:
+                    raise CoreStorageUnavailable("Storage writer changed its captured admission.")
+        finally:
+            self._entered = False
+
+    @contextmanager
+    def admitted_read(self):
+        """Share one current admission inside an owned, independently confirmed read.
+
+        Only the adapter supplies acquisition and confirmation. Every call opens
+        a fresh phase; no observed fact is retained between calls. The returned
+        history is evidence from that phase, never a newly adopted provider pin.
+        """
+        with self._admitted_phase(writer=False) as (session, _, history):
+            yield session, history
+
+    @contextmanager
+    def admitted_read_with_completion(self):
+        """Also report whether the committed prefix stayed unchanged at release.
+
+        The completion stays false until independent confirmation and native
+        cleanup succeed. It only describes this read's release instant; it must
+        not replace current admission or authority checks for subsequent work.
+        """
+        completion = _AdmittedReadCompletion()
+        with self._admitted_phase(writer=False, completion=completion) as (session, _, history):
+            yield session, history, completion
+
+    @contextmanager
+    def admitted_transaction(self, *, defer_unstarted=False):
+        """Admit one writer; owned commands acknowledge only their own changes.
+
+        The adapter independently confirms current storage before commit. The
+        phase rejects unacknowledged writes, including callback savepoint DML.
+        """
+        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted) as result:
+            yield result
+
+    @contextmanager
+    def admitted_readback_transaction(self):
+        """Keep writer exclusion while admitting no writes, including owned ones.
+
+        Independent currentness readers may need the writer gate to remain held.
+        The immutable admission witness spans the entire readback; advancing an
+        ordinary command's accepted witness cannot authorize a readback mutation.
+        """
+        with self.admitted_transaction() as (session, scope, history):
+            phase = session.transactions._storage_phase
+            if (
+                type(phase) is not StorageObservationPhase
+                or phase.session is not session or phase.scope is not scope
+            ):
+                raise TransactionScopeError("Readback belongs to another storage phase.")
+            original = phase._initial
+            yield session, scope, history
+            phase.require_unchanged(scope, original)
+
+    @contextmanager
+    def _admitted_phase(self, *, writer, defer_unstarted=False, completion=None):
+        if (
+            type(defer_unstarted) is not bool
+            or self._closed
+            or self._entered
+            or self._refresh_only
+            or self._source_only
+            or self._resource_only
+            or self._thread != get_ident()
+            or not callable(self._acquire_current)
+            or not callable(self._confirmation_factory)
+        ):
+            raise TransactionScopeError("Admitted storage phase is unavailable.")
+        if self._current_confirmation is None:
+            reader = self._confirmation_factory()
+            try:
+                restrict = getattr(reader, "restrict_to_current_admission", None)
+                if restrict is not None:
+                    restrict()
+            except BaseException:
+                reader.close()
+                raise
+            self._current_confirmation = reader
+
+        acquired = confirmed = None
+
+        def acquire(session, scope):
+            nonlocal acquired
+            observation = self._acquire_current()
+            acquired = observation
+            return observation, observation.history
+
+        def confirm(cursor):
+            nonlocal confirmed
+            confirmed = self._current_confirmation.observe_current(cursor=cursor)
+            return confirmed
+
+        with self.observation_phase(
+            acquire,
+            confirm,
+            writer=writer,
+            defer_unstarted=defer_unstarted,
+        ) as result:
+            yield result
+        if completion is not None:
+            completion._unchanged = acquired is not None and acquired == confirmed
+
+    def restrict_to_oauth_refresh(self):
+        """Irreversibly withhold the generic callback/session interface."""
+        if (
+            self._closed
+            or self._entered
+            or self._used
+            or self._source_only
+            or self._resource_only
+            or self._oauth_refresh_reader is not None
+            or self._thread != get_ident()
+        ):
+            raise TransactionScopeError("An active or used storage owner cannot be restricted.")
+        self._refresh_only = True
+
+    def restrict_to_oauth_source_reads(self):
+        """Retain only fixed sign-in reads; no session or callback is exposed."""
+        if (
+            self._closed
+            or self._entered
+            or self._used
+            or self._refresh_only
+            or self._resource_only
+            or self._thread != get_ident()
+        ):
+            raise TransactionScopeError("An active or used storage owner cannot be restricted.")
+        self._source_only = True
+
+    def restrict_to_oauth_resource(self):
+        """Permit only the private typed resource command owner, never callbacks."""
+        if (
+            self._closed or self._entered or self._used or self._refresh_only
+            or self._source_only or self._thread != get_ident()
+        ):
+            raise TransactionScopeError("An active or used storage owner cannot be restricted.")
+        self._resource_only = True
+
+    def read_oauth_source_current(self, **selectors):
+        from branespace.data_layer.authorization_journal.phase.source_reads import read_current
+
+        if self._resource_only:
+            raise TransactionScopeError("A resource command owner cannot read sign-in facts.")
+        return read_current(self, **selectors)
+
+    def read_oauth_refresh_current(self, request):
+        from branespace.data_layer.authorization_journal.phase.closed import read_current
+
+        if self._resource_only:
+            raise TransactionScopeError("A resource command owner cannot read refresh facts.")
+        return read_current(self, request)
+
+    def execute_oauth_refresh_transition(self, request, *, environment, confirm=None):
+        from branespace.data_layer.authorization_journal.phase.closed import execute_transition
+
+        if self._resource_only:
+            raise TransactionScopeError("A resource command owner cannot execute refresh commands.")
+        return execute_transition(self, request, environment=environment, confirm=confirm)
+
+    def share_oauth_refresh_selectors(self, other):
+        from branespace.data_layer.authorization_journal.phase.closed import share_selectors
+
+        if self._resource_only or getattr(other, "_resource_only", False):
+            raise TransactionScopeError("A resource command owner cannot share refresh facts.")
+        share_selectors(self, other)
+
+    @contextmanager
+    def observation_phase(self, acquire, confirm, *, writer=False, defer_unstarted=False):
+        if (
+            type(defer_unstarted) is not bool
+            or defer_unstarted
+            and not writer
+            or self._closed
+            or self._entered
+            or self._refresh_only
+            or self._source_only
+            or self._resource_only
+            or not callable(acquire)
+            or self._thread != get_ident()
+        ):
+            raise TransactionScopeError("Storage observation owner is unavailable or active.")
+        self._entered = self._used = True
+        try:
+            options = {"writer": writer}
+            if defer_unstarted:
+                options["defer_unstarted"] = defer_unstarted
+            with self._session.observation_phase(
+                lambda scope: acquire(self._session, scope), confirm, **options
+            ) as (scope, facts):
+                yield self._session, scope, facts
+                if self._closed:
+                    raise TransactionScopeError(
+                        "Storage observation owner closed during its phase."
+                    )
+        finally:
+            self._entered = False
+
+    def close(self):
+        self._closed = True
+        if self._current_confirmation is not None:
+            reader, self._current_confirmation = self._current_confirmation, None
+            reader.close()
+
+
+def fixed_read_boundary(session, dialect):
+    """Snapshot for fixed host acquisitions which never release their transport."""
+    if dialect == "sqlite":
+        from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+
+        return sqlite_read_snapshot(session._connection, transactions=session.transactions)
+    if dialect == "postgresql":
+        from branespace.data_layer.postgresql.transactions.unit_of_work import (
+            postgresql_read_snapshot,
+        )
+
+        return postgresql_read_snapshot(session._connection, transactions=session.transactions)
+    return getattr(session.transactions, "fixed_read_snapshot", session.transactions.read_snapshot)()
+
+
+def owned_storage_phase(transactions, scope):
+    """Select this manager's admitted phase without another native observation.
+
+    Its checkpoint validates the live native owner. A read phase has no writer
+    scope; that does not permit borrowing a phase from another manager.
+    """
+    phase = transactions._storage_phase
+    if phase is None:
+        return None
+    if (
+        type(phase) is not StorageObservationPhase
+        or phase.scope is not scope
+        or transactions._scope is not scope
+    ):
+        raise TransactionScopeError("Storage observation belongs to another transaction owner.")
+    if scope is not None:
+        require_active = getattr(transactions, "_require_active_local", transactions.require_active)
+        require_active(scope)
+    elif (
+        phase.session.transactions is not transactions
+        or phase.session._connection is not transactions._connection
+    ):
+        raise TransactionScopeError("Read observation belongs to another transaction owner.")
+    return phase
+
+
+class StorageObservationPhase:
+    """One exact owner; only the command owner acknowledges its known writes.
+
+    Policy/evidence participants must bracket every callback with checkpoint and
+    require_unchanged. Callback writes, including rolled-back savepoints, are not
+    owner writes and cannot be acknowledged. No observation survives close().
+    Callback phases supply a fresh native mutation witness through ``observe``.
+    A fixed callback-free read may lend a local custody witness to nested pure
+    validators; its enclosing owner must compare native entry/exit witnesses
+    before releasing facts. ``active`` validates owner-only access. Ordinary
+    callback checkpoints never inherit that fixed-reader exemption.
+    """
+
+    def __init__(self, *, session, scope, observation, observe, active, _acquired_witness=None):
+        self.session, self.scope, self.observation = session, scope, observation
+        self._observe, self._active = observe, active
+        self._thread = get_ident()
+        self._closed = False
+        self._read_records = TransactionObservations(self._read_record_witness)
+        if _acquired_witness is None:
+            self._accepted = self.checkpoint(scope)
+        else:
+            # Native phases compare this witness across acquisition. A fixed,
+            # callback-free read may instead bind its entry witness here and
+            # compare it before releasing any facts. Direct callers without an
+            # acquired witness still obtain their own initial checkpoint.
+            self._require_lifetime(scope)
+            self._accepted = self, _acquired_witness
+        self._initial = self._accepted
+
+    def _require_lifetime(self, scope):
+        if self._closed or get_ident() != self._thread or scope is not self.scope:
+            raise TransactionScopeError("Storage observation is outside its owned phase.")
+
+    def _read_record_witness(self):
+        self.require_scope(None)
+        return self
+
+    def require_scope(self, scope):
+        self._require_lifetime(scope)
+        if not self._active():
+            raise TransactionScopeError("Storage observation is outside its owned phase.")
+
+    def checkpoint(self, scope):
+        self._require_lifetime(scope)
+        value = self._observe()
+        if value is None:
+            raise TransactionScopeError("The storage phase has no trustworthy write witness.")
+        return self, value
+
+    def require_unchanged(self, scope, checkpoint):
+        self._require_lifetime(scope)
+        if (
+            type(checkpoint) is not tuple
+            or len(checkpoint) != 2
+            or checkpoint[0] is not self
+            or checkpoint[1] is None
+            or self._observe() != checkpoint[1]
+        ):
+            raise TransactionScopeError("A storage participant changed the observed phase.")
+
+    def accept_owned_writes(self, scope):
+        if scope is None:
+            raise TransactionScopeError("A read observation cannot acknowledge writes.")
+        self._require_lifetime(scope)
+        if (owner := _active_command_owner(self)) is not None:
+            owner._pending_writes = True
+            return
+        self._accepted = self.checkpoint(scope)
+
+    def finish(self):
+        if _active_command_owner(self) is not None:
+            self.require_scope(self.scope)
+            return
+        self.require_unchanged(self.scope, self._accepted)
+
+    def close(self):
+        self._closed = True
+        self._read_records.invalidate()
+
+
+@contextmanager
+def _read_acquisition_scope(session, *, scope, witness, initial, active):
+    """Lend only native getter ownership while trusted host inputs are acquired.
+
+    Admission/history and record reuse remain unavailable until acquisition is
+    validated. The native owner brackets this entire scope with fresh witnesses;
+    a changed transaction, callback DML or replaced participant cannot release
+    its result. The handle is never retained across acquisitions or snapshots.
+    """
+    transactions = session.transactions
+    if getattr(transactions, "_read_acquisition", None) is not None:
+        raise TransactionScopeError("A read acquisition owner is already active.")
+    owner = StorageObservationPhase(
+        session=session,
+        scope=scope,
+        observation=None,
+        observe=witness,
+        active=active,
+        _acquired_witness=initial,
+    )
+    transactions._read_acquisition = owner
+    try:
+        yield
+    finally:
+        transactions._read_acquisition = None
+        owner.close()
+
+
+@contextmanager
+def native_observation_phase(
+    session, acquire, confirm, *, writer, boundary, read_active, write_active
+):
+    """Use a native owner's real transaction and its verified mutation witness.
+
+    Read boundaries must enforce immutability in the database or expose a
+    mutation witness. Writer boundaries use a counter that survives savepoints.
+    ``write_active`` checks the adapter's local owner lifetime for pure getters;
+    it does not replace the fresh native witness at acquisition, command,
+    callback and exit boundaries. No phase result is released before exit.
+    The caller's previously captured revision/history is mandatory; facts never
+    supply the expected identity for their own admission.
+    """
+    transactions, connection = session.transactions, session._connection
+    revision, history = session._expected_revision, session._expected_history
+    identity = (
+        revision.identity
+        if revision is not None
+        else (history.identity if history is not None else None)
+    )
+    if (
+        type(identity) is not CoreStoreIdentity
+        or transactions._storage_phase is not None
+        or type(writer) is not bool
+        or not callable(acquire)
+        or not callable(confirm)
+        or not callable(write_active)
+    ):
+        raise TransactionScopeError("Storage observation requires a fresh owned admission.")
+    session._require_read_participants()
+    expected = dict(identity=identity, revision=revision, history=history)
+
+    def confirmed(observation):
+        result = confirm(observation.cursor)
+        require_observation(result, **expected)
+        if result.cursor.sequence < observation.cursor.sequence:
+            raise TransactionScopeError("Committed storage observation moved backwards.")
+
+    phase = None
+    if not writer and session._idle_proof is not None:
+        session._idle_proof.begin_snapshot()
+    try:
+        with boundary() as scope:
+            native_witness = (
+                transactions._callback_witness if writer else transactions._observation_witness
+            )
+
+            def require_owner():
+                if (
+                    session.transactions is not transactions
+                    or session._connection is not connection
+                    or transactions._connection is not connection
+                    or transactions._scope is not scope
+                    or not writer
+                    and not read_active()
+                ):
+                    raise TransactionScopeError("Storage observation lost its native owner.")
+
+            def witness():
+                # Each native witness checks its live transaction, thread and
+                # mutation evidence. Bind that complete observation to this
+                # phase's original manager/connection/scope before using it.
+                require_owner()
+                return native_witness()
+
+            def active():
+                require_owner()
+                if writer:
+                    write_active(scope)
+                    return True
+                return read_active()
+
+            initial = witness()
+            if initial is None:
+                raise TransactionScopeError("Storage observation has no trustworthy write witness.")
+            with _read_acquisition_scope(
+                session, scope=scope, witness=witness, initial=initial, active=active
+            ):
+                observation, facts = acquire(scope)
+                require_observation(observation, **expected)
+                if witness() != initial:
+                    raise TransactionScopeError("Storage acquisition changed its own observation.")
+
+            phase = StorageObservationPhase(
+                session=session,
+                scope=scope,
+                observation=observation,
+                observe=witness,
+                active=active,
+                _acquired_witness=initial,
+            )
+            transactions._storage_phase = phase
+            session._preparation_snapshot_active = not writer
+            try:
+                yield scope, facts
+                session._require_read_participants()
+                phase.finish()
+                if writer:
+                    confirmed(observation)
+                    session._require_read_participants()
+                    phase.finish()
+            finally:
+                session._preparation_snapshot_active = False
+                transactions._storage_phase = None
+                phase.close()
+        if not writer:
+            confirmed(observation)
+    except BaseException:
+        if session._idle_proof is not None:
+            session._idle_proof.fail()
+        raise
+    else:
+        if not writer and session._idle_proof is not None:
+            session._idle_proof.settle_snapshot()

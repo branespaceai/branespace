@@ -3,6 +3,8 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
+from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
 from sqlite3 import IntegrityError as SQLiteIntegrityError
@@ -11,6 +13,12 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
+from branespace.app.services.relevance.persistence.projections import (
+    RelevanceProjectionStorage,
+    projection_storage_owner,
+)
+from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
@@ -30,8 +38,11 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionValidationError as Invalid,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
+    TransactionError,
     TransactionScopeError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
@@ -40,6 +51,324 @@ from tests.integration.substrate.restore.native.fixture import PostgreSQLRestore
 
 
 class SelectedProjectionContract:
+    def projection_owner(self):
+        self.initialize_projection_owner()
+        return RelevanceProjectionStorage(self.projection_home, storage_provider=self.storage)
+
+    @contextmanager
+    def observe_phase_owners(self):
+        original = self.storage.phase_session
+        opened = []
+
+        @contextmanager
+        def phase(_provider, **options):
+            with original(**options) as owner:
+                opened.append(owner)
+                yield owner
+
+        with patch.object(type(self.storage), "phase_session", phase):
+            yield opened
+
+    def test_boundaries_release_fresh_sessions_and_observe_committed_writes(self):
+        storage = self.projection_owner()
+        shared = projection_storage_owner(
+            self.projection_home,
+            shared=storage,
+            storage_provider=self.storage,
+            expected_history=storage.history,
+        )
+        with self.observe_phase_owners() as opened:
+            with storage.read() as selected:
+                first = selected.source.session
+            self.assertTrue(opened[-1]._closed)
+            self.assertIsNone(first.transactions._storage_phase)
+            with shared.write() as selected:
+                event = selected.source.events.append_in_current_transaction(
+                    scope=selected.scope,
+                    event_type="synthetic.phase.changed",
+                    source="synthetic.test",
+                    actor_id="test-user",
+                    payload={"schema_version": 1, "nonce": str(uuid4())},
+                )
+            self.assertTrue(opened[-1]._closed)
+            with storage.read() as selected:
+                self.assertIsNot(selected.source.session, first)
+                self.assertEqual(selected.source.events.get_event(event.id), event)
+            self.assertEqual(len(opened), 3)
+            self.assertTrue(all(owner._closed for owner in opened))
+            with storage.read() as selected:
+                self.assertIsNot(selected.source.session, first)
+                self.assertEqual(selected.source.events.get_event(event.id), event)
+            self.assertEqual(len(opened), 4)
+
+    def test_shared_owner_rejects_missing_or_substituted_admission(self):
+        storage = self.projection_owner()
+        history_id = str(uuid4())
+        foreign_history = replace(
+            storage.history,
+            history_id=history_id,
+            identity=replace(storage.history.identity, history_id=history_id),
+        )
+        selected = dict(
+            app_home=self.projection_home,
+            shared=storage,
+            storage_provider=self.storage,
+            expected_history=storage.history,
+        )
+        with patch.object(
+            RelevanceProjectionStorage, "__init__", side_effect=AssertionError("new owner opened")
+        ):
+            self.assertIs(projection_storage_owner(**selected), storage)
+            for changed in (
+                dict(app_home=self.projection_home / "foreign"),
+                dict(shared=object()),
+                dict(storage_provider=None),
+                dict(storage_provider=object()),
+                dict(expected_history=None),
+                dict(expected_history=foreign_history),
+            ):
+                with (
+                    self.subTest(changed=tuple(changed)),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    projection_storage_owner(**(selected | changed))
+
+    def test_failed_read_releases_its_session_before_the_next_boundary(self):
+        storage = self.projection_owner()
+        with self.observe_phase_owners() as opened:
+            with (
+                self.assertRaisesRegex(RuntimeError, "synthetic read failure"),
+                storage.read() as selected,
+            ):
+                previous = selected.source.session
+                raise RuntimeError("synthetic read failure")
+            self.assertTrue(opened[0]._closed)
+            with storage.read() as selected:
+                self.assertIsNot(selected.source.session, previous)
+            self.assertEqual(len(opened), 2)
+
+    def test_nested_and_foreign_thread_reads_have_distinct_owners(self):
+        storage = self.projection_owner()
+
+        def read():
+            with storage.read() as selected:
+                return selected.source.session
+
+        with self.observe_phase_owners() as opened:
+            first = read()
+            with storage.read() as outer, storage.read() as inner:
+                self.assertIsNot(outer.source.session, first)
+                self.assertIsNot(inner.source.session, outer.source.session)
+                self.assertIsNot(inner.source.session, first)
+            context = copy_context()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                foreign = pool.submit(context.run, read).result(timeout=15)
+            self.assertIsNot(foreign, first)
+            self.assertIsNot(read(), first)
+            self.assertEqual(len(opened), 5)
+            self.assertTrue(all(owner._closed for owner in opened))
+
+    def test_copied_context_cannot_retain_an_expired_read_owner(self):
+        storage = self.projection_owner()
+        with self.observe_phase_owners() as opened:
+            with self.assertRaisesRegex(RuntimeError, "synthetic attempt failure"):
+                with storage.read() as selected:
+                    previous = selected.source.session
+                context = copy_context()
+                raise RuntimeError("synthetic attempt failure")
+            self.assertTrue(opened[0]._closed)
+
+            def read():
+                with storage.read() as selected:
+                    self.assertIsNot(selected.source.session, previous)
+
+            context.run(read)
+            self.assertEqual(len(opened), 2)
+            self.assertTrue(all(owner._closed for owner in opened))
+
+    def test_unknown_commit_is_not_replayed_or_given_a_reused_writer(self):
+        storage = self.projection_owner()
+        with self.observe_phase_owners() as opened:
+            with storage.write():
+                pass
+            owner_type = type(opened[0])
+            original = owner_type.admitted_transaction
+
+            @contextmanager
+            def uncertain(current_owner, **options):
+                with original(current_owner, **options) as current:
+                    yield current
+                raise TransactionCommitOutcomeUnknownError("synthetic lost commit response")
+
+            with (
+                patch.object(owner_type, "admitted_transaction", uncertain),
+                self.assertRaises(TransactionCommitOutcomeUnknownError),
+                storage.write() as selected,
+            ):
+                event = selected.source.events.append_in_current_transaction(
+                    scope=selected.scope,
+                    event_type="synthetic.phase.uncertain",
+                    source="synthetic.test",
+                    actor_id="test-user",
+                    payload={"schema_version": 1, "nonce": str(uuid4())},
+                )
+            writer = opened[1]
+            self.assertTrue(writer._closed)
+            with storage.write() as selected:
+                self.assertEqual(selected.source.events.get_event(event.id), event)
+            self.assertEqual(len(opened), 3)
+            self.assertIsNot(opened[2], writer)
+
+    def initialize_projection_owner(self):
+        self.projection_home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
+        with self.storage.session() as session, session.transaction() as scope:
+            return initialize_local_identity_in_session(session, scope=scope)
+
+    def test_admitted_read_shares_history_only_within_its_owned_phase(self):
+        self.initialize_projection_owner()
+        with self.storage.phase_session(readonly=True) as owner:
+            acquire = owner._acquire_current
+            with patch.object(owner, "_acquire_current", wraps=acquire) as acquisitions:
+                for _ in range(2):
+                    with (
+                        owner.admitted_read() as (session, history),
+                        patch.object(
+                            session.history,
+                            "require_current",
+                            side_effect=AssertionError("ordinary read"),
+                        ),
+                    ):
+                        source = RelevanceSourceStorage(
+                            session=session, expected_history=history, existing_snapshot=True
+                        )
+                        for _ in range(32):
+                            self.assertEqual(session.require_observed_history(history), history)
+                        source._require_current()
+                        with self.assertRaises(CoreStorageUnavailable):
+                            session.require_observed_history(
+                                replace(
+                                    history,
+                                    identity=replace(history.identity, store_id=str(uuid4())),
+                                )
+                            )
+                    # Once the phase ends, the exact same request must use a fresh read.
+                    with (
+                        patch.object(
+                            session.history,
+                            "require_current",
+                            side_effect=AssertionError("ordinary read"),
+                        ),
+                        self.assertRaisesRegex(AssertionError, "ordinary read"),
+                    ):
+                        session.require_observed_history(history)
+                self.assertEqual(acquisitions.call_count, 2)
+
+    def test_admitted_read_rejects_replaced_native_transaction(self):
+        # SQLite rejects the raw boundary; server engines end the owner.
+        # Neither a denied replacement nor a completed replacement may pass.
+        with (
+            self.storage.phase_session(readonly=True) as owner,
+            self.assertRaises(TransactionError),
+            owner.admitted_read() as (session, _),
+            suppress(Exception),
+        ):
+            # Driver rollback can be a no-op with SQL Server's autocommit
+            # transport, even while our explicit SQL transaction is active.
+            cursor = session._connection.cursor()
+            try:
+                cursor.execute("ROLLBACK")
+            finally:
+                cursor.close()
+
+    def test_admitted_read_withholds_return_when_confirmation_fails(self):
+        with self.storage.phase_session(readonly=True) as owner:
+            reader = owner._confirmation_factory()
+            with (
+                patch.object(owner, "_confirmation_factory", return_value=reader),
+                patch.object(
+                    reader, "observe_current", side_effect=CoreStorageUnavailable("changed")
+                ),
+                self.assertRaisesRegex(CoreStorageUnavailable, "changed"),
+                owner.admitted_read(),
+            ):
+                pass
+
+    def test_admitted_read_preserves_private_identity_check(self):
+        identity = self.initialize_projection_owner()
+        with (
+            self.storage.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, history),
+        ):
+            source = RelevanceSourceStorage(
+                session=session, expected_history=history, existing_snapshot=True
+            )
+            with (
+                patch.object(
+                    session.local_identity,
+                    "read",
+                    return_value=replace(identity, principal_id=str(uuid4())),
+                ),
+                self.assertRaisesRegex(CoreStorageUnavailable, "authority changed"),
+            ):
+                source._require_current()
+
+    def test_admitted_read_cannot_outlive_owner_thread_or_oauth_restriction(self):
+        with self.storage.phase_session(readonly=True) as owner:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+
+                def foreign_read():
+                    with owner.admitted_read():
+                        self.fail("A foreign thread acquired the read owner")
+
+                with self.assertRaises(TransactionScopeError):
+                    pool.submit(foreign_read).result(timeout=10)
+            with owner.admitted_read():
+                pass
+        with self.assertRaises(TransactionScopeError), owner.admitted_read():
+            self.fail("A closed owner was reused")
+        for restriction in ("restrict_to_oauth_refresh", "restrict_to_oauth_source_reads"):
+            with self.storage.phase_session(readonly=True) as restricted:
+                getattr(restricted, restriction)()
+                with self.assertRaises(TransactionScopeError), restricted.admitted_read():
+                    self.fail("A restricted OAuth owner released a generic session")
+
+    def test_projection_read_uses_phase_history_without_rebuilding_it(self):
+        self.initialize_projection_owner()
+        with self.storage.session(readonly=True) as session:
+            history_type = type(session.history)
+        storage = RelevanceProjectionStorage(self.projection_home, storage_provider=self.storage)
+        with (
+            patch.object(
+                history_type,
+                "require_current",
+                side_effect=AssertionError("duplicate history read"),
+            ),
+            storage.read() as selected,
+        ):
+            self.assertEqual(selected.source.history, storage.history)
+            selected.source._require_current()
+
+    def test_read_owner_pin_cannot_replace_configured_or_initial_history(self):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, current),
+        ):
+            self.assertEqual(current, history)
+            self.assertEqual(session.require_observed_history(history), history)
+        for changed in (
+            replace(history, identity=replace(history.identity, store_id=str(uuid4()))),
+            replace(history, anchor_id=str(uuid4()), anchor_digest="a" * 64),
+        ):
+            with (
+                self.subTest(history=changed),
+                self.assertRaises(CoreStorageUnavailable),
+                self.storage.phase_session(readonly=True, expected_history=changed) as owner,
+                owner.admitted_read(),
+            ):
+                self.fail("The caller replaced configured or initial history")
+
     def runtime_service(self, session):
         return RuntimeService(
             runtime=session.runtime, events=session.events, transactions=session.transactions
@@ -315,7 +644,50 @@ class SQLiteSelectedProjectionTests(SelectedProjectionContract, unittest.TestCas
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
+
+    def test_failed_physical_read_cleanup_withholds_completion_and_preserves_body_error(self):
+        from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+        initial = self.projection_owner()
+        with initial.read() as healthy:
+            self.assertFalse(healthy.read_completed_unchanged())
+        self.assertTrue(healthy.read_completed_unchanged())
+
+        for body_error in (None, LookupError("original projection read failure")):
+            with self.subTest(body_failed=body_error is not None):
+                owner = SQLiteConnectionOwner(self.storage.path)
+                provider = replace(self.storage, connection_owner=owner)
+                storage = RelevanceProjectionStorage(
+                    self.projection_home, storage_provider=provider,
+                    expected_history=initial.history,
+                )
+                try:
+                    expected = ConversationStorageError if body_error is None else LookupError
+                    with (
+                        patch.object(
+                            SQLiteUnitOfWork, "retire",
+                            side_effect=RuntimeError("synthetic logical cleanup failure"),
+                        ),
+                        self.assertRaises(expected) as caught,
+                        storage.read() as selected,
+                    ):
+                        self.assertFalse(selected.read_completed_unchanged())
+                        if body_error is not None:
+                            raise body_error
+                    if body_error is not None:
+                        self.assertIs(caught.exception, body_error)
+                    self.assertFalse(selected.read_completed_unchanged())
+                    self.assertGreater(owner.state().cleanup_failures, 0)
+                    with self.assertRaises(ConversationStorageError), storage.read():
+                        self.fail("Fenced storage released another projection read")
+                finally:
+                    with self.assertRaises(CoreStorageUnavailable):
+                        owner.close()
+                    self.assertEqual(owner.state().owned, 0)
 
 
 class PostgreSQLSelectedProjectionTests(SelectedProjectionContract, PostgreSQLRestoreFixture):

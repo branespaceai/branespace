@@ -30,12 +30,8 @@ class OracleAuthorityStorageSession:
         return (self.grants, self.scoped_grants, self.connections, self.events)
 
     def require_participants(self, scope):
-        for participant in self._participants():
-            self.transactions.require_active_for_connection(
-                scope, connection=participant._connection
-            )
-            if participant._transactions is not self.transactions:
-                raise TransactionScopeError("Authority participant has another transaction owner.")
+        self._require_read_participants()
+        self.transactions.require_active_for_connection(scope, connection=self._connection)
 
     def require_active(self, scope):
         self.require_participants(scope)

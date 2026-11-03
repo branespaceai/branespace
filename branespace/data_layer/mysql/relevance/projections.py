@@ -733,6 +733,9 @@ class MySQLRelevanceHostProjectionCoordinationStore:
                 raise RelevanceHostProjectionValidationError(
                     "host relevance projection promotion lost its exact fence."
                 )
+            from branespace.data_layer.mysql.models.artifacts import MySQLVectorArtifacts
+
+            MySQLVectorArtifacts(self._connection).promote(current.job_id)
             record = record_from_row(row)
             return record
 

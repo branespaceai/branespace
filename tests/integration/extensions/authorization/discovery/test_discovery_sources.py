@@ -8,6 +8,10 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.plugins.sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.authorizations.ceremony.sources import (
     OAuthDiscoverySourceUnavailable,
@@ -15,8 +19,10 @@ from branespace.app.services.governance.authorizations.ceremony.sources import (
     resolve_oauth_discovery_source,
 )
 from branespace.app.services.governance.connections import update_connection
+from branespace.data_layer.authorization_journal.source.inputs import CurrentSourceInputs
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.substrate.connections import ConnectionStatus
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
@@ -35,6 +41,116 @@ from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 
 class OAuthDiscoverySourceTests(unittest.TestCase):
+    def supplied_inputs(self):
+        source, registration, selection, *_ = self.selected()
+        discovery = discover_source_plugins(self.roots)
+        borrowed = discovery, discover_activation_manifest_candidates(discovery)
+        with closing(connect_existing_database(database_path(self.home))) as database:
+            session = sqlite_session(database, SQLiteUnitOfWork(database))
+            with session.read_snapshot():
+                connection, revision = session.connections.get_active_with_event_revision(
+                    source.connection_id
+                )
+                activation = session.lifecycle.current_activation_facts()
+                history = session.history.current()
+                expected = inspect_oauth_discovery_source(
+                    home=self.home,
+                    plugin_source_roots=self.roots,
+                    runtime=self.runtime,
+                    source_id=source.source_brane_id,
+                    revision=source.revision,
+                    callback_uri="http://127.0.0.1:8765/api/v1/oauth/callback",
+                    storage_session=session,
+                    _source_inputs=borrowed,
+                )
+
+        class PureParticipant:
+            def require_observed_history(_, expected_history):
+                self.assertEqual(expected_history, history)
+
+            def __getattr__(_, name):
+                raise AssertionError("pure source join accessed storage: " + name)
+
+        inputs = CurrentSourceInputs(source, connection, revision, registration, selection)
+        return expected, {
+            "home": self.home,
+            "plugin_source_roots": self.roots,
+            "runtime": self.runtime,
+            "source_id": source.source_brane_id,
+            "revision": source.revision,
+            "callback_uri": "http://127.0.0.1:8765/api/v1/oauth/callback",
+            "storage_session": PureParticipant(),
+            "_source_inputs": borrowed,
+            "_current_inputs": inputs,
+            "_activation_facts": activation,
+        }
+
+    def test_supplied_current_inputs_repeat_exact_join_without_storage_or_source_loading(self):
+        expected, args = self.supplied_inputs()
+        with (
+            patch(
+                "branespace.app.services.governance.authorizations.registration.observation."
+                "discover_source_plugins",
+                side_effect=AssertionError("unexpected discovery"),
+            ),
+            patch(
+                "branespace.app.services.governance.authorizations.registration.observation."
+                "discover_activation_manifest_candidates",
+                side_effect=AssertionError("unexpected manifest loading"),
+            ),
+            patch("socket.getaddrinfo", side_effect=AssertionError("unexpected network")),
+        ):
+            self.assertEqual(inspect_oauth_discovery_source(**args), expected)
+
+    def test_supplied_current_source_connection_and_choice_changes_are_rejected(self):
+        _, args = self.supplied_inputs()
+        current = args["_current_inputs"]
+        for altered in (
+            replace(current, source=replace(current.source, revision=current.source.revision + 1)),
+            replace(current, source=replace(current.source, source_brane_id=str(uuid4()))),
+            replace(current, source=replace(current.source, state="disabled")),
+            replace(current, connection_revision=current.connection_revision + 1),
+            replace(current, connection_revision=True),
+            replace(
+                current,
+                connection=replace(
+                    current.connection,
+                    status=ConnectionStatus.DISABLED,
+                    disabled_at=current.connection.updated_at,
+                ),
+            ),
+            replace(current, registration=None),
+            replace(current, selection=None),
+        ):
+            with self.subTest(inputs=altered), self.assertRaises(OAuthDiscoverySourceUnavailable):
+                inspect_oauth_discovery_source(**(args | {"_current_inputs": altered}))
+
+    def test_supplied_activation_and_runtime_replacements_do_not_reuse_old_authority(self):
+        _, args = self.supplied_inputs()
+        adapter = self.runtime.authorization_metadata_adapters[0]
+        for altered in (
+            {"_activation_facts": ()},
+            {"_activation_facts": args["_activation_facts"] * 2},
+            {"runtime": replace(self.runtime, authorization_metadata_adapters=())},
+            {
+                "runtime": replace(
+                    self.runtime,
+                    authorization_metadata_adapters=(
+                        replace(
+                            adapter,
+                            runtime_artifact_revision="sha256:" + "1" * 64,
+                        ),
+                    ),
+                )
+            },
+            {"callback_uri": "http://127.0.0.1:8766/api/v1/oauth/callback"},
+        ):
+            with (
+                self.subTest(changed=tuple(altered)),
+                self.assertRaises(OAuthDiscoverySourceUnavailable),
+            ):
+                inspect_oauth_discovery_source(**(args | altered))
+
     def test_read_join_uses_one_snapshot_while_another_commit_is_pending(self):
         source, registration, selection, *_ = self.selected()
         with (

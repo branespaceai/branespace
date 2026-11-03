@@ -28,6 +28,42 @@ PLUGIN_SOURCE_ROOT = Path(__file__).parents[4] / "plugins"
 
 
 class ArtifactImportTests(unittest.TestCase):
+    def test_http_receipt_survives_owner_close_failure_without_reimport(self):
+        from dataclasses import replace
+
+        from branespace.app.runtime.storage import selection
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = initialized_home(Path(directory))
+            selected = selection.select_core_storage(home)
+
+            def close():
+                selected.close()
+                raise CoreStorageUnavailable("private native close detail")
+
+            owned = replace(selected, _services=replace(selected._services, close=close))
+            arguments = dict(
+                home=home,
+                authority_scope="app_home:test",
+                idempotency_key="owner-close",
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                content=b"retained content",
+                display_name="proof.txt",
+                media_type="text/plain",
+            )
+            with (
+                patch.object(selection, "select_core_storage", return_value=owned) as choose,
+                self.assertLogs(selection.__name__, level="WARNING") as logs,
+            ):
+                completed = import_artifact_from_local_http(**arguments)
+            self.assertEqual(completed.result_state, "completed")
+            choose.assert_called_once_with(home)
+            self.assertNotIn("private native", " ".join(logs.output))
+            duplicate = import_artifact_from_local_http(**arguments)
+            self.assertEqual(duplicate.result_state, "duplicate_completed")
+            self.assertEqual(duplicate.artifact_id, completed.artifact_id)
+
     def test_lost_graph_commit_acknowledgement_keeps_import_unknown_and_fenced(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             app_home = initialized_home(Path(directory))
@@ -41,27 +77,25 @@ class ArtifactImportTests(unittest.TestCase):
                 media_type="text/plain",
             )
 
-            class LostGraphAcknowledgement(SQLiteUnitOfWork):
-                @contextmanager
-                def transaction(self):
-                    before = self._connection.execute(
-                        "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
-                    ).fetchone()[0]
-                    with super().transaction() as scope:
-                        yield scope
-                    after = self._connection.execute(
-                        "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
-                    ).fetchone()[0]
-                    if after > before:
-                        raise TransactionCommitOutcomeUnknownError(
-                            "injected lost commit acknowledgement"
-                        )
+            original_transaction = SQLiteUnitOfWork.transaction
+
+            @contextmanager
+            def lost_graph_acknowledgement(unit):
+                before = unit._connection.execute(
+                    "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
+                ).fetchone()[0]
+                with original_transaction(unit) as scope:
+                    yield scope
+                after = unit._connection.execute(
+                    "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
+                ).fetchone()[0]
+                if after > before:
+                    raise TransactionCommitOutcomeUnknownError(
+                        "injected lost commit acknowledgement"
+                    )
 
             with (
-                patch(
-                    "branespace.data_layer.sqlite.agents.conversation_turns.composition.SQLiteUnitOfWork",
-                    LostGraphAcknowledgement,
-                ),
+                patch.object(SQLiteUnitOfWork, "transaction", lost_graph_acknowledgement),
                 self.assertRaises(ArtifactImportOutcomeUnknown),
             ):
                 import_artifact_from_local_http(**arguments)

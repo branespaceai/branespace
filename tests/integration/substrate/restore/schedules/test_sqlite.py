@@ -4,7 +4,7 @@ import os
 import unittest
 from contextlib import closing
 
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database

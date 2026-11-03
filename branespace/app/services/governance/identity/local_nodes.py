@@ -4,6 +4,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
+)
 from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialCustodyUnknown,
     NodeCredentialError,
@@ -43,7 +47,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.services.branes.local_nodes import LocalNodeBindingRegistry
 from branespace.kernel.services.branes.service import BraneRegistryService
 
-from .storage import origin_identity_session, select_origin_storage
+from .storage import capture_origin_storage, origin_identity_session, origin_storage_scope
 
 
 class LocalNodeBindingOutcomeUnknown(LocalNodeBindingError):
@@ -58,10 +62,12 @@ def _operator(command_origin):
 @contextmanager
 def _session(home, *, readonly=False, storage_provider=None, expected_history=None):
     try:
-        provider = select_origin_storage(home, storage_provider)
-        with origin_identity_session(
-            provider, readonly=readonly, expected_history=expected_history
-        ) as (session, identity, history, scope):
+        with (
+            origin_storage_scope(home, storage_provider) as provider,
+            origin_identity_session(
+                provider, readonly=readonly, expected_history=expected_history
+            ) as (session, identity, history, scope),
+        ):
             registry = LocalNodeBindingRegistry(
                 nodes=session.local_node_bindings,
                 contexts=session.managed_contexts,
@@ -178,6 +184,25 @@ def prepare_local_node_binding(
     storage_provider=None,
 ):
     _operator(command_origin)
+    if storage_provider is None:
+        provider, owned = capture_origin_storage(home)
+        try:
+            result = prepare_local_node_binding(
+                home=home,
+                context_id=context_id,
+                expected_context_revision=expected_context_revision,
+                command_origin=command_origin,
+                vault=vault,
+                storage_provider=provider,
+            )
+        except BaseException as error:
+            close_selected_storage(owned, error=error)
+            raise
+        try:
+            owned.close()
+        except Exception:
+            report_storage_cleanup_failure()
+        return result
     with _session(home, readonly=True, storage_provider=storage_provider) as (
         principal,
         contexts,
@@ -299,7 +324,29 @@ async def prove_local_node_binding(
     storage_provider=None,
 ):
     """Candidate IDs are selectors only; no supplied receipt can activate a node."""
+
     _operator(command_origin)
+    if storage_provider is None:
+        provider, owned = capture_origin_storage(home)
+        try:
+            result = await prove_local_node_binding(
+                home=home,
+                context_id=context_id,
+                expected_revision=expected_revision,
+                node_id=node_id,
+                node_revision=node_revision,
+                command_origin=command_origin,
+                vault=vault,
+                storage_provider=provider,
+            )
+        except BaseException as error:
+            close_selected_storage(owned, error=error)
+            raise
+        try:
+            owned.close()
+        except Exception:
+            report_storage_cleanup_failure()
+        return result
     with _session(home, readonly=True, storage_provider=storage_provider) as (
         principal,
         contexts,

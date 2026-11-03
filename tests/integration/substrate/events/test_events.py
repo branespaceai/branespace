@@ -240,7 +240,7 @@ class EventRepositoryTests(unittest.TestCase):
             with closing(connect_database(db_path)) as connection:
                 repository = SQLiteEventStore(connection)
                 repository.append(
-                    event_type="kernel.plugin.activation.failed",
+                    event_type="fixture.operation.failed",
                     actor_id="system",
                     source="test",
                     payload={"plugin_id": "ai.branespace.a"},
@@ -252,7 +252,7 @@ class EventRepositoryTests(unittest.TestCase):
                     payload={},
                 )
                 repository.append(
-                    event_type="kernel.plugin.activation.succeeded",
+                    event_type="fixture.operation.succeeded",
                     actor_id="system",
                     source="test",
                     payload={"plugin_id": "ai.branespace.b"},
@@ -261,16 +261,16 @@ class EventRepositoryTests(unittest.TestCase):
             events = read_events_by_type(
                 db_path,
                 event_types=(
-                    "kernel.plugin.activation.succeeded",
-                    "kernel.plugin.activation.failed",
+                    "fixture.operation.succeeded",
+                    "fixture.operation.failed",
                 ),
             )
 
         self.assertEqual(
             [event.event_type for event in events],
             [
-                "kernel.plugin.activation.failed",
-                "kernel.plugin.activation.succeeded",
+                "fixture.operation.failed",
+                "fixture.operation.succeeded",
             ],
         )
 
@@ -631,7 +631,7 @@ class EventRepositoryTests(unittest.TestCase):
             with closing(connection):
                 repository = SQLiteEventStore(connection)
                 repository.append(
-                    event_type="kernel.plugin.activation.failed",
+                    event_type="fixture.operation.failed",
                     actor_id="system",
                     source="test",
                     payload={"plugin_id": "ai.branespace.a"},
@@ -643,7 +643,7 @@ class EventRepositoryTests(unittest.TestCase):
                     payload={},
                 )
                 repository.append(
-                    event_type="kernel.plugin.activation.succeeded",
+                    event_type="fixture.operation.succeeded",
                     actor_id="system",
                     source="test",
                     payload={"plugin_id": "ai.branespace.b"},
@@ -652,16 +652,16 @@ class EventRepositoryTests(unittest.TestCase):
                 self.assertTrue(hasattr(repository, "list_events_by_type"))
                 events = repository.list_events_by_type(
                     event_types=(
-                        "kernel.plugin.activation.succeeded",
-                        "kernel.plugin.activation.failed",
+                        "fixture.operation.succeeded",
+                        "fixture.operation.failed",
                     ),
                 )
 
             self.assertEqual(
                 [event.event_type for event in events],
                 [
-                    "kernel.plugin.activation.failed",
-                    "kernel.plugin.activation.succeeded",
+                    "fixture.operation.failed",
+                    "fixture.operation.succeeded",
                 ],
             )
 

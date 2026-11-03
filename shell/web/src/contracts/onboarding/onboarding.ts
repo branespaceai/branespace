@@ -1,3 +1,4 @@
+import type { RuntimeSetupOperations } from "./runtimeSetup";
 import type { JsonValue } from "../plugins/pluginSettings";
 
 export interface OnboardingPluginStatus {
@@ -20,6 +21,8 @@ export interface OnboardingProviderStatus extends OnboardingPluginStatus {
   readonly embeddingProviderId: string | null;
   readonly connectionTypeId: string;
   readonly requiredSecretNames: readonly string[];
+  readonly connectionSettingsSchema: JsonValue;
+  readonly connectionSecretRequirements: Readonly<Record<string, { readonly displayName: string; readonly required: boolean }>>;
   readonly suggestedModelIds: readonly string[];
   readonly suggestedEmbeddingModelIds: readonly string[];
   readonly suggestedBaseUrl: string | null;
@@ -287,10 +290,17 @@ export interface NativeToolOption {
   readonly checkScopeDigest?: string | null;
 }
 
+export interface NativeToolOptionsPage {
+  readonly options: readonly NativeToolOption[];
+  readonly catalogDigest: string;
+  readonly nextCursor: string | null;
+}
+
 export type NativeToolCompatibilityState = "supported" | "not_confirmed" | "outcome_unknown" | "unavailable" | "access_denied";
 
 export interface OnboardingOperations {
-  listNativeToolOptions?(options?: { signal?: AbortSignal }): Promise<readonly NativeToolOption[]>;
+  readonly runtimeSetup?: RuntimeSetupOperations;
+  listNativeToolOptions?(options?: { signal?: AbortSignal; cursor?: string | null }): Promise<NativeToolOptionsPage>;
   checkNativeToolCompatibility?(input: Omit<NativeToolOption, "compatibility" | "checkScopeDigest"> & {
     readonly operationId: string;
     readonly expectedScopeDigest: string;

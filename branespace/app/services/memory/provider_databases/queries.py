@@ -10,7 +10,6 @@ from branespace.app.runtime.plugins.artifacts import (
 )
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
-    discover_source_plugins,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
@@ -52,6 +51,7 @@ from .binding_evidence import (
     _current_memory_profile_database_release_evidence,
     _current_source_contract_steward_manifest,
     _CurrentMemoryProviderDatabaseEvidence,
+    _memory_database_configuration_facts,
     _MemoryProfileDatabaseRelease,
     _require_current_memory_contract_package_and_reference,
     _retain_memory_profile_database_release,
@@ -131,6 +131,8 @@ def _prepare_memory_provider_database(
     provider_id: str,
     capability_name: str,
     operation_binding_digest: str,
+    storage_session=None,
+    _activation_observation=None,
 ) -> _PreparedMemoryProviderDatabase:
     """Resolve and seal one exact active Memory provider database binding."""
 
@@ -152,6 +154,8 @@ def _prepare_memory_provider_database(
             provider_id=provider_id,
             capability_name=capability_name,
             operation_binding_digest=operation_binding_digest,
+            storage_session=storage_session,
+            _activation_observation=_activation_observation,
         )
         prepared = _PreparedMemoryProviderDatabase(
             binding=binding,
@@ -168,6 +172,9 @@ def _prepare_memory_provider_database(
 
 def _revalidate_prepared_memory_provider_database(
     prepared: _PreparedMemoryProviderDatabase,
+    *,
+    storage_session=None,
+    _activation_observation=None,
 ) -> None:
     """Re-resolve every mutable identity and require the exact sealed binding."""
 
@@ -188,6 +195,8 @@ def _revalidate_prepared_memory_provider_database(
             provider_id=prepared.binding.provider_id,
             capability_name=prepared.binding.capability_name,
             operation_binding_digest=prepared.binding.operation_binding_digest,
+            storage_session=storage_session,
+            _activation_observation=_activation_observation,
         )
         if current != prepared.binding:
             raise ValueError
@@ -553,6 +562,8 @@ def _resolve_current_memory_provider_database_binding(
     provider_id: str,
     capability_name: str,
     operation_binding_digest: str,
+    storage_session=None,
+    _activation_observation=None,
 ) -> MemoryProviderDatabaseBinding:
     evidence = _resolve_current_memory_provider_database_evidence(
         app_home=app_home,
@@ -560,6 +571,8 @@ def _resolve_current_memory_provider_database_binding(
         mounted_runtime=mounted_runtime,
         provider_id=provider_id,
         capability_name=capability_name,
+        storage_session=storage_session,
+        _activation_observation=_activation_observation,
     )
     return seal_memory_provider_database_binding(
         provider_id=evidence.provider_id,
@@ -584,6 +597,8 @@ def _resolve_current_memory_provider_database_evidence(
     mounted_runtime: MountedPluginRuntime,
     provider_id: str,
     capability_name: str,
+    storage_session=None,
+    _activation_observation=None,
 ) -> _CurrentMemoryProviderDatabaseEvidence:
     """Resolve the one shared current identity used by both database seals."""
 
@@ -723,20 +738,17 @@ def _resolve_current_memory_provider_database_evidence(
     ):
         raise ValueError
 
-    publication = mounted_runtime.loading_result._publication_metadata
-    storage_provider = None if publication is None else publication.storage_provider
-    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
-        configuration_facts_for_home(app_home, storage_provider=storage_provider)
+    lifecycle_records, activation_statuses, discovery = _memory_database_configuration_facts(
+        app_home=app_home, plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime, runtime=runtime, provider=provider,
+        storage_session=storage_session, observation=_activation_observation,
     )
-    if lifecycle_error is not None or activation_error is not None:
-        raise ValueError
     lifecycle_matches = tuple(
         record for record in lifecycle_records if record.plugin_id == provider.provider_plugin_id
     )
     if len(lifecycle_matches) != 1:
         raise ValueError
 
-    discovery = discover_source_plugins(plugin_source_roots)
     activation_candidates = discover_activation_manifest_candidates(discovery)
     current_activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle_records,

@@ -1,7 +1,7 @@
 """Inert SQL Server record DDL compiled from admitted field declarations."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from branespace.data_layer.domain_record_fields.layout import RecordLayoutUnsupported
 from branespace.data_layer.domain_record_fields.preparation import build_schema_plan
@@ -13,6 +13,199 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 
 _COLLATION = "Latin1_General_100_BIN2_UTF8"
 _LENGTH_COLLATION = "Latin1_General_100_CI_AS_SC"
+GUARD_REVISION = "substrate/0031_record_guard_atomicity"
+
+GUARD_REVISION_FUNCTIONS = frozenset(
+    {
+        "core_json_number",
+        "core_json_equal",
+        "core_json_type",
+        "core_json_scalar",
+        "core_json_fragment",
+        "core_scoped_grant_coordinate",
+    }
+)
+
+# Exact physical roster immediately before and after revision 0031. Later
+# migrations may replace tables; they cannot change this historical preflight.
+GUARD_REVISION_TABLES = frozenset(
+    (
+        "agent_run_function_tool_preset_bindings",
+        "agent_run_model_only_composition_preset_default",
+        "agent_run_model_only_composition_presets",
+        "agent_run_sequential_composition_preset_default",
+        "agent_run_sequential_composition_presets",
+        "agent_run_sequential_computer_operation_approvals",
+        "agent_run_sequential_computer_operations",
+        "agent_run_sequential_delegations",
+        "agent_run_sequential_move_prefixes",
+        "agent_run_sequential_supervised_challenges",
+        "agent_tool_operation_approvals",
+        "agent_tool_remote_sources",
+        "branes",
+        "captured_artifact_versions",
+        "captured_file_objects",
+        "captured_model_profile_revisions",
+        "captured_routing_profile_revisions",
+        "captured_sequential_profile_revisions",
+        "captured_tool_binding_references",
+        "command_idempotency",
+        "computer_execution_operations",
+        "computer_execution_physical_resource_reservations",
+        "computer_supervised_authorities",
+        "computer_supervised_challenges",
+        "connection_defaults",
+        "connections",
+        "conversation_agent_session_content_deletions",
+        "conversation_agent_sessions",
+        "conversation_agent_turn_attachments",
+        "conversation_agent_turns",
+        "conversation_input_controls",
+        "conversation_pending_inputs",
+        "conversation_relevance_changes",
+        "conversation_relevance_messages",
+        "conversation_relevance_state",
+        "conversation_routing_attempts",
+        "core_history_deletion_exclusions",
+        "core_initialization_intent",
+        "core_schema_migrations",
+        "core_schema_current",
+        "core_storage_history_receipts",
+        "core_storage_identity",
+        "core_write_serialization",
+        "enrolled_node_credentials",
+        "enrolled_nodes",
+        "events",
+        "external_authorization_registration_selection_slots",
+        "external_authorization_registration_slots",
+        "feedback_assessments",
+        "feedback_command_receipts",
+        "jobs",
+        "local_identity_bindings",
+        "local_identity_fact_state",
+        "local_managed_contexts",
+        "local_node_bindings",
+        "local_shell_browser_bindings",
+        "managed_identity_bindings",
+        "managed_input_attachments",
+        "managed_input_commands",
+        "managed_input_text_blocks",
+        "managed_memberships",
+        "managed_migration_steps",
+        "managed_namespace_history",
+        "managed_pending_input_origins",
+        "memory_corpus_active",
+        "memory_corpus_forget_actions",
+        "memory_corpus_generations",
+        "memory_corpus_items",
+        "memory_corpus_observations",
+        "memory_corpus_rebuilds",
+        "memory_corpus_retentions",
+        "memory_corpus_revisions",
+        "memory_corpus_scopes",
+        "memory_corpus_tombstones",
+        "memory_corpus_vectors",
+        "memory_corpus_write_fences",
+        "memory_revectorization_job_authorizations",
+        "model_embedding_target_preset_default",
+        "model_embedding_target_presets",
+        "moves",
+        "native_stat_metrics",
+        "native_stat_observations",
+        "native_stat_values",
+        "notification_attention",
+        "notification_projection",
+        "notifications",
+        "oauth_ceremony_approvals",
+        "oauth_ceremony_custody",
+        "oauth_ceremony_disconnects",
+        "oauth_ceremony_effects",
+        "oauth_ceremony_heads",
+        "oauth_ceremony_operations",
+        "oauth_ceremony_projection_state",
+        "oauth_ceremony_quarantines",
+        "oauth_ceremony_validations",
+        "oauth_recipient_rejections",
+        "oauth_resource_use_bindings",
+        "oauth_resource_use_current",
+        "oauth_resource_use_global",
+        "oauth_resource_use_projection_state",
+        "operational_failure_observations",
+        "operational_failure_projection",
+        "operational_failure_requests",
+        "operational_failures",
+        "origin_attempt_custody",
+        "permission_grants",
+        "personal_command_attachments",
+        "personal_command_kinds",
+        "personal_command_response_operators",
+        "personal_command_run_defaults",
+        "personal_command_text_blocks",
+        "personal_execution_controls",
+        "personal_execution_read_arguments",
+        "personal_execution_read_bindings",
+        "personal_execution_read_requests",
+        "personal_execution_response_operators",
+        "personal_ordinary_commands",
+        "personal_router_commands",
+        "personal_steering_commands",
+        "personal_tool_commands",
+        "plugin_domain_record_corpus_events",
+        "plugin_domain_record_corpus_revision",
+        "plugin_domain_record_current",
+        "plugin_lifecycle",
+        "plugin_record_field_layouts",
+        "plugin_record_field_objects",
+        "plugin_record_preparation_layouts",
+        "plugin_record_schema_preparations",
+        "plugin_registry_source_trusted_keys",
+        "plugin_registry_sources",
+        "prior_attempt_authorities",
+        "private_conversation_deletions",
+        "relation_participants",
+        "relations",
+        "relevance_host_projection_abandonments",
+        "relevance_host_projection_coordination",
+        "relevance_message_lexical_terms",
+        "relevance_message_vectors",
+        "relevance_projection_generations",
+        "relevance_projection_operation_journal",
+        "relevance_projection_retirements",
+        "relevance_query_operations",
+        "relevance_record_lexical_terms",
+        "relevance_record_vectors",
+        "relevance_vector_facets",
+        "relevance_vector_generation_facets",
+        "relevance_vector_generations",
+        "relevance_vector_message_versions",
+        "relevance_vector_record_versions",
+        "relevance_vector_spaces",
+        "resource_ownerships",
+        "routing_profile_candidates",
+        "routing_profile_fallbacks",
+        "routing_profile_global",
+        "routing_profile_heads",
+        "routing_profile_projection_state",
+        "routing_profiles",
+        "runs",
+        "scheduled_conversation_refs",
+        "scheduled_definition_metadata",
+        "scheduled_occurrences",
+        "scheduled_task_definitions",
+        "scheduled_tasks",
+        "scheduled_turn_refs",
+        "scoped_grant_fact_state",
+        "scoped_grant_invalid_state",
+        "scoped_permission_grants",
+        "settings",
+        "settings_fact_state",
+        "sqlserver_storage_changes",
+        "structured_content_objects",
+        "structured_content_references",
+    )
+)
+_GUARD_HEADER = " AS BEGIN SET XACT_ABORT ON; SET NOCOUNT ON; "
+_LEGACY_GUARD_HEADER = " AS BEGIN SET XACT_ABORT OFF; SET NOCOUNT ON; "
 
 
 def identifier(value):
@@ -174,8 +367,8 @@ def _deny_rows(predicate, message):
 def _guard(table, checks):
     name = table + "_g"
     body = (
-        " AS BEGIN SET XACT_ABORT OFF; SET NOCOUNT ON; "
-        "IF EXISTS (SELECT 1 FROM deleted) THROW 50071,'Native record versions are immutable',1; "
+        _GUARD_HEADER
+        + "IF EXISTS (SELECT 1 FROM deleted) THROW 50071,'Native record versions are immutable',1; "
         "IF NOT EXISTS (SELECT 1 FROM inserted) RETURN; "
         + checks
         + "UPDATE [__core__].[sqlserver_storage_changes] SET revision=revision+1 WHERE singleton=1; "
@@ -303,8 +496,9 @@ def record_schema_objects(layout, *, declarations):
                     built.column(field.presence_column, "TINYINT", required=True)
                     built.constraint("C", check=identifier(field.presence_column) + " IN (0,1)")
                 if field.child is None:
-                    reference = table is layout.root and any(
-                        ref.column == field.column for ref in layout.references
+                    reference = any(
+                        ref.table == table.name and ref.column == field.column
+                        for ref in layout.references
                     )
                     _scalar(built, field, reference=reference)
         objects.extend((built.finish(), _guard(table.name, checks)))
@@ -313,3 +507,40 @@ def record_schema_objects(layout, *, declarations):
 
 def schema_plan(request):
     return build_schema_plan(request, record_schema_objects)
+
+
+def historical_guard_objects(objects):
+    """Original compiler facts remain immutable after physical guard revision 1.
+
+    These objects are receipt identities only. Maintenance never executes their
+    predecessor SQL; existing settled tables retain their rows and names.
+    """
+    return tuple(
+        replace(obj, sql=obj.sql.replace(_GUARD_HEADER, _LEGACY_GUARD_HEADER, 1))
+        if obj.kind == "trigger"
+        else obj
+        for obj in objects
+    )
+
+
+def historical_guard_definition(program):
+    """Recognize exactly the current generated guard, never arbitrary SQL edits."""
+    from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+
+    definition = program["definition"]
+    prefix = (
+        "CREATE TRIGGER "
+        + qualified(program["name"])
+        + " ON "
+        + qualified(program["table_name"])
+        + " AFTER INSERT,UPDATE,DELETE"
+        + _GUARD_HEADER
+    )
+    if (
+        type(definition) is not str
+        or not definition.startswith(prefix)
+        or definition.count(_GUARD_HEADER) != 1
+        or _LEGACY_GUARD_HEADER in definition
+    ):
+        raise RecordSchemaUnavailable("Native record guard revision is unavailable.")
+    return definition.replace(_GUARD_HEADER, _LEGACY_GUARD_HEADER, 1)

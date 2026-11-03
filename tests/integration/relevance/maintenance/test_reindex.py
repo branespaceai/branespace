@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.relevance_federation.composition import (
     AppRelevanceFederationEndpoint,
 )
@@ -19,7 +20,7 @@ from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceEmbeddingPermissionNeeded,
     RelevanceReindexConflict,
 )
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
@@ -43,7 +44,7 @@ class ReindexTests(unittest.TestCase):
 
         cls.temp = tempfile.TemporaryDirectory()
         cls.baseline_home = Path(cls.temp.name) / "baseline"
-        initialize_database(cls.baseline_home)
+        initialize_selected_core(cls.baseline_home)
         cls.baseline = connect_database(database_path(cls.baseline_home))
 
     @classmethod

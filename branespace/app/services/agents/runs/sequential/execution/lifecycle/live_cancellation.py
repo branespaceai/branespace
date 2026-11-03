@@ -386,8 +386,17 @@ class _SequentialAgentRunLiveCancellationControl:
         begin_dispatched = False
         try:
             with _live_cancellation_session(self._currentness) as storage:
-                delegations = storage.sequential_delegations
-                latest = delegations.get(self._delegation.delegation_id)
+                from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+                    RunStorage,
+                )
+
+                if type(storage) is RunStorage:
+                    with storage.read("cancellation.inspect") as storage_phase:
+                        latest = storage_phase.session.sequential_delegations.get(
+                            self._delegation.delegation_id
+                        )
+                else:
+                    latest = storage.sequential_delegations.get(self._delegation.delegation_id)
                 if (
                     type(latest) is not SequentialRunDelegation
                     or latest.scope != self._delegation.scope
@@ -467,18 +476,20 @@ def _live_cancellation_session(currentness):
     from branespace.app.services.agents.runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
     )
+    from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 
     if type(currentness) is SequentialAgentExecutionCurrentnessCustody:
         provider, history = currentness._storage_provider, currentness._history
     elif type(currentness) is FunctionToolRunCurrentness:
-        provider = currentness._computer._run_resource._storage_provider
+        provider = currentness._selected.storage.provider
         history = currentness._selected.history
     else:
         raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
-    with provider.session() as storage:
-        with storage.read_snapshot():
-            storage.history.require_current(history)
+    storage = RunStorage(provider, history)
+    try:
         yield storage
+    finally:
+        storage.close()
 
 
 class _FunctionToolLiveCancellationCurrentness:
@@ -496,6 +507,9 @@ class _FunctionToolLiveCancellationCurrentness:
         from branespace.app.services.agents.runs.function_tools.execution.host_session import (
             FunctionToolWorkerHostSession,
         )
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
         )
@@ -504,7 +518,10 @@ class _FunctionToolLiveCancellationCurrentness:
             (type(source) is not FunctionToolRunCurrentness)
             or (type(host) is not FunctionToolWorkerHostSession)
             or (host._currentness is not source)
+            or (type(storage) is not RunStorage)
             or (storage is source._selected.storage)
+            or (storage.provider is not source._selected.storage.provider)
+            or (storage.history != source._selected.history)
         ):
             raise FunctionToolSessionUnavailable("function_tool_cancellation_affinity_invalid")
         self._source = source
@@ -520,7 +537,6 @@ class _FunctionToolLiveCancellationCurrentness:
             computer=source._computer,
             remote_context=source._selected._remote_context,
         )
-        self._transactions = storage
 
     def _attempt_is_live(self):
         state = self._host._execution_state()
@@ -534,7 +550,9 @@ class _FunctionToolLiveCancellationCurrentness:
                 and not state.handoff_claimed
             )
 
-    def inspect_lifecycle_currentness(self, *, phase, job, run, delegation, transaction_scope=None):
+    def inspect_lifecycle_currentness(
+        self, *, phase, job, run, delegation, storage_phase, transaction_scope=None
+    ):
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolSessionUnavailable,
             _FunctionToolCurrentnessReadUnavailable,
@@ -551,17 +569,20 @@ class _FunctionToolLiveCancellationCurrentness:
         # metadata-only handoff. This never reopens callback authority.
         operation = None
         try:
-            durable = self._selected.lifecycle(
+            durable, rows = self._selected.lifecycle(
                 source,
                 phase=phase,
                 scope=transaction_scope,
                 job=job,
                 run=run,
                 delegation=delegation,
+                storage_phase=storage_phase,
             )
             if durable is not SEQUENTIAL_EXECUTION_CURRENT:
                 return durable
-            turn = source._require_turn_current(allow_cancellation=True, persistence=self._selected)
+            turn = source._require_turn_current(
+                phase=storage_phase, allow_cancellation=True, persistence=self._selected, rows=rows,
+            )
             if turn is None or turn.state is not AgentSessionTurnState.CANCELLATION_REQUESTED:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             operation = source._profile.mounted_runtime.open_operation_scope()
@@ -571,9 +592,10 @@ class _FunctionToolLiveCancellationCurrentness:
                     (),
                     cancellation=True,
                     persistence=self._selected,
+                    phase=storage_phase,
                 )
             )
-            self._selected.require(transaction_scope)
+            self._selected.require(storage_phase, transaction_scope)
             return SEQUENTIAL_EXECUTION_CURRENT
         except _FunctionToolCurrentnessReadUnavailable:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
@@ -615,6 +637,7 @@ def _compose_sequential_agent_run_cancellation(
     *,
     currentness: SequentialAgentExecutionCurrentnessCustody | FunctionToolRunCurrentness,
     storage,
+    terminalizer=None,
 ) -> SequentialAgentRunCancellationCoordinator:
     """Compose revocation and (only for the Run owner) terminal publication."""
 
@@ -636,18 +659,39 @@ def _compose_sequential_agent_run_cancellation(
     if selected is not None:
         if storage is not selected.storage:
             raise TypeError("cancellation storage owner changed.")
-        storage = selected.storage
+        return SequentialAgentRunCancellationCoordinator(
+            storage=storage,
+            fence_for_phase=lambda phase: SequentialAgentRunCancellationIntegrityFence(
+                transactions=phase.session.transactions,
+                currentness=currentness,
+                approvals=phase.session.sequential_computer_approvals,
+                storage_phase=phase,
+            ),
+            terminalizer=terminalizer,
+        )
+    from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+
+    if type(storage) is RunStorage:
+        if (
+            storage.provider is not currentness._storage_provider
+            or storage.history != currentness._history
+        ):
+            raise TypeError("cancellation storage selection changed.")
+        return SequentialAgentRunCancellationCoordinator(
+            storage=storage,
+            fence_for_phase=lambda phase: SequentialAgentRunCancellationIntegrityFence(
+                transactions=phase.session.transactions,
+                currentness=currentness,
+                approvals=phase.session.sequential_computer_approvals,
+                storage_phase=phase,
+            ),
+            terminalizer=terminalizer,
+        )
+    if terminalizer is not None:
+        raise TypeError("legacy cancellation owns its terminal composition.")
     transactions = storage
-    if selected is not None:
-        if currentness._transactions is not storage:
-            raise TypeError("function-tool cancellation requires its exact owner session.")
-        snapshot = selected.snapshot
-        with snapshot():
-            pass
-    else:
-        snapshot = storage.read_snapshot
-        with snapshot():
-            storage.history.require_current(currentness._history)
+    with storage.read_snapshot():
+        storage.history.require_current(currentness._history)
     runtime_store, events, relations = storage.runtime, storage.events, storage.relations
     delegations, approvals, operations = (
         storage.sequential_delegations,

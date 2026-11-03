@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import closing
 from dataclasses import dataclass, replace
@@ -59,10 +60,13 @@ class FixtureProvider:
 
 
 class MemoryDatabaseFacetFixture:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, storage_provider=None) -> None:
         self.root = root
+        self.storage_provider = storage_provider
+        self._mounted = []
         self.app_home = ensure_home(root / ".branespace")
-        initialize_selected_core(self.app_home)
+        if storage_provider is None:
+            initialize_selected_core(self.app_home)
         self.plugin_root = root / "plugins"
         self.plugin_root.mkdir()
         self.source_roots = (self.plugin_root,)
@@ -99,10 +103,23 @@ class MemoryDatabaseFacetFixture:
         )
 
     def mount(self):
-        return load_and_mount_plugin_runtime(
+        mounted = load_and_mount_plugin_runtime(
             home=self.app_home,
             plugin_source_roots=self.source_roots,
+            storage_provider=self.storage_provider,
         )
+        self._mounted.append(mounted)
+        return mounted
+
+    def close(self):
+        while self._mounted:
+            asyncio.run(self._mounted.pop().stop())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
     def prepare(self, mounted: Any, provider: FixtureProvider):
         return _prepare_memory_provider_database(
@@ -117,17 +134,20 @@ class MemoryDatabaseFacetFixture:
     def _install_enable_activate(self, plugin_id: str) -> None:
         install_plugin(
             home=self.app_home,
+            storage_provider=self.storage_provider,
             plugin_id=plugin_id,
             plugin_source_roots=self.source_roots,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         enable_plugin(
             home=self.app_home,
+            storage_provider=self.storage_provider,
             plugin_id=plugin_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         result = activate_plugin(
             home=self.app_home,
+            storage_provider=self.storage_provider,
             plugin_id=plugin_id,
             plugin_source_roots=self.source_roots,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,

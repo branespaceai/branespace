@@ -6,11 +6,16 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
+)
 from branespace.app.services.agents.runs.core.lifecycle import AgentRunLifecycle
 from branespace.app.services.governance.identity.contexts import read_active_context
 from branespace.app.services.governance.identity.storage import (
+    capture_origin_storage,
     origin_identity_session,
-    select_origin_storage,
+    origin_storage_scope,
 )
 from branespace.app.services.governance.managed_access.node_credentials import (
     node_bearer_for_target,
@@ -52,11 +57,13 @@ class LocalOriginCustodyUnavailable(RuntimeError):
 
 @contextmanager
 def _session(home, *, storage_provider=None, expected_history=None, admission=None, readonly=False):
-    provider = select_origin_storage(home, storage_provider)
     try:
-        with origin_identity_session(
-            provider, readonly=readonly, expected_history=expected_history
-        ) as (session, identity, _history, scope):
+        with (
+            origin_storage_scope(home, storage_provider) as provider,
+            origin_identity_session(
+                provider, readonly=readonly, expected_history=expected_history
+            ) as (session, identity, _history, scope),
+        ):
             if admission is not None:
                 admission(identity.principal_id, session, scope)
             registry = OriginAttemptCustodyRegistry(
@@ -76,7 +83,9 @@ def _session(home, *, storage_provider=None, expected_history=None, admission=No
 
 
 def _capture_storage(home, storage_provider=None):
-    provider = select_origin_storage(home, storage_provider)
+    if storage_provider is None:
+        raise ConversationStorageError("Origin execution requires its owning selected storage.")
+    provider = storage_provider
     with origin_identity_session(provider, readonly=True) as (_session, _identity, history, _scope):
         pass
     return provider, history
@@ -103,32 +112,50 @@ class LocalOriginAttempt:
         evidence_credential,
         storage_provider=None,
     ):
-        provider, history = _capture_storage(home, storage_provider)
-        confirmed = True
-        for prepared in (node_credential, evidence_credential):
-            try:
-                node_bearer_for_target(
-                    vault=vault, prepared=prepared, target=prepared.registration.target
-                )
-            except Exception:
-                confirmed = False
-        self._record_new(
-            home=home,
-            preparation=preparation,
-            vault_confirmed=confirmed,
-            storage_provider=provider,
-            expected_history=history,
-            admission=None,
-        )
-        if not confirmed:
-            raise LocalOriginCustodyUnavailable(
-                "Origin vault custody is unconfirmed; retained references require inspection."
+        provider, self._owned_storage = capture_origin_storage(home, storage_provider)
+        try:
+            provider, history = _capture_storage(home, provider)
+            confirmed = True
+            for prepared in (node_credential, evidence_credential):
+                try:
+                    node_bearer_for_target(
+                        vault=vault, prepared=prepared, target=prepared.registration.target
+                    )
+                except Exception:
+                    confirmed = False
+            self._record_new(
+                home=home,
+                preparation=preparation,
+                vault_confirmed=confirmed,
+                storage_provider=provider,
+                expected_history=history,
+                admission=None,
             )
+            if not confirmed:
+                raise LocalOriginCustodyUnavailable(
+                    "Origin vault custody is unconfirmed; retained references require inspection."
+                )
+        except BaseException as error:
+            if self._owned_storage is not None:
+                close_selected_storage(self._owned_storage, error=error)
+            raise
+
+    def close(self):
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+            self._owned_storage = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        close_selected_storage(self, error=error)
 
     @classmethod
     def _before_vault(cls, *, home, preparation, storage_provider, expected_history, admission):
         """Only the trusted send preparation callback creates this live object."""
         value = cls.__new__(cls)
+        value._owned_storage = None
         value._record_new(
             home=home,
             preparation=preparation,
@@ -306,6 +333,38 @@ def invoke_custodied_managed_turn(
     This keeps personal context/credential custody locally while all canonical
     conversations, turns and execution ledgers remain at the selected service.
     """
+
+    if storage_provider is None:
+        provider, owned = capture_origin_storage(home)
+        try:
+            result = invoke_custodied_managed_turn(
+                home=home,
+                context=context,
+                vault=vault,
+                node_credential=node_credential,
+                evidence_credential=evidence_credential,
+                node_id=node_id,
+                node_revision=node_revision,
+                mounted_runtime=mounted_runtime,
+                plugin_source_roots=plugin_source_roots,
+                conversation_id=conversation_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                text_blocks=text_blocks,
+                idempotency_key=idempotency_key,
+                attachments=attachments,
+                attachment_egress_confirmed=attachment_egress_confirmed,
+                attachment_recipient_digest=attachment_recipient_digest,
+                storage_provider=provider,
+            )
+        except BaseException as error:
+            close_selected_storage(owned, error=error)
+            raise
+        try:
+            owned.close()
+        except Exception:
+            report_storage_cleanup_failure()
+        return result
 
     provider, history = _capture_storage(home, storage_provider)
 

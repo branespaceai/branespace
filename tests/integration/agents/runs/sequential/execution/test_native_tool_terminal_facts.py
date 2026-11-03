@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -72,9 +74,12 @@ _NOW = "2026-08-01T12:00:00Z"
 
 class SequentialNativeToolTerminalFactTests(unittest.TestCase):
     def test_sqlite_projection_accepts_only_exact_native_terminal_shapes(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            app_home = _initialized_home(Path(temporary))
+            selected = resources.enter_context(select_core_storage(app_home))
             initialized = _initialize(
-                _initialized_home(Path(temporary)),
+                app_home,
+                storage_provider=selected.conversation_storage(),
                 binding=_tool_binding(),
             )
             assert initialized.custody is not None

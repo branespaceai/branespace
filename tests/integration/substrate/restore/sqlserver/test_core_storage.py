@@ -9,7 +9,10 @@ from unittest.mock import patch
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from tests.integration.substrate.restore.native.fixture import HistorySessionContract
+from tests.integration.conversations.test_private_conversation_storage import (
+    ResourceOwnershipEvidenceContract,
+)
+from tests.integration.substrate.restore.contracts.sessions import HistorySessionContract
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
@@ -106,6 +109,145 @@ class SQLServerNativeRecoveryTests(SQLServerRestoreFixture):
             session.transaction(),
         ):
             self.fail("read-only session acquired a writer")
+
+    def test_privilege_inventory_is_one_set_and_rechecks_changed_authority(self):
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import execute
+        from branespace.data_layer.sqlserver.runtime import privileges
+
+        with self.provider().session() as session:
+            connection = session._connection
+            records = []
+            native_rows = privileges.rows
+
+            def capture(*args, **kwargs):
+                result = native_rows(*args, **kwargs)
+                records.extend(result)
+                return result
+
+            with patch.object(privileges, "rows", side_effect=capture) as reads:
+                observed = privileges._privilege_inventory(connection)
+            self.assertEqual(reads.call_count, 1)
+            object_rows = [
+                (item["name"], item["value"], item["detail"])
+                for item in records
+                if item["record_kind"] == "object"
+            ]
+            self.assertEqual(len(object_rows), len(set(object_rows)))
+            self.assertEqual(
+                len(object_rows),
+                len(observed["objects"]),
+            )
+            # Compare with the former per-object native function, including
+            # effective rights inherited from the schema and column grants.
+            expected = {
+                (item["name"], item["type"]): {
+                    permission["permission_name"]
+                    for permission in privileges.rows(
+                        connection,
+                        "SELECT permission_name FROM sys.fn_my_permissions(%(name)s,'OBJECT')",
+                        {"name": "dbo." + item["name"]},
+                    )
+                }
+                for item in privileges.rows(
+                    connection,
+                    "SELECT name,RTRIM(type) AS type FROM sys.objects WHERE "
+                    "schema_id=SCHEMA_ID() AND is_ms_shipped=0 "
+                    "AND type IN ('U','V','P','FN','IF','TF')",
+                )
+            }
+            self.assertGreater(len(expected), 100)
+            self.assertEqual(observed["objects"], expected)
+            self.assertLess(len(records), 1500)
+            self.assertEqual(observed, privileges._privilege_inventory(connection, native=True))
+            self.assertEqual(
+                observed["identity"],
+                {
+                    "db": self.runtime.database,
+                    "principal": self.runtime.user,
+                    "namespace": "dbo",
+                    "login": self.runtime.user,
+                    "owns_database": 0,
+                    "trustworthy": 0,
+                    "chaining": 0,
+                },
+            )
+            for kind, name in (("SERVER", None), ("DATABASE", None), ("SCHEMA", "dbo")):
+                expected_permissions = {
+                    item["permission_name"]
+                    for item in privileges.rows(
+                        connection,
+                        "SELECT permission_name FROM sys.fn_my_permissions(%(name)s,%(kind)s)",
+                        {"name": name, "kind": kind},
+                    )
+                }
+                self.assertEqual(observed["permissions"][kind], expected_permissions)
+            for kind in ("databases", "roles", "foreign_objects"):
+                self.assertEqual(observed[kind], [])
+            privileges.require_runtime_privileges(connection, self.runtime)
+            account = "[" + self.runtime.user + "]"
+            with open_connection(self.operator) as operator:
+                for grant, revoke, message in (
+                    (
+                        "GRANT ALTER ON OBJECT::dbo.events TO " + account,
+                        "REVOKE ALTER ON OBJECT::dbo.events FROM " + account,
+                        "object authority",
+                    ),
+                    (
+                        "GRANT UPDATE ON OBJECT::dbo.core_schema_current(singleton) TO " + account,
+                        "REVOKE UPDATE ON OBJECT::dbo.core_schema_current(singleton) FROM "
+                        + account,
+                        "object authority",
+                    ),
+                    (
+                        "GRANT ALTER ON SCHEMA::dbo TO " + account,
+                        "REVOKE ALTER ON SCHEMA::dbo FROM " + account,
+                        "schema mutation authority",
+                    ),
+                    (
+                        "ALTER ROLE db_datawriter ADD MEMBER " + account,
+                        "ALTER ROLE db_datawriter DROP MEMBER " + account,
+                        "database maintenance authority",
+                    ),
+                ):
+                    execute(operator, grant)
+                    try:
+                        with self.assertRaisesRegex(CoreStorageUnavailable, message):
+                            privileges.require_runtime_privileges(connection, self.runtime)
+                    finally:
+                        execute(operator, revoke)
+                    privileges.require_runtime_privileges(connection, self.runtime)
+                # Native evaluation remains the oracle for cases outside the
+                # direct positive-grant profile, including column exceptions.
+                for apply, undo in (
+                    (
+                        "GRANT UPDATE ON OBJECT::dbo.core_schema_current(singleton) TO public",
+                        "REVOKE UPDATE ON OBJECT::dbo.core_schema_current(singleton) FROM public",
+                    ),
+                    (
+                        "DENY UPDATE ON OBJECT::dbo.core_schema_current TO " + account,
+                        "REVOKE UPDATE ON OBJECT::dbo.core_schema_current FROM " + account,
+                    ),
+                    (
+                        "REVOKE SELECT ON OBJECT::dbo.events(id) FROM " + account,
+                        "GRANT SELECT ON OBJECT::dbo.events TO " + account,
+                    ),
+                ):
+                    execute(operator, apply)
+                    try:
+                        self.assertEqual(
+                            privileges._privilege_inventory(connection),
+                            privileges._privilege_inventory(connection, native=True),
+                        )
+                    finally:
+                        execute(operator, undo)
+                execute(operator, "CREATE VIEW unexpected_permission_view AS SELECT 1 AS value")
+                try:
+                    with self.assertRaisesRegex(CoreStorageUnavailable, "inventory"):
+                        privileges.require_runtime_privileges(connection, self.runtime)
+                finally:
+                    execute(operator, "DROP VIEW unexpected_permission_view")
+                privileges.require_runtime_privileges(connection, self.runtime)
 
     def test_corrupt_archive_fails_before_replacement_and_correct_archive_is_held_once(self):
         from branespace.data_layer.sqlserver.runtime.archive import export_core, prepare_replacement
@@ -355,3 +497,439 @@ class SQLServerRecoveryCatalogTests(unittest.TestCase):
                         self.assertRaises(CoreStorageUnavailable),
                     ):
                         native.forward_recovery_catalog(declaration.migration_digest)
+
+
+class SQLServerResourceOwnershipTests(ResourceOwnershipEvidenceContract, SQLServerRestoreFixture):
+    pass
+
+
+class SQLServerConnectionOwnershipTests(SQLServerRestoreFixture):
+    def test_warm_profiles_reset_escape_discard_and_shutdown(self):
+        """One disposable native fixture exercises the ordinary owner lifetime."""
+        from branespace.data_layer.sqlserver.database.statements import execute, row
+
+        provider, connections = self.provider(), self.native.connections
+        self.assertEqual(connections.state().owned, 0)
+        reader = provider.preparation_reader()
+        self.addCleanup(reader.close)
+        handles = []
+        for _ in range(2):
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                handles.append(session._connection.native_for_validation())
+                self.assertEqual(reader.observe_current().history.identity, self.identity)
+                self.assertEqual(connections.state().active, 1)
+                self.assertEqual(
+                    row(session._connection, "SELECT @@LOCK_TIMEOUT AS value")["value"], 5000
+                )
+                execute(session._connection, "SET LOCK_TIMEOUT 17")
+                old_history = session.history
+                old_cursor_factory = session._connection.cursor
+            with provider.session() as session, session.transaction():
+                self.assertGreaterEqual(session.events.head_sequence(), 0)
+            self.assertEqual(connections.state().owned, 3)
+            self.assertEqual(connections.state().active, 0)
+        self.assertIs(handles[0], handles[1])
+
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                row(session._connection, "SELECT @@LOCK_TIMEOUT AS value")["value"], 5000
+            )
+            with self.assertRaises(TransactionScopeError):
+                old_history.current()
+            with self.assertRaises(TransactionScopeError):
+                old_cursor_factory()
+
+        # An explicit raw cursor can set state outside the fixed adapter profile.
+        # That lease is discarded; no general undocumented reset is assumed.
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            escaped = session._connection.native_for_validation()
+            cursor = session._connection.cursor()
+            cursor.execute(
+                "EXEC sys.sp_set_session_context @key=N'fixture_pool_state',@value=N'private'"
+            )
+            cursor.close()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNot(session._connection.native_for_validation(), escaped)
+            self.assertEqual(
+                row(
+                    session._connection,
+                    "SELECT CASE WHEN SESSION_CONTEXT(N'fixture_pool_state') IS NULL "
+                    "THEN 1 ELSE 0 END AS missing",
+                )["missing"],
+                1,
+            )
+            with self.assertRaises(TransactionScopeError):
+                cursor.execute("SELECT 1")
+
+        # A swallowed transaction-identity failure still poisons the transport.
+        with provider.session(readonly=True) as session:
+            retired = session._connection.native_for_validation()
+            with self.assertRaises(TransactionScopeError), session.read_snapshot():
+                execute(session._connection, "COMMIT TRANSACTION")
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNot(session._connection.native_for_validation(), retired)
+            self.assertEqual(session.history.current().identity, self.identity)
+
+        reader.close()
+        self.assertEqual(connections.state().active, 0)
+        connections.close()
+        self.assertTrue(connections.state().closed)
+        self.assertEqual(connections.state().owned, 0)
+        with self.assertRaises(CoreStorageUnavailable), provider.session(readonly=True):
+            self.fail("Closed selected owner admitted native work")
+
+
+class SQLServerMessageCardinalityTests(SQLServerRestoreFixture):
+    def test_native_projection_covers_runtime_writers_and_atomic_rollback(self):
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from tests.integration.relevance.performance.message_cardinality import (
+            verify_native_projection,
+        )
+
+        result = verify_native_projection(
+            self,
+            dialect="sqlserver",
+            runtime=lambda: open_connection(self.runtime),
+            operator=lambda: open_connection(self.operator),
+        )
+        self.assertEqual(result["projection"], "verified")
+
+    def test_old_snapshot_and_independent_writers_preserve_exact_cardinality(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import execute, row, rows
+        from tests.integration.relevance.performance.message_cardinality import (
+            verify_native_projection,
+        )
+
+        verify_native_projection(
+            self,
+            dialect="sqlserver",
+            runtime=lambda: open_connection(self.runtime),
+            operator=lambda: open_connection(self.operator),
+        )
+        statement = "SELECT eligible_count,projection_revision FROM conversation_relevance_state"
+        with open_connection(self.runtime) as old_snapshot:
+            execute(old_snapshot, "SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
+            execute(old_snapshot, "BEGIN TRANSACTION")
+            before = row(old_snapshot, statement)
+            messages = rows(
+                old_snapshot,
+                "SELECT message_id FROM conversation_relevance_messages ORDER BY message_id",
+            )
+            self.assertEqual(len(messages), 3)
+            with open_connection(self.runtime) as writer:
+                execute(
+                    writer,
+                    "UPDATE conversation_relevance_messages SET eligible=0 WHERE message_id=%(1)s",
+                    (messages[0]["message_id"],),
+                )
+            self.assertEqual(row(old_snapshot, statement), before)
+            execute(old_snapshot, "ROLLBACK TRANSACTION")
+        with open_connection(self.runtime) as fresh:
+            current = row(fresh, statement)
+            self.assertEqual(current["eligible_count"], before["eligible_count"] - 1)
+            self.assertEqual(current["projection_revision"], before["projection_revision"] + 1)
+        start = Barrier(2)
+
+        def mutate(message):
+            with open_connection(self.runtime) as connection:
+                start.wait(timeout=10)
+                return execute(
+                    connection,
+                    "UPDATE conversation_relevance_messages SET eligible=0 WHERE message_id=%(1)s",
+                    (message["message_id"],),
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as writers:
+            self.assertEqual(list(writers.map(mutate, messages[1:])), [1, 1])
+        with open_connection(self.runtime) as final:
+            observed = row(final, statement)
+            self.assertEqual(observed["eligible_count"], 0)
+            self.assertEqual(observed["projection_revision"], current["projection_revision"] + 2)
+            self.assertEqual(
+                row(
+                    final,
+                    "SELECT COUNT_BIG(*) AS n FROM conversation_relevance_messages WHERE eligible=1",
+                ),
+                {"n": 0},
+            )
+
+
+class SQLServerMessageCardinalityBackfillTests(SQLServerRestoreFixture):
+    def setUp(self):
+        # This case reconstructs the real prior schema on its own blank target.
+        pass
+
+    def test_forward_fact_heads_backfill_existing_grant_history_and_settings(self):
+        import json
+        from uuid import uuid4
+
+        from branespace.data_layer.sqlserver.database import connection as connections
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.migrations import (
+            load_migrations,
+            run_forward_migrations,
+        )
+        from branespace.data_layer.sqlserver.database.schema import _claim, _initialization_lock
+        from branespace.data_layer.sqlserver.database.statements import execute, row
+        from branespace.data_layer.sqlserver.substrate.settings import _key
+        from tests.support.substrate.sqlserver import initialize_fixture
+
+        native = initialize_fixture(self, initialize=False)
+        previous = tuple(item for item in load_migrations() if item.version < "0028.")
+        derived = {
+            "local_identity_fact_state",
+            "scoped_grant_fact_state",
+            "scoped_grant_invalid_state",
+            "settings_fact_state",
+        }
+        selector = {
+            "caller_plugin_id": "fixture." + "ż𝄞" * 5000,
+            "capability_name": "fixture.effect",
+            "risk_class": "low",
+            "authority_scope_schema_id": "fixture.scope.v1",
+            "authority_scope_digest": "sha256:" + "a" * 64,
+        }
+        coordinate = ("fixture", "backfill", "value")
+        with (
+            open_connection(native.owner, namespace_required=False) as connection,
+            _initialization_lock(connection, native.owner.namespace) as custody,
+        ):
+            _claim(connection, native.identity, previous)
+            with patch.object(
+                connections, "_SUBSTRATE_TABLES", connections._SUBSTRATE_TABLES - derived
+            ):
+                run_forward_migrations(
+                    connection, require_custody=custody.require_held, migrations=previous
+                )
+            execute(
+                connection,
+                "INSERT INTO events(id,event_type,source,payload_json) "
+                "VALUES(%(1)s,'kernel.permission.scoped_granted','wrong.source',%(2)s)",
+                (str(uuid4()), json.dumps(selector)),
+            )
+            execute(
+                connection,
+                "INSERT INTO settings(coordinate_key,scope_key,document_key,scope_type,scope_id,"
+                "setting_key,value_json) VALUES(%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,'{}')",
+                (
+                    _key(coordinate),
+                    _key(coordinate[:2]),
+                    _key((coordinate[0], coordinate[2])),
+                    *coordinate,
+                ),
+            )
+            run_forward_migrations(connection, require_custody=custody.require_held)
+            for table in ("local_identity_fact_state", "scoped_grant_invalid_state"):
+                self.assertEqual(row(connection, "SELECT revision FROM " + table), {"revision": 0})
+            self.assertEqual(
+                row(connection, "SELECT caller_plugin_id,revision FROM scoped_grant_fact_state"),
+                {"caller_plugin_id": selector["caller_plugin_id"], "revision": 0},
+            )
+            self.assertEqual(
+                row(
+                    connection,
+                    "SELECT revision FROM settings_fact_state WHERE coordinate_key=%(1)s",
+                    (_key(coordinate),),
+                ),
+                {"revision": 0},
+            )
+            execute(
+                connection,
+                "INSERT INTO events(id,event_type,source,payload_json) "
+                "VALUES(%(1)s,'kernel.permission.scoped_revoked','wrong.source',%(2)s)",
+                (str(uuid4()), json.dumps(selector)),
+            )
+            execute(
+                connection,
+                "UPDATE settings SET value_json='1' WHERE coordinate_key=%(1)s",
+                (_key(coordinate),),
+            )
+            self.assertEqual(
+                row(connection, "SELECT revision FROM scoped_grant_fact_state"), {"revision": 1}
+            )
+            self.assertEqual(
+                row(
+                    connection,
+                    "SELECT revision FROM settings_fact_state WHERE coordinate_key=%(1)s",
+                    (_key(coordinate),),
+                ),
+                {"revision": 1},
+            )
+
+    def test_forward_migration_backfills_existing_eligible_messages(self):
+        from uuid import uuid4
+
+        from branespace.data_layer.sqlserver.database import connection as connections
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.migrations import (
+            load_migrations,
+            run_forward_migrations,
+        )
+        from branespace.data_layer.sqlserver.database.schema import _claim, _initialization_lock
+        from branespace.data_layer.sqlserver.database.statements import execute, row
+        from branespace.data_layer.sqlserver.runtime.privileges import grant_runtime_access
+        from tests.support.substrate.sqlserver import initialize_fixture
+
+        native = initialize_fixture(self, initialize=False)
+        previous = tuple(item for item in load_migrations() if item.version < "0027.")
+        with (
+            open_connection(native.owner, namespace_required=False) as connection,
+            _initialization_lock(connection, native.owner.namespace) as custody,
+        ):
+            _claim(connection, native.identity, previous)
+            with patch.object(
+                connections,
+                "_SUBSTRATE_TABLES",
+                connections._SUBSTRATE_TABLES
+                - {
+                    "conversation_relevance_state",
+                    "local_identity_fact_state",
+                    "scoped_grant_fact_state",
+                    "scoped_grant_invalid_state",
+                    "settings_fact_state",
+                },
+            ):
+                run_forward_migrations(
+                    connection, require_custody=custody.require_held, migrations=previous
+                )
+            execute(
+                connection,
+                "INSERT INTO events(id,event_type,source,payload_json) "
+                "VALUES(%(1)s,'test.counter.backfill','test','{}')",
+                (str(uuid4()),),
+            )
+            event = row(connection, "SELECT MAX(sequence) AS n FROM events")["n"]
+            for eligible in (1, 0, 1):
+                execute(
+                    connection,
+                    "INSERT INTO conversation_relevance_messages "
+                    "VALUES(%(1)s,%(2)s,%(3)s,%(4)s,'user',%(5)s,%(6)s,%(7)s)",
+                    (str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64, eligible, event, event),
+                )
+            self.assertEqual(
+                row(
+                    connection,
+                    "SELECT COUNT_BIG(*) AS n FROM conversation_relevance_messages WHERE eligible=1",
+                ),
+                {"n": 2},
+            )
+            run_forward_migrations(connection, require_custody=custody.require_held)
+            self.assertEqual(
+                row(
+                    connection,
+                    "SELECT eligible_count,projection_revision FROM conversation_relevance_state",
+                ),
+                {"eligible_count": 2, "projection_revision": 0},
+            )
+            grant_runtime_access(connection, native.runtime)
+        with open_connection(native.runtime) as connection:
+            execute(connection, "BEGIN TRANSACTION")
+            execute(connection, "UPDATE conversation_relevance_messages SET eligible=0")
+            self.assertEqual(
+                row(
+                    connection,
+                    "SELECT eligible_count,projection_revision FROM conversation_relevance_state",
+                ),
+                {"eligible_count": 0, "projection_revision": 1},
+            )
+            execute(connection, "ROLLBACK TRANSACTION")
+
+
+class SQLServerNotificationProjectionTests(SQLServerRestoreFixture):
+    def test_actual_notification_ports_counts_rollback_and_protected_state(self):
+        from pyodbc import Error
+
+        from branespace.data_layer.sqlserver.database.statements import execute, rows
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionRollbackOutcomeUnknownError,
+        )
+        from tests.integration.substrate.status.notification_projection import (
+            verify_notification_projection,
+        )
+
+        verify_notification_projection(
+            self,
+            self.provider(),
+            lambda session, sql: execute(session._connection, sql),
+            lambda session, sql: rows(session._connection, sql),
+            (Error, ConversationStorageError, TransactionRollbackOutcomeUnknownError),
+        )
+
+    def test_dismissed_history_does_not_expand_empty_or_one_item_page_work(self):
+        import json
+        from contextlib import nullcontext
+
+        from branespace.data_layer.sqlserver.database.statements import row
+        from branespace.kernel.domain.substrate.notifications import NotificationDraft
+        from branespace.kernel.services.status.notifications import NotificationService
+
+        class RollbackVisibleNotice(Exception):
+            pass
+
+        metrics = []
+        with self.provider().session() as session:
+            service = NotificationService(
+                session.notifications, session.events, session.branes, session.relations, session
+            )
+
+            def publish(key, scope):
+                return service.publish(
+                    NotificationDraft(
+                        source_kind="kernel",
+                        source_id="notification.native.work",
+                        source_key=key,
+                        title="Native notice",
+                        body="Bounded local projection.",
+                        severity="info",
+                        evidence=(),
+                    ),
+                    scope=scope,
+                )
+
+            def sample(*, writer=False, **options):
+                with (nullcontext() if writer else session.read_snapshot()):
+                    sql = "SELECT logical_reads FROM sys.dm_exec_sessions WHERE session_id=@@SPID"
+                    before = row(session._connection, sql)["logical_reads"]
+                    page = service.list_page(limit=1, **options)
+                    reads = row(session._connection, sql)["logical_reads"] - before
+                return page, reads
+
+            count = 0
+            for target in (0, 32, 512):
+                with session.transaction() as scope:
+                    for number in range(count, target):
+                        notice = publish(str(number), scope)
+                        service.dismiss(notice.notification_id, scope=scope)
+                count = target
+                stages = {}
+                for label, options in (("inbox", {}), ("unread", {"attention_filter": "unread"})):
+                    sample(**options)  # Separate parse/plan warmup from three work samples.
+                    readings = []
+                    for _ in range(3):
+                        page, reads = sample(**options)
+                        self.assertEqual(page.items, ())
+                        readings.append(reads)
+                    stages[label] = readings
+                with self.assertRaises(RollbackVisibleNotice), session.transaction() as scope:
+                    visible = publish("visible-" + str(target), scope)
+                    sample(writer=True)
+                    readings = []
+                    for _ in range(3):
+                        page, reads = sample(writer=True)
+                        self.assertEqual(page.items, (visible,))
+                        self.assertFalse(page.has_more)
+                        readings.append(reads)
+                    stages["occupied"] = readings
+                    raise RollbackVisibleNotice
+                metrics.append({"dismissed": target, "samples": stages})
+        print("SQLServer notification page work " + json.dumps(metrics), flush=True)
+        for window in metrics[1:3]:
+            for label in ("inbox", "unread", "occupied"):
+                self.assertLessEqual(
+                    max(window["samples"][label]), min(metrics[0]["samples"][label]) + 32
+                )

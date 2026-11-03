@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.server.application.update_preparation import ServerUpdatePreparationUnavailable
 from branespace.app.services.extensions.management.activated_contracts import (
     ActivatedPluginContractCatalogResult,
@@ -29,7 +30,6 @@ from branespace.app.services.extensions.management.lifecycle import (
     disable_plugin,
     enable_plugin,
     install_plugin,
-    list_plugins,
     preflight_plugins,
 )
 from branespace.app.services.extensions.management.lifecycle import (
@@ -45,6 +45,7 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
+    project_plugin_list,
 )
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
@@ -63,6 +64,7 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     current_runtime_loading_result,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
@@ -354,25 +356,28 @@ class AppPluginListReader:
         self._mounted_runtime = mounted_runtime
 
     def list_plugins(self) -> PluginListProjection:
-        projection = plugin_list_projection_from_result(
-            list_plugins(
-                home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-                runtime_loaded_plugin_ids=self._current_runtime_loaded_plugin_ids(),
-                storage_provider=self._storage_provider,
-            )
-        )
-        if (
-            self._mounted_runtime is None
-            or projection.activation_error
-            or projection.lifecycle_error
-        ):
-            return projection
-        _, (activations, error) = configuration_facts_for_home(
+        """Project one configuration observation, including runtime reconciliation."""
+        runtime_ids = frozenset(self._current_runtime_loaded_plugin_ids())
+        (records, lifecycle_error), (activations, activation_error) = configuration_facts_for_home(
             self._app_home, storage_provider=self._storage_provider
         )
-        if error is not None:
+        projection = plugin_list_projection_from_result(
+            project_plugin_list(
+                app_home=resolve_home(self._app_home),
+                source_roots=self._plugin_source_roots,
+                discovery=discover_source_plugins(self._plugin_source_roots),
+                lifecycle_records=records,
+                lifecycle_error=lifecycle_error,
+                activation_statuses=activations,
+                activation_error=activation_error,
+                runtime_loaded_plugin_ids=runtime_ids,
+            )
+        )
+        if self._mounted_runtime is None or activation_error or lifecycle_error:
             return projection
+        return self._with_runtime_reconciliation(projection, activations)
+
+    def _with_runtime_reconciliation(self, projection, activations):
         entries = []
         for entry in projection.entries:
             activation = activations.get(entry.plugin_id)

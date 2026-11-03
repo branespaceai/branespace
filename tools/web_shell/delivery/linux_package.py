@@ -152,7 +152,7 @@ Name: {identity.name}
 Version: {identity.native_version}
 Release: {identity.rpm_release}
 Summary: Branespace personal AI operating space
-License: R&D preparation; see bundled license notices
+License: See bundled license notices
 BuildArch: {arch}
 AutoReqProv: no
 Requires: glibc >= {facts["glibc_minimum"]}, systemd >= {facts["systemd_minimum"]}
@@ -162,7 +162,7 @@ Requires: dnf5 >= 5.4.6.0, libdnf5 >= 5.4.6.0, rpm-libs >= 6.0.2
 {"".join(f"Requires: {row}\n" for row in native_requires)}
 
 %description
-Prepared application package; qualification and publication approval are separate.
+Branespace personal AI operating space.
 First-party code retains AGPL-3.0-only; third-party notices remain unchanged.
 No instances or services are registered. Existing instances use normal update controls.
 
@@ -198,7 +198,6 @@ def deb_control(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
         "libxrender1, xdg-utils, dbus, xterm, pkexec, apt (>= 3.0.3)"
         + (", " + ", ".join(dependencies) if dependencies else "")
         + "\nDescription: Branespace personal AI operating space\n"
-        " Qualification and publication approval are separate from package preparation.\n"
         " First-party AGPL-3.0-only and third-party notices remain unchanged.\n"
         " No instances or services are registered. Existing instances use normal update controls.\n"
     )

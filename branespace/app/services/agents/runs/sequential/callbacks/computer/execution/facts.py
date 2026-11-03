@@ -13,9 +13,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.errors import (
     SequentialComputerOperationApprovalExpired,
 )
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
     SequentialMoveIntentEvidence,
@@ -219,13 +216,15 @@ class SequentialComputerMoveFacts:
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
+        storage_phase=None,
     ) -> SequentialMoveIntentEvidence:
+        persistence = self._persistence.for_phase(storage_phase, scope=scope)
         self._t1_attempted = True
-        self._persistence.ledger.require_active(scope)
+        persistence.ledger.require_active(scope)
         # The same write transaction serializes current policy with approval
         # consumption and the irreversible allowance reservation below.
         policy = self._preparation.policy.payload
-        self._persistence.read_policy(scope).require_permits(
+        persistence.read_policy(scope).require_permits(
             computer_allowance=policy["computer_allowance"],
             delegation_lifetime_seconds=policy["delegation_lifetime_seconds"],
         )
@@ -242,7 +241,7 @@ class SequentialComputerMoveFacts:
             run_id=self._identity.run_id,
             callback_ordinal=callback_ordinal,
         )
-        current = self._persistence.delegations.get(self._identity.delegation_id)
+        current = persistence.delegations.get(self._identity.delegation_id)
         if current is not None and (
             current.state is SequentialRunDelegationState.EXPIRED
             or (
@@ -258,6 +257,7 @@ class SequentialComputerMoveFacts:
             try:
                 self._approval_custody.consume_in_current_transaction(
                     scope=scope,
+                    storage_phase=storage_phase,
                     preparation=self._preparation,
                     delegation=current,
                     request=self._request,
@@ -277,7 +277,7 @@ class SequentialComputerMoveFacts:
             or reserved.allowance_reserved != self._expected_metadata["allowance_ordinal"]
         ):
             raise ValueError("computer T1 reservation does not match Move metadata.")
-        persisted_delegation = self._persistence.delegations.compare_and_set(
+        persisted_delegation = persistence.delegations.compare_and_set(
             scope=scope,
             expected_revision=current.revision,
             expected_state=current.state,
@@ -300,7 +300,7 @@ class SequentialComputerMoveFacts:
             operation_request_commitment=self._operation_request_commitment,
             recorded_at=t1_recorded_at,
         )
-        intent_event = self._persistence.ledger.append(
+        intent_event = persistence.ledger.append(
             event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
             actor_id=self._identity.agent_provider_plugin_id,
             source=SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
@@ -311,7 +311,7 @@ class SequentialComputerMoveFacts:
             intent_event_id=intent_event.id,
         )
         try:
-            persisted_operation = self._persistence.operations.create_intent_operation(
+            persisted_operation = persistence.operations.create_intent_operation(
                 scope=scope,
                 operation=operation,
             )
@@ -333,11 +333,13 @@ class SequentialComputerMoveFacts:
         *,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
+        storage_phase=None,
     ) -> None:
+        persistence = self._persistence.for_phase(storage_phase, scope=None)
         intent = self._captured_intent
         event = self._captured_intent_event
         operation = self._captured_operation
-        delegation = self._persistence.delegations.get(self._identity.delegation_id)
+        delegation = persistence.delegations.get(self._identity.delegation_id)
         expected_reservation = (
             ComputerExecutionPhysicalResourceReservation(
                 physical_resource_lock_id=operation.payload["physical_resource_lock_id"],
@@ -348,7 +350,7 @@ class SequentialComputerMoveFacts:
             if operation is not None
             else None
         )
-        reservation = self._persistence.operations.get_physical_resource_reservation(
+        reservation = persistence.operations.get_physical_resource_reservation(
             self._preparation.physical_resource_lock_id
         )
         if (
@@ -359,14 +361,14 @@ class SequentialComputerMoveFacts:
             or reservation != expected_reservation
             or evidence.role is not SequentialMoveRole.COMPUTER_EXECUTION
             or evidence.intent_event_id != event.id
-            or self._persistence.ledger.get_event(event.id) != event
-            or self._persistence.operations.get_operation(self._operation_id) != operation
+            or persistence.ledger.get_event(event.id) != event
+            or persistence.operations.get_operation(self._operation_id) != operation
             or delegation is None
             or delegation.active_operation_id != self._operation_id
             or delegation.revision != self._expected_metadata["delegation_revision_at_admission"]
             or operation.payload["move_id"] != move.id
             or _matching_operation_events(
-                self._persistence,
+                persistence,
                 event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
                 operation_id=self._operation_id,
             )
@@ -374,7 +376,7 @@ class SequentialComputerMoveFacts:
         ):
             raise SequentialMoveOutcomeUnknown("sequential computer T1 readback is uncertain.")
         if self._approval_custody is not None:
-            self._approval_custody.require_consumed_readback()
+            self._approval_custody.require_consumed_readback(storage_phase=storage_phase)
         self._expected_delegation = delegation
         self._captured_reservation = reservation
         self._t1_confirmed = True
@@ -441,8 +443,10 @@ class SequentialComputerMoveFacts:
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
+        storage_phase=None,
     ) -> SequentialMoveTerminalEvidence:
-        self._persistence.ledger.require_active(scope)
+        persistence = self._persistence.for_phase(storage_phase, scope=scope)
+        persistence.ledger.require_active(scope)
         known = _require_known_effect(effect, move=move, intent=intent)
         intent_value = self._captured_intent
         intent_event = self._captured_intent_event
@@ -457,7 +461,7 @@ class SequentialComputerMoveFacts:
             response=known.response,
             recorded_at=recorded_at,
         )
-        terminal_event = self._persistence.ledger.append(
+        terminal_event = persistence.ledger.append(
             event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
             actor_id=self._identity.agent_provider_plugin_id,
             source=SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
@@ -468,7 +472,7 @@ class SequentialComputerMoveFacts:
             terminal=terminal,
             terminal_event_id=terminal_event.id,
         )
-        persisted_operation = self._persistence.operations.terminalize_operation(
+        persisted_operation = persistence.operations.terminalize_operation(
             scope=scope,
             expected=operation,
             replacement=terminal_operation,
@@ -481,17 +485,17 @@ class SequentialComputerMoveFacts:
             terminal_event_id=terminal_event.id,
         )
         _require_relation_targets_unused(
-            self._persistence,
+            persistence,
             relation_type=SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
             participants=participants,
         )
-        relation = self._persistence.ledger.create_relation_in_current_transaction(
+        relation = persistence.ledger.create_relation_in_current_transaction(
             scope=scope,
             relation_type=SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
             participants=participants,
             actor_id=self._identity.agent_provider_plugin_id,
         )
-        current = self._persistence.delegations.get(self._identity.delegation_id)
+        current = persistence.delegations.get(self._identity.delegation_id)
         if (
             current is None
             or current.active_operation_id != self._operation_id
@@ -510,7 +514,7 @@ class SequentialComputerMoveFacts:
             operation_id=self._operation_id,
             transitioned_at=recorded_at,
         )
-        persisted_delegation = self._persistence.delegations.compare_and_set(
+        persisted_delegation = persistence.delegations.compare_and_set(
             scope=scope,
             expected_revision=current.revision,
             expected_state=current.state,
@@ -536,7 +540,9 @@ class SequentialComputerMoveFacts:
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
+        storage_phase=None,
     ) -> None:
+        persistence = self._persistence.for_phase(storage_phase, scope=None)
         known = _require_known_effect(effect, move=move, intent=intent)
         event = self._captured_terminal_event
         operation = self._captured_operation
@@ -551,14 +557,14 @@ class SequentialComputerMoveFacts:
             or reservation is None
             or terminal.terminal_event_ids != (event.id,)
             or terminal.relation_id != relation.id
-            or self._persistence.ledger.get_event(event.id) != event
-            or self._persistence.operations.get_operation(self._operation_id) != operation
-            or self._persistence.operations.get_physical_resource_reservation(
+            or persistence.ledger.get_event(event.id) != event
+            or persistence.operations.get_operation(self._operation_id) != operation
+            or persistence.operations.get_physical_resource_reservation(
                 reservation.physical_resource_lock_id
             )
             == reservation
-            or self._persistence.delegations.get(self._identity.delegation_id) != delegation
-            or self._persistence.ledger.get_relation(relation.id) != relation
+            or persistence.delegations.get(self._identity.delegation_id) != delegation
+            or persistence.ledger.get_relation(relation.id) != relation
             or relation.participants
             != sequential_run_computer_execution_relation_participants(
                 move_id=move.id,
@@ -567,14 +573,14 @@ class SequentialComputerMoveFacts:
             )
             or operation.provider_outcome != known.response.outcome
             or _matching_operation_events(
-                self._persistence,
+                persistence,
                 event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
                 operation_id=self._operation_id,
             )
             != (event,)
         ):
             raise SequentialMoveOutcomeUnknown("sequential computer T2 readback is uncertain.")
-        relation_matches = self._persistence.ledger.list_relations_for_target_by_types(
+        relation_matches = persistence.ledger.list_relations_for_target_by_types(
             target_type="move",
             target_id=move.id,
             relation_types=(SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,),
@@ -584,7 +590,7 @@ class SequentialComputerMoveFacts:
             raise SequentialMoveOutcomeUnknown("sequential computer relation is uncertain.")
         for participant in relation.participants:
             if (
-                self._persistence.ledger.list_relations_for_target_by_types(
+                persistence.ledger.list_relations_for_target_by_types(
                     target_type=participant.target_type.value,
                     target_id=participant.target_id,
                     relation_types=(SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,),
@@ -602,8 +608,8 @@ class SequentialComputerMoveFacts:
 
         try:
             transitioned_at = self._timestamp_now()
-            with runtime_currentness_transaction(self._persistence.transactions) as scope:
-                current = self._persistence.delegations.get(self._identity.delegation_id)
+            with self._persistence.write("computer_effect_quarantine") as (_, scope, persistence):
+                current = persistence.delegations.get(self._identity.delegation_id)
                 if current is None:
                     raise ValueError
                 if current.state is SequentialRunDelegationState.QUARANTINED:
@@ -614,7 +620,7 @@ class SequentialComputerMoveFacts:
                     operation_id=self._operation_id,
                     transitioned_at=transitioned_at,
                 )
-                persisted = self._persistence.delegations.compare_and_set(
+                persisted = persistence.delegations.compare_and_set(
                     scope=scope,
                     expected_revision=current.revision,
                     expected_state=current.state,
@@ -622,8 +628,9 @@ class SequentialComputerMoveFacts:
                 )
                 if persisted != replacement:
                     raise ValueError
-            if self._persistence.delegations.get(self._identity.delegation_id) != replacement:
-                raise ValueError
+            with self._persistence.read("computer_quarantine_readback") as persistence:
+                if persistence.delegations.get(self._identity.delegation_id) != replacement:
+                    raise ValueError
         except BaseException:
             return
 

@@ -11,9 +11,16 @@ from uuid import uuid4
 from branespace.app.server.features.operational_status.composition import AppOperationalEndpoint
 from branespace.app.services.operational_failures import commands
 from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
-from branespace.kernel.domain.extensions.runtime import JobState
+from branespace.kernel.domain.extensions.runtime import (
+    JOB_CREATED_EVENT_TYPE,
+    JOB_STATE_CHANGED_EVENT_TYPE,
+    JobState,
+)
 from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.runtime import test_selected_worker as worker
 from tests.integration.relevance.runtime import test_selected_worker_reporting as reporting
@@ -31,6 +38,136 @@ class SelectedWorkerRecoveryContract:
     finish = worker.SelectedWorkerContract.finish
     failure = reporting.SelectedWorkerReportingContract.failure
     restart = reporting.SelectedWorkerReportingContract.restart
+
+    def test_job_commands_commit_projection_and_events_in_one_owned_writer(self):
+        payload = {"schema_version": 1, "source": ["synthetic"]}
+        with (
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            job = session.runtime_jobs.create_job_in_current_transaction(
+                scope=scope, job_type="synthetic.indexing", payload=payload, actor_id=None
+            )
+            payload["source"].append("later")
+            for state in (JobState.RUNNING, JobState.COMPLETED):
+                current = session.runtime_jobs.transition_job_in_current_transaction(
+                    scope=scope, job_id=job.id, state=state, actor_id=None
+                )
+                self.assertEqual(current.state, state)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            current = session.runtime.get_job(job.id)
+            self.assertEqual(current.state, JobState.COMPLETED)
+            self.assertEqual(list(current.payload["source"]), ["synthetic"])
+            events = session.events.list_events_by_type(
+                event_types=(JOB_CREATED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE)
+            )
+            events = [event for event in events if event.payload["job_id"] == job.id]
+            self.assertEqual(len(events), 3)
+            self.assertEqual(events[0].payload["state"], "queued")
+            self.assertEqual(
+                [(event.payload["from_state"], event.payload["to_state"]) for event in events[1:]],
+                [("queued", "running"), ("running", "completed")],
+            )
+
+    def test_job_command_cannot_accept_prior_or_caught_partial_writes(self):
+        for failure in ("prior", "create", "transition"):
+            with self.subTest(failure=failure):
+                recorded = []
+                with (
+                    self.storage.phase_session(expected_history=self.history) as owner,
+                    owner.admitted_transaction() as (session, scope, _),
+                ):
+                    initial = session.runtime_jobs.create_job_in_current_transaction(
+                        scope=scope, job_type="synthetic.indexing", payload={}, actor_id=None
+                    )
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    self.storage.phase_session(expected_history=self.history) as owner,
+                    owner.admitted_transaction() as (session, scope, _),
+                ):
+                    append = session.events.append
+
+                    def fail_after_event(*, append=append, recorded=recorded, **values):
+                        event = append(**values)
+                        recorded.append(event)
+                        raise RuntimeError("synthetic partial Job command")
+
+                    if failure == "prior":
+                        recorded.append(
+                            append(
+                                event_type="synthetic.unowned",
+                                source="synthetic.test",
+                                actor_id=None,
+                                payload={},
+                            )
+                        )
+                    else:
+                        with (
+                            patch.object(session.events, "append", fail_after_event),
+                            self.assertRaisesRegex(RuntimeError, "synthetic partial"),
+                        ):
+                            if failure == "create":
+                                session.runtime_jobs.create_job_in_current_transaction(
+                                    scope=scope,
+                                    job_type="synthetic.indexing",
+                                    payload={},
+                                    actor_id=None,
+                                )
+                            else:
+                                session.runtime_jobs.transition_job_in_current_transaction(
+                                    scope=scope,
+                                    job_id=initial.id,
+                                    state=JobState.RUNNING,
+                                    actor_id=None,
+                                )
+                    session.runtime_jobs.transition_job_in_current_transaction(
+                        scope=scope, job_id=initial.id, state=JobState.RUNNING, actor_id=None
+                    )
+                self.assertEqual(len(recorded), 1)
+                with self.storage.session(readonly=True) as session, session.read_snapshot():
+                    self.assertIsNone(session.events.get_event(recorded[0].id))
+                    self.assertEqual(session.runtime.get_job(initial.id).state, JobState.QUEUED)
+                    if failure == "create":
+                        self.assertIsNone(session.runtime.get_job(recorded[0].payload["job_id"]))
+
+    def test_job_command_rejects_retired_scope_and_mapping_side_effects(self):
+        with (
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (_, retired, _),
+        ):
+            pass
+        recorded = []
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.storage.phase_session(expected_history=self.history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            with self.assertRaises(TransactionScopeError):
+                session.runtime_jobs.create_job_in_current_transaction(
+                    scope=retired, job_type="synthetic.indexing", payload={}, actor_id=None
+                )
+
+            class CallerPayload(dict):
+                def items(self):
+                    recorded.append(
+                        session.events.append(
+                            event_type="synthetic.unowned",
+                            source="synthetic.test",
+                            actor_id=None,
+                            payload={},
+                        )
+                    )
+                    return super().items()
+
+            session.runtime_jobs.create_job_in_current_transaction(
+                scope=scope,
+                job_type="synthetic.indexing",
+                payload=CallerPayload(schema_version=1),
+                actor_id=None,
+            )
+        self.assertEqual(len(recorded), 1)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(recorded[0].id))
 
     def frozen(self):
         service, authorization = self.start()

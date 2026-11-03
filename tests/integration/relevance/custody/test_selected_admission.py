@@ -73,6 +73,140 @@ class SelectedAdmissionContract:
     conversation = SelectedSourcesContract.conversation
     message = SelectedSourcesContract.message
 
+    def test_fixed_query_commands_preserve_canonical_transitions_and_receipts(self):
+        from tests.integration.relevance.commands.query_contract import assert_fixed_query_commands
+
+        assert_fixed_query_commands(self)
+
+    def test_fixed_query_commands_stream_valid_prefix_with_original_witness(self):
+        from tests.integration.relevance.commands.query_contract import assert_streamed_query_prefix
+
+        assert_streamed_query_prefix(self)
+
+    def test_fixed_query_commands_validate_restored_history_exclusions(self):
+        from tests.integration.relevance.commands.query_contract import assert_restored_query_commands
+
+        assert_restored_query_commands(self)
+
+    @contextmanager
+    def deferred_settlement(self):
+        with patch.object(settlement, "_settlement_owner", settlement._deferred_settlement_owner):
+            yield
+
+    def test_deferred_settlement_preserves_same_store_availability_and_change_detection(self):
+        self.arrange()
+        owner = self.owner()
+        with self.storage.session(readonly=True) as session:
+            store_type = type(session.relevance_queries)
+        capture, matches = store_type.capture_availability_revision, store_type.availability_revision_matches
+        captured, compared, observed, callbacks = [], [], [], []
+
+        def capture_original(store):
+            captured.append(store)
+            return capture(store)
+
+        def compare_original(store, revision):
+            compared.append(store)
+            value = matches(store, revision)
+            observed.append(value)
+            return value
+
+        for changed in (False, True):
+            operation = self.dispatch(owner, self.create(owner))
+            history, principal = owner._storage_history, owner._storage_principal
+
+            def availability(_changed=changed):
+                callbacks.append(_changed)
+                if _changed:
+                    # A second connection can write because the callback precedes
+                    # settlement's writer; this commit invalidates only recovery.
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        pool.submit(self.message, self.focus).result(timeout=5)
+                    owner._storage_history = owner._storage_principal = object()
+                return True
+
+            with self.deferred_settlement(), patch.object(
+                store_type, "capture_availability_revision", capture_original,
+            ), patch.object(store_type, "availability_revision_matches", compare_original):
+                try:
+                    self.assertTrue(settlement.settle_query_operation(
+                        owner, operation, succeeded=True, completion_proven=True,
+                        failure_code="relevance.unused", _retained_reporting_custody=True,
+                        response=SimpleNamespace(payload={
+                            "state": "ready", "coverage": "complete", "freshness": "current",
+                        }), availability_is_current=availability,
+                    ))
+                finally:
+                    owner._storage_history, owner._storage_principal = history, principal
+            current = self.current(operation)
+            self.assertIs(current.state, State.SUCCEEDED)
+            self.assertIs(current.availability_proven, observed[-1])
+            if changed:
+                self.assertFalse(current.availability_proven)
+        self.assertEqual(callbacks, [False, True])
+        self.assertEqual(len(captured), 2)
+        self.assertEqual(len(compared), 2)
+        self.assertTrue(all(left is right for left, right in zip(captured, compared, strict=True)))
+
+    def test_deferred_settlement_withholds_completion_after_false_cleanup_receipt(self):
+        self.arrange()
+        owner = self.owner()
+        operation = self.dispatch(owner, self.create(owner))
+        provider = owner._storage_provider
+
+        @contextmanager
+        def false_cleanup(*args, **kwargs):
+            with provider.session(*args, **kwargs) as session:
+                yield session
+            session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+
+        with self.deferred_settlement(), patch.object(
+            owner, "_storage_provider", SimpleNamespace(session=false_cleanup),
+        ):
+            self.assertFalse(settlement.settle_query_operation(
+                owner, operation, succeeded=True, completion_proven=True,
+                failure_code="relevance.unused", _retained_reporting_custody=True,
+            ))
+        self.assertIs(self.current(operation).state, State.SUCCEEDED)
+
+    def test_deferred_settlement_lost_commit_retains_local_receipt_without_replay(self):
+        self.arrange()
+        owner = self.owner()
+        operation = self.dispatch(owner, self.create(owner))
+        provider, committed = owner._storage_provider, []
+
+        @contextmanager
+        def lose_ack(*args, **kwargs):
+            with provider.session(*args, **kwargs) as session:
+                transaction = session.transaction
+
+                @contextmanager
+                def lost():
+                    with transaction() as scope:
+                        yield scope
+                    committed.append(True)
+                    raise TransactionCommitOutcomeUnknownError("synthetic settlement acknowledgement loss")
+
+                with patch.object(session, "transaction", lost):
+                    yield session
+
+        with self.deferred_settlement():
+            with patch.object(owner, "_storage_provider", SimpleNamespace(session=lose_ack)):
+                owner._settle_query_operation(
+                    operation, succeeded=False, failure_code="relevance.uncertain",
+                )
+            self.assertEqual(committed, [True])
+            self.assertIs(self.current(operation).state, State.OUTCOME_UNKNOWN)
+            self.assertEqual(owner._settlement_recovery.pending, 1)
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                before = session.events.list_events()
+            with patch.object(settlement, "publish_query_settlement") as publish:
+                owner._settlement_recovery.retry_pending()
+            publish.assert_not_called()
+        self.assertEqual(owner._settlement_recovery.pending, 0)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.list_events(), before)
+
     def owner(self):
         authority = authority_declaration()
         self.source = source(authority=authority)
@@ -395,13 +529,22 @@ class SelectedAdmissionContract:
             ).grant(**key, authority_scope=authority.payload, actor_id="local.node.operator")
         return owner, authority, record.to_grant(), key
 
-    def test_query_read_scope_reuses_session_but_observes_revoke_and_equal_regrant(self):
+    def test_query_read_scope_reuses_native_transport_with_fresh_grant_observations(self):
         owner, authority, grant, key = self._query_grant_reads()
         reads = RelevanceQueryGrantReads(owner)
+        sessions, native = [], []
+
+        @contextmanager
+        def observed(*args, **kwargs):
+            with query_storage(*args, **kwargs) as storage:
+                sessions.append(storage.session)
+                native.append(storage.session._connection.native_for_validation())
+                yield storage
+
         with (
             patch(
                 "branespace.app.services.relevance.persistence.query_reads.query_storage",
-                wraps=query_storage,
+                side_effect=observed,
             ) as opened,
             reads.scope(),
         ):
@@ -409,6 +552,8 @@ class SelectedAdmissionContract:
             self.assertIsInstance(first, int)
             for _ in range(5):
                 self.assertEqual(reads.revision(grant), first)
+            self.assertEqual(len({id(session) for session in sessions}), 6)
+            self.assertEqual(len({id(connection) for connection in native}), 1)
             with self.storage.session() as writer:
                 service = ScopedPermissionGrantService(
                     grants=writer.scoped_permissions,
@@ -426,7 +571,7 @@ class SelectedAdmissionContract:
                         grant, expected=grant, expected_revision=first, reads=reads
                     )
                 )
-            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(opened.call_count, 9)
         self.assertGreater(reads.revision(grant), first)
         with self.assertRaises(CoreStorageUnavailable), reads.scope():
             self.fail("a worker scope cannot reopen")
@@ -436,11 +581,23 @@ class SelectedAdmissionContract:
         reads = RelevanceQueryGrantReads(owner)
         with reads.scope():
             first = reads.revision(grant)
+
+            @contextmanager
+            def failed(*args, **kwargs):
+                with (
+                    query_storage(*args, **kwargs) as storage,
+                    patch.object(
+                        storage.session.scoped_permissions,
+                        "get_current_with_event_revision",
+                        side_effect=CoreStorageUnavailable("fixture observation failed"),
+                    ),
+                ):
+                    yield storage
+
             with (
-                patch.object(
-                    reads._storage.session.scoped_permissions,
-                    "get_current_with_event_revision",
-                    side_effect=CoreStorageUnavailable("fixture observation failed"),
+                patch(
+                    "branespace.app.services.relevance.persistence.query_reads.query_storage",
+                    side_effect=failed,
                 ),
                 self.assertRaises(CoreStorageUnavailable),
             ):
@@ -465,11 +622,23 @@ class SelectedAdmissionContract:
         reads = RelevanceQueryGrantReads(owner)
         with reads.scope():
             self.assertIsInstance(reads.revision(grant), int)
+
+            @contextmanager
+            def changed(*args, **kwargs):
+                with (
+                    query_storage(*args, **kwargs) as storage,
+                    patch.object(
+                        storage.session.history,
+                        "require_current",
+                        side_effect=CoreStorageUnavailable("fixture history changed"),
+                    ),
+                ):
+                    yield storage
+
             with (
-                patch.object(
-                    reads._storage.session.history,
-                    "require_current",
-                    side_effect=CoreStorageUnavailable("fixture history changed"),
+                patch(
+                    "branespace.app.services.relevance.persistence.query_reads.query_storage",
+                    side_effect=changed,
                 ),
                 self.assertRaises(CoreStorageUnavailable),
             ):
@@ -547,7 +716,9 @@ class SQLiteSelectedAdmissionTests(SelectedAdmissionContract, unittest.TestCase)
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
 
     def test_unpublished_runtime_cannot_construct_a_query_owner(self):
         self.storage = None

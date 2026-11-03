@@ -30,6 +30,7 @@ from branespace.app.services.agents.conversations.contracts.identities import (
 from branespace.app.services.agents.runs.core import grant_agent_run_model_authority
 from branespace.app.services.agents.sequential_presets.storage import SequentialProfileStorage
 from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.app.services.agents.sessions.context.selection import read_context_selection
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
@@ -97,6 +98,7 @@ class PersonalWorkerContract:
             initialize_local_identity_in_session(session, scope=scope)
         for plugin_id in (
             plugins.MODEL_PLUGIN_ID,
+            "ai.branespace.context.compaction",
             plugins.EXTERNAL_AGENT_PLUGIN_ID,
         ):
             result = self.activate(plugin_id, self.roots)
@@ -427,10 +429,11 @@ class PersonalWorkerContract:
                 if event.event_type == AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
             ]
             self.assertEqual(len(contexts), 2)
-            self.assertEqual(contexts[0].payload["selected_turns"], [])
-            self.assertEqual(len(contexts[1].payload["selected_turns"]), 1)
-            self.assertEqual(contexts[1].payload["selected_turns"][0]["turn_id"], first_id)
-            self.assertEqual(contexts[1].payload["turn_id"], second_id)
+            selections = [read_context_selection(session.events, event) for event in contexts]
+            self.assertEqual(selections[0]["selected_turns"], [])
+            self.assertEqual(len(selections[1]["selected_turns"]), 1)
+            self.assertEqual(selections[1]["selected_turns"][0]["turn_id"], first_id)
+            self.assertEqual(selections[1]["turn_id"], second_id)
             for event_type in (
                 MODEL_INVOCATION_STARTED_EVENT_TYPE,
                 MODEL_INVOCATION_COMPLETED_EVENT_TYPE,

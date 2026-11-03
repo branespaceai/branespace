@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -12,6 +13,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
 from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
@@ -67,7 +69,10 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_TERMINAL_OUTCOME_UNKNOWN_REASON,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy
 
 from . import invocation_events as embedding_invocation_events
@@ -125,24 +130,26 @@ def invoke_model_embedding_with_trace(
     vault: SecretVault | None = None,
     storage_provider=None,
 ) -> ModelEmbeddingTracedInvocationResult:
-    result = _invoke_model_embedding(
-        home=home,
-        caller_plugin_id=caller_plugin_id,
-        command_origin=command_origin,
-        payload=payload,
-        provider_id=provider_id,
-        plugin_source_roots=plugin_source_roots,
-        vault=vault,
-        storage_provider=storage_provider,
-    )
-    traced = trace_capability_provider_invocation_result(result)
-    return ModelEmbeddingTracedInvocationResult(
-        invocation_result=_public_invocation_result(traced.invocation_result),
-        trace_state=traced.trace_state,
-        trace_reason=traced.trace_reason,
-        trace_event_id=traced.trace_event_id,
-        trace_event_sequence=traced.trace_event_sequence,
-    )
+    with ExitStack() as owners:
+        result = _invoke_model_embedding(
+            home=home,
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            payload=payload,
+            provider_id=provider_id,
+            plugin_source_roots=plugin_source_roots,
+            vault=vault,
+            storage_provider=storage_provider,
+            _runtime_owners=owners,
+        )
+        traced = trace_capability_provider_invocation_result(result)
+        return ModelEmbeddingTracedInvocationResult(
+            invocation_result=_public_invocation_result(traced.invocation_result),
+            trace_state=traced.trace_state,
+            trace_reason=traced.trace_reason,
+            trace_event_id=traced.trace_event_id,
+            trace_event_sequence=traced.trace_event_sequence,
+        )
 
 
 def invoke_model_embedding(
@@ -156,18 +163,20 @@ def invoke_model_embedding(
     vault: SecretVault | None = None,
     storage_provider=None,
 ) -> ModelEmbeddingInvocationResult:
-    return _public_invocation_result(
-        _invoke_model_embedding(
-            home=home,
-            caller_plugin_id=caller_plugin_id,
-            command_origin=command_origin,
-            payload=payload,
-            provider_id=provider_id,
-            plugin_source_roots=plugin_source_roots,
-            vault=vault,
-            storage_provider=storage_provider,
+    with ExitStack() as owners:
+        return _public_invocation_result(
+            _invoke_model_embedding(
+                home=home,
+                caller_plugin_id=caller_plugin_id,
+                command_origin=command_origin,
+                payload=payload,
+                provider_id=provider_id,
+                plugin_source_roots=plugin_source_roots,
+                vault=vault,
+                storage_provider=storage_provider,
+                _runtime_owners=owners,
+            )
         )
-    )
 
 
 def _public_invocation_result(
@@ -225,6 +234,7 @@ def _invoke_model_embedding(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     storage_provider=None,
+    _runtime_owners,
 ) -> CapabilityProviderInvocationResult:
     decision = _model_embedding_command_decision(command_origin)
     if decision is None or not decision.allowed:
@@ -271,6 +281,23 @@ def _invoke_model_embedding(
         provider_id=provider_id,
         plugin_source_roots=source_roots,
     )
+    result = None
+    _runtime_owners.enter_context(runtime_result_scope(
+        admission.runtime_loading_result, owned=True,
+        preserve_result=lambda: isinstance(result, CapabilityProviderInvocationResult),
+    ))
+    result = _invoke_admitted_model_embedding(
+        admission=admission, decision=decision, caller_plugin_id=caller_plugin_id,
+        provider_id=provider_id, payload=payload, model_id=model_id,
+        source_roots=source_roots, vault=vault,
+    )
+    return result
+
+
+def _invoke_admitted_model_embedding(
+    *, admission, decision, caller_plugin_id, provider_id, payload, model_id,
+    source_roots, vault,
+):
     early_state = _admission_failure_state(admission)
     if early_state is not None:
         return _invocation_result(
@@ -411,7 +438,7 @@ def _invoke_model_embedding(
             app_home=admission.app_home,
             context=event_context,
         )
-    except TransactionOutcomeUnknownError:
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return _result_from_prepared(
             prepared,
             state="outcome_unknown",

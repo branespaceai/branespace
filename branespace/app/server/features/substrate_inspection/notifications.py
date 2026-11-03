@@ -4,7 +4,14 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+    report_storage_cleanup_failure,
+)
+from branespace.app.services.governance.notifications.attention import (
+    NotificationAttentionInvalidRequest,
+    change_notification_batch,
+)
 from branespace.app.services.governance.notifications.storage import notification_session
 from branespace.app.services.substrate_inspection.work.dtos import (
     BackgroundWorkInvalidRequest,
@@ -24,21 +31,24 @@ class AppNotificationCenterEndpoint:
         self._provider, self._history = storage_provider, expected_history
 
     def _storage(self):
-        return (
-            select_core_storage(self.home).conversation_storage()
-            if self._provider is None
-            else self._provider
-        )
+        return conversation_storage_scope(self.home, self._provider)
 
-    def notifications(self, *, limit=50, before=None, include_dismissed=False):
+    def notifications(
+        self, *, limit=50, before=None, include_dismissed=False, attention_filter=None
+    ):
         try:
-            with notification_session(
-                self._storage(), readonly=True, expected_history=self._history
-            ) as (service, _):
+            with (
+                self._storage() as provider,
+                notification_session(provider, readonly=True, expected_history=self._history) as (
+                    service,
+                    _,
+                ),
+            ):
                 page = service.list_page(
                     limit=limit,
                     before=before,
                     include_dismissed=include_dismissed,
+                    attention_filter=attention_filter,
                 )
                 return {
                     "items": [_notice(item) for item in page.items],
@@ -53,32 +63,63 @@ class AppNotificationCenterEndpoint:
     def attention(self, *, notification_id: str, action: str):
         if action not in {"read", "dismiss"}:
             raise NotificationCenterInvalidRequest
+        acknowledged = False
         try:
-            with notification_session(self._storage(), expected_history=self._history) as (
-                service,
-                scope,
-            ):
-                command = service.mark_read if action == "read" else service.dismiss
-                return _notice(command(notification_id, scope=scope))
+            with self._storage() as provider:
+                with notification_session(provider, expected_history=self._history) as (
+                    service,
+                    scope,
+                ):
+                    command = service.mark_read if action == "read" else service.dismiss
+                    result = _notice(command(notification_id, scope=scope))
+                acknowledged = True
+            return result
         except NotificationNotFound:
             raise NotificationCenterNotFound from None
         except Exception:
+            if acknowledged:
+                report_storage_cleanup_failure()
+                return result
             raise NotificationCenterUnavailable from None
 
     def background_work(self, *, limit=50, cursor=None):
         try:
-            return asdict(
-                read_background_work(
-                    self.home,
-                    limit=limit,
-                    cursor=cursor,
-                    storage_provider=self._storage(),
-                    expected_history=self._history,
+            with self._storage() as provider:
+                return asdict(
+                    read_background_work(
+                        self.home,
+                        limit=limit,
+                        cursor=cursor,
+                        storage_provider=provider,
+                        expected_history=self._history,
+                    )
                 )
-            )
         except BackgroundWorkInvalidRequest:
             raise NotificationCenterInvalidRequest from None
         except Exception:
+            raise NotificationCenterUnavailable from None
+
+    def attention_batch(self, *, action, through_revision, before=None):
+        acknowledged = False
+        try:
+            with self._storage() as provider:
+                result = asdict(
+                    change_notification_batch(
+                        provider,
+                        action=action,
+                        through_revision=through_revision,
+                        before=before,
+                        expected_history=self._history,
+                    )
+                )
+                acknowledged = True
+            return result
+        except NotificationAttentionInvalidRequest:
+            raise NotificationCenterInvalidRequest from None
+        except Exception:
+            if acknowledged:
+                report_storage_cleanup_failure()
+                return result
             raise NotificationCenterUnavailable from None
 
 

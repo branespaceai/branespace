@@ -16,35 +16,22 @@ Accepted jointly with ADR-159 on the owner's reviewed tools/MCP instruction, inc
 reciprocal metadata, spine, security and invariants. Acceptance is separate from implementation evidence
 and release qualification. The companion holds mechanics; this ADR holds one durable authorization choice.
 
-Amended on 2026-09-11 with the owner’s approval of URL-based MCP onboarding: reviewed public-client
-registration replaces the pre-registration-only restriction.
-
-The 2026-09-11 MCP standards amendment below replaces fixed-discovery and mandatory-issuer restrictions.
-Its mechanical rules remain in the companion.
-
-The owner's 2026-09-11 MCP sign-in repair delegates unnamed scope selection to provider consent.
-The returned set binds the new generation; named requests and all refreshes retain their scope fences.
-
-Bounded amendment on 2026-09-29 for the recurring MCP sign-in repair: an explicitly empty registration
-scope choice with no previously granted scopes stays unnamed in a fresh browser review. Previously,
-discovery requirements and refresh opt-in could turn that choice into a named ceiling, contradicting the
-provider-consent choice above. The new review records its scope-selection rule; historical approvals keep
-their exact original interpretation. Named defaults and reauthorization retaining previous grants still
-combine current requirements under fresh consent. Refresh never changes its saved scope set. The Shell
-offers an explicit provider-consent choice and exposes a closed scope-mismatch reason instead of a blind retry.
-
-The owner's 2026-09-11 discovery repair releases ordinary credential use after host-terminal catalog
-rejection and context closure, replacing indefinite holds. Unfinished dispatch and reflection retain fences.
-
-Further amended on 2026-09-16 on the owner's explicit recovery instruction: canonical proof that an exact
-OAuth MCP tool request's host credential custody has ended may release its ordinary use fence without
-settling its unknown external outcome. Active custody, credential reflection and unknown token mutation retain
-their independent fences. Historical recovery requires proved owner quiescence, never elapsed-time inference.
-
-Further amended on 2026-09-28 with the owner's approval for HubSpot's MCP server, whose CDN edge sets two
-cookies on every POST: Core's OAuth HTTP readers discard `Set-Cookie` response fields unread instead of
-rejecting their repetition. Every other repeated or folded field still rejects. No cookie is kept, returned or
-sent, and the pinned policy values and digests are unchanged. The companion records the exact rule.
+Owner-approved 2026-09-11 amendments admit reviewed public-client registration, standard MCP discovery/
+issuer validation, provider-consent unnamed scopes and host-terminal catalog rejection with context closure.
+They replace fixed discovery/pre-registration and indefinite ordinary-use holds; the rules below and
+companion retain named/refresh scope fences, unfinished dispatch, reflection and exact public packages.
+Owner-approved 2026-09-29: an explicitly empty registration choice without previous scopes remains
+unnamed despite discovery/refresh opt-in. Reviews record the rule; historical approvals retain their meaning.
+Named defaults/previous grants retain fresh consent and refresh's fixed set; the Shell exposes the choice
+and closed scope-mismatch reason, never blind retry.
+Owner-approved 2026-09-16: proved OAuth MCP host-custody closure may release ordinary use without resolving
+an unknown effect. Active custody, reflection and unknown token mutation retain their fences; historical
+recovery needs exact owner quiescence, never elapsed-time inference.
+Owner-approved 2026-09-28: discard `Set-Cookie` fields unread without rejecting their repetition;
+other repeated/folded fields reject. No cookie retention/send or policy/digest change follows.
+Amended by ADR-175 on 2026-10-31 with owner approval: operation-owned raw facts and closed storage commands
+replace helper-owned observations; fresh boundary authority, exact receipts and uncertainty remain.
+The companion fixes the direct-operation schedule and conditional refresh confirmation substitution.
 
 ## Context
 
@@ -129,6 +116,14 @@ messages contain coordinates and commitments, never protocol payload or credenti
 precedes publication. Typed-resource dispatch commits in the existing capability trace; Agent dispatch uses
 existing Agent facts. Both require raw/normalized response admission. This first-party secret-handling code is
 part of the trusted computing base.
+
+Operation owners share detached facts within each freshly observed authority boundary under ADR-175,
+never an allow decision across plugin reentry, waits, effects or expiry. Changed evidence cannot rebase
+sealed identities. Closed writers retain serialization, canonical events and recovery commits, followed
+by exact independent receipt acknowledgement distinct from current authority. Pure response scanning
+may precede that writer; final admission or reflection invalidation remains atomic with settlement.
+The companion defines permitted observation sharing and the proof required to replace refresh's
+precommit confirmation. Generic callback phases and Agent-specific authority retain their own gates.
 
 ### Trusted registration and two approvals
 

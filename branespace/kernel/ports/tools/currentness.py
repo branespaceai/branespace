@@ -1,0 +1,375 @@
+"""Detached selected Run observations; facts never grant an effect or disclosure."""
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetRecord,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+    AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+)
+from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionTurnAttachment,
+    AgentSessionTurnRecord,
+)
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangeCursor,
+    ProfilePreparationChanges,
+    ProfilePreparationDependencyKey,
+)
+from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
+from branespace.kernel.domain.governance.agent_run_policy import AgentRunPolicySnapshot
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentity,
+    PrincipalScope,
+    ResourceOwnership,
+)
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
+)
+from branespace.kernel.domain.substrate.branes import Brane, Relation
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
+from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
+from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunMovePrefixSummary
+from branespace.kernel.ports.models.currentness import (
+    ContextCurrentnessFacts,
+    ContextCurrentnessRequest,
+    ConversationContextSelector,
+)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ModelMoveReceiptRequest:
+    """An independent committed observation, never authority for another effect."""
+
+    history: CoreHistoryAdmission
+    job_id: str
+    run_id: str
+    move_id: str
+    invocation_id: str
+    expected_moves: tuple[Move, ...]
+    settled: bool = False
+    relation: Relation | None = None
+
+    def __post_init__(self):
+        if (type(self.history) is not CoreHistoryAdmission or type(self.settled) is not bool
+                or type(self.expected_moves) is not tuple or not self.expected_moves
+                or any(type(move) is not Move or move.run_id != self.run_id
+                       or move.sequence != index for index, move in enumerate(self.expected_moves, 1))
+                or self.expected_moves[-1].id != self.move_id
+                or self.relation is not None and (
+                    not self.settled or type(self.relation) is not Relation
+                    or len(self.relation.participants) != 5)):
+            raise ValueError("Model receipt requires exact bounded Move selectors.")
+        for value in (self.job_id, self.run_id, self.move_id, self.invocation_id):
+            if type(value) is not str or str(UUID(value)) != value:
+                raise ValueError("Model receipt requires canonical identities.")
+
+    @property
+    def targets(self):
+        return tuple(dict.fromkeys((("move", self.move_id), *(
+            () if self.relation is None else tuple(
+                (item.target_type.value, item.target_id) for item in self.relation.participants
+            )
+        )))) if self.settled else ()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ModelMoveReceiptFacts:
+    request: ModelMoveReceiptRequest
+    job: Job | None
+    run: Run | None
+    moves: tuple[Move, ...]
+    selection: tuple[Event, ...]
+    started: tuple[Event, ...]
+    terminal: tuple[Event, ...]
+    trace: tuple[Event, ...]
+    relations: tuple[tuple[str, str, tuple[Relation, ...]], ...]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolCurrentnessRequest:
+    """Exact host coordinates, captured before native acquisition.
+
+    The expected prefix comes from the owning model operation's captured policy
+    and actual Move records. The reader selects the entire ordered Run prefix,
+    including one extra row to detect an unexpected tail; it must not filter
+    that query to expected IDs. No arbitrary replacement prefix limit is used.
+    """
+
+    acquisition_id: str
+    history: CoreHistoryAdmission
+    job_id: str
+    run_id: str
+    delegation_id: str
+    expected_profile: SequentialAgentRunCompositionPresetRecord
+    expected_turn: AgentSessionTurnRecord
+    expected_principal: PrincipalScope
+    expected_moves: tuple[Move, ...]
+    model_policy: AgentRunPolicySnapshot
+    model_round_ordinal: int
+    grants: tuple[ScopedPermissionGrant, ...]
+    profile_cursor: ProfilePreparationChangeCursor
+    profile_dependencies: frozenset[ProfilePreparationDependencyKey]
+    runtime_cursor: ProfilePreparationChangeCursor
+    read_steering_inputs: bool = False
+    context: ContextCurrentnessRequest | None = None
+
+    def __post_init__(self):
+        if (
+            type(self.acquisition_id) is not str
+            or str(UUID(self.acquisition_id)) != self.acquisition_id
+            or type(self.history) is not CoreHistoryAdmission
+            or type(self.read_steering_inputs) is not bool
+            or type(self.expected_profile) is not SequentialAgentRunCompositionPresetRecord
+            or type(self.expected_turn) is not AgentSessionTurnRecord
+            or type(self.expected_principal) is not PrincipalScope
+            or type(self.model_policy) is not AgentRunPolicySnapshot
+            or type(self.expected_moves) is not tuple
+            or not self.expected_moves
+            or any(type(move) is not Move for move in self.expected_moves)
+            or len({move.id for move in self.expected_moves}) != len(self.expected_moves)
+            or any(
+                move.run_id != self.run_id or move.sequence != ordinal
+                for ordinal, move in enumerate(self.expected_moves, 1)
+            )
+            or type(self.grants) is not tuple
+            or any(type(grant) is not ScopedPermissionGrant for grant in self.grants)
+            or len(set(self.grants)) != len(self.grants)
+            or type(self.profile_dependencies) is not frozenset
+            or ("profile", self.expected_profile.preset_id) not in self.profile_dependencies
+            or (self.expected_turn.job_id, self.expected_turn.run_id) != (self.job_id, self.run_id)
+            or (
+                self.expected_turn.selection.preset_id,
+                self.expected_turn.selection.preset_revision,
+            ) != (self.expected_profile.preset_id, self.expected_profile.revision)
+        ):
+            raise ValueError("function_tool_currentness_request_invalid")
+        self.model_policy.policy.require_permits(model_round_ordinal=self.model_round_ordinal)
+        for cursor in (self.profile_cursor, self.runtime_cursor):
+            if (
+                type(cursor) is not ProfilePreparationChangeCursor
+                or (cursor.store_id, cursor.history_id)
+                != (self.history.identity.store_id, self.history.history_id)
+            ):
+                raise ValueError("function_tool_currentness_request_history_invalid")
+        if self.context is not None:
+            if type(self.context) is not ContextCurrentnessRequest:
+                raise ValueError("function_tool_context_request_invalid")
+            self.context.__post_init__()
+            if (
+                self.context.history != self.history
+                or self.context.principal != self.expected_principal
+                or self.context.conversation_id != self.expected_turn.conversation_id
+                or type(self.context.owner) is not ConversationContextSelector
+                # Context retains the original claim; execution subsequently
+                # binds that same turn to a Run. Revisions may differ, identity
+                # and the authority selected at acceptance must not.
+                or any(getattr(self.context.owner.claimed, name) != getattr(self.expected_turn, name)
+                       for name in ("turn_id", "accepted_event_id", "command_origin",
+                                    "execution_profile", "selection"))
+                or self.context.owner.generation_id != self.expected_turn.claimed_generation_id
+            ):
+                raise ValueError("function_tool_context_request_scope_invalid")
+
+    @property
+    def prefix_read_limit(self):
+        return len(self.expected_moves) + 1
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolNativeCurrentnessRequest:
+    """Exact running native callback tail, without a model-policy assumption.
+
+    The callback's already captured ordinal bounds the full ordered prefix plus
+    one contradictory row. The host must prove that exact tail; the reader may
+    never adopt a different current tail or silently truncate an extra Move.
+    """
+
+    acquisition_id: str
+    history: CoreHistoryAdmission
+    job_id: str
+    run_id: str
+    delegation_id: str
+    expected_profile: SequentialAgentRunCompositionPresetRecord
+    expected_turn: AgentSessionTurnRecord
+    expected_principal: PrincipalScope
+    grants: tuple[ScopedPermissionGrant, ...]
+    profile_cursor: ProfilePreparationChangeCursor
+    profile_dependencies: frozenset[ProfilePreparationDependencyKey]
+    runtime_cursor: ProfilePreparationChangeCursor
+    move_id: str
+    callback_ordinal: int
+    move_type: str
+    move_state: MoveState
+
+    def __post_init__(self):
+        if (
+            type(self.acquisition_id) is not str
+            or str(UUID(self.acquisition_id)) != self.acquisition_id
+            or type(self.history) is not CoreHistoryAdmission
+            or any(type(value) is not str or not value or value != value.strip()
+                   for value in (self.job_id, self.run_id, self.delegation_id, self.move_id))
+            or type(self.expected_profile) is not SequentialAgentRunCompositionPresetRecord
+            or type(self.expected_turn) is not AgentSessionTurnRecord
+            or type(self.expected_principal) is not PrincipalScope
+            or type(self.callback_ordinal) is not int or not 0 < self.callback_ordinal < 2**63 - 1
+            or type(self.move_type) is not str or self.move_type not in {
+                AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
+                AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
+            }
+            or self.move_state is not MoveState.RUNNING
+            or type(self.grants) is not tuple
+            or any(type(grant) is not ScopedPermissionGrant for grant in self.grants)
+            or len(set(self.grants)) != len(self.grants)
+            or type(self.profile_dependencies) is not frozenset
+            or ("profile", self.expected_profile.preset_id) not in self.profile_dependencies
+            or (self.expected_turn.job_id, self.expected_turn.run_id) != (self.job_id, self.run_id)
+            or (self.expected_turn.selection.preset_id, self.expected_turn.selection.preset_revision)
+            != (self.expected_profile.preset_id, self.expected_profile.revision)
+        ):
+            raise ValueError("function_tool_native_currentness_request_invalid")
+        for cursor in (self.profile_cursor, self.runtime_cursor):
+            if (
+                type(cursor) is not ProfilePreparationChangeCursor
+                or (cursor.store_id, cursor.history_id)
+                != (self.history.identity.store_id, self.history.history_id)
+            ):
+                raise ValueError("function_tool_native_currentness_request_history_invalid")
+
+    @property
+    def prefix_read_limit(self):
+        return self.callback_ordinal + 1
+
+    @property
+    def read_steering_inputs(self):
+        return False
+
+    @property
+    def context(self):
+        return None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolAttachmentFacts:
+    """Exact accepted attachment graph; local object bytes stay outside storage."""
+
+    attachment: AgentSessionTurnAttachment
+    artifact: Brane | None
+    version: Brane | None
+    creation_events: tuple[Event, ...]
+    ownership: ResourceOwnership | None
+    relations: tuple[Relation, ...]
+    relation_events: tuple[Event, ...]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolGrantFacts:
+    selector: ScopedPermissionGrant
+    record: ScopedPermissionGrantRecord | None
+    event_revision: int | None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolCurrentnessFacts:
+    """Complete bounded readonly facts returned only after native cleanup.
+
+    Identity, ownership and private-turn values preserve their existing storage
+    ports' canonical provenance and exact private-scope selection. These are
+    facts for host policy, never an allow decision. The host matches the original
+    request, history, full prefix and every requested grant before consuming them.
+    A missing, contradictory or additional row cannot become partial success.
+    """
+
+    request: FunctionToolCurrentnessRequest | FunctionToolNativeCurrentnessRequest
+    history: CoreHistoryAdmission
+    job: Job | None
+    run: Run | None
+    delegation: SequentialRunDelegation | None
+    moves: tuple[Move, ...]
+    move_prefix: SequentialRunMovePrefixSummary | None
+    turn: FunctionToolTurnRows | None
+    identity: LocalIdentity | None
+    private_turn: AgentSessionTurnRecord | None
+    conversation_ownership: ResourceOwnership | None
+    attachments: tuple[FunctionToolAttachmentFacts, ...]
+    profile: SequentialAgentRunCompositionPresetRecord | None
+    grants: tuple[FunctionToolGrantFacts, ...]
+    profile_changes: ProfilePreparationChanges
+    runtime_changes: ProfilePreparationChanges
+    steering_inputs: tuple[PendingInput, ...] | None = None
+    context: ContextCurrentnessFacts | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolInvocationCurrentnessRequest:
+    """Exact invocation parent/turn selectors for the caller's admitted phase."""
+
+    history: CoreHistoryAdmission
+    job_id: str
+    run_id: str
+    delegation_id: str
+    turn_id: str
+    conversation_id: str
+    accepted_event_sequence: int
+    execution_profile: str
+
+    def __post_init__(self):
+        if type(self.history) is not CoreHistoryAdmission:
+            raise ValueError("function_tool_invocation_history_invalid")
+        for value in (self.job_id, self.run_id, self.delegation_id, self.turn_id,
+                      self.conversation_id):
+            if type(value) is not str or str(UUID(value)) != value:
+                raise ValueError("function_tool_invocation_selector_invalid")
+        if (type(self.accepted_event_sequence) is not int
+                or not 0 < self.accepted_event_sequence < 2**63
+                or type(self.execution_profile) is not str or not self.execution_profile):
+            raise ValueError("function_tool_invocation_turn_selector_invalid")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolInvocationCurrentnessFacts:
+    """Fresh canonical facts bound to the original selected storage revision."""
+
+    request: FunctionToolInvocationCurrentnessRequest
+    history: CoreHistoryAdmission
+    revision: CoreStorageRevision
+    job: Job | None
+    run: Run | None
+    delegation: SequentialRunDelegation | None
+    identity: LocalIdentity | None
+    conversation_ownership: ResourceOwnership | None
+    turn: FunctionToolTurnRows | None
+    private_turn: AgentSessionTurnRecord | None
+
+
+    def __post_init__(self):
+        if (type(self.request) is not FunctionToolInvocationCurrentnessRequest
+                or type(self.history) is not CoreHistoryAdmission
+                or self.history != self.request.history
+                or type(self.revision) is not CoreStorageRevision
+                or self.revision.identity != self.history.identity):
+            raise ValueError("function_tool_invocation_facts_history_invalid")
+        self.request.__post_init__()
+        self.revision.__post_init__()
+        for value, expected in ((self.job, Job), (self.run, Run),
+                                (self.delegation, SequentialRunDelegation),
+                                (self.identity, LocalIdentity),
+                                (self.conversation_ownership, ResourceOwnership),
+                                (self.turn, FunctionToolTurnRows),
+                                (self.private_turn, AgentSessionTurnRecord)):
+            if value is not None and type(value) is not expected:
+                raise ValueError("function_tool_invocation_facts_type_invalid")
+        if ((self.job is not None and self.job.id != self.request.job_id)
+                or (self.run is not None and self.run.id != self.request.run_id)
+                or (self.delegation is not None
+                    and self.delegation.delegation_id != self.request.delegation_id)):
+            raise ValueError("function_tool_invocation_facts_selector_invalid")

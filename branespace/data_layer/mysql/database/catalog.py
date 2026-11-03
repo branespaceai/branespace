@@ -3,7 +3,7 @@
 import json
 import re
 
-from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES
+from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES, _VECTOR_VIEWS
 from branespace.data_layer.mysql.database.migrations import (
     manifest_digest,
     require_migration_history,
@@ -39,13 +39,14 @@ def _definition(connection, kind, name):
         "VIEW": "Create View",
         "TRIGGER": "SQL Original Statement",
         "PROCEDURE": "Create Procedure",
+        "FUNCTION": "Create Function",
     }[kind]
     value = facts[key]
     if type(value) is not str:
         raise CoreStorageUnavailable("MySQL native object definition is unavailable.")
     # Definer identity is supplied by the deployment's dedicated operator. All
     # executable text and object security mode remain part of the fingerprint.
-    if kind in {"VIEW", "TRIGGER", "PROCEDURE"}:
+    if kind in {"VIEW", "TRIGGER", "PROCEDURE", "FUNCTION"}:
         value = re.sub(r"\ADEFINER=", "DEFINER=", value)
         value = re.sub(
             r'(?<=CREATE )DEFINER=[`"](?:[^`"]+)[`"]@[`"](?:[^`"]+)[`"] ', "", value, count=1
@@ -53,6 +54,13 @@ def _definition(connection, kind, name):
         value = re.sub(
             r'(ALGORITHM=\w+ )DEFINER=[`"](?:[^`"]+)[`"]@[`"](?:[^`"]+)[`"] ', r"\1", value, count=1
         )
+    if kind == "VIEW":
+        database = row(connection, "SELECT DATABASE() AS name")["name"]
+        identifier(database)
+        # SHOW CREATE qualifies view references with the selected database.
+        # Normalize only identifier tokens; SQL string literals remain exact.
+        pattern = r"'[^']*(?:''[^']*)*'|(?P<namespace>[`\"]" + re.escape(database) + r"[`\"]\.)"
+        value = re.sub(pattern, lambda match: "" if match.group("namespace") else match[0], value)
     if kind == "TABLE":
         # mysqldump makes the charset implied by this exact collation explicit.
         # Normalize only a column's redundant type clause, not SQL literals,
@@ -127,7 +135,67 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
             "blob",
             "longblob",
         }
-        or item["expression"]
+        or (
+            item["expression"]
+            and not (
+                (
+                    item["table_name"] == "relevance_vector_memberships"
+                    and item["column_name"] == "open_member"
+                    and item["extra"] == "STORED GENERATED"
+                )
+                or (
+                    item["table_name"] == "notification_attention"
+                    and item["column_name"] in {"inbox_state", "unread_state"}
+                    and item["extra"] == "VIRTUAL GENERATED"
+                )
+                or (
+                    item["table_name"] == "relevance_host_projection_coordination"
+                    and item["column_name"] == "source_plugin_key"
+                    and item["extra"] == "VIRTUAL GENERATED INVISIBLE"
+                )
+                or (
+                    item["table_name"]
+                    in {
+                        "conversation_routing_attempts",
+                        "conversation_pending_inputs",
+                        "scheduled_occurrences",
+                    }
+                    and item["column_name"] == "intake_candidate"
+                    and item["extra"] == "VIRTUAL GENERATED INVISIBLE"
+                )
+                or item["table_name"] == "events"
+                and (
+                    item["column_name"]
+                    in {
+                        "oauth_slot_digest",
+                        "oauth_registration_id",
+                        "oauth_selection_id",
+                        "remote_source_id",
+                        "oauth_connection_id",
+                        "oauth_resource_identity",
+                        "oauth_ceremony_subject_id",
+                        "oauth_ceremony_authorization_id",
+                        "oauth_ceremony_connection_id",
+                        "oauth_ceremony_profile_id",
+                        "oauth_refresh_scope_digest",
+                        "oauth_use_kind",
+                        "oauth_use_identity",
+                        "oauth_use_binding",
+                        "oauth_use_present",
+                        "routing_profile_id",
+                    }
+                    and item["extra"] == "VIRTUAL GENERATED"
+                    or item["column_name"]
+                    in {
+                        "storage_effective_admission",
+                        "context_operation_key",
+                        "accepted_conversation_prefix",
+                        "accepted_turn_prefix",
+                    }
+                    and item["extra"] == "STORED GENERATED"
+                )
+            )
+        )
         for item in columns
     ):
         raise CoreStorageUnavailable("MySQL recovery contains an unsupported native value type.")
@@ -151,7 +219,10 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
         "SELECT TABLE_NAME AS view_name FROM information_schema.VIEWS "
         "WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME",
     )
-    if views:
+    expected_views = (
+        _VECTOR_VIEWS if "relevance_artifact_scopes" in admitted_tables else frozenset()
+    )
+    if {item["view_name"] for item in views} != expected_views:
         raise CoreStorageUnavailable("MySQL recovery view inventory differs.")
     routines = rows(
         connection,
@@ -165,6 +236,11 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
         != (
             {"name": "core_acquire_writer", "kind": "PROCEDURE"},
             {"name": "core_trigger_inventory", "kind": "PROCEDURE"},
+            *(
+                ({"name": "intake_json_key_count", "kind": "FUNCTION"},)
+                if "conversation_intake_heads" in admitted_tables
+                else ()
+            ),
         )
         or row(
             connection,

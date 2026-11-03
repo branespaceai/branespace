@@ -24,7 +24,7 @@ from branespace.app.runtime.managed.client import (
     ManagedServiceConfiguration,
 )
 from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.data_layer.postgresql.agents.composition.session import (
+from branespace.data_layer.postgresql.agents.composition.provider import (
     PostgreSQLConversationProofProvider,
 )
 from branespace.data_layer.postgresql.database.connection import (

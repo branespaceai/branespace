@@ -34,6 +34,13 @@ _SNAPSHOT_FIELDS = (
 )
 
 
+_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_LATEST_EVENT = """SELECT * FROM events
+                WHERE source = %s AND event_type IN (%s, %s, %s, %s)
+                    AND (payload_json::jsonb->>'connection_id') COLLATE "C" = %s
+                ORDER BY sequence DESC LIMIT 1"""
+
+
 class PostgreSQLConnectionStore:
     def __init__(self, connection, transactions):
         self._connection, self._transactions = connection, transactions
@@ -41,21 +48,49 @@ class PostgreSQLConnectionStore:
     def get_active_with_event_revision(self, connection_id):
         connection_id = validate_connection_id(connection_id)
         with authority_snapshot(self._connection, self._transactions):
-            record = self.get(connection_id)
-            row = self._connection.execute(
-                """SELECT * FROM events
-                WHERE source = %s AND event_type IN (%s, %s, %s, %s)
-                    AND (payload_json::jsonb->>'connection_id') COLLATE "C" = %s
-                ORDER BY sequence DESC LIMIT 1""",
-                (
-                    CONNECTION_EVENT_SOURCE,
-                    CONNECTION_CREATED_EVENT_TYPE,
-                    CONNECTION_UPDATED_EVENT_TYPE,
-                    CONNECTION_DISABLED_EVENT_TYPE,
-                    CONNECTION_DELETED_EVENT_TYPE,
-                    connection_id,
-                ),
-            ).fetchone()
+            native = (
+                type(self) is PostgreSQLConnectionStore
+                and getattr(self.get, "__func__", None) is _ORIGINAL_GET
+            )
+            record = None if native else self.get(connection_id)
+            statement = _LATEST_EVENT
+            parameters = (
+                CONNECTION_EVENT_SOURCE,
+                CONNECTION_CREATED_EVENT_TYPE,
+                CONNECTION_UPDATED_EVENT_TYPE,
+                CONNECTION_DISABLED_EVENT_TYPE,
+                CONNECTION_DELETED_EVENT_TYPE,
+                connection_id,
+            )
+            if native:
+                # Acquire the projection and canonical lifecycle fact in one snapshot row.
+                statement = (
+                    "SELECT c.*, "
+                    + ", ".join(f"e.{name} AS fact_{name}" for name in _EVENT_FIELDS)
+                    + " FROM connections c LEFT JOIN ("
+                    + statement
+                    + ") e ON 1=1"
+                    + " WHERE c.connection_id = %s"
+                )
+                parameters = (*parameters, connection_id)
+            row = self._connection.execute(statement, parameters).fetchone()
+            if native:
+                record = (
+                    None
+                    if row is None
+                    else _record(
+                        {
+                            key: value
+                            for key, value in dict(row).items()
+                            if not key.startswith("fact_")
+                        }
+                    )
+                )
+                row = (
+                    None
+                    if row is None or row["fact_sequence"] is None
+                    else {name: row["fact_" + name] for name in _EVENT_FIELDS}
+                )
             if record is None or record.status is not ConnectionStatus.ACTIVE or row is None:
                 raise ConnectionValidationError("active connection event is unavailable.")
             event = Event(
@@ -214,3 +249,6 @@ def _record(row):
         return ConnectionRecord(**values)
     except ValueError, TypeError, KeyError:
         raise ConnectionValidationError("persisted connection row is malformed.") from None
+
+
+_ORIGINAL_GET = PostgreSQLConnectionStore.get

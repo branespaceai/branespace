@@ -28,7 +28,10 @@ import stat
 from contextlib import suppress
 from pathlib import Path
 from threading import RLock, get_ident
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
+
+if TYPE_CHECKING:
+    from .windows_generation_fences import WindowsMemoryFenceFile
 
 MEMORY_ACTIVE_GENERATION_FENCE_UNAVAILABLE_REASON = (
     "Memory active-generation cross-process fence unavailable."
@@ -55,25 +58,29 @@ class MemoryActiveGenerationFenceUnavailable(RuntimeError):
 
 
 class _SQLiteFenceHandle:
-    __slots__ = ("connection", "database_identity", "database_path", "exclusive")
+    __slots__ = ("connection", "database_identity", "database_path", "exclusive", "native_custody")
 
     def __init__(
         self,
         *,
         connection: sqlite3.Connection,
         database_path: Path,
-        database_identity: tuple[int, int],
+        database_identity: tuple[int, int] | None,
         exclusive: bool,
+        native_custody: WindowsMemoryFenceFile | None = None,
     ) -> None:
         self.connection = connection
         self.database_path = database_path
         self.database_identity = database_identity
         self.exclusive = exclusive
+        self.native_custody = native_custody
 
     def require_active(self) -> None:
         if not self.connection.in_transaction:
             raise _unavailable()
-        if _regular_file_identity(self.database_path) != self.database_identity:
+        if self.native_custody is not None:
+            self.native_custody.require_active()
+        elif _regular_file_identity(self.database_path) != self.database_identity:
             raise _unavailable()
 
     def release(self) -> None:
@@ -88,6 +95,11 @@ class _SQLiteFenceHandle:
             connection.close()
         except BaseException:
             raise _unavailable() from None
+        if self.native_custody is not None:
+            try:
+                self.native_custody.release()
+            except BaseException:
+                raise _unavailable() from None
         if rollback_failed:
             # A successful close releases SQLite's OS locks even when the
             # explicit rollback could not be observed.  Do not claim that the
@@ -326,9 +338,16 @@ def _acquire_file_fence(
     fence_kind: str,
     key_digest: str,
 ) -> _SQLiteFenceHandle:
-    identity = _ensure_persistent_lock_file(database_path)
+    identity = None
+    native_custody = None
     connection: sqlite3.Connection | None = None
     try:
+        if os.name == "nt":
+            from .windows_generation_fences import WindowsMemoryFenceFile
+
+            native_custody = WindowsMemoryFenceFile(database_path)
+        else:
+            identity = _ensure_persistent_lock_file(database_path)
         connection = sqlite3.connect(
             f"{database_path.as_uri()}?mode=rw",
             uri=True,
@@ -338,7 +357,7 @@ def _acquire_file_fence(
         )
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
-        _initialize_or_validate_identity(
+        _initialize_empty_identity(
             connection,
             fence_kind=fence_kind,
             key_digest=key_digest,
@@ -354,13 +373,18 @@ def _acquire_file_fence(
             fence_kind=fence_kind,
             key_digest=key_digest,
         )
-        if not connection.in_transaction or _regular_file_identity(database_path) != identity:
+        if not connection.in_transaction:
+            raise sqlite3.DatabaseError("coordination database identity changed")
+        if native_custody is not None:
+            native_custody.require_active()
+        elif _regular_file_identity(database_path) != identity:
             raise sqlite3.DatabaseError("coordination database identity changed")
         return _SQLiteFenceHandle(
             connection=connection,
             database_path=database_path,
             database_identity=identity,
             exclusive=exclusive,
+            native_custody=native_custody,
         )
     except BaseException:
         if connection is not None:
@@ -369,24 +393,28 @@ def _acquire_file_fence(
                     connection.execute("ROLLBACK")
             with suppress(BaseException):
                 connection.close()
+        if native_custody is not None:
+            with suppress(BaseException):
+                native_custody.release()
         raise
 
 
-def _initialize_or_validate_identity(
+def _initialize_empty_identity(
     connection: sqlite3.Connection,
     *,
     fence_kind: str,
     key_digest: str,
 ) -> None:
+    """Initialize only an empty file; this probe establishes no held fence.
+
+    Existing contents are validated after BEGIN in the acquiring owner. A
+    pre-lock identity read would repeat that check without preventing a change
+    before custody. Empty-file creation retains its own serialized recheck.
+    """
     if fence_kind not in {"provider", "scope"} or not _is_sha256(key_digest):
         raise sqlite3.DatabaseError("coordination database key is invalid")
     schema = _schema_rows(connection)
     if schema:
-        _validate_identity(
-            connection,
-            fence_kind=fence_kind,
-            key_digest=key_digest,
-        )
         return
     application_id = _pragma_integer(connection, "application_id")
     user_version = _pragma_integer(connection, "user_version")
@@ -507,6 +535,10 @@ def _ensure_persistent_lock_file(path: Path) -> tuple[int, int]:
 
 
 def _fence_root(app_home: Path) -> Path:
+    if os.name == "nt":
+        # The native file owner creates and validates these exact directories
+        # while retaining no-reparse ancestor handles through SQLite custody.
+        return app_home.joinpath(*_FENCE_ROOT)
     parent = app_home
     for name in _FENCE_ROOT:
         parent = parent / name

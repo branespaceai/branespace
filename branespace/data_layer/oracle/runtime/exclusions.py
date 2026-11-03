@@ -5,7 +5,6 @@ from uuid import UUID, uuid5
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.runtime.history import (
     OracleHistoryReader,
-    inspect_current_history,
 )
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
@@ -50,7 +49,7 @@ def _read_exclusions(connection, transactions):
     Reading a resource cannot turn a missing exclusion index into permission.
     Caller owns a coherent read snapshot or writer; no admission is created here.
     """
-    current = inspect_current_history(connection, transactions)
+    current = OracleHistoryReader(connection, transactions).current()
     if current.transition_event_id is None:
         return ()
     events = OracleEventStore(connection, transactions)

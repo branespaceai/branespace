@@ -26,6 +26,7 @@ from branespace.surfaces.http.transport.request_validation import parse_bounded_
 
 from .contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
+    SequentialAgentRunCompositionPresetEndpointConnectionReviewRequired,
     SequentialAgentRunCompositionPresetEndpointNotFound,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
     SequentialAgentRunCompositionPresetEndpointRejected,
@@ -228,6 +229,8 @@ def _endpoint(services):
 async def _call(operation, **values):
     try:
         return await run_in_threadpool(operation, **values)
+    except SequentialAgentRunCompositionPresetEndpointConnectionReviewRequired:
+        raise_http_error(409, "connection_tools_review_required")
     except SequentialAgentRunCompositionPresetEndpointToolsChanged:
         raise_http_error(409, "profile_tools_changed")
     except SequentialAgentRunCompositionPresetEndpointConflict:

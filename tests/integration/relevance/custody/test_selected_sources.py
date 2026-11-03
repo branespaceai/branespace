@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,7 +14,13 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
-from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
+from branespace.app.services.agents.conversations.messages.content import (
+    MessageContentReader,
+    PreparedMessageContent,
+)
+from branespace.app.services.agents.sessions.lifecycle.private_deletions import (
+    delete_owned_conversation_in_transaction,
+)
 from branespace.app.services.agents.sessions.lifecycle.private_mutations import (
     mutate_owned_conversation_in_transaction,
 )
@@ -22,16 +29,25 @@ from branespace.app.services.agents.sessions.lifecycle.private_storage import (
 )
 from branespace.app.services.feedback import LocalFeedbackCommands
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
+from branespace.app.services.relevance.persistence.vector_sources import (
+    require_material_sources_current,
+)
 from branespace.app.services.relevance.query.focus import (
     RelevanceCompletedFocusUnavailable,
     read_completed_relevance_focus,
 )
 from branespace.app.services.relevance.sources.query_access import RelevanceQuerySourceAccess
+from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentityUnavailable,
+    PrincipalScope,
+    ResourceAuthorityError,
+)
 from branespace.kernel.domain.relevance.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID as AUTHORITY,
 )
+from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
 from branespace.kernel.domain.substrate.feedback import FeedbackCommand, FeedbackReference
 from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
@@ -54,6 +70,312 @@ def clock():
 
 
 class SelectedSourcesContract:
+    def test_feedback_read_phase_rechecks_identity_and_retires_borrowed_owner(self):
+        self.arrange()
+        self.message(self.focus)
+        target, _ = self.message(self.conversation())
+        command, commands = self.command(target), self.commands()
+        self.assertEqual(commands.inspect(command), {"assessment": None})
+        with commands._storage(readonly=True) as owner:
+            with owner.snapshot():
+                owner.require_owned_conversation(self.focus)
+                original = owner.session.local_identity.read()
+                self.assertEqual(owner.feedback.get(command.assessment_id), None)
+            # A later use of the same owner still checks the current identity;
+            # holding an observation never turns its original scope into a permit.
+            with (
+                patch.object(
+                    owner.session.local_identity, "read",
+                    return_value=replace(original, principal_id=str(uuid4())),
+                ),
+                self.assertRaisesRegex(CoreStorageUnavailable, "authority changed"),
+                owner.snapshot(),
+            ):
+                self.fail("A borrowed source accepted a replacement principal")
+            with (
+                self.assertRaisesRegex(CoreStorageUnavailable, "authority changed"),
+                ExitStack() as changed,
+                owner.snapshot(),
+            ):
+                changed.enter_context(patch.object(
+                    owner.session.local_identity, "read",
+                    return_value=replace(original, private_space_id=str(uuid4())),
+                ))
+        with self.assertRaises(TransactionScopeError), owner.snapshot():
+            self.fail("A retired source observation remained usable")
+        self.assertEqual(commands.inspect(command), {"assessment": None})
+
+    def test_message_batch_shares_conversation_proof_only_within_each_check(self):
+        self.arrange()
+        messages = tuple(self.message(self.focus)[0] for _ in range(8))
+        with self.storage.session(readonly=True) as session:
+            source = RelevanceSourceStorage(session=session)
+            with (
+                patch.object(source.messages, "get", wraps=source.messages.get) as reads,
+                patch.object(
+                    source.conversations,
+                    "get_private_session",
+                    wraps=source.conversations.get_private_session,
+                ) as ownership,
+            ):
+                for count in (1, 4, 8):
+                    for _ in range(2):
+                        reads.reset_mock()
+                        ownership.reset_mock()
+                        with source.snapshot():
+                            require_material_sources_current(
+                                source=SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID),
+                                items=tuple(
+                                    {"target": {"brane_id": value}} for value in messages[:count]
+                                ),
+                                tombstones=(),
+                                storage=SimpleNamespace(source=source, current_operation=None),
+                            )
+                        self.assertEqual(reads.call_count, count)
+                        ownership.assert_called_once_with(self.focus, self.principal)
+
+    def test_material_facets_share_one_source_read_only_within_each_check(self):
+        self.arrange()
+        message_id, _ = self.message(self.focus)
+        declaration = SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID)
+        with self.storage.session(readonly=True) as session:
+            source = RelevanceSourceStorage(session=session)
+            with (
+                patch.object(source.messages, "get", wraps=source.messages.get) as reads,
+                patch.object(
+                    source,
+                    "require_messages_material_authority",
+                    wraps=source.require_messages_material_authority,
+                ) as authority,
+            ):
+                for count in (1, 5, 32):
+                    facets = tuple(
+                        {"target": {"brane_id": message_id}, "facet": {"facet_id": str(index)}}
+                        for index in range(count)
+                    )
+                    for _ in range(2):
+                        reads.reset_mock()
+                        authority.reset_mock()
+                        with source.snapshot():
+                            require_material_sources_current(
+                                source=declaration,
+                                items=facets[:1],
+                                tombstones=facets[1:],
+                                storage=SimpleNamespace(source=source, current_operation=None),
+                            )
+                        reads.assert_called_once_with(message_id)
+                        authority.assert_called_once()
+                        self.assertEqual(authority.call_args.kwargs["cleanup_only"], frozenset())
+
+    def test_material_batch_rejects_foreign_source_after_owned_source(self):
+        self.arrange()
+        owned, _ = self.message(self.focus)
+        foreign_scope = ConversationStorageContract.provision_scope(
+            SimpleNamespace(provider=self.storage)
+        )
+        foreign, _ = self.message(self.conversation(foreign_scope))
+        with self.storage.session(readonly=True) as session:
+            source = RelevanceSourceStorage(session=session)
+            with source.snapshot(), self.assertRaises(CoreStorageUnavailable):
+                require_material_sources_current(
+                    source=SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID),
+                    items=tuple({"target": {"brane_id": value}} for value in (owned, foreign)),
+                    tombstones=(),
+                    storage=SimpleNamespace(source=source, current_operation=None),
+                )
+
+    def test_cleanup_facet_cannot_authorize_live_material_from_deleted_message(self):
+        self.arrange()
+        (message_id,) = self.deleted_messages(1)
+        item = {"target": {"brane_id": message_id}}
+        with self.storage.session(readonly=True) as session:
+            source = RelevanceSourceStorage(session=session)
+            arguments = dict(
+                source=SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID),
+                tombstones=(item, item),
+                storage=SimpleNamespace(source=source, current_operation=None),
+            )
+            with source.snapshot():
+                require_material_sources_current(items=(), **arguments)
+            with source.snapshot(), self.assertRaises(CoreStorageUnavailable):
+                require_material_sources_current(items=(item,), **arguments)
+
+    def test_cleanup_batch_shares_receipt_but_checks_every_message_origin(self):
+        self.arrange()
+        message_ids = self.deleted_messages(2)
+        with self.storage.session(readonly=True) as session:
+            source = RelevanceSourceStorage(session=session)
+            with source.snapshot():
+                messages = tuple(source.messages.get(value) for value in message_ids)
+                with (
+                    patch.object(
+                        session.deletions, "get_owned", wraps=session.deletions.get_owned
+                    ) as receipts,
+                    patch.object(
+                        session.events,
+                        "get_event_at_sequence",
+                        wraps=session.events.get_event_at_sequence,
+                    ) as origins,
+                ):
+                    source.require_messages_material_authority(
+                        messages, cleanup_only=frozenset(message_ids)
+                    )
+                    receipts.assert_called_once()
+                    self.assertEqual(
+                        [call.args[0] for call in origins.call_args_list],
+                        [message.source_event_sequence for message in messages],
+                    )
+                forged = replace(
+                    messages[1], source_event_sequence=messages[0].source_event_sequence
+                )
+                with self.assertRaisesRegex(CoreStorageUnavailable, "cleanup authority"):
+                    source.require_messages_material_authority(
+                        (messages[0], forged), cleanup_only=frozenset(message_ids)
+                    )
+                with self.assertRaises(CoreStorageUnavailable):
+                    require_material_sources_current(
+                        source=SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID),
+                        tombstones=({"target": {"brane_id": message_ids[0]}},),
+                        items=({"target": {"brane_id": message_ids[1]}},),
+                        storage=SimpleNamespace(source=source, current_operation=None),
+                    )
+
+    def deleted_messages(self, count):
+        from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+        from tests.integration.substrate.persistence.test_direct_turn_storage import (
+            LATER,
+            DirectTurnContract,
+        )
+
+        conversation = self.conversation()
+        fixture = SimpleNamespace(graph=lambda session: DirectTurnContract.graph(self, session))
+        messages = []
+        with self.storage.session() as session, session.transaction() as scope:
+            for _ in range(count):
+                queued = DirectTurnContract.queued(fixture, session, scope, conversation)
+                event = DirectTurnContract.fact(self, session, queued, "cancelled")
+                session.turns.mark_cancelled(
+                    turn_id=queued.turn_id,
+                    expected_revision=queued.revision,
+                    expected_state=AgentSessionTurnState.QUEUED,
+                    event_id=event.id,
+                    event_sequence=event.sequence,
+                    timestamp=LATER,
+                    agent_run_invocation_id=None,
+                    job_id=None,
+                    run_id=None,
+                    move_id=None,
+                )
+                messages.append(queued.submitted_message_id)
+        self.mutate(conversation, "archive")
+        with self.storage.session() as session, session.transaction() as scope:
+            delete_owned_conversation_in_transaction(
+                session=session,
+                transaction_scope=scope,
+                principal_scope=self.principal,
+                clock=clock,
+                conversation_id=conversation,
+                authority_scope="material-cleanup-test",
+                idempotency_key=str(uuid4()),
+                actor_id=self.principal.principal_id,
+                origin="managed.http",
+            )
+        return tuple(messages)
+
+    def test_message_source_never_initializes_unused_record_storage(self):
+        self.arrange()
+        message_id, *_ = self.message(self.focus)
+        with (
+            self.storage.session(readonly=True) as session,
+            patch.object(
+                type(session.domain_records),
+                "for_private_scope",
+                side_effect=AssertionError("message reads initialized record storage"),
+            ),
+        ):
+            source = RelevanceSourceStorage(session=session)
+            with source.snapshot():
+                message = source.messages.get(message_id)
+                self.assertIsNotNone(message)
+                source.require_message_material_authority(message)
+            with session.read_snapshot():
+                source = RelevanceSourceStorage(session=session, existing_snapshot=True)
+                self.assertEqual(source.messages.get(message_id), message)
+
+    def test_source_binds_private_records_inside_its_admitted_snapshot(self):
+        self.arrange()
+        with self.storage.session(readonly=True) as session:
+            bind = type(session.domain_records).for_private_scope
+
+            def require_snapshot(store, principal):
+                session.require_coherent_read()
+                return bind(store, principal)
+
+            with patch.object(
+                type(session.domain_records),
+                "for_private_scope",
+                side_effect=require_snapshot,
+                autospec=True,
+            ) as bindings:
+                source = RelevanceSourceStorage(session=session)
+                self.assertEqual(source.principal, self.principal)
+                bindings.assert_not_called()
+                with source.snapshot():
+                    records = source.domain_records
+                    self.assertIs(source.domain_records, records)
+                    self.assertEqual(bindings.call_count, 1)
+                    self.assertEqual(records.corpus_revision(), (0, 0))
+                    self.assertEqual(
+                        RelevanceSourceStorage(session=session, existing_snapshot=True).principal,
+                        self.principal,
+                    )
+                    self.assertEqual(bindings.call_count, 1)
+                    with self.assertRaises(ResourceAuthorityError):
+                        session.domain_records.for_private_scope(
+                            PrincipalScope(str(uuid4()), str(uuid4()))
+                        )
+                with source.snapshot():
+                    self.assertIs(source.domain_records, records)
+                    self.assertEqual(bindings.call_count, 2)
+                self.assertIs(source.domain_records, records)
+        # Invalid owner access may retire a native observation participant.
+        # Exercise each misuse on its own session, never reuse that participant.
+        with self.storage.session(readonly=True) as session:
+            source = RelevanceSourceStorage(session=session)
+            with self.assertRaises(TransactionScopeError):
+                _ = source.domain_records
+        with (
+            self.storage.session(readonly=True) as session,
+            self.assertRaises(TransactionScopeError),
+        ):
+            RelevanceSourceStorage(session=session, existing_snapshot=True)
+
+    def test_source_rejects_changed_identity_at_fresh_entry_and_after_each_body(self):
+        self.arrange()
+        with self.storage.session() as session:
+            source = RelevanceSourceStorage(session=session)
+            with session.read_snapshot():
+                identity = session.local_identity.read()
+            changed = replace(identity, principal_id=str(uuid4()))
+            with (
+                patch.object(session.local_identity, "read", return_value=changed),
+                self.assertRaisesRegex(CoreStorageUnavailable, "authority changed"),
+                source.snapshot(),
+            ):
+                self.fail("A previous snapshot authorized another current principal")
+            for boundary in (source.snapshot, source.transaction, source.admission_transaction):
+                with (
+                    self.subTest(boundary=boundary.__name__),
+                    ExitStack() as changes,
+                    self.assertRaisesRegex(CoreStorageUnavailable, "authority changed"),
+                    boundary(),
+                ):
+                    # The port now supplies a different current identity;
+                    # the source must reject its already-bound private scope.
+                    changes.enter_context(
+                        patch.object(session.local_identity, "read", return_value=changed)
+                    )
+
     def arrange(self):
         (self.home / "objects").mkdir(parents=True, exist_ok=True)
         self.objects = LocalObjectStore(root=self.home / "objects")
@@ -309,7 +631,7 @@ class SelectedSourcesContract:
         self.message(self.focus)
         allowed = True
         access = self.access(require_authority=lambda: allowed)
-        original = LocalObjectStore.get_bounded
+        original = MessageContentReader.get_bounded
 
         def revoke(store, *args, **kwargs):
             nonlocal allowed
@@ -317,13 +639,13 @@ class SelectedSourcesContract:
             return original(store, *args, **kwargs)
 
         with (
-            patch.object(LocalObjectStore, "get_bounded", revoke),
+            patch.object(MessageContentReader, "get_bounded", revoke),
             self.assertRaisesRegex(ValueError, "authority expired"),
         ):
             access.read_focus_page(include_text=True)
 
     def test_selected_participants_cannot_borrow_sources_from_another_connection(self):
-        with self.storage.session() as first, self.storage.session() as second:
+        with self.storage.session() as first, self.storage.session(readonly=True) as second:
             for name in ("feedback", "relevance_messages"):
                 original = getattr(first, name)
                 setattr(first, name, getattr(second, name))
@@ -441,7 +763,58 @@ class SQLiteSelectedSourcesTests(SelectedSourcesContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.selected = self.enterContext(select_core_storage(self.home))
+        self.storage = self.selected.conversation_storage()
+
+    def test_corrupt_binding_and_private_graph_fail_before_and_after_source_reads(self):
+        self.arrange()
+        with self.storage.session() as session:
+            source = RelevanceSourceStorage(session=session)
+            with session.read_snapshot():
+                identity = session.local_identity.read()
+                principal_created = session.branes.get_brane(identity.principal_id).source_event_id
+            corruptions = (
+                (
+                    "binding",
+                    "UPDATE local_identity_bindings SET source_event_id=?",
+                    (principal_created,),
+                    (identity.source_event_id,),
+                ),
+                (
+                    "private graph",
+                    "UPDATE branes SET source_event_id=? WHERE id=?",
+                    (identity.source_event_id, identity.principal_id),
+                    (
+                        principal_created,
+                        identity.principal_id,
+                    ),
+                ),
+            )
+            for name, sql, corrupt, restore in corruptions:
+                with (
+                    self.subTest(fact=name, boundary="constructor"),
+                    self.assertRaises(LocalIdentityUnavailable),
+                    session.transaction(),
+                ):
+                    session._connection.execute(sql, corrupt)
+                    RelevanceSourceStorage(session=session, existing_snapshot=True)
+                with (
+                    self.subTest(fact=name, boundary="snapshot exit"),
+                    self.assertRaises(LocalIdentityUnavailable),
+                    source.snapshot(),
+                ):
+                    session._connection.execute(sql, corrupt)
+                with self.subTest(fact=name, boundary="fresh entry"):
+                    with session.transaction():
+                        session._connection.execute(sql, corrupt)
+                    try:
+                        with self.assertRaises(LocalIdentityUnavailable), source.snapshot():
+                            self.fail("Corrupt canonical source authority was released")
+                    finally:
+                        with session.transaction():
+                            session._connection.execute(sql, restore)
+            with source.snapshot():
+                self.assertEqual(session.local_identity.read(), identity)
 
     def test_focus_requires_its_provider_and_reports_provider_unavailability(self):
         self.arrange()

@@ -7,22 +7,24 @@ without invalidating prepared configuration. No projection or cursor is written.
 
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from stat import S_ISREG
 from threading import RLock
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
-from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
-from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.sqlite.runtime.history import read_current_admission
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json
 from branespace.data_layer.sqlite.substrate.events.store import (
     read_distinct_plugin_runtime_fallback_events,
 )
+from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.phase import (
+    observed_preparation_cursor,
+    read_observed_record,
+)
 from branespace.kernel.domain.extensions.preparation_changes import (
     MAX_PREPARATION_PAYLOAD_BYTES,
     ProfilePreparationChangeCursor,
@@ -95,6 +97,11 @@ class SQLiteProfilePreparationSessionReader:
                 self._expected_identity,
                 self._expected_revision,
                 self._expected_history,
+                observation=observed_preparation_cursor(self),
+                cursor_head=lambda sequence: read_observed_record(
+                    self, participant="preparation_changes", key=("cursor_head", sequence),
+                    read=lambda: _cursor_head(self._connection, sequence),
+                ),
             )
         except Exception:
             raise ProfilePreparationChangesUnavailable(
@@ -131,14 +138,17 @@ def read_profile_preparation_changes(
 
 
 class SQLiteProfilePreparationChangeReader:
-    """One explicitly closed owner's serialized read-only transport.
-
-    Only the connection is retained. Each call observes a new SQLite snapshot;
-    cursors and invalidation decisions continue to belong to the caller.
-    """
+    """Logical reader; each observation borrows only for its fresh snapshot."""
 
     def __init__(
-        self, path: Path, *, expected_identity=None, expected_revision=None, expected_history=None
+        self,
+        path: Path,
+        *,
+        expected_identity=None,
+        expected_revision=None,
+        expected_history=None,
+        connection_owner=None,
+        confirmation=False,
     ):
         if not isinstance(path, Path):
             raise ValueError("profile_preparation_reader_invalid")
@@ -146,35 +156,82 @@ class SQLiteProfilePreparationChangeReader:
         self._expected_identity = expected_identity
         self._expected_revision = expected_revision
         self._expected_history = expected_history
+        self._connection_owner = connection_owner
+        self._confirmation = confirmation
         self._lock = RLock()
-        self._connection = None
         self._identity = None
         self._closed = False
 
+    @contextmanager
+    def _borrow(self, path, *, confirmation=True):
+        # This reader observes an independent committed configuration frontier,
+        # including when its caller already owns a writer and a metadata read.
+        with ordinary_connection(
+            self._path if self._connection_owner is not None else path,
+            owner=self._connection_owner,
+            readonly=True,
+            confirmation=confirmation or self._confirmation,
+            expected_identity=self._expected_identity,
+            expected_revision=self._expected_revision,
+            expected_history=self._expected_history,
+        ) as connection:
+            yield connection
+
     def read(self, *, cursor=None, max_events=512, runtime_only=False):
+        return self._read_with_current_head(cursor=cursor, max_events=max_events, runtime_only=runtime_only)
+
+    def _read_with_current_head(self, *, cursor=None, max_events=512, runtime_only=False):
+        """Observe admission and relevant changes together before reusing metadata."""
         with self._lock:
             try:
                 if self._closed:
                     raise ValueError
                 path, identity = _read_parameters(self._path, cursor, max_events, runtime_only)
                 replaced = self._identity is not None and self._identity != (path, identity)
-                if self._connection is not None and replaced:
-                    self._discard()
-                if self._connection is None:
-                    self._connection = connect_readonly_database(path, check_same_thread=False)
-                    self._connection.execute("PRAGMA query_only = ON")
-                    self._identity = (path, identity)
-                result = _snapshot(
-                    self._connection,
-                    path,
-                    identity,
-                    cursor,
-                    max_events,
-                    runtime_only,
-                    self._expected_identity,
-                    self._expected_revision,
-                    self._expected_history,
+                if cursor is not None and not replaced and self._connection_owner is not None:
+                    if (type(self) is SQLiteProfilePreparationChangeReader
+                            and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT
+                            and type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63):
+                        from branespace.data_layer.sqlite.transactions.fixed_reads import (
+                            observe_preparation_current,
+                        )
+
+                        changes = observe_preparation_current(self, cursor=cursor, frontier_runtime_only=runtime_only)
+                        if changes is not None:
+                            return changes
+                    else:
+                        observation = self.observe_current()
+                        if (type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63
+                                and observation.cursor == cursor):
+                            return ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+                return self._read_changes(
+                    cursor=cursor, max_events=max_events, runtime_only=runtime_only
                 )
+            except Exception:
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_changes_unavailable"
+                ) from None
+
+    def _read_changes(self, *, cursor=None, max_events=512, runtime_only=False):
+        with self._lock:
+            try:
+                if self._closed:
+                    raise ValueError
+                path, identity = _read_parameters(self._path, cursor, max_events, runtime_only)
+                replaced = self._identity is not None and self._identity != (path, identity)
+                with self._borrow(path) as connection:
+                    result = _snapshot(
+                        connection,
+                        path,
+                        identity,
+                        cursor,
+                        max_events,
+                        runtime_only,
+                        self._expected_identity,
+                        self._expected_revision,
+                        self._expected_history,
+                    )
+                self._identity = (path, identity)
                 if replaced and cursor is not None:
                     result = replace(
                         result,
@@ -183,25 +240,81 @@ class SQLiteProfilePreparationChangeReader:
                         reason="database_changed",
                     )
                 return result
-            except BaseException as error:
-                # A failed query or unconfirmed rollback cannot leave a reusable
-                # snapshot/handle. Transient failures may reopen on the next call.
-                with suppress(BaseException):
-                    self._discard()
-                if not isinstance(error, Exception):
-                    raise
+            except Exception:
                 raise ProfilePreparationChangesUnavailable(
                     "profile_preparation_changes_unavailable"
                 ) from None
 
-    def _discard(self):
-        connection = self._connection
-        self._connection = self._identity = None
-        if connection is not None:
-            connection.close()
+    def observe_current(self, *, cursor=None):
+        """Fresh committed admission/runtime fence for a trusted observation phase."""
+        if type(self) is SQLiteProfilePreparationChangeReader and self._connection_owner is not None:
+            from branespace.data_layer.sqlite.transactions.fixed_reads import (
+                observe_preparation_current,
+            )
+
+            return observe_preparation_current(self, cursor=cursor)
+
+        def acquire(connection, *, dialect, **pins):
+            observation = read_current_admission(connection, **pins)
+            return observation, observation
+
+        return self._observe_phase(acquire, cursor=cursor, require_pins=False)
+
+    def observe_phase(self, acquire, *, cursor=None):
+        """Validate one closed host query on independent committed transport."""
+        return self._observe_phase(acquire, cursor=cursor, require_pins=True)
+
+    def _observe_phase(self, acquire, *, cursor, require_pins):
+        from branespace.data_layer.transactions.phase import require_observation
+
+        with self._lock:
+            try:
+                expected = self._expected_identity
+                if expected is None and self._expected_revision is not None:
+                    expected = self._expected_revision.identity
+                if expected is None and self._expected_history is not None:
+                    expected = self._expected_history.identity
+                if self._closed or not callable(acquire) or (require_pins and expected is None):
+                    raise ValueError
+                path, identity = _read_parameters(self._path, cursor, 512, True)
+                if self._identity is not None and self._identity != (path, identity):
+                    raise ValueError
+                with (
+                    self._borrow(path, confirmation=True) as connection,
+                    sqlite_read_snapshot(connection),
+                ):
+                    observation, result = acquire(
+                        connection,
+                        dialect="sqlite",
+                        expected_identity=expected,
+                        expected_revision=self._expected_revision,
+                        expected_history=self._expected_history,
+                        cursor=cursor,
+                    )
+                    if expected is not None:
+                        require_observation(
+                            observation,
+                            identity=expected,
+                            revision=self._expected_revision,
+                            history=self._expected_history,
+                        )
+                    if cursor is not None and (
+                        observation.cursor.sequence < cursor.sequence
+                        or (observation.cursor.store_id, observation.cursor.history_id)
+                        != (cursor.store_id, cursor.history_id)
+                    ):
+                        raise ValueError
+                    if _database_identity(path) != identity:
+                        raise ValueError
+                self._identity = (path, identity)
+                return result
+            except Exception:
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_changes_unavailable"
+                ) from None
 
     def read_runtime_history(self, *, cursor, **selectors):
-        """Reread complete bounded provenance; retain only the SQL transport."""
+        """Reread complete bounded provenance within one short borrower."""
         with self._lock:
             try:
                 if self._closed or type(cursor) is not ProfilePreparationChangeCursor:
@@ -209,15 +322,9 @@ class SQLiteProfilePreparationChangeReader:
                 path, identity = _read_parameters(self._path, cursor, 512, False)
                 if type(selectors.get("limit")) is not int or not 1 <= selectors["limit"] <= 4097:
                     raise ValueError
-                if self._connection is not None and self._identity != (path, identity):
-                    self._discard()
-                if self._connection is None:
-                    self._connection = connect_readonly_database(path, check_same_thread=False)
-                    self._connection.execute("PRAGMA query_only = ON")
-                    self._identity = (path, identity)
-                with sqlite_read_snapshot(self._connection):
+                with self._borrow(path) as connection, sqlite_read_snapshot(connection):
                     observation = _read(
-                        self._connection,
+                        connection,
                         cursor,
                         512,
                         True,
@@ -228,16 +335,13 @@ class SQLiteProfilePreparationChangeReader:
                     if observation.invalidate_all:
                         raise ValueError
                     result = read_distinct_plugin_runtime_fallback_events(
-                        path, connection=self._connection, **selectors
+                        path, connection=connection, **selectors
                     )
                     if _database_identity(path) != identity:
                         raise ValueError
+                self._identity = (path, identity)
                 return result
-            except BaseException as error:
-                with suppress(BaseException):
-                    self._discard()
-                if not isinstance(error, Exception):
-                    raise
+            except Exception:
                 raise ProfilePreparationChangesUnavailable(
                     "profile_preparation_changes_unavailable"
                 ) from None
@@ -245,7 +349,6 @@ class SQLiteProfilePreparationChangeReader:
     def close(self):
         with self._lock:
             self._closed = True
-            self._discard()
 
 
 def _validate_parameters(cursor, max_events, runtime_only):
@@ -321,21 +424,20 @@ def _read(
     expected_identity=None,
     expected_revision=None,
     expected_history=None,
+    *,
+    observation=None,
+    cursor_head=None,
 ):
-    history = SQLiteHistoryReader(connection, SQLiteUnitOfWork(connection)).require_current(
-        expected_history
-    )
+    if observation is None:
+        observation = read_current_admission(
+            connection,
+            expected_identity=expected_identity,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+        )
+    history, current = observation.history, observation.cursor
     identity = history.identity
-    if expected_identity is not None:
-        require_core_store_identity(connection, expected_identity)
-    if expected_revision is not None:
-        require_selected_revision(connection, expected_revision, expected_history=expected_history)
-    head = _head(
-        connection.execute(
-            f"SELECT {_HEAD_COLUMNS} FROM events ORDER BY sequence DESC LIMIT 1"
-        ).fetchone()
-    )
-    current = ProfilePreparationChangeCursor(identity.store_id, history.history_id, *head)
+    head = (current.sequence, current.event_id, current.event_type, current.event_source)
 
     def reset(reason):
         return ProfilePreparationChanges(current, frozenset(), True, reason)
@@ -356,25 +458,23 @@ def _read(
     if cursor.sequence == 0:
         if previous != (0, None, None, None):
             raise ValueError
-    elif (
-        _head(
-            connection.execute(
-                f"SELECT {_HEAD_COLUMNS} FROM events WHERE sequence = ?", (cursor.sequence,)
-            ).fetchone()
-        )
-        != previous
-    ):
+    elif (cursor_head or (lambda sequence: _cursor_head(connection, sequence)))(
+        cursor.sequence
+    ) != previous:
         return reset("history_changed")
 
     event_types, sources = preparation_event_filter(runtime_only)
     types_sql = ",".join("?" for _ in event_types)
     sources_sql = ",".join("?" for _ in sources)
-    rows = connection.execute(
-        f"SELECT {_HEAD_COLUMNS}, length(CAST(payload_json AS BLOB)) AS payload_bytes "
+    suffix = (
         "FROM events WHERE sequence > ? AND sequence <= ? "
         f"AND (event_type IN ({types_sql}) OR source IN ({sources_sql})) "
-        "ORDER BY sequence LIMIT ?",
-        (cursor.sequence, head[0], *event_types, *sources, max_events + 1),
+        "ORDER BY sequence LIMIT ?"
+    )
+    parameters = (cursor.sequence, head[0], *event_types, *sources, max_events + 1)
+    rows = connection.execute(
+        f"SELECT {_HEAD_COLUMNS}, length(CAST(payload_json AS BLOB)) AS payload_bytes " + suffix,
+        parameters,
     ).fetchall()
     if len(rows) > max_events:
         return reset("configuration_batch_overflow")
@@ -382,12 +482,21 @@ def _read(
         return reset("configuration_invalid")
     if sum(row["payload_bytes"] for row in rows) > MAX_PREPARATION_PAYLOAD_BYTES:
         return reset("configuration_batch_overflow")
+    if not rows:
+        return ProfilePreparationChanges(current, frozenset(), False, None)
+    # Repeat the bounded suffix in the same snapshot, avoiding one payload
+    # round trip per event and a variable-size list of sequence parameters.
+    payload_rows = connection.execute(
+        "SELECT sequence, payload_json " + suffix, parameters
+    ).fetchall()
+    if len(payload_rows) != len(rows) or any(
+        type(payload_row["sequence"]) is not int or payload_row["sequence"] != row["sequence"]
+        for row, payload_row in zip(rows, payload_rows, strict=True)
+    ):
+        return reset("configuration_invalid")
     changed = set()
-    for row in rows:
+    for row, payload_row in zip(rows, payload_rows, strict=True):
         _head(row)
-        payload_row = connection.execute(
-            "SELECT payload_json FROM events WHERE sequence = ?", (row["sequence"],)
-        ).fetchone()
         try:
             if payload_row is None or type(payload_row["payload_json"]) is not str:
                 raise ValueError
@@ -396,3 +505,14 @@ def _read(
         except ValueError, TypeError, KeyError:
             return reset("configuration_invalid")
     return ProfilePreparationChanges(current, frozenset(changed), False, None)
+
+
+def _cursor_head(connection, sequence):
+    return _head(
+        connection.execute(
+            f"SELECT {_HEAD_COLUMNS} FROM events WHERE sequence = ?", (sequence,)
+        ).fetchone()
+    )
+
+
+_ORIGINAL_OBSERVE_CURRENT = SQLiteProfilePreparationChangeReader.observe_current

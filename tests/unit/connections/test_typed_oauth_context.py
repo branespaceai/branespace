@@ -5,7 +5,8 @@ import json
 import pickle
 import time
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager
+from threading import Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -75,13 +76,18 @@ class TypedOAuthContextTests(unittest.TestCase):
             side_effect=lambda seal: time.monotonic_ns() + 30_000_000_000
         )
         self.journal.mark_dispatch_started = Mock(side_effect=self.mark)
-        self.journal._storage = None
-        self.journal._store = SimpleNamespace(
+        self.storage_active = False
+        self.store = SimpleNamespace(
             require_oauth_fence=Mock(),
             invalidate_oauth_recipient=Mock(),
             inspect_oauth_recipient_rejection=Mock(),
         )
-        self.journal._transaction = Mock(side_effect=lambda: nullcontext(object()))
+        self.phase = SimpleNamespace(
+            session=SimpleNamespace(tool_invocations=self.store), scope=object()
+        )
+        self.journal._storage = SimpleNamespace(read=lambda _operation: self.borrow())
+        self.journal._require_storage = Mock(side_effect=self.require_phase)
+        self.journal._transaction = Mock(side_effect=lambda *_args: self.borrow())
         endpoint = OAuthEndpointProjection(
             {
                 "schema_id": "connection.authorization.oauth.endpoint_projection.v1",
@@ -130,7 +136,7 @@ class TypedOAuthContextTests(unittest.TestCase):
         )
         self.read = Mock(side_effect=self.read_bearer)
         vault = SimpleNamespace(read_candidate=self.read)
-        self.use = self.journal._store.require_oauth_fence
+        self.use = self.store.require_oauth_fence
         self.enterContext(
             patch.object(protected_resource_context, "OAuthCredentialVault", return_value=vault)
         )
@@ -155,6 +161,19 @@ class TypedOAuthContextTests(unittest.TestCase):
             patch.object(http, "open_oauth_pinned_connection", return_value=self.socket)
         )
 
+    @contextmanager
+    def borrow(self):
+        self.assertFalse(self.storage_active)
+        self.storage_active = True
+        try:
+            yield self.phase
+        finally:
+            self.storage_active = False
+
+    def require_phase(self, phase):
+        self.assertTrue(self.storage_active)
+        self.assertIs(phase, self.phase)
+
     def require_current(self, seal):
         if not self.current:
             raise ValueError("synthetic private denial")
@@ -169,6 +188,7 @@ class TypedOAuthContextTests(unittest.TestCase):
             raise OSError("synthetic acknowledgement loss")
 
     def read_bearer(self, **kwargs):
+        self.assertFalse(self.storage_active)
         kwargs["require_current"]()
         self.assertIsNotNone(self.record.dispatch)
         self.assertTrue(self.context._consumed)
@@ -234,11 +254,9 @@ class TypedOAuthContextTests(unittest.TestCase):
 
         with (
             patch.object(
-                self.journal._store, "invalidate_oauth_recipient", side_effect=invalidate
+                self.store, "invalidate_oauth_recipient", side_effect=invalidate
             ) as rejected,
-            patch.object(
-                self.journal._store, "inspect_oauth_recipient_rejection", return_value=DIGEST
-            ),
+            patch.object(self.store, "inspect_oauth_recipient_rejection", return_value=DIGEST),
             self.assertRaises(CredentialReflectionBlocked),
         ):
             self.context.admit_normalized({"text": TOKEN})
@@ -251,6 +269,230 @@ class TypedOAuthContextTests(unittest.TestCase):
         with self.assertRaises(owner.TypedToolOAuthUnavailable):
             self.context.admit_protected_response(body)
         self.read.assert_called_once()
+
+    def test_late_revocation_before_normalized_admission_releases_no_digest(self):
+        _, body = self.dispatch()
+        self.context.admit_protected_response(body)
+        self.current = False
+        with self.assertRaises(ValueError):
+            self.context.admit_normalized({"items": []})
+        self.assertFalse(self.context._open)
+        self.assertIsNone(self.context._bearer._private)
+
+    def test_normalized_scan_preserves_distinct_agent_settlement_admission_once(self):
+        _, body = self.dispatch()
+        self.context.admit_protected_response(body)
+        self.journal.revalidate.reset_mock()
+        self.journal.revalidate_settlement.reset_mock()
+        self.context.admit_normalized({"items": []})
+        self.journal.revalidate.assert_called_once_with(self.context._seal)
+        self.journal.revalidate_settlement.assert_called_once_with(self.context._seal)
+
+    def test_local_owner_guard_checks_exact_record_and_runtime_without_storage(self):
+        self.journal.revalidate.reset_mock()
+        self.journal.revalidate_settlement.reset_mock()
+        self.use.reset_mock()
+        self.context._require_local()
+        self.context._provider_open = False
+        self.context._require_local()
+        self.journal.revalidate.assert_not_called()
+        self.journal.revalidate_settlement.assert_not_called()
+        self.use.assert_not_called()
+
+        self.record.settlement = {"state": "succeeded"}
+        with self.assertRaises(owner.TypedToolOAuthUnavailable):
+            self.context._require_local()
+        self.record.settlement = None
+        with (
+            patch.object(
+                self.context._scope,
+                "_run_while_active",
+                side_effect=ValueError("runtime scope closed"),
+            ),
+            self.assertRaises(ValueError),
+        ):
+            self.context._require_local()
+
+    def test_local_guard_rejects_expiry_foreign_thread_and_replaced_dispatch(self):
+        saved_deadline = self.context._deadline_ns
+        self.context._deadline_ns = time.monotonic_ns() - 1
+        with self.assertRaises(owner.TypedToolOAuthUnavailable):
+            self.context._require_local()
+        self.context._deadline_ns = saved_deadline
+        with (
+            patch.object(
+                self.journal, "operation_deadline_ns", return_value=time.monotonic_ns() - 1
+            ),
+            self.assertRaises(owner.TypedToolOAuthUnavailable),
+        ):
+            self.context._require_local()
+        failures = []
+
+        def foreign():
+            try:
+                self.context._require_local()
+            except owner.TypedToolOAuthUnavailable:
+                failures.append(True)
+
+        self.journal.inspect.reset_mock()
+        thread = Thread(target=foreign)
+        thread.start()
+        thread.join(timeout=1)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(failures, [True])
+        self.journal.inspect.assert_not_called()
+        self.dispatch()
+        self.record.dispatch = dict(self.record.dispatch, dispatch_fence_digest=DIGEST)
+        with self.assertRaises(owner.TypedToolOAuthUnavailable):
+            self.context._require_local()
+
+    def test_vault_callback_authority_loss_prevents_token_return_and_network_send(self):
+        def revoked_vault(**values):
+            values["require_current"]()
+            self.current = False
+            values["require_current"]()
+            self.fail("revoked vault result was released")
+
+        self.read.side_effect = revoked_vault
+        with self.assertRaises(http.OAuthResourceTransportUnavailable):
+            self.dispatch()
+        self.read.assert_called_once()
+        self.assertEqual(self.socket.sent, [])
+        self.assertTrue(self.socket.closed)
+
+    def test_private_transport_transitions_use_local_guards_without_new_authority_reads(self):
+        consume, receive = self.context._consume_address, self.context._receive_response
+        transitions = []
+
+        def locally_guarded(transition, *args):
+            before = (
+                self.journal.revalidate.call_count,
+                self.journal.revalidate_settlement.call_count,
+                self.use.call_count,
+            )
+            transition(*args)
+            self.assertEqual(
+                (
+                    self.journal.revalidate.call_count,
+                    self.journal.revalidate_settlement.call_count,
+                    self.use.call_count,
+                ),
+                before,
+            )
+            transitions.append(transition)
+
+        with (
+            patch.object(
+                self.context,
+                "_consume_address",
+                side_effect=lambda *a: locally_guarded(consume, *a),
+            ),
+            patch.object(
+                self.context,
+                "_receive_response",
+                side_effect=lambda *a: locally_guarded(receive, *a),
+            ),
+        ):
+            self.assertEqual(self.dispatch(), (200, b'{"items":[]}'))
+        self.assertEqual(transitions, [consume, receive])
+
+    def test_private_transport_transitions_reject_closed_provider(self):
+        _, body = self.dispatch()
+        address = self.context._address
+        binding = self.context._dispatch["protected_resource_dispatch"][
+            "approved_address_binding_digest"
+        ]
+        self.context._provider_open = False
+        # Isolate the provider-open guard with otherwise valid transition state.
+        self.context._consumed = False
+        with patch.object(self.context, "close") as closed:
+            with self.assertRaises(owner.TypedToolOAuthUnavailable):
+                self.context._consume_address(address, binding)
+            self.assertFalse(self.context._consumed)
+            self.context._consumed, self.context._raw = True, None
+            with self.assertRaises(owner.TypedToolOAuthUnavailable):
+                self.context._receive_response(address, 200, body)
+            self.assertIsNone(self.context._raw)
+            self.assertEqual(closed.call_count, 2)
+
+    def test_revocation_after_dns_recheck_stops_before_private_address_consumption(self):
+        calls = []
+
+        def revoked_dns(*args, **kwargs):
+            answer = public_dns(*args, **kwargs)
+            calls.append(True)
+            if len(calls) == 2:
+                self.current = False
+            return answer
+
+        with (
+            patch("socket.getaddrinfo", side_effect=revoked_dns),
+            patch.object(
+                self.context, "_consume_address", wraps=self.context._consume_address
+            ) as consumed,
+            self.assertRaises(http.OAuthResourceTransportUnavailable),
+        ):
+            self.dispatch()
+        self.assertEqual(len(calls), 2)
+        consumed.assert_not_called()
+        self.assertFalse(self.context._consumed)
+        self.opened.assert_not_called()
+        self.read.assert_not_called()
+        self.assertEqual(self.socket.sent, [])
+
+    def test_revocation_during_recv_stops_before_private_response_capture(self):
+        recv = self.socket.recv
+
+        def revoked_recv(count):
+            raw = recv(count)
+            self.current = False
+            return raw
+
+        with (
+            patch.object(self.socket, "recv", side_effect=revoked_recv),
+            patch.object(
+                self.context, "_receive_response", wraps=self.context._receive_response
+            ) as received,
+            self.assertRaises(http.OAuthResourceTransportUnavailable),
+        ):
+            self.dispatch()
+        received.assert_not_called()
+        self.assertIsNone(self.context._raw)
+        self.read.assert_called_once()
+        self.assertEqual(len(self.socket.sent), 1)
+        self.assertTrue(self.socket.closed)
+
+    def test_direct_local_guard_rejects_closed_busy_uncertain_or_changed_owner(self):
+        from branespace.app.services.governance.capabilities.invocations.oauth import (
+            _DirectOAuthContext,
+        )
+
+        direct = object.__new__(_DirectOAuthContext)
+        direct._open, direct._thread = True, get_ident()
+        direct._deadline_ns = time.monotonic_ns() + 30_000_000_000
+        direct._scope = SimpleNamespace(_run_while_active=lambda fn: fn())
+        direct._acknowledged, direct._dispatch = False, None
+        direct._owner = SimpleNamespace(
+            _require_open=Mock(),
+            _busy=False,
+            _writer_unknown=False,
+            record=SimpleNamespace(dispatch=None),
+            require_current=Mock(),
+        )
+        direct._require_local()
+        direct._owner.require_current.assert_not_called()
+        for field in ("_busy", "_writer_unknown"):
+            setattr(direct._owner, field, True)
+            with self.subTest(state=field), self.assertRaises(ValueError):
+                direct._require_local()
+            setattr(direct._owner, field, False)
+        direct._acknowledged, direct._dispatch = True, {"marker": "expected"}
+        with self.assertRaises(ValueError):
+            direct._require_local()
+        direct._owner.record.dispatch = direct._dispatch
+        direct._owner._require_open.side_effect = ValueError("owner closed")
+        with self.assertRaises(ValueError):
+            direct._require_local()
 
     def test_context_is_not_copyable_or_serializable(self):
         for clone in (copy.copy, copy.deepcopy, pickle.dumps):

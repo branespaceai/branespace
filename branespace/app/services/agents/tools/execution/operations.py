@@ -16,8 +16,9 @@ from typing import Any
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    RunStorage,
+    RunStoragePhase,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import MoveState
@@ -46,10 +47,13 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     tool_timestamp,
 )
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
-    TransactionScope,
+)
+from branespace.kernel.ports.tools.invocation_commands import (
+    ToolInvocationDispatchCommand,
+    ToolInvocationReserveCommand,
+    ToolInvocationSettleCommand,
 )
 from branespace.kernel.ports.tools.invocations import ToolInvocationRecord
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
@@ -57,6 +61,10 @@ from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 class ToolInvocationJournalError(RuntimeError):
     """A fixed host-integrity error. No exception text proves an external outcome."""
+
+
+class ToolSettlementAuthorityUnavailable(ToolInvocationJournalError):
+    """The settlement writer rejected authority before applying its command."""
 
 
 class _InvocationSeal:
@@ -81,7 +89,7 @@ class FunctionToolInvocationJournal:
         *,
         connection: Any = None,
         transactions: ScopedTransactionManager | None = None,
-        storage: ConversationStorageSession,
+        storage: RunStorage,
         expected_history: CoreHistoryAdmission | None = None,
         bindings: SavedToolBindingSet,
         limits: RunToolLimits,
@@ -91,9 +99,8 @@ class FunctionToolInvocationJournal:
         agent_use_scopes: tuple[ToolUseAuthorityScope, ...],
         leaf_scopes: tuple[tuple[str, str], ...],
         model_scope: ModelToolsAuthorityScope,
-        require_current: Callable[[TransactionScope, ToolOperationApproval], None],
-        require_settlement_current: Callable[[TransactionScope, ToolOperationApproval], None]
-        | None = None,
+        require_current: Callable[..., None],
+        require_settlement_current: Callable[..., None] | None = None,
         utc_now: Callable[[], datetime] = lambda: datetime.now(UTC).replace(microsecond=0),
         monotonic_now: Callable[[], float] = time.monotonic,
     ):
@@ -138,20 +145,10 @@ class FunctionToolInvocationJournal:
             connection is not None
             or transactions is not None
             or type(expected_history) is not CoreHistoryAdmission
+            or type(storage) is not RunStorage
+            or storage.history != expected_history
         ):
             raise ToolInvocationJournalError("tool_journal_storage_invalid")
-        with storage.read_snapshot():
-            storage.history.require_current(expected_history)
-        transactions = storage.transactions
-        self._store, self._approvals = storage.tool_invocations, storage.tool_approvals
-        runtime, events = storage.runtime, storage.events
-        self._transactions = transactions
-        self._participants = (transactions, self._store, self._approvals, runtime, events)
-        self._runtime = RuntimeService(
-            runtime=runtime,
-            events=events,
-            transactions=transactions,
-        )
         self._require_current, self._utc_now = require_current, utc_now
         self._require_settlement_current = (
             require_current if require_settlement_current is None else require_settlement_current
@@ -174,38 +171,44 @@ class FunctionToolInvocationJournal:
         self._operation_approvals = None
         self._preparation_deadlines = {}
 
-    def _require_storage(self, scope=None):
-        storage = self._storage
-        participants = (
-            storage.transactions,
-            storage.tool_invocations,
-            storage.tool_approvals,
-            storage.runtime,
-            storage.events,
-        )
-        if any(
-            current is not original
-            for current, original in zip(participants, self._participants, strict=True)
-        ):
+    def _require_storage(self, phase, *, scope=None):
+        self._storage.require_phase(phase)
+        if self._history != self._storage.history:
             raise ToolInvocationJournalError("tool_journal_storage_changed")
         if scope is not None:
-            storage.require_participants(scope)
-        storage.history.require_current(self._history, scope=scope)
+            phase.require(scope=scope)
+        return phase.session
 
     @contextmanager
-    def _transaction(self):
-        with runtime_currentness_transaction(self._storage) as scope:
-            self._require_storage(scope)
-            yield scope
-            self._require_storage(scope)
+    def _transaction(self, operation="tool_invocation"):
+        # These commands already carry the exact Run's host-owned guard. Admit
+        # the native writer once and share it with its repositories; the phase
+        # still confirms current storage authority independently before commit.
+        selected = operation in {
+            "tool_reservation", "tool_dispatch_marker", "tool_settlement",
+        } and self._uses_selected_revalidation(settlement=operation == "tool_settlement")
+        writer = self._storage._admitted_writer if selected else self._storage.write
+        with writer(operation) as phase:
+            self._require_storage(phase)
+            yield phase
+            self._require_storage(phase)
 
-    def _read_record(self, invocation_id, *, scope=None):
-        if scope is not None:
-            self._require_storage(scope)
-            return self._store.get(invocation_id)
-        with self._storage.read_snapshot():
-            self._require_storage()
-            return self._store.get(invocation_id)
+    def _read_record(self, invocation_id, *, phase=None):
+        if phase is not None:
+            self._require_storage(phase)
+            return phase.session.tool_invocations.get(invocation_id)
+        with self._storage.read("tool_invocation_readback") as phase:
+            self._require_storage(phase)
+            return phase.session.tool_invocations.get(invocation_id)
+
+    def _runtime_service(self, phase: RunStoragePhase):
+        self._require_storage(phase)
+        session = phase.session
+        return RuntimeService(
+            runtime=session.runtime,
+            events=session.events,
+            transactions=session.transactions,
+        )
 
     def _check(self) -> None:
         if self._closed or self._busy or get_ident() != self._thread:
@@ -240,10 +243,14 @@ class FunctionToolInvocationJournal:
             raise ToolInvocationJournalError("tool_journal_preparation_unavailable")
 
         def read():
-            with self._transaction() as scope:
-                if self._approvals.get_by_id(approval.payload["approval_id"]) != approval:
+            with self._transaction("tool_preparation") as phase:
+                scope = phase.scope
+                if (
+                    phase.session.tool_approvals.get_by_id(approval.payload["approval_id"])
+                    != approval
+                ):
                     raise ToolInvocationJournalError("tool_journal_preparation_unavailable")
-                if self._require_current(scope, approval) is not None:
+                if self._require_current(scope, approval, phase=phase) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 now = tool_timestamp(self._now())
                 started = self._monotonic_time()
@@ -316,8 +323,9 @@ class FunctionToolInvocationJournal:
         invocation_id = str(uuid4())
         self._busy = True
         try:
-            with self._transaction() as scope:
-                if self._require_current(scope, approval) is not None:
+            with self._transaction("tool_reservation") as phase:
+                scope = phase.scope
+                if self._require_current(scope, approval, phase=phase) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 # Lock acquisition and authority reads may outlive an approval.
                 now = self._now()
@@ -341,27 +349,10 @@ class FunctionToolInvocationJournal:
                 deadline = min(deadlines).strftime("%Y-%m-%dT%H:%M:%SZ")
                 if now >= deadline:
                     raise ToolInvocationJournalError("tool_journal_approval_expired")
-                approval.transition("consumed", expected_revision=2, now=now)
-                move = self._runtime.create_move_in_current_transaction(
-                    scope=scope,
-                    run_id=self._run_id,
-                    move_type=TOOL_INVOCATION_MOVE_TYPE,
-                    payload=tool_invocation_move_metadata(
-                        invocation_id=invocation_id, approval=approval
-                    ),
-                    actor_id=approval.actor_id,
-                )
-                self._runtime.transition_move_in_current_transaction(
-                    scope=scope,
-                    move_id=move.id,
-                    state=MoveState.RUNNING,
-                    actor_id=approval.actor_id,
-                )
                 operation_fields = {
                     "schema_id": TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
                     "schema_version": 1,
                     "invocation_id": invocation_id,
-                    "move_id": move.id,
                     "approved_record": approval.payload,
                     "limits": self._limits.payload,
                     "argument_bytes": len(canonical_json_bytes(arguments)),
@@ -370,28 +361,7 @@ class FunctionToolInvocationJournal:
                     "deadline": deadline,
                     "nonce": str(uuid4()),
                 }
-                if value["authentication_class"] == "oauth_bearer":
-                    derived = self._store.prepare_oauth_fences(
-                        scope=scope, operation_fields=operation_fields
-                    )
-                    if oauth_fences is not None and oauth_fences != derived:
-                        raise ToolInvocationJournalError("tool_oauth_fence_invalid")
-                    oauth_fences = derived
-                reservation = ToolInvocationReservation(
-                    operation_fields
-                    | {
-                        "oauth_fences": dict.fromkeys(
-                            (
-                                "credential_revision",
-                                "access_token_release_seal_digest",
-                                "credential_use_fence_digest",
-                            )
-                        )
-                        if oauth_fences is None
-                        else oauth_fences,
-                    }
-                )
-                record = self._store.create_reserved(scope=scope, reservation=reservation)
+                record = self._reserve_record(phase, operation_fields, approval, oauth_fences)
                 seal = _InvocationSeal()
             if self._read_record(invocation_id) != record:
                 raise ToolInvocationJournalError("tool_journal_reservation_readback_uncertain")
@@ -438,20 +408,30 @@ class FunctionToolInvocationJournal:
         self._consumed = True
         self._busy = True
         try:
-            with self._transaction() as scope:
-                if self._require_current(scope, record.reservation.approval) is not None:
+            with self._transaction("tool_dispatch_marker") as phase:
+                scope = phase.scope
+                if (
+                    self._require_current(scope, record.reservation.approval, phase=phase)
+                    is not None
+                ):
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 if (
                     self._seal_deadline_monotonic is None
                     or self._monotonic_time() >= self._seal_deadline_monotonic
                 ):
                     raise ToolInvocationJournalError("tool_journal_deadline_expired")
-                dispatched = self._store.mark_dispatch_started(
-                    scope=scope,
-                    expected=record,
-                    dispatched_at=self._now(),
-                    protected_resource_dispatch=protected_resource_dispatch,
-                )
+                dispatched_at = self._now()
+                if self._uses_selected_revalidation(settlement=False):
+                    command = ToolInvocationDispatchCommand.capture(
+                        self._history, record, dispatched_at=dispatched_at,
+                        protected_resource_dispatch=protected_resource_dispatch,
+                    )
+                    dispatched = phase.session.tool_invocations.apply_command(command, scope=scope)
+                else:
+                    dispatched = phase.session.tool_invocations.mark_dispatch_started(
+                        scope=scope, expected=record, dispatched_at=dispatched_at,
+                        protected_resource_dispatch=protected_resource_dispatch,
+                    )
             if self._read_record(record.reservation.payload["invocation_id"]) != dispatched:
                 raise ToolInvocationJournalError("tool_journal_dispatch_readback_uncertain")
             self._record = dispatched
@@ -498,12 +478,18 @@ class FunctionToolInvocationJournal:
         expected = self.inspect(seal)
         self._busy = True
         try:
-            with self._transaction() as scope:
+            boundary = (
+                self._storage._tool_revalidation_readback()
+                if self._uses_selected_revalidation(settlement=settlement)
+                else self._transaction("tool_revalidation")
+            )
+            with boundary as phase:
+                scope = phase.scope
                 require = self._require_settlement_current if settlement else self._require_current
-                if require(scope, expected.reservation.approval) is not None:
+                if require(scope, expected.reservation.approval, phase=phase) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 if (
-                    self._read_record(expected.reservation.payload["invocation_id"], scope=scope)
+                    self._read_record(expected.reservation.payload["invocation_id"], phase=phase)
                     != expected
                 ):
                     raise ToolInvocationJournalError("tool_journal_prefix_changed")
@@ -551,28 +537,38 @@ class FunctionToolInvocationJournal:
         record = self.inspect(seal)
         self._busy = True
         try:
-            with self._transaction() as scope:
+            with self._transaction("tool_settlement") as phase:
+                scope = phase.scope
                 if (
                     observation.payload["settlement"] == "succeeded"
                     or observation.payload["effect_certainty"] != "no_effect"
-                ) and self._require_settlement_current(
-                    scope, record.reservation.approval
-                ) is not None:
-                    raise ToolInvocationJournalError("tool_journal_currentness_invalid")
-                self._runtime.transition_move_in_current_transaction(
-                    scope=scope,
-                    move_id=record.reservation.payload["move_id"],
-                    state=MoveState.COMPLETED,
-                    actor_id=record.reservation.approval.actor_id,
-                )
-                settled = self._store.record_settlement(
-                    scope=scope,
-                    expected=record,
-                    observation=observation,
-                    response_admission_digest=response_admission_digest,
-                    result_bytes=result_bytes,
-                    settled_at=self._now(),
-                )
+                ):
+                    try:
+                        if self._require_settlement_current(
+                            scope, record.reservation.approval, phase=phase
+                        ) is not None:
+                            raise ToolInvocationJournalError("tool_journal_currentness_invalid")
+                    except Exception:
+                        raise ToolSettlementAuthorityUnavailable(
+                            "tool_settlement_authority_unavailable"
+                        ) from None
+                if self._uses_selected_revalidation(settlement=True):
+                    command = ToolInvocationSettleCommand.capture(
+                        self._history, record, observation=observation,
+                        response_admission_digest=response_admission_digest,
+                        result_bytes=result_bytes, settled_at=self._now(),
+                    )
+                    settled = phase.session.tool_invocations.apply_command(command, scope=scope)
+                else:
+                    self._runtime_service(phase).transition_move_in_current_transaction(
+                        scope=scope, move_id=record.reservation.payload["move_id"],
+                        state=MoveState.COMPLETED, actor_id=record.reservation.approval.actor_id,
+                    )
+                    settled = phase.session.tool_invocations.record_settlement(
+                        scope=scope, expected=record, observation=observation,
+                        response_admission_digest=response_admission_digest,
+                        result_bytes=result_bytes, settled_at=self._now(),
+                    )
             if self._read_record(record.reservation.payload["invocation_id"]) != settled:
                 raise ToolInvocationJournalError("tool_journal_settlement_readback_uncertain")
             self._stopped = settled.settlement["recovery"] == "stop"
@@ -612,3 +608,78 @@ class FunctionToolInvocationJournal:
 
     def __deepcopy__(self, memo):
         raise TypeError("tool_invocation_journal_is_identity_only")
+
+    def _reserve_record(self, phase, operation_fields, approval, oauth_fences):
+        if self._uses_selected_revalidation(settlement=False):
+            command = ToolInvocationReserveCommand.capture(
+                self._history, operation_fields, expected_oauth_fences=oauth_fences,
+            )
+            return phase.session.tool_invocations.apply_command(command, scope=phase.scope)
+        # Replacement/custom guards retain the original generic transaction.
+        scope = phase.scope
+        approval.transition("consumed", expected_revision=2, now=operation_fields["issued_at"])
+        move = self._runtime_service(phase).create_move_in_current_transaction(
+            scope=scope, run_id=self._run_id, move_type=TOOL_INVOCATION_MOVE_TYPE,
+            payload=tool_invocation_move_metadata(
+                invocation_id=operation_fields["invocation_id"], approval=approval,
+            ), actor_id=approval.actor_id,
+        )
+        self._runtime_service(phase).transition_move_in_current_transaction(
+            scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=approval.actor_id,
+        )
+        operation_fields = operation_fields | {"move_id": move.id}
+        if approval.payload["authentication_class"] == "oauth_bearer":
+            derived = phase.session.tool_invocations.prepare_oauth_fences(
+                scope=scope, operation_fields=operation_fields,
+            )
+            if oauth_fences is not None and oauth_fences != derived:
+                raise ToolInvocationJournalError("tool_oauth_fence_invalid")
+            oauth_fences = derived
+        reservation = ToolInvocationReservation(operation_fields | {
+            "oauth_fences": oauth_fences if oauth_fences is not None else dict.fromkeys((
+                "credential_revision", "access_token_release_seal_digest", "credential_use_fence_digest",
+            )),
+        })
+        return phase.session.tool_invocations.create_reserved(scope=scope, reservation=reservation)
+
+    def _uses_selected_revalidation(self, *, settlement):
+        """Choose exact original callbacks before acquiring any native owner."""
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            _REVALIDATION_IMPLEMENTATIONS as currentness_methods,
+        )
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
+        )
+        from branespace.app.services.agents.tools.authority.admission import (
+            _REVALIDATION_IMPLEMENTATIONS as admission_methods,
+        )
+        from branespace.app.services.agents.tools.authority.admission import (
+            FunctionToolRunAdmission,
+        )
+
+        require = self._require_settlement_current if settlement else self._require_current
+        admission = getattr(require, "__self__", None)
+        index = int(settlement)
+        if (
+            type(admission) is not FunctionToolRunAdmission
+            or getattr(require, "__func__", None) is not admission_methods[index][1]
+            or any(getattr(getattr(admission, name), "__func__", None) is not original
+                   for name, original in admission_methods)
+        ):
+            return False
+        boundary = (
+            admission._read_settlement_boundary if settlement else admission._read_current_boundary
+        )
+        live = getattr(boundary, "__self__", None)
+        return (
+            type(live) is FunctionToolRunCurrentness
+            and getattr(boundary, "__func__", None) is currentness_methods[index][1]
+            and all(getattr(getattr(live, name), "__func__", None) is original
+                    for name, original in currentness_methods)
+            and admission._storage is self._storage and live._storage is self._storage
+            and admission._history == self._history == self._storage.history
+            and admission._run_id == self._run_id == live._run.id
+            and admission._worker_generation == self._worker_generation
+            and admission._binding is live._binding
+            and admission._execution_facts == live._execution_facts
+        )

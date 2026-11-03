@@ -177,6 +177,7 @@ class ManagedOriginExecutorTests(unittest.TestCase):
             ("ai.branespace.core.models", plugins.CORE_PLUGIN_SOURCE_ROOT),
             ("ai.branespace.core.agent_runtime", plugins.CORE_PLUGIN_SOURCE_ROOT),
             (plugins.MODEL_PLUGIN_ID, self.sources),
+            ("ai.branespace.context.compaction", plugins.EXTERNAL_PLUGIN_SOURCE_ROOT),
             (plugins.EXTERNAL_AGENT_PLUGIN_ID, plugins.EXTERNAL_PLUGIN_SOURCE_ROOT),
         ):
             if origin_storage is None:

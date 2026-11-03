@@ -133,7 +133,7 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
     setDefaultSequentialCompositionPreset: vi.fn().mockImplementation(async ({ presetId }) => { agentDefault = presetId; }),
     clearDefaultSequentialCompositionPreset: vi.fn().mockImplementation(async () => { agentDefault = null; }),
     deleteSequentialCompositionPreset: vi.fn(),
-    listNativeToolOptions: vi.fn().mockResolvedValue([]),
+    listNativeToolOptions: vi.fn().mockResolvedValue({ options: [], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null }),
     checkNativeToolCompatibility: vi.fn(),
   };
   const profiles = {
@@ -307,8 +307,8 @@ describe("function-tool profiles in Settings", () => {
       presetId: profile.presetId, expectedRevision: profile.revision, mode: "tools", computerAllowance: 16, delegationLifetimeSeconds: 1800,
     } });
     current.profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: profile.presetId, presetRevision: profile.revision, options: [TOOL_OPTIONS[0]!] });
-    current.old.listNativeToolOptions.mockResolvedValue([{ capabilityName: "image.generate", providerId: "image-provider",
-      providerPluginId: "image-plugin", modelId: "image-model", compatibility: "supported" }]);
+    current.old.listNativeToolOptions.mockResolvedValue({ options: [{ capabilityName: "image.generate", providerId: "image-provider",
+      providerPluginId: "image-plugin", modelId: "image-model", compatibility: "supported" }], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
     await vi.waitFor(() => expect(current.profiles.listFunctionToolOptions).toHaveBeenCalledOnce());
     expect(current.old.listNativeToolOptions).not.toHaveBeenCalled();
     expect(button(current.host, "Cancel").disabled).toBe(false);
@@ -348,8 +348,8 @@ describe("function-tool profiles in Settings", () => {
   });
 
   test.each([
-    ["indeterminate", "function_tool_run_review_required", "Active", "active"],
-    ["available", null, "Active", "active"],
+    ["indeterminate", "function_tool_run_review_required", "Saved", "saved"],
+    ["available", null, "Available", "available"],
     ["unavailable", "function_tool_runtime_unavailable", "Unavailable", "unavailable"],
     ["unavailable", "function_tool_run_review_required", "Unavailable", "unavailable"],
     ["indeterminate", "inspection_failed", "Unknown", "unknown"],
@@ -359,6 +359,13 @@ describe("function-tool profiles in Settings", () => {
     const badge = document.body.querySelector('.profile-availability')!;
     expect(badge.textContent).toBe(label);
     expect(badge.getAttribute('data-status')).toBe(state);
+    expect(badge.getAttribute('tabindex')).toBe('0');
+    expect(badge.getAttribute('aria-describedby')).toBeTruthy();
+    if (state === 'available' || state === 'saved') {
+      const explanation = badge.closest('[data-ui-tooltip]')?.getAttribute('data-ui-tooltip');
+      expect(explanation).toContain('Open profile details');
+      expect(explanation).toContain('permissions');
+    }
     expect(badge.getAttribute('title') ?? '').not.toContain(availabilityReason ?? "function_tool_run_review_required");
     button(document.body, `View details for ${DRAFT.displayName}`).click();
     const details = document.body.querySelector('.profile-details')!;

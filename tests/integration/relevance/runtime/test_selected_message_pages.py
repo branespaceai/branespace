@@ -2,8 +2,7 @@
 
 import tempfile
 import unittest
-from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -13,7 +12,6 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
 )
-from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
@@ -188,40 +186,43 @@ class SelectedMessagePagesContract:
         self.assert_withheld(cursor, 409)
 
     def test_revocation_after_materialization_withholds_page(self):
+        from branespace.app.server.features.spatial_semantic_neighborhoods import relevance
+
         self.prepare_pages()
         cursor = self.cursor()
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            content_ids = {
-                session.relevance_messages.get(item).content_object_id for item in self.targets
-            }
-            content_store_type = type(session.structured_content)
-        read = content_store_type.read
-        snapshot = RelevanceSourceStorage.snapshot
+        decode = relevance.message_content_payload_from_bytes
+        coordinates = self.endpoint._coordinates
         materialized = []
         interventions = []
 
-        def observe_read(store, *, object_id, **values):
-            raw = read(store, object_id=object_id, **values)
-            if object_id.value in content_ids:
-                materialized.append(object_id)
-            return raw
+        def observe_content(raw):
+            value = decode(raw)
+            materialized.append(True)
+            return value
 
-        @contextmanager
-        def revoke_after_materialization(source):
-            with snapshot(source):
-                yield
-            # Commit after closing the materialization snapshot: SQLite's
-            # rollback journal correctly blocks a writer while it is open.
+        def revoke_before_release(*args, **values):
+            # The endpoint closes both its materialization snapshot and its
+            # physical read lease before checking coordinates for disclosure.
+            # A snapshot exit alone still holds the enclosing read lease.
             if materialized and not interventions:
                 self.revoke(self.maintenance_authorization)
                 interventions.append(True)
+            return coordinates(*args, **values)
 
         with (
-            patch.object(content_store_type, "read", observe_read),
-            patch.object(RelevanceSourceStorage, "snapshot", revoke_after_materialization),
+            patch.object(relevance, "message_content_payload_from_bytes", observe_content),
+            patch.object(self.endpoint, "_coordinates", revoke_before_release),
         ):
             self.assert_withheld(cursor, 503)
+        self.assertTrue(materialized)
         self.assertEqual(interventions, [True])
+        grant = self.maintenance_authorization.maintenance_authority_scope.grant
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            record, revision = session.scoped_permissions.get_current_with_event_revision(
+                **asdict(grant)
+            )
+        self.assertEqual(str(record.status), "revoked")
+        self.assertGreater(revision, 0)
 
     def test_retained_storage_history_and_home_cannot_be_replaced(self):
         self.prepare_pages()

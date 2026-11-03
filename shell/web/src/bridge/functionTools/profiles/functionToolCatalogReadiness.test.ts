@@ -48,6 +48,31 @@ function bridge() {
 }
 
 describe("explicit saved Profile catalog preflight", () => {
+  test("uncertain sign-in renewal is recoverable without inventing an unknown catalog dispatch", async () => {
+    const { operations, client } = bridge();
+    client.post.mockRejectedValueOnce(new ApiClientError("private detail", "http", 503, "remote_catalog_oauth_recovery_required"));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({
+      state: "oauth_recovery_required", idempotencyKey: undefined,
+      target: { sourceId: SOURCE, connectionId: CONNECTION },
+    });
+    expect(client.post).toHaveBeenCalledOnce();
+    // After recovery in the connection owner, a new explicit review can proceed.
+    // The failed request is never replayed and no extra approval is manufactured.
+    await expect(operations.refreshFunctionToolCatalogs(request)).resolves.toBeUndefined();
+    expect(client.post).toHaveBeenCalledTimes(2);
+    expect(client.post.mock.calls[0]![1].body).not.toEqual(client.post.mock.calls[1]![1].body);
+    expect(client.put).not.toHaveBeenCalled(); expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  test("sign-in recovery never clears an independently unresolved catalog operation", async () => {
+    const { operations, client, state } = bridge();
+    client.post.mockRejectedValueOnce(new ApiClientError("private detail", "http", 503, "remote_catalog_oauth_recovery_required"));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "oauth_recovery_required" });
+    state.latest = operation({ status: "dispatch_started", dispatch_status: "unknown", expires_at_epoch_ms: null });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledOnce();
+  });
+
   test("settled OAuth renewal may obtain one fresh unchanged review before the first catalog discovery", async () => {
     const { operations, client, state } = bridge();
     client.post.mockImplementationOnce(async () => {

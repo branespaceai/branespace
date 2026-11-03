@@ -6,7 +6,7 @@ from uuid import UUID, uuid5
 
 from branespace.data_layer.sqlserver.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.sqlserver.agents.routing.attempts import SQLServerRoutingAttemptStore
-from branespace.data_layer.sqlserver.database.event_queries import identity_key, identity_match
+from branespace.data_layer.sqlserver.database.event_queries import identity_match
 from branespace.data_layer.sqlserver.database.records import insert, project
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.data_layer.sqlserver.database.statements import (
@@ -93,6 +93,22 @@ class SQLServerScheduleStore:
         ):
             raise ScheduleConflict("Schedule canonical authority is invalid.")
         return event
+
+    def read_claim_facts(self, request, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_reads import read_claim
+
+        return read_claim(self, request, scope=scope, engine="sqlserver")
+
+    def apply_claim(self, facts, plan, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_writes import apply_claim
+
+        return apply_claim(self, facts, plan, scope=scope, engine="sqlserver")
+
+    def read_collection(self, request):
+        from branespace.data_layer.agent_custody.scheduling.collection import read_collection
+
+        with self._snapshot():
+            return read_collection(self, request, "sqlserver")
 
     def definition(self, definition_id):
         identity(definition_id)
@@ -219,12 +235,9 @@ class SQLServerScheduleStore:
             )
             latest = native_row(
                 self._connection,
-                (
-                    f"SELECT id FROM events WHERE event_type=%(kind)s AND "
-                    f"{identity_match(key, 'identity')}"
-                    f" ORDER BY sequence DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
-                ),
-                {"kind": SOURCE + "." + kind, "identity": value_id},
+                "SELECT latest_event_id AS id FROM scheduled_current_events "
+                "WHERE kind=%(kind)s AND record_key=%(identity)s AND record_id=%(identity)s",
+                {"kind": kind, "identity": value_id},
             )
             brane = self._branes.get_brane(value_id)
             if row is None and latest is None and (brane is None):
@@ -281,56 +294,31 @@ class SQLServerScheduleStore:
             else (key, order_key, "state")
         )
 
-        def column(field):
-            if field.endswith("_id"):
-                return identity_key(field) + " AS " + field
-            return (
-                f"CASE WHEN (LEN((([__core__].core_json_scalar(payload_json,N'$',N'"
-                f"{field}"
-                f"',N'1,2,3') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=64 THEN "
-                f"([__core__].core_json_scalar(payload_json,N'$',N'"
-                f"{field}"
-                f"',N'1,2,3') COLLATE Latin1_General_100_BIN2_UTF8) END AS "
-                f"{field}"
-            )
-
-        columns = ", ".join(column(field) for field in fields)
-        query = (
-            f"WITH ranked AS (SELECT "
-            f"{columns}"
-            f", ROW_NUMBER() OVER (PARTITION BY "
-            f"{identity_key(key)}"
-            f" ORDER BY sequence DESC) AS current_rank FROM events WHERE "
-            f"event_type=%(kind)s), candidates AS (SELECT "
-            f"{', '.join(fields)}"
-            f" FROM ranked WHERE current_rank=1 UNION SELECT "
-            f"{', '.join(fields)}"
-            f" FROM "
-            f"{table}"
-            f") SELECT "
-            f"{key}"
-            f" AS [identity],MIN("
-            f"{order_key}"
-            f") AS ordering FROM candidates WHERE ("
-            f"{predicate}"
-            f") OR "
-            f"{key}"
-            f" IS NULL GROUP BY "
-            f"{key}"
-            f" ORDER BY ordering "
-            f"{direction}"
-            f", "
-            f"{key}"
-            f" COLLATE Latin1_General_100_BIN2_UTF8 OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS "
-            f"ONLY"
+        columns = ", ".join(
+            f"record_id AS {field}"
+            if field == key
+            else f"ordering AS {field}"
+            if field == order_key
+            else field
+            for field in fields
         )
-        params = {"kind": SOURCE + "." + kind, "limit": limit} | args
+        query = f"""WITH canonical AS (
+            SELECT {columns} FROM scheduled_current_events WHERE kind=%(kind)s
+        ), candidates AS (
+            SELECT {", ".join(fields)} FROM canonical WHERE ({predicate}) OR {key} IS NULL
+            UNION SELECT {", ".join(fields)} FROM {table} WHERE ({predicate}) OR {key} IS NULL
+        ) SELECT {key} AS [identity], MIN({order_key}) AS ordering FROM candidates
+        GROUP BY {key} ORDER BY ordering {direction},
+        {key} COLLATE Latin1_General_100_BIN2_UTF8 OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS ONLY"""
+        params = {"kind": kind, "limit": limit} | args
         if limit is None:
             query = query.removesuffix(" OFFSET 0 ROWS FETCH NEXT %(limit)s ROWS ONLY")
             params.pop("limit")
         yield from iter_rows(self._connection, query, params)
 
-    def list(self):
+    def list(self, *, due_at=None):
+        if due_at is not None:
+            utc_time(due_at)
         with self._snapshot():
             rows = tuple(
                 self._inventory(
@@ -338,8 +326,12 @@ class SQLServerScheduleStore:
                     key="schedule_id",
                     table="scheduled_tasks",
                     order_key="next_at",
-                    predicate="state != 'deleted'",
-                    args={},
+                    predicate=(
+                        "state != 'deleted'"
+                        if due_at is None
+                        else "state='active' AND next_at<=%(due_at)s"
+                    ),
+                    args={} if due_at is None else {"due_at": due_at},
                     limit=MAX_SCHEDULES + 1,
                 )
             )

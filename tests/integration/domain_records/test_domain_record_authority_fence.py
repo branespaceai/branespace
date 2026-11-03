@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import io
+import json
 import tempfile
 import unittest
 import uuid
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,9 +12,6 @@ from branespace.app.server.features.extensions.domain_records.composition import
     AppDomainRecordEndpoint,
 )
 from branespace.app.services.extensions.domain_records import authority
-from branespace.app.services.extensions.domain_records import (
-    external_authority_admission as admission,
-)
 from branespace.app.services.extensions.domain_records.authority_ceremony import (
     DomainRecordAuthorityCeremony,
     DomainRecordAuthorityCeremonyNotFound,
@@ -25,11 +23,8 @@ from branespace.app.services.extensions.domain_records.commands import create_do
 from branespace.surfaces.http.features.extensions.domain_records.contracts import (
     DomainRecordEndpointConflict,
 )
-from tests.integration.domain_records.external_authority_fixtures import (
-    SETTINGS_REVISION,
-    _ExternalAuthorityInvocationFixture,
-    _request,
-)
+from tests.integration.domain_records import external_authority_fixtures as remote
+from tests.integration.domain_records import test_selected_external_authority as selected
 from tests.integration.domain_records.test_domain_record_commands import (
     PLUGIN_ID,
     RECORD_TYPE_ID,
@@ -164,59 +159,166 @@ class LocalDomainRecordAuthorityFenceTests(unittest.TestCase):
             action_id=action,
             document={"title": "Original", "note": "Original"},
         )
+        endpoint = AppDomainRecordEndpoint(app_home=home, plugin_source_roots=roots)
+        self.addCleanup(endpoint.close)
         return (
             home,
             roots,
-            AppDomainRecordEndpoint(
-                app_home=home,
-                plugin_source_roots=roots,
-            ),
+            endpoint,
             reference | {"record_id": created.record_id},
             expected,
         )
 
 
-class ExternalDomainRecordAuthorityFenceTests(_ExternalAuthorityInvocationFixture):
-    def test_read_and_replace_bind_existing_scope_without_changing_provider_payload(self) -> None:
+class ExternalDomainRecordAuthorityFenceTests(unittest.TestCase):
+    """Real selected storage and CRM runtime; only remote RPC replies are synthetic."""
+
+    setUp = selected.SQLiteSelectedExternalAuthorityTests.setUp
+    arrange = selected.SelectedExternalAuthorityContract.arrange
+    prepare = selected.SelectedExternalAuthorityContract.prepare
+    prepare_record_schema = selected.SelectedExternalAuthorityContract.prepare_record_schema
+    create_account = selected.SelectedExternalAuthorityContract.create_account
+    prepare_external = selected.SelectedExternalAuthorityContract.prepare_external
+    select_external = selected.SelectedExternalAuthorityContract.select_external
+    authorize = selected.SelectedExternalAuthorityContract.authorize
+    state = selected.SelectedExternalAuthorityContract.state
+
+    def inspect(self):
+        return selected.external_authority.inspect_external_domain_record_route(
+            app_home=self.home,
+            plugin_source_roots=(self.catalog,),
+            mounted_runtime=self.mounted,
+            declaring_plugin_id=selected.PLUGIN,
+            authority_mode_id="supabase",
+            settings_revision=self.revision,
+            vault=self.vault,
+        )
+
+    def invoke(self, request, scope):
+        return selected.external_authority.invoke_external_domain_record(
+            app_home=self.home,
+            plugin_source_roots=(self.catalog,),
+            mounted_runtime=self.mounted,
+            declaring_plugin_id=selected.PLUGIN,
+            authority_mode_id="supabase",
+            request=request,
+            vault=self.vault,
+            expected_authority_scope_digest=scope,
+        )
+
+    def request(self, operation):
+        from branespace.kernel.domain.domain_records.external_authority import (
+            DomainRecordExternalAuthorityRequest,
+        )
+
+        value = dict(
+            schema_version=1,
+            operation=operation,
+            record_type_id=self.account.declaration.record_type_id,
+            declaration_digest=self.account.declaration_digest,
+            record_id=remote.RECORD_ID,
+        )
+        if operation == "replace":
+            value.update(
+                expected_revision=1,
+                action_id=str(uuid.uuid4()),
+                request_digest="sha256:" + "4" * 64,
+                document_json=remote._canonical(
+                    {"name": "Remote account", "lifecycle_stage": "prospect"}
+                ),
+            )
+        return DomainRecordExternalAuthorityRequest.from_payload(value)
+
+    def open(self, request, *, timeout):
+        operation = request.full_url.rsplit("/", 1)[-1]
+        if operation == "authority_status":
+            return selected.SelectedExternalAuthorityContract.open(self, request, timeout=timeout)
+        payload = json.loads(request.data)
+        self.requests.append((operation, payload))
+        command = payload["p_request"]
+        document = {"name": "Remote account", "lifecycle_stage": "prospect"}
+        result = dict(
+            schema_version=1,
+            operation=command["operation"],
+            corpus_revision=7,
+            provider_trace={
+                "provider_id": selected.PLUGIN + ".supabase",
+                "provider_plugin_id": selected.PLUGIN,
+                "request_schema": selected.DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID,
+                "response_schema": selected.DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID,
+            },
+            record_type_id=command["record_type_id"],
+            declaration_digest=command["declaration_digest"],
+        )
+        if operation == "read_record":
+            result.update(found=True, record=remote._record(self.account, document=document))
+        elif operation == "apply_record_command":
+            self.assertEqual(command["operation"], "replace")
+            result.update(
+                action_id=command["action_id"],
+                request_digest=command["request_digest"],
+                result_state="updated",
+                replayed=False,
+                record=remote._record(
+                    self.account, revision=2, changed_sequence=2, document=document
+                ),
+            )
+        else:
+            raise AssertionError("Unexpected synthetic remote operation")
+        response = io.BytesIO(json.dumps(result).encode())
+        response.status = 200
+        return response
+
+    def test_read_and_replace_bind_existing_scope_without_changing_provider_payload(self):
+        self.authorize()
+        inspection = self.inspect()
+        self.assertTrue(inspection.ready)
+        before = self.state()
         for operation in ("read", "replace"):
             with self.subTest(operation=operation):
-                request = _request(operation)
-                result = self._invoke(request, expected_authority_scope_digest=self.scope.digest)
+                request = self.request(operation)
+                result = self.invoke(request, inspection.scope.digest)
                 self.assertEqual(result.invocation_state, "succeeded")
-                self.assertEqual(self.handler_calls[-1].payload, request.payload)
+                self.assertEqual(self.requests[-1][1]["p_request"], request.payload)
+        self.assertEqual(self.state(), before, "External results were mirrored into Core")
 
-    def test_connection_replacement_with_same_mode_revision_and_record_ids_cannot_retarget(
-        self,
-    ) -> None:
-        original_scope = self.scope.digest
-        replacement_connection = replace(
-            self.connection,
-            connection_id="conn_" + "9" * 32,
-            settings={"endpoint": "https://another-dataset.invalid"},
+    def test_connection_replacement_with_same_mode_revision_and_record_ids_cannot_retarget(self):
+        self.authorize()
+        original_scope = self.inspect().scope.digest
+        revision = self.revision
+        replacement = selected.create_connection(
+            home=self.home,
+            plugin_source_roots=(self.catalog,),
+            connection_type_id=selected.CONNECTION_TYPE,
+            display_name="Another synthetic dataset",
+            settings={"project_url": "https://another-synthetic.invalid"},
+            secret_refs={"secret_key": "fixture:crm"},
+            command_origin="local.cli",
+            storage_provider=self.storage,
         )
-        replacement_default = replace(
-            self.default_connection,
-            default_connection_id=replacement_connection.connection_id,
-            connection=replacement_connection,
+        selected.set_global_default_connection(
+            home=self.home,
+            connection_type_id=selected.CONNECTION_TYPE,
+            connection_id=replacement.connection_id,
+            command_origin="local.cli",
+            storage_provider=self.storage,
         )
-        with patch.object(
-            admission,
-            "resolve_global_default_connection_in_session",
-            return_value=replacement_default,
-        ):
-            self.scope = self._inspect(settings_revision=SETTINGS_REVISION).scope
-            self.assertNotEqual(original_scope, self.scope.digest)
-            for operation in ("read", "replace"):
-                with self.subTest(operation=operation):
-                    result = self._invoke(
-                        _request(operation),
-                        expected_authority_scope_digest=original_scope,
-                    )
-                    self.assertEqual(result.invocation_state, "authority_conflict")
-                    self.assertEqual(self.handler_calls, [])
-                    self.assertEqual(self.vault.read_calls, [])
-            current = self._invoke(
-                _request("read"), expected_authority_scope_digest=self.scope.digest
-            )
-            self.assertEqual(current.invocation_state, "succeeded")
-            self.assertEqual(len(self.handler_calls), 1)
+        current_scope = self.inspect().scope.digest
+        self.assertNotEqual(original_scope, current_scope)
+        self.assertEqual(self.state()[0].revision, revision)
+        for operation in ("read", "replace"):
+            with self.subTest(operation=operation):
+                result = self.invoke(self.request(operation), original_scope)
+                self.assertEqual(result.invocation_state, "authority_conflict")
+                self.assertEqual(self.requests, [])
+                self.assertEqual(self.vault.reads, [])
+        # The changed dataset requires its own exact canonical grant, even though
+        # the settings revision and request record identifiers are unchanged.
+        self.assertEqual(
+            self.invoke(self.request("read"), current_scope).invocation_state, "authority_denied"
+        )
+        approved = self.select_external()
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(
+            self.invoke(self.request("read"), current_scope).invocation_state, "succeeded"
+        )

@@ -95,12 +95,16 @@ def _record_observation(owner, observation):
         return None
 
 
-def capture_active_failure(owner, record):
+def capture_active_failure(owner, record, *, storage=None):
+    if storage is not None:
+        # The caller owns recovery if this optional lookup invalidates its
+        # shared snapshot. Never swallow a failed query in that transaction.
+        _, _, failures = storage.operational_failure_services()
+        failures.require_ready()
+        return failures.get_active(problem_key(record))
     try:
-        with owner.recovery_snapshot() as storage:
-            _, _, failures = storage.operational_failure_services()
-            failures.require_ready()
-            return failures.get_active(problem_key(record))
+        with owner.recovery_snapshot() as selected:
+            return capture_active_failure(owner, record, storage=selected)
     except Exception:
         # Promotion may proceed, but cannot resolve an uncaptured episode.
         return None
@@ -494,8 +498,17 @@ def _reconcile_settled_indexing_failures(owner):
                     # a promotion whose resolution observation was missed.
                     # Unknown effects retain their independent receipt/history
                     # proof requirements even when a successor is available.
-                    promoted = storage.projections.get_promoted_for_route(
-                        prior.maintenance_route_digest
+                    # The incident scope spans compatible provider releases.
+                    # Discover the current source/provider promotion; the proof
+                    # below still checks the exact privacy, facets and authority
+                    # scope, plus settlement of every historical unknown effect.
+                    payload = prior.authorization.payload
+                    promoted = storage.projections.get_promoted_for_source(
+                        source_authority_id=payload["source_authority_id"],
+                        source_corpus_id=payload["source_corpus_id"],
+                        source_plugin_id=payload["source_plugin_id"],
+                        provider_id=payload["provider_id"],
+                        provider_plugin_id=payload["provider_plugin_id"],
                     )
                 if promoted is None:
                     continue

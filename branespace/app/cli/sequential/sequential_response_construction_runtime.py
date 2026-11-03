@@ -24,6 +24,7 @@ from branespace.app.cli.sequential.sequential_response_construction_terminal imp
     _require_selection,
     _validated_prepare_request,
 )
+from branespace.app.cli.storage.lifetime import runtime_storage_arguments
 from branespace.app.services.agents.runs.sequential.inspection.events import (
     SelectedSequentialEventReader,
 )
@@ -46,6 +47,7 @@ def invoke_local_cli_sequential_response_construction(
     selection: AgentRunSequentialResponseConstructionSelection,
     output_stream: object,
     diagnostic_stream: object,
+    selected_storage=None,
 ) -> int:
     """Run one explicitly selected response-construction v2 CLI invocation."""
 
@@ -121,6 +123,7 @@ def invoke_local_cli_sequential_response_construction(
     mounted_runtime = load_and_mount_plugin_runtime(
         home=app_home,
         plugin_source_roots=source_roots,
+        **runtime_storage_arguments(selected_storage),
     )
     process_gates = ComputerExecutionProcessGates()
     fence = _open_local_cli_sequential_response_construction_runtime_fence()

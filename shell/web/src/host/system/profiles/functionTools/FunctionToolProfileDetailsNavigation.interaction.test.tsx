@@ -64,7 +64,7 @@ function fixture(options: {
     revokeRememberedToolConsent: vi.fn(),
   } satisfies FunctionToolGrantOperations;
   const nativeToolOperations = {
-    listNativeToolOptions: vi.fn().mockResolvedValue([]),
+    listNativeToolOptions: vi.fn().mockResolvedValue({ options: [], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null }),
     checkNativeToolCompatibility: vi.fn<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>()
       .mockImplementation(async input => ({ operationId: input.operationId, state: "supported" })),
   };
@@ -332,7 +332,7 @@ describe("conversation navigation to exact tool profile details", () => {
       { capabilityName: "image.generate", providerId: "image-provider", providerPluginId: "image-plugin", modelId: "image-model", compatibility: "unverified", checkScopeDigest: `sha256:${"a".repeat(64)}` },
       { capabilityName: "web.search", providerId: "search-provider", providerPluginId: "search-plugin", modelId: "search-model", compatibility: "unverified", checkScopeDigest: `sha256:${"b".repeat(64)}` },
     ];
-    current.nativeToolOperations.listNativeToolOptions.mockResolvedValue(choices);
+    current.nativeToolOperations.listNativeToolOptions.mockResolvedValue({ options: choices, catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
     await vi.waitFor(() => expect(current.host.querySelector(".profile-details")).not.toBeNull());

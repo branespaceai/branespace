@@ -3,7 +3,7 @@ from __future__ import annotations
 import pickle
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +11,7 @@ from unittest.mock import patch
 from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalUnavailableError,
 )
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.runs.sequential.preparation.initial import challenge as service
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as challenge_persistence,
@@ -68,6 +68,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengeCompareAndSetError,
 )
@@ -94,9 +95,22 @@ _AFTER_APPROVAL = "2026-08-01T12:00:02Z"
 
 
 class SequentialAgentInitialChallengeTests(unittest.TestCase):
+    def test_consumed_fixture_claim_borrows_the_callers_retained_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
+            result = _approve_and_present(fixture)
+            self.assertIs(result.state, SequentialRunInitialChallengeState.INITIALIZED)
+            claim = result.session_custody.claim_for_worker_launch()
+            self.assertIs(claim._storage_provider, fixture.storage_provider)
+            with fixture.storage_provider.session(readonly=True) as session:
+                self.assertEqual(session.runtime.get_job(claim.job.id), claim.job)
+            resources.close()
+            with self.assertRaises(CoreStorageUnavailable), fixture.storage_provider.session():
+                self.fail("A released fixture owner admitted another session")
+
     def test_direct_prepare_atomically_replaces_sequential_prepared_tuple(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             sequential = fixture.prepared.challenge
             assert sequential is not None
             candidate = _direct_candidate(sequential, value=7_001, issued_at=_AFTER_APPROVAL)
@@ -126,8 +140,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             )
 
     def test_direct_prepare_refuses_sequential_approved_tuple(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             sequential = fixture.prepared.challenge
             custody = fixture.prepared.token_custody
             assert sequential is not None and custody is not None
@@ -170,8 +184,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             self.assertEqual(readback, approved)
 
     def test_direct_prepare_honors_mixed_global_active_ceiling(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
                 transactions = SQLiteUnitOfWork(connection)
                 direct = SQLiteComputerExecutionStore(connection, transactions=transactions)
@@ -253,8 +267,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             self.assertEqual(expired, 0)
 
     def test_direct_prepare_expires_stale_sequential_before_tuple_admission(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             sequential = fixture.prepared.challenge
             assert sequential is not None
             candidate = _direct_candidate(sequential, value=7_003, issued_at=_EXPIRES)
@@ -283,8 +297,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             )
 
     def test_wrong_phrase_invalidates_without_any_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             terminal = _Terminal(fixture.app_home, approve=False)
 
             with (
@@ -319,8 +333,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             self.assertEqual(terminal.calls, 1)
 
     def test_expiry_and_unavailable_terminal_never_launch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            expired = _prepared_fixture(Path(tmpdir) / "expired")
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            expired = _prepared_fixture(Path(tmpdir) / "expired", resources=resources)
             with (
                 patch.object(
                     service,
@@ -339,7 +353,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             open_terminal.assert_not_called()
             _assert_no_lifecycle(self, expired.app_home)
 
-            unavailable = _prepared_fixture(Path(tmpdir) / "unavailable")
+            unavailable = _prepared_fixture(Path(tmpdir) / "unavailable", resources=resources)
             with (
                 patch.object(
                     service,
@@ -368,8 +382,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             _assert_no_lifecycle(self, unavailable.app_home)
 
     def test_exact_phrase_is_one_atomic_consumption_and_one_use_custody(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             terminal = _Terminal(fixture.app_home, approve=True)
             launch_fence_observations: list[str] = []
 
@@ -439,8 +453,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                 self.assertEqual(_lifecycle_counts(connection), (1, 1, 1, 0))
 
     def test_consumption_cas_loss_rolls_back_lifecycle_and_events(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             original_cas = SQLiteSequentialRunChallengeStore.compare_and_set
 
             def fail_consumption(
@@ -490,8 +504,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             _assert_no_lifecycle(self, fixture.app_home)
 
     def test_consumed_row_read_failure_after_initialization_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             production_read = service.read_durable_sequential_run_challenge
             call_count = 0
 
@@ -512,8 +526,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             self._assert_committed_uncertainty(fixture, result)
 
     def test_consumed_row_mismatch_after_initialization_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             production_read = service.read_durable_sequential_run_challenge
             call_count = 0
 
@@ -538,8 +552,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             self._assert_committed_uncertainty(fixture, result)
 
     def test_token_claim_failure_after_initialization_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             with patch.object(
                 SequentialRunChallengeTokenCustody,
                 "claim_consumed",
@@ -572,8 +586,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             self.assertEqual(_lifecycle_counts(connection), (1, 1, 1, 0))
 
     def test_preparation_is_content_free_and_restart_metadata_cannot_launch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _prepared_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             prepared = fixture.prepared
             self.assertIs(
                 prepared.state,
@@ -625,6 +639,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                 binding=fixture.binding,
                 computer_policy=fixture.policy,
                 computer_limits=fixture.limits,
+                storage_provider=fixture.storage_provider,
             )
             self.assertIs(
                 unavailable.state,
@@ -642,12 +657,14 @@ class _Fixture:
         policy: object,
         limits: object,
         prepared: _FixturePreparedSequentialRunInitialChallenge,
+        storage_provider,
     ) -> None:
         self.app_home = app_home
         self.binding = binding
         self.policy = policy
         self.limits = limits
         self.prepared = prepared
+        self.storage_provider = storage_provider
 
 
 class _Terminal:
@@ -686,9 +703,10 @@ class _Terminal:
         return self._approve
 
 
-def _prepared_fixture(tmpdir: Path) -> _Fixture:
+def _prepared_fixture(tmpdir: Path, *, resources: ExitStack) -> _Fixture:
     app_home = tmpdir / ".branespace"
     initialize_selected_core(app_home)
+    selected = resources.enter_context(select_core_storage(app_home))
     descriptor = _descriptor(resource_reference="00000000-0000-4000-8000-000000000004")
     binding_payload = dict(_binding().payload)
     computer = dict(binding_payload["computer_binding"])
@@ -799,6 +817,7 @@ def _prepared_fixture(tmpdir: Path) -> _Fixture:
         policy=policy,
         limits=limits,
         prepared=prepared,
+        storage_provider=selected.conversation_storage(),
     )
 
 
@@ -825,6 +844,7 @@ def _present(
             binding=fixture.binding,
             computer_policy=fixture.policy,
             computer_limits=fixture.limits,
+            storage_provider=fixture.storage_provider,
         )
 
 

@@ -552,15 +552,20 @@ class PostgreSQLPersonalRestoreLease:
             expected_history=self._candidate_history,
         )
         try:
+            # The independent runtime view must observe committed grants before
+            # the fixed history writer begins. Existing restore custody excludes
+            # ordinary readers throughout both stages.
+            grant_runtime_access(self._connection, self._namespace._runtime)
             with session.transactions.transaction() as scope:
                 session.require_participants(scope)
-                # Native export deliberately omits ACLs. Restore only the
-                # admitted runtime grants; protected tables remain read-only.
-                grant_runtime_access(self._connection, self._namespace._runtime)
                 admission = PostgreSQLHistoryStore(self._connection, session.transactions).publish(
                     transition, scope=scope
                 )
                 session._expected_history = admission
+                # Publication advances both history and, for a retained older
+                # backup, the admitted provider revision to the recovery target.
+                # Subsequent participants must check that exact new identity.
+                session._expected_revision = self._namespace._revision
                 publish_exclusions(session, scope, transition=transition, retention=retention)
                 session.require_participants(scope)
                 self._namespace._selection(self._connection, admission)

@@ -28,7 +28,7 @@ from .contexts import (
     service_configuration,
 )
 from .settlement import ManagedUpdateCustody, await_owned
-from .storage import select_origin_storage
+from .storage import capture_origin_storage
 
 _TERMINAL = frozenset({"completed", "cancelled", "failed", "outcome_unknown"})
 _LIFETIME = 300
@@ -69,7 +69,6 @@ class ManagedContextJoin:
 
     def __init__(self, *, home: Path, opener=webbrowser.open, storage_provider=None) -> None:
         self._home, self._opener = home, opener
-        self._storage_provider = select_origin_storage(home, storage_provider)
         self._attempts: dict[str, _Attempt] = {}
         self._gate = asyncio.Lock()
         self._closed = False
@@ -78,6 +77,7 @@ class ManagedContextJoin:
             busy=self._update_is_busy,
             closing=lambda: self._closed or self._closing is not None,
         )
+        self._storage_provider, self._owned_storage = capture_origin_storage(home, storage_provider)
 
     def pause_for_update(self) -> object:
         return self._updates.pause_for_update()
@@ -304,3 +304,6 @@ class ManagedContextJoin:
         for attempt in attempts:
             await self.cancel(attempt_id=attempt.attempt_id)
         await self._updates.close()
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+            self._owned_storage = None

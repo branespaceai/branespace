@@ -111,7 +111,10 @@ def get_latest_source_generation(
         (
             f"SELECT "
             f"{COLUMNS}"
-            f" FROM relevance_host_projection_coordination WHERE STRCMP((CASE WHEN "
+            f" FROM relevance_host_projection_coordination "
+            f"FORCE INDEX (relevance_projection_plugin_latest) WHERE "
+            f"source_plugin_key=UNHEX(SHA2(CONVERT(%(1)s USING utf8mb4),256)) AND "
+            f"STRCMP((CASE WHEN "
             f"(JSON_TYPE(JSON_EXTRACT(authorization_json, '$.source_plugin_id')) COLLATE "
             f"utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(authorization_json,"
             f" '$.source_plugin_id')) COLLATE utf8mb4_0900_bin) END),%(1)s)=0 AND (%(2)s IS "
@@ -329,6 +332,7 @@ def advance_checkpoint(
     provider_receipt_digest: str,
     now: str,
     transactions,
+    _observed_job=None,
 ) -> RelevanceHostProjectionCoordinationRecord:
     exact_acquisition = _positive_revision(
         "expected_acquisition_generation", expected_acquisition_generation
@@ -343,7 +347,7 @@ def advance_checkpoint(
     exact_descriptor = _ranking_descriptor(ranking_descriptor)
     exact_receipt = _digest("provider_receipt_digest", provider_receipt_digest)
     exact_now = _timestamp("now", now)
-    _require_live_active(connection, current)
+    _require_live_active(connection, current, observed_job=_observed_job)
     if exact_descriptor != current.ranking_descriptor:
         raise RelevanceHostProjectionValidationError(
             "provider ranking descriptor does not match the target generation."
@@ -613,12 +617,20 @@ def _same_operation_request(
 
 
 def _require_live_active(
-    connection: Connection, current: RelevanceHostProjectionCoordinationRecord
+    connection: Connection, current: RelevanceHostProjectionCoordinationRecord,
+    *, observed_job=None,
 ) -> None:
     if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE:
         raise RelevanceHostProjectionValidationError(
             "only active relevance projection coordination can dispatch work."
         )
+    if observed_job is not None:
+        from branespace.kernel.domain.relevance.host_projection_jobs import (
+            require_projection_job_authorization,
+        )
+
+        require_projection_job_authorization(current.authorization, observed_job)
+        return
     row = native_row(
         connection,
         (

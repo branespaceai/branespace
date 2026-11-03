@@ -191,28 +191,30 @@ def grant_fixture_authority(app_home: Path, source_root: Path) -> None:
 
 
 def grant_model_authority(app_home: Path, source_root: Path) -> None:
-    grant_model_inference_authority(
-        storage_provider=select_core_storage(app_home).conversation_storage(),
-        home=app_home,
-        caller_plugin_id=AGENT_PLUGIN_ID,
-        provider_id=MODEL_PROVIDER_ID,
-        model_id=MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(source_root,),
-    )
+    with select_core_storage(app_home) as selected:
+        grant_model_inference_authority(
+            storage_provider=selected.conversation_storage(),
+            home=app_home,
+            caller_plugin_id=AGENT_PLUGIN_ID,
+            provider_id=MODEL_PROVIDER_ID,
+            model_id=MODEL_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(source_root,),
+        )
 
 
 def grant_composed_agent_authority(app_home: Path, source_root: Path) -> None:
-    grant_agent_run_authority(
-        storage_provider=select_core_storage(app_home).conversation_storage(),
-        home=app_home,
-        caller_plugin_id=CALLER_PLUGIN_ID,
-        agent_provider_id=AGENT_PROVIDER_ID,
-        model_provider_id=MODEL_PROVIDER_ID,
-        model_id=MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(source_root,),
-    )
+    with select_core_storage(app_home) as selected:
+        grant_agent_run_authority(
+            storage_provider=selected.conversation_storage(),
+            home=app_home,
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            agent_provider_id=AGENT_PROVIDER_ID,
+            model_provider_id=MODEL_PROVIDER_ID,
+            model_id=MODEL_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(source_root,),
+        )
 
 
 def write_fixture_plugins(source_root: Path, *, behavior: str) -> None:

@@ -94,11 +94,23 @@ def run_managed_service_command(args) -> int:
                 )
             )
             return 0
-        with personal_storage_runtime(home):
-            namespace = inspect_managed_core_namespace(home, vault=default_secret_vault_registry())
-            if args.managed_service_action == "drain":
-                namespace.drain()
-            stamp, phase = namespace.inspect()
+        inspected = False
+        cleanup_failed = False
+        try:
+            with (
+                personal_storage_runtime(home),
+                inspect_managed_core_namespace(
+                    home, vault=default_secret_vault_registry()
+                ) as namespace,
+            ):
+                if args.managed_service_action == "drain":
+                    namespace.drain()
+                stamp, phase = namespace.inspect()
+                inspected = True
+        except Exception:
+            if not inspected:
+                raise
+            cleanup_failed = True
         print(
             json.dumps(
                 {
@@ -110,6 +122,13 @@ def run_managed_service_command(args) -> int:
                 sort_keys=True,
             )
         )
+        if cleanup_failed:
+            print(
+                "Selected storage cleanup could not be confirmed. "
+                "The namespace state is as reported above; inspect it before retrying.",
+                file=sys.stderr,
+            )
+            return 1
         return 0
     except TransactionOutcomeUnknownError:
         print(

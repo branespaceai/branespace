@@ -2,7 +2,9 @@
 
 from contextlib import contextmanager
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
@@ -22,30 +24,54 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 
-def select_permission_storage(home, storage_provider=None):
-    if storage_provider is not None:
-        return storage_provider
+@contextmanager
+def permission_storage_scope(
+    home, storage_provider=None, *, runtime_loading_result=None, preserve_result=None
+):
     try:
-        return select_core_storage(resolve_home(home)).conversation_storage()
+        app_home = resolve_home(home)
+        if storage_provider is None and runtime_loading_result is not None:
+            publication = runtime_loading_result._publication_metadata
+            if publication is not None:
+                if publication.home != app_home:
+                    raise PermissionGrantReadError("Permission runtime publication is unavailable.")
+                storage_provider = publication.storage_provider
+        with conversation_storage_scope(
+            app_home, storage_provider, preserve_result=preserve_result
+        ) as provider:
+            yield provider
     except CoreStorageUnavailable:
         raise PermissionGrantReadError("Permission persistence is unavailable.") from None
 
 
 @contextmanager
-def permission_read_session(home, storage_provider=None, *, runtime_loading_result=None):
+def permission_read_session(
+    home, storage_provider=None, *, runtime_loading_result=None, expected_history=None
+):
     try:
-        provider = select_permission_storage(home, storage_provider)
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            if runtime_loading_result is not None:
-                publication = runtime_loading_result._publication_metadata
-                if publication is None or publication.home != resolve_home(home):
-                    raise PermissionGrantReadError("Permission runtime publication is unavailable.")
+        publication = None
+        if runtime_loading_result is not None:
+            publication = runtime_loading_result._publication_metadata
+            if publication is None or publication.home != resolve_home(home):
+                raise PermissionGrantReadError("Permission runtime publication is unavailable.")
+            expected_history = publication.history
+        with (
+            permission_storage_scope(
+                home, storage_provider, runtime_loading_result=runtime_loading_result
+            ) as provider,
+            provider.phase_session(readonly=True, expected_history=expected_history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            if publication is not None:
                 changes = session.preparation_changes.read(
                     cursor=publication.cursor, runtime_only=True
                 )
                 if changes.invalidate_all or changes.changed_keys:
                     raise PermissionGrantReadError("Permission runtime publication changed.")
             yield session
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise PermissionGrantReadError("Permission persistence is unavailable.")
     except (
         CoreStorageUnavailable,
         ConversationStorageError,
@@ -65,6 +91,18 @@ def read_permission_grants(
     limit=100,
     runtime_loading_result=None,
 ):
+    from branespace.kernel.domain.governance.permissions import PermissionGrantStatus
+
+    if (status is PermissionGrantStatus.ACTIVE and runtime_loading_result is not None
+            and caller_plugin_id is not None and capability_name is not None and limit == 100):
+        publication = getattr(runtime_loading_result, "_publication_metadata", None)
+        if storage_provider is None or storage_provider is getattr(publication, "storage_provider", None):
+            return read_published_permission_grants(
+                home, storage_provider=storage_provider, runtime_loading_result=runtime_loading_result,
+                caller_plugin_id=caller_plugin_id, capability_name=capability_name,
+            )
+        # An independently supplied owner keeps the existing history-pinned
+        # route. A failed fixed admission never falls back to another owner.
     with permission_read_session(
         home, storage_provider, runtime_loading_result=runtime_loading_result
     ) as session:
@@ -74,6 +112,49 @@ def read_permission_grants(
             status=status,
             limit=limit,
         )
+
+
+def read_published_permission_grants(
+    home, *, storage_provider, runtime_loading_result, caller_plugin_id, capability_name,
+):
+    """Fixed ordinary admission; each caller boundary acquires afresh."""
+    from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+        RuntimePublicationMetadata,
+    )
+    from branespace.app.services.governance.capabilities.admissions.observations import (
+        PermissionAdmissionObservation,
+    )
+    from branespace.kernel.domain.governance.permissions import PermissionRequest
+    from branespace.kernel.ports.governance.authority_storage import (
+        RuntimeAuthorityFacts,
+        RuntimeAuthorityRequest,
+    )
+
+    try:
+        publication = runtime_loading_result._publication_metadata
+        if type(publication) is not RuntimePublicationMetadata or publication.home != resolve_home(home):
+            raise PermissionGrantReadError("Permission runtime publication is unavailable.")
+        with permission_storage_scope(
+            home, storage_provider, runtime_loading_result=runtime_loading_result,
+        ) as provider:
+            if provider is not publication.storage_provider:
+                raise PermissionGrantReadError("Permission runtime storage differs.")
+            request = RuntimeAuthorityRequest(
+                publication.history, (publication.cursor,), (), (),
+                permission_request=PermissionRequest(caller_plugin_id, capability_name),
+            )
+            facts = provider.permission_admission_facts(request)
+            if runtime_loading_result._publication_metadata is not publication:
+                raise PermissionGrantReadError("Permission runtime publication changed.")
+            if type(facts) is not RuntimeAuthorityFacts or facts.request != request:
+                raise PermissionGrantReadError("Permission acquisition changed its selectors.")
+            values = dict(home=home, provider=provider, runtime=runtime_loading_result,
+                          caller_plugin_id=caller_plugin_id, capability_name=capability_name)
+            with PermissionAdmissionObservation.for_runtime_authority(facts=facts, **values) as observed:
+                return observed.require_grants(**values)
+    except (CoreStorageUnavailable, ConversationStorageError, ProfilePreparationChangesUnavailable,
+            TransactionError, TypeError, ValueError):
+        raise PermissionGrantReadError("Permission persistence is unavailable.") from None
 
 
 @contextmanager
@@ -93,6 +174,9 @@ def runtime_authority_transaction(
                 session.preparation_changes.require_runtime_current(publication.cursor, scope=scope)
                 yield session, scope
             committed = True
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("Authority acknowledgement is unavailable.")
     except TransactionOutcomeUnknownError:
         raise
     except Exception as exc:
@@ -111,13 +195,21 @@ def runtime_authority_snapshot(
     publication = _require_authority_publication(
         home=home, runtime_loading_result=runtime_loading_result, storage_provider=storage_provider
     )
-    with storage_provider.session(readonly=True) as session, session.read_snapshot():
+    with (
+        storage_provider.phase_session(
+            readonly=True, expected_history=publication.history
+        ) as owner,
+        owner.admitted_read() as (session, _),
+    ):
         session.require_coherent_read()
-        session.history.require_current(publication.history)
+        session.require_observed_history(publication.history)
         changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
         if changes.invalidate_all or changes.changed_keys:
             raise ScopedPermissionGrantReadError("Exact authority runtime changed.")
         yield session
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is not None and cleanup.confirmed is not True:
+        raise ScopedPermissionGrantReadError("Exact authority read cleanup is unconfirmed.")
 
 
 def _require_authority_publication(*, home, runtime_loading_result, storage_provider):

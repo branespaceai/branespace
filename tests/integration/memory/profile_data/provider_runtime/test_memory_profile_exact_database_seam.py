@@ -36,7 +36,7 @@ _NONCE = "30d195ae-dd59-4a6a-a3ae-a35bd1699617"
 class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
     def test_real_plan_evidence_is_rematerialized_into_exact_runtime_references(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_plan_evidence")
             mounted, runtime_route = _mount_with_unrelated_sidecar(fixture, provider)
             source = plans._source_evidence(
@@ -81,7 +81,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
 
     def test_selected_contract_ignores_unrelated_sidecar_and_reads_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_exact")
             mounted, route = _mount_with_unrelated_sidecar(fixture, provider)
 
@@ -120,7 +120,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
 
     def test_selected_contract_must_be_present_exactly_once_and_well_formed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_membership")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
@@ -164,7 +164,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
 
     def test_handler_or_binding_drift_denies_before_database_callback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_drift")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
@@ -189,7 +189,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
             self.assertFalse(callback_called)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_binding_drift")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
@@ -216,7 +216,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
 
     def test_profile_pin_validates_before_callback_and_after_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_bounded_currentness")
             mounted = fixture.mount()
             prepared = _prepare_profile(fixture, mounted, provider, _exact_route(mounted, provider))
@@ -244,7 +244,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
 
     def test_profile_pin_suppresses_result_when_currentness_drifts_after_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("profile_post_read_drift")
             mounted = fixture.mount()
             prepared = _prepare_profile(fixture, mounted, provider, _exact_route(mounted, provider))

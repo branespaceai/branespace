@@ -7,6 +7,7 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.graph_sets.selections import read_selection_snapshot
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.substrate.graph import (
@@ -16,6 +17,10 @@ from branespace.data_layer.postgresql.substrate.graph import (
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
+)
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
 )
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -59,17 +64,28 @@ class PostgreSQLRemoteClientSelectionStore:
     def get(self, selection_id):
         require_correlation_id(selection_id)
         with self._read_snapshot():
-            current, first, relation_event = self._lineage(selection_id)
-            brane = self._branes.get_brane(selection_id)
-            if current is None:
-                if brane is not None:
-                    raise RemoteClientSelectionPersistenceError(
-                        "remote_client_selection_lineage_missing"
-                    )
-                return None
-            self._require_brane(brane, first)
-            self._require_relation(current, relation_event)
-            return current
+            return read_graph_observation(
+                self, selection_id, lambda: self._get_snapshot(selection_id),
+                participant="remote_client_selections", implementations=_GRAPH_READERS,
+            )
+
+    def _get_snapshot(self, selection_id):
+        selected = read_selection_snapshot(
+            self, selection_id, dialect="postgresql", implementations=_GRAPH_READERS,
+        )
+        if selected is not NotImplemented:
+            return selected
+        current, first, relation_event = self._lineage(selection_id)
+        brane = self._branes.get_brane(selection_id)
+        if current is None:
+            if brane is not None:
+                raise RemoteClientSelectionPersistenceError(
+                    "remote_client_selection_lineage_missing"
+                )
+            return None
+        self._require_brane(brane, first)
+        self._require_relation(current, relation_event)
+        return current
 
     def connection_event_id(self, revision):
         row = self._connection.execute(
@@ -176,9 +192,10 @@ class PostgreSQLRemoteClientSelectionStore:
         ):
             raise RemoteClientSelectionConflict("remote_client_selection_connection_stale")
 
-    def _require_connection_event(self, record, *, before_sequence):
+    def _require_connection_event(self, record, *, before_sequence, event=...):
         value = record.payload
-        event = self._events.get_event(value["connection_event_id"])
+        if event is ...:
+            event = self._events.get_event(value["connection_event_id"])
         if (
             event is None
             or event.source != CONNECTION_EVENT_SOURCE
@@ -209,13 +226,17 @@ class PostgreSQLRemoteClientSelectionStore:
         ):
             raise RemoteClientSelectionPersistenceError("remote_client_selection_brane_mismatch")
 
-    def _require_relation(self, record, event_id):
-        relations = tuple(
-            r
-            for r in self._relations.list_relations_for_brane(record.payload["selection_id"])
-            if r.relation_type == REMOTE_CLIENT_SELECTION_RELATION
-        )
-        relation = self._relations.get_relation(record.relation_id)
+    def _require_relation(self, record, event_id, *, _graph=None):
+        if _graph is None:
+            relations = tuple(
+                r
+                for r in self._relations.list_relations_for_brane(record.payload["selection_id"])
+                if r.relation_type == REMOTE_CLIENT_SELECTION_RELATION
+            )
+            relation = self._relations.get_relation(record.relation_id)
+        else:
+            related, relation, _ = _graph
+            relations = tuple(item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION)
         if (
             len(relations) != 1
             or relation is None
@@ -280,8 +301,18 @@ class PostgreSQLRemoteClientSelectionStore:
                         "ROLLBACK TO SAVEPOINT remote_client_selection_mutation"
                     )
                     self._connection.execute("RELEASE SAVEPOINT remote_client_selection_mutation")
-                except Error:
+                except BaseException:
+                    from branespace.data_layer.postgresql.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
                     raise TransactionRollbackOutcomeUnknownError(
                         "remote_client_selection_rollback_unknown"
                     ) from None
                 raise
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    PostgreSQLRemoteClientSelectionStore, PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLRelationStore,
+)

@@ -4,7 +4,7 @@ import asyncio
 import json
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -16,7 +16,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.models.embedding import bound_invocations
+from branespace.app.services.models.embedding import bound_invocations, bound_storage
 from branespace.data_layer.sqlite.database import manager
 from branespace.kernel.domain.governance.commands import (
     INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
@@ -193,7 +193,7 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
         )
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
 
-    def invoke(self, *, revalidate=lambda: None, mounted=None):
+    def invoke(self, *, revalidate=lambda: None, mounted=None, checkpoint=None):
         return bound_invocations._invoke_presealed_model_embedding(
             app_home=self.fixture.app_home,
             plugin_source_roots=(self.fixture.plugin_source_root,),
@@ -202,6 +202,7 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
             command_origin=INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
             vault=None,
             pre_provider_revalidation=revalidate,
+            before_provider_dispatch=checkpoint,
             _mounted_runtime=self.mounted if mounted is None else mounted,
         )
 
@@ -227,6 +228,133 @@ class MountedEmbeddingDispatchTests(unittest.TestCase):
             result = self.invoke(revalidate=revoke)
         load.assert_not_called()
         self.assertEqual(result.invocation_state, "authority_denied")
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def parent_read(self, *, state=None, before_read=lambda: None, after_read=lambda: None):
+        runtime = self.mounted.loading_result_for_host(
+            app_home=self.fixture.app_home, source_roots=(self.fixture.plugin_source_root,)
+        )
+        provider, history = bound_storage.embedding_storage_binding(self.fixture.app_home, runtime)
+
+        @contextmanager
+        def acquire():
+            before_read()
+            with (
+                provider.phase_session(readonly=True, expected_history=history) as owner,
+                owner.admitted_read() as (session, _),
+            ):
+                yield session, state
+            after_read()
+
+        return bound_storage._EmbeddingParentRead(acquire)
+
+    def test_parent_and_child_use_the_same_current_read_without_replaying_metadata(self):
+        reads, released = [], []
+        read = bound_storage.read_exact_embedding_grant
+        resolve = bound_invocations._resolve_profile_scoped_model_embedding_operation_binding
+
+        def observe(**values):
+            session = values.get("_session")
+            if session is not None:
+                session.require_coherent_read()
+                self.assertEqual(self.fixture.provider_call_count, 0)
+                reads.append(session)
+            return read(**values)
+
+        parent = self.parent_read(after_read=lambda: released.append(True))
+        with (
+            patch.object(bound_storage, "read_exact_embedding_grant", side_effect=observe),
+            patch.object(
+                bound_invocations,
+                "_resolve_profile_scoped_model_embedding_operation_binding",
+                wraps=resolve,
+            ) as metadata,
+        ):
+            result = self.invoke(
+                revalidate=parent,
+                checkpoint=lambda: self.assertEqual(len(reads), len(released)),
+            )
+        self.assertEqual(result.invocation_state, "succeeded")
+        self.assertEqual(len(reads), len(released))
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(metadata.call_count, 1)
+        self.assertEqual(self.fixture.provider_call_count, 1)
+
+    def test_each_new_invocation_resolves_its_own_embedding_definition(self):
+        resolve = bound_invocations._resolve_profile_scoped_model_embedding_operation_binding
+        with patch.object(
+            bound_invocations,
+            "_resolve_profile_scoped_model_embedding_operation_binding",
+            wraps=resolve,
+        ) as metadata:
+            for _ in range(2):
+                result = self.invoke(revalidate=self.parent_read())
+                self.assertEqual(result.invocation_state, "succeeded")
+        self.assertEqual(metadata.call_count, 2)
+        self.assertEqual(self.fixture.provider_call_count, 2)
+
+    def test_parent_preparation_runs_before_publication_lock_and_read_acquisition(self):
+        from dataclasses import replace
+
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _PublishedRuntimeParticipant,
+        )
+
+        locked, acquired, preparations = [], [], []
+        original = _PublishedRuntimeParticipant._currentness_read_scope
+
+        @contextmanager
+        def read_scope(publication):
+            with original(publication):
+                locked.append(publication)
+                try:
+                    yield
+                finally:
+                    locked.remove(publication)
+
+        def prepare():
+            self.assertEqual(locked, [])
+            self.assertEqual(acquired, [])
+            preparations.append(True)
+
+        parent = self.parent_read(
+            before_read=lambda: acquired.append(True), after_read=lambda: acquired.pop()
+        )
+        parent = replace(parent, before_read=prepare)
+        with patch.object(_PublishedRuntimeParticipant, "_currentness_read_scope", read_scope):
+            result = self.invoke(
+                revalidate=parent, checkpoint=lambda: self.assertEqual(acquired, [])
+            )
+        self.assertEqual(result.invocation_state, "succeeded")
+        self.assertEqual(preparations, [True, True])
+        self.assertEqual(self.fixture.provider_call_count, 1)
+
+    def test_parent_preparation_revocation_is_observed_before_child_dispatch(self):
+        from dataclasses import replace
+
+        def revoke():
+            revoke_embedding_authority(self.fixture)
+
+        parent = replace(self.parent_read(), before_read=revoke)
+        self.assertEqual(self.invoke(revalidate=parent).invocation_state, "authority_denied")
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_joined_read_rejects_model_revocation_before_parent_acquisition(self):
+        parent = self.parent_read(before_read=lambda: revoke_embedding_authority(self.fixture))
+        self.assertEqual(self.invoke(revalidate=parent).invocation_state, "authority_denied")
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_joined_read_withholds_child_result_when_parent_release_fails(self):
+        def fail_release():
+            raise RuntimeError("synthetic parent confirmation failure")
+
+        parent = self.parent_read(after_read=fail_release)
+        self.assertEqual(self.invoke(revalidate=parent).invocation_state, "unavailable")
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_joined_read_preserves_parent_denial_without_a_model_dispatch(self):
+        parent = self.parent_read(state="authority_denied")
+        self.assertEqual(self.invoke(revalidate=parent).invocation_state, "authority_denied")
         self.assertEqual(self.fixture.provider_call_count, 0)
 
     def test_mounted_child_rejects_model_space_drift_after_preselection(self):

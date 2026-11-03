@@ -133,7 +133,7 @@ function remoteOperations() {
     reviewRemoteCatalogAccess: vi.fn(),
     authorizeRemoteCatalog: vi.fn(),
     revokeRemoteCatalog: vi.fn(),
-    discoverRemoteCatalog: vi.fn(),
+    discoverRemoteCatalog: vi.fn(), loadRemoteCatalog: vi.fn(),
     inspectRemoteCatalogOperation: vi.fn(),
   };
 }
@@ -514,8 +514,11 @@ describe("Unified Connections", () => {
     button(document.body, "Next").click();
     button(document.body, "Save connection").click();
     await waitFor(() => document.body.textContent?.includes("Retry MCP setup"));
-    expect(document.body.textContent).toContain("OAuth sign-in support is not loaded or current");
-    expect(document.body.textContent).toContain("restart Core before retrying MCP setup");
+    expect(document.body.textContent).toContain("OAuth sign-in support is unavailable");
+    expect(document.body.textContent).toContain("System → Settings → Plugins");
+    expect(document.body.textContent).toContain("Complete any requested restart, then retry MCP setup");
+    expect(document.body.textContent).toContain("Your saved connection will be reused");
+    expect(document.body.textContent).not.toMatch(/development|R&D|SDK/);
     expect(document.body.textContent).not.toContain("MCP setup could not be confirmed");
     expect(remote.createRemoteSource).toHaveBeenCalledTimes(1);
     button(document.body, "Retry MCP setup").click();

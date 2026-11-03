@@ -258,6 +258,20 @@ class RuntimeAdapterContract:
         self.assertEqual((first.sequence, second.sequence, other.sequence), (1, 2, 1))
         self.assertIsNone(self.runtime.get_move(aborted.id))
 
+    def test_move_allocation_checks_parent_without_a_separate_parent_read(self):
+        with self.transactions.transaction():
+            job = self.runtime.create_job(job_type="test", payload={})
+            run = self.runtime.create_run(job_id=job.id)
+            with patch.object(self.runtime, "get_run", side_effect=AssertionError("parent reread")):
+                with self.assertRaises(RuntimeValidationError):
+                    self.runtime.create_move(run_id=str(uuid4()), move_type="test", payload={})
+                payload = {"unicode": "č" * 12_000}
+                first = self.runtime.create_move(run_id=run.id, move_type="test", payload=payload)
+                second = self.runtime.create_move(run_id=run.id, move_type="test", payload={})
+            self.assertEqual((first.sequence, second.sequence), (1, 2))
+            self.assertEqual(first.payload, payload)
+        self.assertEqual(self.runtime.list_moves_for_run(run.id), (first, second))
+
     def test_independent_writers_allocate_one_ordered_move_and_event_each(self):
         with self.transactions.transaction() as scope:
             _, run, first = self.running(scope)

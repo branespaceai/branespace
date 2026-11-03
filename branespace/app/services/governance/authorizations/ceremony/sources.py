@@ -57,6 +57,9 @@ def resolve_oauth_discovery_source(
     connection_id=None,
     consumer_class="remote_mcp",
     _source_inputs=None,
+    _current_inputs=None,
+    _activation_facts=None,
+    _observed_history=None,
 ):
     """The caller holds the mounted-generation fence around this exact writer.
 
@@ -79,6 +82,9 @@ def resolve_oauth_discovery_source(
         connection_id=connection_id,
         consumer_class=consumer_class,
         _source_inputs=_source_inputs,
+        _current_inputs=_current_inputs,
+        _activation_facts=_activation_facts,
+        _observed_history=_observed_history,
     )
 
 
@@ -96,10 +102,24 @@ def inspect_oauth_discovery_source(
     connection_id=None,
     consumer_class="remote_mcp",
     _source_inputs=None,
+    _current_inputs=None,
+    _activation_facts=None,
+    _observed_history=None,
 ):
-    """Pure input join under the caller's database snapshot and mounted-generation fence."""
+    """Join under the caller's snapshot and mounted-generation fence.
+
+    Supplied current/activation inputs belong to that host-owned storage phase;
+    they replace acquisition only, never these joins or later permission checks.
+    """
     try:
         _require_participant(database, transactions, storage_session)
+        if storage_session is None and (
+            _source_inputs is None or _current_inputs is None
+            or _activation_facts is None or _observed_history is None
+        ):
+            raise OAuthDiscoverySourceUnavailable
+        if storage_session is not None and _observed_history is not None:
+            raise OAuthDiscoverySourceUnavailable
         plugin_source_roots = tuple(plugin_source_roots)
         observation = _observe_oauth_sources(
             home=home,
@@ -107,6 +127,7 @@ def inspect_oauth_discovery_source(
             database=database,
             storage_session=storage_session,
             _source_inputs=_source_inputs,
+            _activation_facts=_activation_facts,
         )
         origin, registration = resolve_oauth_source_registration(
             database=database,
@@ -120,17 +141,22 @@ def inspect_oauth_discovery_source(
             connection_id=connection_id,
             consumer_class=consumer_class,
             _source_observation=observation,
+            _current_inputs=_current_inputs,
+            _observed_history=_observed_history,
         )
         expected = oauth_selection_parents(origin, registration)
         slot_digest = registration_selection_slot(expected)
-        selections = storage_session.registration_selection_store(
-            require_choice_current=_inspection_only
-        )
-        selection = selections.get_current(slot_digest)
-        if selection is None:
+        if _current_inputs is None:
+            selections = storage_session.registration_selection_store(
+                require_choice_current=_inspection_only
+            )
+            selection = selections.get_current(slot_digest)
+        else:
+            selection = _current_inputs.selection
+        if type(selection) is not OAuthClientRegistrationSelection:
             raise OAuthDiscoverySourceUnavailable
         value = selection.payload
-        if any(value[k] != v for k, v in expected.items()):
+        if value["slot_digest"] != slot_digest or any(value[k] != v for k, v in expected.items()):
             raise OAuthDiscoverySourceUnavailable
         adapters = _adapter_options(origin, runtime, observation)
         return OAuthDiscoverySourceInputs(origin, registration, selection, adapters)

@@ -179,6 +179,52 @@ class OAuthClientSetupCommands:
             self._require_history(storage)
             return storage.client_setups.current(connection_id)
 
+    def awaiting_sign_in(self, setup):
+        """Project an unused current registration without renewing its old approval."""
+        value, parents = setup.payload, setup.payload["parents"]
+        if value["state"] != "ready":
+            return False
+        with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            self._require_history(storage)
+            if storage.client_setups.current(parents["connection_id"]) != setup:
+                return False
+            registrations = storage.registration_store(require_origin_current=_inspection_only)
+            registration = registrations.get_current(_slot(parents["source_id"]))
+            if (
+                registration is None
+                or registration.payload["registration_id"] != value["registration_id"]
+                or registration.payload["origin"]["command_operation_id"] != value["id"]
+            ):
+                return False
+            # The completed publication advanced this slot once. Every other
+            # source, connection, callback and runtime parent must remain exact.
+            try:
+                current_parents = self._parents(
+                    storage,
+                    self._origin(
+                        storage,
+                        parents["source_id"],
+                        parents["source_revision"],
+                        parents["connection_id"],
+                    ),
+                )
+            except Exception:
+                return False
+            if current_parents != {
+                **parents,
+                "registration_slot_revision": parents["registration_slot_revision"] + 1,
+            }:
+                return False
+            snapshot = storage.authorization_ceremony_store(
+                require_parents_current=_inspection_only,
+                require_presenter_decision=_inspection_only,
+                require_coordinator_start=_inspection_only,
+            ).get_for_connection(parents["connection_id"], parents["authorization_profile_id"])
+            return snapshot is None or not any(
+                approval.payload["parents"]["registration_record_digest"] == registration.digest
+                for approval in snapshot.approvals
+            )
+
     def prepare(self, *, connection_id, source_id, revision, binding):
         _POLICY.require_allowed(CommandRequest(_COMMAND, "local.http", "local.node.operator"))
         self.recover(connection_id, binding=binding)

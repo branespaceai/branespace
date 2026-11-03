@@ -56,10 +56,12 @@ class OAuthMetadataEffectAdmissionUnavailable(RuntimeError):
 class OAuthMetadataEffectAdmission:
     """Canonical parents and mounted-generation fencing remain mandatory participants.
 
-    ``require_parents_current`` runs in the caller's writer scope. It must join
+    ``require_parents_current`` runs in the caller's coherent observation. It must join
     source, registration selection, profile, adapter, policy and candidate
     evidence, and hold/revalidate the mounted runtime operation fence. Snapshot
     route identity alone is deliberately insufficient to establish currentness.
+    Dispatch and journal transitions additionally require a writer scope; a
+    readonly pre-effect check cannot authorize a journal mutation.
     """
 
     def __init__(self, runtime, *, require_parents_current):

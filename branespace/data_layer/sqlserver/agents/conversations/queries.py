@@ -1,37 +1,49 @@
 """Native conversation metadata queries, including activity and private candidates."""
 
-SELECT_SESSION = (
-    "\nSELECT b.id AS conversation_id, b.source_event_id, b.created_at,\n    "
-    "GREATEST(s.updated_at, COALESCE(\n        (SELECT t.updated_at FROM "
-    "conversation_agent_turns t\n         WHERE t.conversation_id=b.id ORDER BY "
-    "t.accepted_event_sequence DESC\n         OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY), "
-    "b.created_at)) AS updated_at,\n    (SELECT COUNT(*) FROM conversation_agent_turns t\n       "
-    " WHERE t.conversation_id=b.id) AS turn_count,\n    (SELECT t.submitted_content_object_id "
-    "FROM conversation_agent_turns t\n        WHERE t.conversation_id=b.id ORDER BY "
-    "t.accepted_event_sequence\n        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS "
-    "first_submitted_content_object_id,\n    (SELECT t.turn_id FROM conversation_agent_turns t\n "
-    "       WHERE t.conversation_id=b.id ORDER BY t.accepted_event_sequence DESC\n        "
-    "OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS latest_turn_id,\n    (SELECT t.state FROM "
-    "conversation_agent_turns t\n        WHERE t.conversation_id=b.id ORDER BY "
-    "t.accepted_event_sequence DESC\n        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS "
-    "latest_turn_state,\n    (SELECT t.turn_id FROM conversation_agent_turns t\n        WHERE "
-    "t.conversation_id=b.id AND t.state IN ('queued','running','cancellation_requested')\n      "
-    "  ORDER BY t.accepted_event_sequence OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS "
-    "active_turn_id,\n    (SELECT t.state FROM conversation_agent_turns t\n        WHERE "
-    "t.conversation_id=b.id AND t.state IN ('queued','running','cancellation_requested')\n      "
-    "  ORDER BY t.accepted_event_sequence OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS "
-    "active_turn_state,\n    s.title_override, s.archived, s.revision AS session_revision,\n    "
-    "s.latest_event_id AS metadata_event_id, s.latest_event_sequence AS "
-    "metadata_event_sequence\nFROM branes b JOIN conversation_agent_sessions s ON "
-    "s.conversation_id=b.id\nWHERE b.brane_type='core.conversation'\n"
+_SESSION_COLUMNS = """
+SELECT b.id AS conversation_id, b.source_event_id, b.created_at,
+    GREATEST(s.updated_at, COALESCE(
+        (SELECT t.updated_at FROM conversation_agent_turns t
+         WHERE t.conversation_id=b.id ORDER BY t.accepted_event_sequence DESC
+         OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY), b.created_at)) AS updated_at,
+    (SELECT COUNT(*) FROM conversation_agent_turns t
+        WHERE t.conversation_id=b.id) AS turn_count,
+    (SELECT t.submitted_content_object_id FROM conversation_agent_turns t
+        WHERE t.conversation_id=b.id ORDER BY t.accepted_event_sequence
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS first_submitted_content_object_id,
+    (SELECT t.turn_id FROM conversation_agent_turns t
+        WHERE t.conversation_id=b.id ORDER BY t.accepted_event_sequence DESC
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS latest_turn_id,
+    (SELECT t.state FROM conversation_agent_turns t
+        WHERE t.conversation_id=b.id ORDER BY t.accepted_event_sequence DESC
+        OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS latest_turn_state,
+    (SELECT t.turn_id FROM conversation_agent_turns t
+        WHERE t.conversation_id=b.id AND t.state IN ('queued','running','cancellation_requested')
+        ORDER BY t.accepted_event_sequence OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS active_turn_id,
+    (SELECT t.state FROM conversation_agent_turns t
+        WHERE t.conversation_id=b.id AND t.state IN ('queued','running','cancellation_requested')
+        ORDER BY t.accepted_event_sequence OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY) AS active_turn_state,
+    s.title_override, s.archived, s.revision AS session_revision,
+    s.latest_event_id AS metadata_event_id, s.latest_event_sequence AS metadata_event_sequence"""
+_SESSION_FROM = """
+FROM branes b JOIN conversation_agent_sessions s ON s.conversation_id=b.id"""
+_SESSION_WHERE = """
+WHERE b.brane_type='core.conversation'
+"""
+
+SELECT_SESSION = _SESSION_COLUMNS + _SESSION_FROM + _SESSION_WHERE
+SELECT_PRIVATE_SESSION = (
+    _SESSION_COLUMNS
+    + ", own.ownership_relation_id AS owner_relation_id, own.source_event_id AS owner_event_id"
+    + _SESSION_FROM
+    + "\nJOIN resource_ownerships own ON own.resource_id = b.id"
+    + _SESSION_WHERE
 )
 
-OWNERSHIP = (
-    "\n AND EXISTS (SELECT 1 FROM resource_ownerships own WHERE own.resource_id=b.id\n    "
-    "AND own.principal_id=%(principal_id)s AND own.private_space_id=%(space_id)s)\n AND "
-    "b.id NOT IN (SELECT id FROM (SELECT j.[value] AS id FROM OPENJSON(%(excluded)s) j) AS "
-    "derived_0)\n"
-)
+OWNERSHIP = """
+ AND own.principal_id=%(principal_id)s AND own.private_space_id=%(space_id)s
+ AND b.id NOT IN (SELECT id FROM (SELECT j.[value] AS id FROM OPENJSON(%(excluded)s) j) AS derived_0)
+"""
 
 CANONICAL_UNARCHIVED = (
     "\n AND COALESCE((SELECT CASE WHEN e.event_type='kernel.conversation.session.archived'\n    "

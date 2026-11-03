@@ -8,6 +8,168 @@ from branespace.bootstrap.storage.files import read_bindings
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from tests.integration.substrate.runtime import test_core_storage_maintenance as maintenance
 
+HOMEBREW_PRELUDE = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from dataclasses import replace
+from uuid import uuid4
+from branespace.app.runtime.custody.homebrew.checkpoint import Checkpoint
+from branespace.app.runtime.custody.homebrew.storage import StoragePlans
+from branespace.app.runtime.custody.registrations import RegisteredConsumer
+from branespace.app.runtime.desktop import application
+from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadata, persist_installed_runtime_metadata
+from branespace.bootstrap.storage.files import read_bindings
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+home = Path(sys.argv[1]).resolve()
+user = home.parent / 'account'
+user.mkdir(mode=0o700)
+paths = ServicePaths(home, user, 'darwin')
+paths.prepare()
+identity = persist_installed_runtime_metadata(home,
+    InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued())
+target = home.parent / 'Branespace.app'
+resources = target / 'Contents/Resources'
+spec = WebShellLaunchSpec(**{key: resources / 'release' / name for key, name in application.RELEASE_FILES.items()},
+    expected_compatibility_record_sha256='sha256:' + 'a' * 64, app_home=home,
+    plugin_source_roots=(resources / 'plugins',))
+selected = DesktopSelection(spec, identity.installation_id, resources / 'runtime/bin/python3.14')
+consumer = RegisteredConsumer(paths, selected, 'b' * 64)
+checkpoint = Checkpoint(paths, str(uuid4()))
+checkpoint.capture(SimpleNamespace(consumers=(consumer,), require_current=lambda: None), (home,), 'c' * 64)
+checkpoint.advance('captured', 'detaching')
+checkpoint.fence()
+checkpoint.advance('detaching', 'detached')
+checkpoint.bind('d' * 64)
+spec = replace(spec, expected_compatibility_record_sha256='sha256:' + 'e' * 64)
+saved = checkpoint.consumers()
+"""
+
+
+class HomebrewStorageAdmissionTests(unittest.TestCase):
+    """Real SQLite admission through retained Homebrew plans, without native service effects."""
+
+    setUp = maintenance.CoreStorageMaintenanceTests.setUp
+    cli = maintenance.CoreStorageMaintenanceTests.cli
+    python = maintenance.CoreStorageMaintenanceTests.python
+    upgrade = maintenance.CoreStorageMaintenanceTests.upgrade
+    assert_settled = maintenance.CoreStorageMaintenanceTests.assert_settled
+
+    def test_proven_old_release_restoration_does_not_erase_the_first_candidate(self):
+        self.python(
+            HOMEBREW_PRELUDE
+            + """
+from branespace.app.runtime.custody.homebrew.restore import PriorPlans
+with personal_storage_maintenance(home, require_existing=True):
+    old = PriorPlans(checkpoint, saved)
+    old.require_admitted()
+    checkpoint.advance('preparing', 'restoring')
+    with patch('branespace.app.runtime.custody.storage.maintain_selected_core_under_maintenance',
+               side_effect=AssertionError('restoration attempted database maintenance')):
+        old.admit()
+    assert checkpoint.state() == {'phase': 'admitted', 'candidate_sha256': 'd' * 64}
+    assert read_bindings(home)[1] == saved[0].storage
+"""
+        )
+
+    def test_advanced_storage_cannot_be_restored_to_the_old_release(self):
+        self.upgrade(migration=False)
+        self.python(
+            HOMEBREW_PRELUDE
+            + """
+from branespace.app.runtime.custody.homebrew.restore import PriorPlans
+from branespace.app.runtime.desktop.files import DesktopServiceError
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    plans = StoragePlans(checkpoint, saved, spec, target, {home: custody}, repair=False)
+    plans.backup()
+    plans.admit()
+    with patch('branespace.app.runtime.custody.storage.maintain_selected_core_under_maintenance') as mutation:
+        try:
+            PriorPlans(checkpoint, saved).require_admitted()
+        except DesktopServiceError:
+            pass
+        else:
+            raise AssertionError('old release accepted advanced storage')
+        mutation.assert_not_called()
+    assert read_bindings(home)[1].selection_revision == saved[0].storage.selection_revision + 1
+"""
+        )
+
+    def test_retained_plan_admits_the_same_database_once(self):
+        self.upgrade(migration=False)
+        self.python(
+            HOMEBREW_PRELUDE
+            + """
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    plans = StoragePlans(checkpoint, saved, spec, target, {home: custody}, repair=False)
+    plans.backup()
+    plans.admit()
+    assert checkpoint.state()['phase'] == 'admitted'
+    with patch('branespace.app.runtime.custody.homebrew.storage.admit_selected_core_update',
+               side_effect=AssertionError('admission replay')):
+        recovered = StoragePlans(checkpoint, saved, spec, target, {home: custody}, repair=True)
+        recovered.backup()
+        recovered.admit()
+    assert read_bindings(home)[1].identity == saved[0].storage.identity
+"""
+        )
+        self.assert_settled()
+
+    def test_lost_database_acknowledgement_is_reconciled_from_canonical_receipt(self):
+        self.upgrade(migration=False)
+        self.python(
+            HOMEBREW_PRELUDE
+            + """
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    plans = StoragePlans(checkpoint, saved, spec, target, {home: custody}, repair=False)
+    plans.backup()
+    with patch('branespace.app.runtime.storage.maintenance.publish_maintained_binding',
+               side_effect=OSError('disposable lost acknowledgement')):
+        try:
+            plans.admit()
+        except OSError:
+            pass
+        else:
+            raise AssertionError('missing publication reported success')
+    assert checkpoint.state()['phase'] == 'admitting'
+    with patch('branespace.app.runtime.custody.storage.maintain_selected_core_under_maintenance',
+               side_effect=AssertionError('database maintenance replay')):
+        recovered = StoragePlans(checkpoint, saved, spec, target, {home: custody}, repair=True)
+        recovered.admit()
+    assert checkpoint.state()['phase'] == 'admitted'
+"""
+        )
+        self.assert_settled()
+
+    def test_unapproved_schema_work_does_not_change_binding_or_admit(self):
+        self.upgrade(migration=False)
+        probe = (
+            self.source
+            / "branespace/data_layer/sqlite/migrations/baseline/9999_maintenance_probe.sql"
+        )
+        probe.write_text("CREATE TABLE maintenance_probe (value TEXT NOT NULL);\n")
+        self.python(
+            HOMEBREW_PRELUDE
+            + """
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    with patch('branespace.app.runtime.custody.homebrew.storage.admit_selected_core_update') as admit:
+        try:
+            StoragePlans(checkpoint, saved, spec, target, {home: custody}, repair=False)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('unapproved schema admitted')
+        admit.assert_not_called()
+    assert read_bindings(home)[1] == saved[0].storage
+    assert checkpoint.state()['phase'] == 'preparing'
+"""
+        )
+
+
 PUBLICATION_PRELUDE = """
 import sys
 from dataclasses import replace
@@ -187,6 +349,41 @@ assert read_bindings(home)[1] == after
                 ).fetchone()[0],
                 1,
             )
+
+    def test_failed_proof_owner_close_keeps_admitted_binding_unpublished(self):
+        self.upgrade(migration=False)
+        self.python(
+            PUBLICATION_PRELUDE
+            + """
+from types import SimpleNamespace
+original_provider = storage._selected_provider
+closed = []
+def failing_close_provider(*args, **kwargs):
+    provider = original_provider(*args, **kwargs)
+    def compose(*compose_args):
+        services = provider.compose(*compose_args)
+        def close():
+            services.close()
+            closed.append(True)
+            raise CoreStorageUnavailable('disposable unconfirmed closure')
+        return replace(services, close=close)
+    return SimpleNamespace(eligibility=provider.eligibility, compose=compose)
+with personal_storage_maintenance(home, require_existing=True) as custody:
+    admit_without_publishing(custody)
+    with patch.object(storage, '_selected_provider', side_effect=failing_close_provider), \
+         patch.object(storage, 'publish_maintained_binding') as publish:
+        try:
+            storage.finish_selected_core_update_publication(
+                home, custody=custody, expected=scope.intent)
+        except CoreStorageUnavailable:
+            pass
+        else:
+            raise AssertionError('Unconfirmed closure published admission')
+        publish.assert_not_called()
+    assert closed == [True]
+    assert read_bindings(home)[1] == before and read_maintenance(home) == scope.intent
+"""
+        )
 
     def test_uncommitted_intent_and_released_custody_cannot_publish(self):
         self.upgrade(migration=False)

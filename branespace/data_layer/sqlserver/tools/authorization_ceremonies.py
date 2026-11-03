@@ -2,10 +2,32 @@
 
 from contextlib import closing, contextmanager
 
-from branespace.data_layer.authorization_journal.ceremonies import AuthorizationCeremonyJournal
-from branespace.data_layer.authorization_journal.ceremony_replay import replay_ceremony
-from branespace.data_layer.authorization_journal.publications import BINDING_PUBLISHED
-from branespace.data_layer.authorization_journal.resource_custody import OAuthResourceUseUnavailable
+from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+    AuthorizationCeremonyJournal,
+)
+from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+    operation_reservation,
+)
+from branespace.data_layer.authorization_journal.ceremony.history.ceremony_fold import (
+    NativeReplayFold,
+)
+from branespace.data_layer.authorization_journal.ceremony.history.ceremony_reads import (
+    TransactionCeremonyReads,
+    ordinary_reader,
+)
+from branespace.data_layer.authorization_journal.ceremony.history.ceremony_replay import (
+    replay_ceremony,
+)
+from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+    require_single_identity,
+)
+from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+    current_projection,
+)
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
+    OAuthResourceUseUnavailable,
+)
+from branespace.data_layer.sqlserver.database.connection import SQLServerConnection as Connection
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.data_layer.sqlserver.database.statements import iter_rows
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
@@ -15,6 +37,7 @@ from branespace.data_layer.sqlserver.governance.permissions.scoped import (
 )
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
@@ -33,12 +56,12 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     parse_protocol_json,
 )
 
-from .authorization_graph import SQLServerAuthorizationCeremonyGraph
+from .authorization_graph import SQLServerAuthorizationCeremonyGraph, prefetch_graph
 from .authorization_queries import require_refresh_grant
 from .authorization_resources import require_recipient_current, require_resources_idle
 
 
-class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
+class SQLServerAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCeremonyJournal):
     def __init__(
         self,
         connection,
@@ -61,6 +84,7 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             raise AuthorizationCeremonyUnavailable
         self._events = SQLServerEventStore(connection, transactions)
         self._graph = SQLServerAuthorizationCeremonyGraph(connection, transactions)
+        self._projection = current_projection(self, dialect="sqlserver", event=_event)
 
     def authorization_id_for_connection(self, connection_id, authorization_profile_id):
         validate_connection_id(connection_id)
@@ -68,38 +92,9 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             return self._lookup_authorization_id(connection_id, authorization_profile_id)
 
     def get_for_binding_digest(self, binding_digest):
-        """Locate an exact publication, then replay and require its current pointer."""
+        """Read only an exact current binding; superseded generations are absent."""
         digest(binding_digest)
-        with self._snapshot():
-            rows = native_rows(
-                self._db,
-                (
-                    "SELECT TOP (2) (CASE WHEN (LEN((([__core__].core_json_scalar(payload_json,"
-                    "N'$',N'authorization_id',N'1') COLLATE "
-                    "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                    "([__core__].core_json_scalar(payload_json,N'$',N'authorization_id',N'1') "
-                    "COLLATE Latin1_General_100_BIN2_UTF8) END) AS [identity] FROM events WHERE "
-                    "event_type = %(1)s AND (CASE WHEN (LEN((([__core__].core_json_scalar(paylo"
-                    "ad_json,N'$',N'binding_digest',N'1') COLLATE "
-                    "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                    "([__core__].core_json_scalar(payload_json,N'$',N'binding_digest',N'1') "
-                    "COLLATE Latin1_General_100_BIN2_UTF8) END) = %(2)s "
-                ),
-                (BINDING_PUBLISHED, binding_digest),
-            )
-            if len(rows) > 1:
-                raise AuthorizationCeremonyUnavailable
-            if not rows:
-                return None
-            snapshot = self._read_snapshot(rows[0]["identity"])
-            if (
-                snapshot is None
-                or snapshot.binding is None
-                or snapshot.pointer is None
-                or (snapshot.pointer["binding_digest"] != binding_digest)
-            ):
-                return None
-            return snapshot
+        return self._projection.current(binding_digest=binding_digest)
 
     def _lookup_authorization_id(self, connection_id, authorization_profile_id):
         identities = set()
@@ -146,7 +141,7 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             rows = native_rows(
                 self._db,
                 (
-                    "SELECT TOP (2) DISTINCT (CASE WHEN (LEN((([__core__].core_json_scalar(payl"
+                    "SELECT DISTINCT TOP (2) (CASE WHEN (LEN((([__core__].core_json_scalar(payl"
                     "oad_json,N'$',N'authorization_id',N'1') COLLATE "
                     "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
                     "([__core__].core_json_scalar(payload_json,N'$',N'authorization_id',N'1') "
@@ -202,46 +197,16 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             (OPERATION_RESERVED_EVENT, value["connection_id"], value["connection_id"]),
         )
         with closing(rows):
-            for row in rows:
-                fact = _event(row)
-                if (fact.source, fact.actor_id) != (
-                    OPERATION_EVENT_SOURCE,
-                    "ai.branespace.core.connections"
-                    if fact.payload.get("operation_kind") == "refresh"
-                    else "local.node.operator",
-                ):
-                    raise AuthorizationCeremonyUnavailable
-                old = replay_operation_event(
-                    None,
-                    OPERATION_RESERVED_EVENT,
-                    parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
-                ).record.payload
-                if (
-                    old["authorization_profile_id"] == value["authorization_profile_id"]
-                    and old["authorization_id"] != value["authorization_id"]
-                ):
-                    raise AuthorizationCeremonyConflict
+            require_single_identity(operation, rows, _event)
 
     def _reservation(self, operation_id):
         rows = native_rows(
             self._db,
-            (
-                "SELECT * FROM events WHERE event_type = %(1)s AND ((CASE WHEN "
-                "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'operation_id',N'1') "
-                "COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                "([__core__].core_json_scalar(payload_json,N'$',N'operation_id',N'1') COLLATE "
-                "Latin1_General_100_BIN2_UTF8) END) = %(2)s OR (CASE WHEN "
-                "(LEN((([__core__].core_json_scalar(payload_json,N'$.operation_record',N'operat"
-                "ion_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                "([__core__].core_json_scalar(payload_json,N'$.operation_record',N'operation_id"
-                "',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = %(3)s) ORDER BY sequence "
-                "OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY"
-            ),
-            (OPERATION_RESERVED_EVENT, operation_id, operation_id),
+            "SELECT * FROM events WHERE oauth_ceremony_subject_id=%(1)s "
+            "ORDER BY sequence OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY",
+            (operation_id,),
         )
-        if len(rows) > 1:
-            raise AuthorizationCeremonyUnavailable
-        return None if not rows else _event(rows[0])
+        return operation_reservation(None if not rows else _event(rows[0]), operation_id)
 
     def _facts(self, authorization_id):
         rows = iter_rows(
@@ -263,24 +228,54 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
         with closing(rows):
             return tuple(_event(row) for row in rows)
 
-    @contextmanager
-    def coherent_reads(self, scope):
-        self._transactions.require_active_for_connection(scope, connection=self._db)
-        if self._read_scope is not None:
-            raise AuthorizationCeremonyConflict
-        self._read_scope = scope
-        try:
-            yield
-        finally:
-            self._read_scope = None
+    def _ordinary_reader(self, *, _history=False):
+        return ordinary_reader(
+            self,
+            store_type=SQLServerAuthorizationCeremonyStore,
+            connection_type=(Connection, LeaseConnection),
+            transaction_type=SQLServerUnitOfWork,
+            event_type=SQLServerEventStore,
+            graph_type=SQLServerAuthorizationCeremonyGraph,
+            dialect="sqlserver",
+            event=_event,
+            _history=_history,
+        )
 
-    def _read_snapshot(self, authorization_id):
-        return self._read(authorization_id)[0]
+    def _history_dependencies(self, facts):
+        if not self._ordinary_reader(_history=True):
+            return self
+        from branespace.data_layer.authorization_journal.ceremony.history.dependencies import (
+            HistoryDependencies,
+        )
+        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+            ProjectionAccess,
+        )
 
-    def _read(self, authorization_id, *, repair=False):
-        if self._read_scope is not None:
-            self._transactions.require_active_for_connection(self._read_scope, connection=self._db)
-        return replay_ceremony(self, authorization_id, repair=repair)
+        from .authorization_queries import decode_json
+
+        access = ProjectionAccess(self._db, "sqlserver", _event)
+        return HistoryDependencies(
+            self, facts, read=access.read, event=_event, bind=access.bind,
+            dialect="sqlserver", decode=decode_json,
+        )
+
+    def _audit_state(self, authorization_id, *, repair=False):
+        from branespace.data_layer.authorization_journal.ceremony.history.ceremony_replay import (
+            read_ceremony_state,
+        )
+
+        return read_ceremony_state(
+            self, authorization_id, repair=repair, prefetch=prefetch_graph
+        )
+
+    def _replay(self, authorization_id, *, repair=False):
+        return replay_ceremony(
+            self,
+            authorization_id,
+            repair=repair,
+            prefetch=prefetch_graph,
+            fold_factory=None if repair else NativeReplayFold,
+        )
 
     @contextmanager
     def _snapshot(self):
@@ -289,8 +284,18 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
 
     @contextmanager
     def _mutation(self, scope):
+        from branespace.data_layer.authorization_journal.phase.closed import owns_whole_command
+
         self._transactions.require_active_for_connection(scope, connection=self._db)
-        with self._boundary(), self._transactions.savepoint():
+        if owns_whole_command(self, scope):
+            with self._boundary(), self._projection.mutation(scope):
+                yield
+            return
+        with (
+            self._boundary(),
+            self._transactions.savepoint(),
+            self._projection.mutation(scope),
+        ):
             yield
 
     def _connection_store(self):
@@ -299,10 +304,24 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
     def _scoped_grants(self):
         return SQLServerScopedPermissionGrantStore(self._db, self._transactions)
 
+    def observe_current_facts(self, facts):
+        return self._projection.observed_facts(facts)
+
+    def _current_connection(self, connection_id):
+        observed = self._projection.observed_connection(connection_id)
+        if observed is not None:
+            return observed
+        return self._connection_store().get_active_with_event_revision(connection_id)
+
     def _require_refresh_grant(self, **kwargs):
+        observed = self._projection.observed_refresh_grant(**kwargs)
+        if observed is not None:
+            return observed
         return require_refresh_grant(self._db, self._transactions, **kwargs)
 
     def require_recipient_current(self, binding_digest):
+        if self._projection.observed_recipient_current(binding_digest):
+            return
         require_recipient_current(self._db, self._transactions, binding_digest)
 
     def _effect_reservation_ids(self, effect_id):
@@ -321,6 +340,8 @@ class SQLServerAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
 
     def _require_resources_idle(self, binding_digest, *, replacement=False):
         try:
+            if self._projection.observed_resources_idle(binding_digest, replacement=replacement):
+                return
             require_resources_idle(
                 self._db, self._transactions, binding_digest, replacement=replacement
             )

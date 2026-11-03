@@ -1,6 +1,8 @@
 """Canonical native-record receipts and closed SQLServer recovery inspection."""
 
 import re
+from dataclasses import replace
+from hashlib import sha256
 
 from branespace.data_layer.domain_record_fields.preparation import (
     EVENT_SOURCE,
@@ -23,7 +25,16 @@ from branespace.kernel.domain.domain_records.storage import (
     RecordSchemaUnavailable,
 )
 
-from .record_schema import identifier, qualified, schema_plan
+from .record_schema import (
+    GUARD_REVISION,
+    GUARD_REVISION_FUNCTIONS,
+    GUARD_REVISION_TABLES,
+    historical_guard_definition,
+    historical_guard_objects,
+    identifier,
+    qualified,
+    schema_plan,
+)
 
 
 def type_key(plugin_id, record_type_id, compiler_id):
@@ -44,6 +55,29 @@ class SchemaCatalog:
 
     def require_transaction(self):
         require(in_transaction(self._connection))
+
+    def plan(self, request):
+        """Keep each layout's original canonical compiler facts after revision 1."""
+        self.require_transaction()
+        plan, selected = schema_plan(request), []
+        legacy = False
+        for layout, objects in zip(plan.layouts, plan.objects, strict=True):
+            retained = native_row(
+                self._connection,
+                "SELECT * FROM plugin_record_field_layouts WHERE layout_digest=%(1)s",
+                (layout.layout_digest,),
+            )
+            if retained is not None:
+                facts = self.retained_layout(retained)
+                if facts != layout_facts(layout, objects):
+                    objects = historical_guard_objects(objects)
+                    require(facts == layout_facts(layout, objects))
+                    require(retained["completion_event_id"] is not None)
+                    legacy = True
+            selected.append(objects)
+        if legacy:
+            require_guard_revision(self._connection)
+        return replace(plan, objects=tuple(selected))
 
     def _events(self, row, phase, facts, *, settled_facts=None):
         self.require_transaction()
@@ -225,7 +259,7 @@ class SchemaCatalog:
         return row
 
     def require_prepared(self, request):
-        plan = schema_plan(request)
+        plan = self.plan(request)
         current = self.preparation(plan)
         require(current is not None and current["completion_event_id"] is not None)
         admitted_catalog(self._connection)
@@ -299,7 +333,9 @@ def require_grants(connection, tables, runtime_user):
         )
 
 
-def read_record_objects(connection, catalog):
+def read_record_objects(
+    connection, catalog, *, before_guard_revision=False, _guard_revision_verified=False
+):
     """Validate retained native objects against canonical preparation history."""
     journal = SchemaCatalog(connection)
     journal.require_transaction()
@@ -320,13 +356,21 @@ def read_record_objects(connection, catalog):
             )
             continue
         observed = record_catalog(catalog, facts["objects"])
-        require(digest(observed) == row["catalog_digest"])
+        historical, changed = guard_receipt_catalog(
+            observed, facts["objects"], before_revision=before_guard_revision
+        )
+        if changed and not _guard_revision_verified:
+            require_guard_revision(connection)
+            _guard_revision_verified = True
+        require(digest(historical) == row["catalog_digest"])
         tables = sorted(item["name"] for item in facts["objects"] if item["kind"] == "table")
         require_grants(connection, tables, row["runtime_user"])
         manifest.append(
             {
                 "layout_digest": row["layout_digest"],
-                "catalog_digest": row["catalog_digest"],
+                # Archives describe the actual current native catalog. The
+                # original preparation receipt above remains historical truth.
+                "catalog_digest": digest(observed),
                 "runtime_user": row["runtime_user"],
                 "tables": tables,
                 "triggers": sorted(
@@ -353,7 +397,150 @@ def read_record_objects(connection, catalog):
     return validate_manifest(manifest)
 
 
-def admitted_catalog(connection, *, tables=None):
+def require_guard_revision(connection):
+    """Historical receipt interpretation requires the exact admitted migration."""
+    from branespace.data_layer.sqlserver.database.migrations import (
+        load_migrations,
+        require_migration_history,
+    )
+
+    migrations = load_migrations()
+    require(sum(item.name == GUARD_REVISION for item in migrations) == 1)
+    require_migration_history(connection, complete=True, migrations=migrations)
+
+
+def guard_receipt_catalog(observed, objects, *, before_revision=False):
+    """Prove exact predecessor/successor bytes; no general catalog normalization."""
+    expected = {item["name"]: item["definition_digest"] for item in objects}
+    historical, changed = [], False
+    for program in observed["programs"]:
+        current = program["definition"]
+        if before_revision:
+            successor = current.replace(
+                " AS BEGIN SET XACT_ABORT OFF; SET NOCOUNT ON; ",
+                " AS BEGIN SET XACT_ABORT ON; SET NOCOUNT ON; ",
+                1,
+            )
+            require(historical_guard_definition({**program, "definition": successor}) == current)
+            require("sha256:" + sha256(current.encode()).hexdigest() == expected[program["name"]])
+            historical.append(program)
+            continue
+        predecessor = historical_guard_definition(program)
+        actual = "sha256:" + sha256(current.encode()).hexdigest()
+        if actual == expected[program["name"]]:
+            historical.append(program)
+        else:
+            require(
+                "sha256:" + sha256(predecessor.encode()).hexdigest() == expected[program["name"]]
+            )
+            historical.append({**program, "definition": predecessor})
+            changed = True
+    return {**observed, "programs": historical}, changed
+
+
+def preflight_guard_revision(connection):
+    """Operator migration only: unresolved old intent requires reconciliation."""
+    from branespace.data_layer.sqlserver.database.catalog import read_catalog
+
+    with SQLServerUnitOfWork(connection, readonly=True).read_snapshot():
+        require(
+            native_row(
+                connection,
+                "SELECT 1 AS pending WHERE EXISTS(SELECT 1 FROM plugin_record_field_layouts "
+                "WHERE completion_event_id IS NULL) OR EXISTS(SELECT 1 FROM "
+                "plugin_record_schema_preparations WHERE completion_event_id IS NULL)",
+            )
+            is None
+        )
+        candidates = native_rows(
+            connection,
+            "SELECT object_name FROM plugin_record_field_objects WHERE object_kind='table'",
+        )
+        catalog = read_catalog(
+            connection,
+            record_tables=tuple(item["object_name"] for item in candidates),
+            tables=GUARD_REVISION_TABLES,
+            functions=GUARD_REVISION_FUNCTIONS,
+        )
+        admitted = read_record_objects(connection, catalog, before_guard_revision=True)
+        guards = {pair[1] for item in admitted for pair in item["triggers"]}
+        require(
+            all(
+                program["uses_ansi_nulls"]
+                and program["uses_quoted_identifier"]
+                and not program["is_schema_bound"]
+                and program["execute_as_principal_id"] is None
+                for program in catalog["programs"]
+                if program["name"] in guards
+            )
+        )
+
+
+def verify_guard_revision_repair(connection):
+    """Explicit readback for the exact started revision, never ordinary admission."""
+    from branespace.data_layer.sqlserver.database.catalog import read_catalog
+    from branespace.data_layer.sqlserver.database.migrations import load_migrations
+
+    migrations = load_migrations()
+    positions = [index for index, item in enumerate(migrations) if item.name == GUARD_REVISION]
+    require(len(positions) == 1)
+    selected = migrations[: positions[0] + 1]
+    with SQLServerUnitOfWork(connection, readonly=True).read_snapshot():
+        records = native_rows(
+            connection,
+            "SELECT version,name,checksum,outcome FROM core_schema_migrations ORDER BY version",
+        )
+        require(
+            list(records)
+            == [
+                {
+                    "version": item.version,
+                    "name": item.name,
+                    "checksum": item.checksum,
+                    "outcome": "started" if index == len(selected) - 1 else "applied",
+                }
+                for index, item in enumerate(selected)
+            ]
+        )
+        candidates = native_rows(
+            connection,
+            "SELECT object_name FROM plugin_record_field_objects WHERE object_kind='table'",
+        )
+        catalog = read_catalog(
+            connection,
+            record_tables=tuple(item["object_name"] for item in candidates),
+            tables=GUARD_REVISION_TABLES,
+            functions=GUARD_REVISION_FUNCTIONS,
+        )
+        read_record_objects(connection, catalog, _guard_revision_verified=True)
+    return True
+
+
+def admitted_record_tables(connection):
+    """Avoid a whole-schema inventory when canonical preparation is empty.
+
+    All four projections and their canonical event source must be empty in the
+    caller's snapshot. A missing projection alone is not an empty history.
+    Nonempty or inconsistent preparation retains the complete existing audit.
+    """
+    require(in_transaction(connection))
+    occupied = native_row(
+        connection,
+        "SELECT 1 AS present WHERE "
+        "EXISTS(SELECT 1 FROM plugin_record_field_layouts) OR "
+        "EXISTS(SELECT 1 FROM plugin_record_field_objects) OR "
+        "EXISTS(SELECT 1 FROM plugin_record_schema_preparations) OR "
+        "EXISTS(SELECT 1 FROM plugin_record_preparation_layouts) OR "
+        "EXISTS(SELECT 1 FROM events WHERE source=%(1)s)",
+        (EVENT_SOURCE,),
+    )
+    if occupied is None:
+        return set()
+    catalog = admitted_catalog(connection)
+    return {name for item in catalog["record_fields"] for name in item["tables"]}
+
+
+def admitted_catalog(connection, *, tables=None, functions=None, _before_guard_revision=False):
     from branespace.data_layer.sqlserver.database.catalog import read_catalog
 
     require(in_transaction(connection))
@@ -366,10 +553,32 @@ def admitted_catalog(connection, *, tables=None):
         "WHERE o.object_kind='table' AND l.completion_event_id IS NOT NULL",
     )
     catalog = read_catalog(
-        connection, record_tables=tuple(item["object_name"] for item in candidates), tables=tables
+        connection,
+        record_tables=tuple(item["object_name"] for item in candidates),
+        tables=tables,
+        functions=functions,
     )
-    catalog["record_fields"] = read_record_objects(connection, catalog)
+    catalog["record_fields"] = read_record_objects(
+        connection, catalog, before_guard_revision=_before_guard_revision
+    )
     return catalog
+
+
+def historical_guard_admission(migrations, expected_profile):
+    """Old modules are inspectable only under an exact declared recovery route."""
+    from branespace.data_layer.sqlserver.database.migrations import (
+        forward_recovery_catalog,
+        manifest_digest,
+    )
+
+    if migrations is None or any(item.name == GUARD_REVISION for item in migrations):
+        return False
+    require(expected_profile is not None)
+    route = forward_recovery_catalog(manifest_digest(migrations))
+    require(tuple(migrations) == route.source)
+    require(expected_profile == route.declaration.catalog_profile)
+    require(any(item.name == GUARD_REVISION for item in route.target))
+    return True
 
 
 def _name(value):

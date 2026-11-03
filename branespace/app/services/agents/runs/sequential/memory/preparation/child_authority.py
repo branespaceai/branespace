@@ -10,9 +10,6 @@ from typing import Any
 from branespace.app.services.agents.tools.preparation.changes import (
     ProfilePreparationChangeTracker,
 )
-from branespace.app.services.extensions.management.persistence.storage import (
-    plugin_configuration_storage,
-)
 from branespace.app.services.extensions.runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     ModelProviderOptionsResolverReference,
@@ -125,9 +122,11 @@ def prepare_sequential_memory_child_authority(
 def _prepare_sequential_memory_child_authority_currentness(*, preset_id, **inputs):
     """Observe child metadata before a writer; retain only exact host-side checks."""
     publication = inputs["runtime_snapshot"]._publication_metadata
-    provider = plugin_configuration_storage(
-        inputs["app_home"], None if publication is None else publication.storage_provider
-    )
+    if publication is None:
+        raise SequentialMemoryChildAuthorityUnavailable(
+            "Memory runtime publication is unavailable."
+        )
+    provider = publication.storage_provider
     tracker = ProfilePreparationChangeTracker(inputs["app_home"], storage_provider=provider)
     try:
         cursor = tracker.acquire_snapshot()

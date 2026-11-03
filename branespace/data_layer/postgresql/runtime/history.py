@@ -13,11 +13,25 @@ from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventSto
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
+    _brane,
+    _relation,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.admission import (
+    CurrentAdmissionEvidence,
+    StorageReceiptEvidence,
+    validate_current_admission,
+)
+from branespace.data_layer.transactions.phase import observed_current_history
+from branespace.data_layer.transactions.schema_current import (
+    compiled_manifest,
+    installed_schema,
+    require_schema_current,
+)
+from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
     BRANE_EVENT_SOURCE,
@@ -86,6 +100,332 @@ def _participants(identity, receipt_id):
     )
 
 
+_CURRENT_ADMISSION_SQL = (
+    "WITH storage_anchors AS (SELECT * FROM events WHERE event_type = %(storage_anchor_kind)s "
+    "ORDER BY sequence DESC LIMIT 2), "
+    "storage_transitions AS (SELECT * FROM events WHERE event_type = %(storage_history_kind)s "
+    "ORDER BY sequence DESC LIMIT 2), "
+    "storage_head AS (SELECT sequence,id,event_type,source FROM events "
+    "ORDER BY sequence DESC LIMIT 1), "
+    "storage_receipt_keys(kind, receipt_id, relation_type, relation_id) AS (VALUES "
+    "('anchor', %(storage_anchor_id)s::text, %(storage_anchor_relation_type)s::text, "
+    "%(storage_anchor_relation_id)s::text), "
+    "('history', %(storage_history_id)s::text, %(storage_history_relation_type)s::text, "
+    "%(storage_history_relation_id)s::text)), "
+    "storage_receipt_graph AS (SELECT k.kind, to_jsonb(p) AS receipt, to_jsonb(b) AS brane, "
+    "to_jsonb(c) AS creation, to_jsonb(r) AS relation, "
+    "(SELECT COALESCE(jsonb_agg(to_jsonb(rp) - 'relation_id' ORDER BY rp.position), '[]'::jsonb) "
+    "FROM (SELECT * FROM relation_participants WHERE relation_id=r.id "
+    "ORDER BY position LIMIT 3) rp) AS participants, "
+    "(SELECT COUNT(*) FROM (SELECT touched.id FROM relations touched "
+    "WHERE touched.relation_type=k.relation_type AND EXISTS "
+    "(SELECT 1 FROM relation_participants tp WHERE tp.relation_id=touched.id "
+    "AND tp.target_type='brane' AND tp.target_id=k.receipt_id) LIMIT 2) matches) AS relation_count "
+    "FROM storage_receipt_keys k LEFT JOIN core_storage_history_receipts p ON p.receipt_id=k.receipt_id "
+    "LEFT JOIN branes b ON b.id=k.receipt_id LEFT JOIN events c ON c.id=b.source_event_id "
+    "LEFT JOIN relations r ON r.id=k.relation_id WHERE k.receipt_id IS NOT NULL) "
+    "SELECT "
+    + _IDENTITY_OBSERVATION_COLUMNS.replace("%s", "%(storage_initialization_kind)s")
+    + ", (SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY e.sequence DESC), '[]'::jsonb) "
+    "FROM storage_anchors e) AS anchors, "
+    "(SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY e.sequence DESC), '[]'::jsonb) "
+    "FROM storage_transitions e) AS transitions, "
+    "(SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb) FROM storage_receipt_graph r) AS receipts, "
+    "(SELECT to_jsonb(e) FROM events e WHERE e.id=(SELECT payload_json::jsonb->>'backup_event_id' "
+    "FROM storage_transitions ORDER BY sequence DESC LIMIT 1)) AS backup, "
+    "(SELECT to_jsonb(e) FROM (SELECT * FROM events WHERE "
+    "event_type='kernel.storage.provider_admitted.v1' OR "
+    "(event_type='kernel.storage.history_transitioned.v1' "
+    "AND payload_json::jsonb ? 'recovery') "
+    "ORDER BY sequence DESC LIMIT 1) e) AS provider, "
+    "(SELECT to_jsonb(e) FROM storage_head e) AS head, "
+    "(SELECT to_jsonb(e) FROM events e WHERE sequence=%(storage_cursor_sequence)s) AS cursor_event, "
+    "CASE WHEN %(storage_cursor_sequence)s=(SELECT sequence FROM storage_head) THEN FALSE "
+    "ELSE EXISTS(SELECT 1 FROM events WHERE sequence>%(storage_cursor_sequence)s "
+    "AND sequence<=(SELECT sequence FROM storage_head) "
+    "AND (event_type=ANY(%(storage_runtime_types)s) OR source=ANY(%(storage_runtime_sources)s))) "
+    "END AS runtime_changed, "
+    "(SELECT to_jsonb(sc) FROM core_schema_current sc WHERE singleton=1) AS schema_current, "
+    "(SELECT jsonb_build_object('version',m.version,'name',m.name,'checksum',m.checksum,"
+    "'outcome','applied') FROM core_schema_migrations m JOIN core_schema_current sc "
+    "ON m.version=sc.terminal_version WHERE sc.singleton=1) AS migration"
+)
+
+_CURRENT_ADMISSION_FIELDS = (
+    "identity_headers",
+    "confirmations",
+    "graph",
+    "anchors",
+    "transitions",
+    "receipts",
+    "backup",
+    "provider",
+    "head",
+    "cursor_event",
+    "runtime_changed",
+    "schema_current",
+    "migration",
+)
+
+
+def current_admission_query_parts(*, expected_history=None, cursor=None, namespace_pin=None):
+    """Expose an exact PostgreSQL envelope for a caller-owned composite read.
+
+    PostgreSQL keeps original payload text inside its JSONB envelope. The outer
+    scalar key and all exposed columns/bindings have a storage_ namespace.
+    """
+    anchor_id = None if expected_history is None else expected_history.anchor_id
+    history_id = (
+        None
+        if expected_history is None or expected_history.transition_event_id is None
+        else expected_history.history_id
+    )
+    runtime_types, runtime_sources = preparation_event_filter(True)
+    parameters = {
+        "storage_initialization_kind": CORE_STORE_INITIALIZED_EVENT,
+        "storage_anchor_kind": CORE_ANCHOR_ENROLLED_EVENT,
+        "storage_history_kind": CORE_HISTORY_TRANSITION_EVENT,
+        "storage_anchor_id": anchor_id,
+        "storage_history_id": history_id,
+        "storage_anchor_relation_type": CORE_ANCHOR_RELATION,
+        "storage_history_relation_type": CORE_HISTORY_RELATION,
+        "storage_anchor_relation_id": None if anchor_id is None else _relation_id(anchor_id),
+        "storage_history_relation_id": None if history_id is None else _relation_id(history_id),
+        "storage_cursor_sequence": None if cursor is None else cursor.sequence,
+        "storage_runtime_types": list(runtime_types),
+        "storage_runtime_sources": list(runtime_sources),
+    }
+    statement = _CURRENT_ADMISSION_SQL
+    fields = _CURRENT_ADMISSION_FIELDS
+    if namespace_pin is not None:
+        from branespace.data_layer.postgresql.database.connection import RefreshNamespacePin
+
+        if type(namespace_pin) is not RefreshNamespacePin:
+            raise CoreStorageUnavailable("Selected PostgreSQL namespace is unavailable.")
+        parameters["storage_namespace_pin"] = namespace_pin.namespace
+        statement += (
+            ", pg_catalog.current_database() AS database_name, "
+            "pg_catalog.current_schema() AS namespace_name, "
+            "pg_catalog.current_schemas(true) AS namespace_path, "
+            "(SELECT nspname FROM pg_catalog.pg_namespace "
+            "WHERE oid=pg_catalog.pg_my_temp_schema()) AS temporary_namespace, "
+            "EXISTS(SELECT 1 FROM pg_catalog.pg_namespace "
+            "WHERE nspname=%(storage_namespace_pin)s) AS namespace_present"
+        )
+        fields += _NAMESPACE_FIELDS
+    return (
+        ("storage_admission AS (" + statement + ")",),
+        (
+            "SELECT 'storage_admission' AS record_role,'1' AS record_key,0 AS record_position "
+            "FROM storage_admission",
+        ),
+        tuple(f"storage_admission.{name} AS storage_{name}" for name in fields),
+        ("LEFT JOIN storage_admission ON k.record_role='storage_admission' AND k.record_key='1'",),
+        parameters,
+    )
+
+
+def decode_current_admission_records(
+    records,
+    *,
+    expected_store_id=None,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    cursor=None,
+    migrations,
+    admission_migration_digest=None,
+    namespace_pin=None,
+    schema_manifest=None,
+):
+    """Validate supplied storage evidence only; no SQL or authority acquisition."""
+    try:
+        values = [row for row in records if row["record_role"].startswith("storage_")]
+        if len(values) != 1 or (
+            values[0]["record_role"],
+            values[0]["record_key"],
+            values[0]["record_position"],
+        ) != ("storage_admission", "1", 0):
+            raise ValueError
+        observed = {name: values[0]["storage_" + name] for name in _CURRENT_ADMISSION_FIELDS}
+        if namespace_pin is not None:
+            require_namespace_observation(values[0], namespace_pin)
+        return _current_admission_from_observation(
+            observed,
+            expected_store_id=expected_store_id,
+            expected_identity=expected_identity,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+            cursor=cursor,
+            migrations=migrations,
+            admission_migration_digest=admission_migration_digest,
+            schema_manifest=schema_manifest,
+        )
+    except ValueError, TypeError, KeyError, AttributeError:
+        raise CoreStorageUnavailable("Current storage evidence is unavailable.") from None
+
+
+_NAMESPACE_FIELDS = (
+    "database_name",
+    "namespace_name",
+    "namespace_path",
+    "temporary_namespace",
+    "namespace_present",
+)
+
+
+def require_namespace_observation(row, pin):
+    """Reject schema fallback or shadowing before any closed facts are released."""
+    from branespace.data_layer.postgresql.database.connection import RefreshNamespacePin
+
+    if type(pin) is not RefreshNamespacePin:
+        raise CoreStorageUnavailable("Selected PostgreSQL namespace is unavailable.")
+    try:
+        temporary = row["storage_temporary_namespace"]
+        path = row["storage_namespace_path"]
+        expected = [pin.namespace, "pg_catalog"]
+        if temporary is not None:
+            if type(temporary) is not str or not temporary.startswith("pg_temp_"):
+                raise ValueError
+            expected.append(temporary)
+        if (
+            type(path) is not list
+            or any(type(item) is not str for item in path)
+            or path != expected
+            or row["storage_database_name"] != pin.database
+            or row["storage_namespace_name"] != pin.namespace
+            or row["storage_namespace_present"] is not True
+        ):
+            raise ValueError
+    except ValueError, TypeError, KeyError:
+        raise CoreStorageUnavailable("Selected PostgreSQL namespace is unavailable.") from None
+
+
+def read_current_admission(
+    connection,
+    *,
+    expected_store_id=None,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+    cursor=None,
+    migrations=None,
+    admission_migration_digest=None,
+):
+    """Acquire exact current evidence in one already-owned PostgreSQL snapshot."""
+    if connection.info.transaction_status != TransactionStatus.INTRANS:
+        raise CoreStorageUnavailable("Current storage observation requires an owned snapshot.")
+    return _read_current_admission(
+        connection, expected_store_id=expected_store_id, expected_identity=expected_identity,
+        expected_revision=expected_revision, expected_history=expected_history, cursor=cursor,
+        migrations=migrations, admission_migration_digest=admission_migration_digest,
+    )
+
+
+def _read_current_admission(
+    connection, *, expected_store_id=None, expected_identity=None, expected_revision=None,
+    expected_history=None, cursor=None, migrations=None, admission_migration_digest=None,
+):
+    """Complete single-statement evidence for owned snapshots and fixed host reads."""
+    if migrations is None:
+        migrations, schema_manifest = installed_schema("postgresql")
+    else:
+        schema_manifest = compiled_manifest(migrations)
+    ctes, keys, columns, joins, parameters = current_admission_query_parts(
+        expected_history=expected_history,
+        cursor=cursor,
+    )
+    statement = (
+        "WITH "
+        + ",\n".join((*ctes, "storage_keys AS (" + " UNION ALL ".join(keys) + ")"))
+        + "\nSELECT k.record_role,k.record_key,k.record_position,"
+        + ",".join(columns)
+        + " FROM storage_keys k\n"
+        + "\n".join(joins)
+    )
+    return decode_current_admission_records(
+        connection.execute(statement, parameters).fetchall(),
+        expected_store_id=expected_store_id,
+        expected_identity=expected_identity,
+        expected_revision=expected_revision,
+        expected_history=expected_history,
+        cursor=cursor,
+        migrations=migrations,
+        admission_migration_digest=admission_migration_digest,
+        schema_manifest=schema_manifest,
+    )
+
+
+def _current_admission_from_observation(
+    observed,
+    *,
+    expected_store_id,
+    expected_identity,
+    expected_revision,
+    expected_history,
+    cursor,
+    migrations,
+    admission_migration_digest,
+    schema_manifest=None,
+):
+    identity = _identity_from_observation(
+        observed, expected_store_id=expected_store_id, migrations=migrations
+    )
+    receipts = {}
+    for value in observed["receipts"]:
+        receipts[value["kind"]] = StorageReceiptEvidence(
+            value["receipt"],
+            None if value["brane"] is None else _brane(value["brane"]),
+            None if value["creation"] is None else _event(value["creation"]),
+            None
+            if value["relation"] is None
+            else _relation(value["relation"], value["participants"]),
+            value["relation_count"],
+        )
+    provider = None if observed["provider"] is None else _event(observed["provider"])
+    manifest = compiled_manifest(migrations) if schema_manifest is None else schema_manifest
+    require_schema_current(
+        observed["schema_current"],
+        observed["migration"],
+        manifest=manifest,
+        identity=identity,
+        initialization=_event(observed["confirmations"][0]),
+        provider=provider,
+    )
+    if provider is not None and expected_revision is not None:
+        selected_digest = admission_migration_digest or manifest.digest
+        actual_digest = (
+            _parse(provider, CoreHistoryTransition).recovery.migration_digest
+            if provider.event_type == CORE_HISTORY_TRANSITION_EVENT
+            else provider.payload["migration_digest"]
+        )
+        if actual_digest != selected_digest:
+            raise CoreStorageUnavailable("PostgreSQL current provider schema differs.")
+    graph = observed["graph"]
+    facts = CurrentAdmissionEvidence(
+        identity,
+        _event(observed["confirmations"][0]),
+        _brane(graph["brane"]),
+        _event(graph["creation"]),
+        tuple(_event(value) for value in observed["anchors"]),
+        tuple(_event(value) for value in observed["transitions"]),
+        receipts.get("anchor"),
+        receipts.get("history"),
+        None if observed["backup"] is None else _event(observed["backup"]),
+        provider,
+        tuple(observed["head"][key] for key in ("sequence", "id", "event_type", "source")),
+        None if observed["cursor_event"] is None else _event(observed["cursor_event"]),
+        observed["runtime_changed"],
+    )
+    return validate_current_admission(
+        facts,
+        expected_identity=expected_identity,
+        expected_revision=expected_revision,
+        expected_history=expected_history,
+        cursor=cursor,
+    )
+
+
 class PostgreSQLHistoryReader:
     """No mutator is exposed on the ordinary conversation session participant."""
 
@@ -94,9 +434,24 @@ class PostgreSQLHistoryReader:
         self._expected_store_id = expected_store_id
 
     def current(self, *, scope=None):
+        if (history := observed_current_history(self, scope=scope)) is not None:
+            return history
         if scope is not None:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
-        return inspect_current_history(self._connection, expected_store_id=self._expected_store_id)
+
+        def read():
+            return inspect_current_history(
+                self._connection, expected_store_id=self._expected_store_id
+            )
+
+        observations = getattr(self._transactions, "observations", None)
+        if (
+            observations is not None
+            and type(self) is PostgreSQLHistoryReader
+            and self._transactions._connection is self._connection
+        ):
+            return observations.read((PostgreSQLHistoryReader, self._expected_store_id), read)
+        return read()
 
     def require_fact_history(self, history_id, event_sequence, *, scope=None, last_sequence=None):
         end = event_sequence if last_sequence is None else last_sequence
@@ -331,6 +686,17 @@ class PostgreSQLHistoryStore:
             "(receipt_id, kind, source_event_id, payload_digest) VALUES (%s, %s, %s, %s)",
             (receipt_id, kind, event.id, storage_payload_digest(value.to_payload())),
         )
+        if type(value) is CoreHistoryTransition and value.recovery is not None:
+            from branespace.data_layer.transactions.schema_maintenance import complete
+
+            complete(
+                self._connection,
+                dialect="postgresql",
+                identity=value.identity,
+                source_event_id=event.id,
+                transactions=self._transactions,
+                scope=self._transactions._scope,
+            )
         return self._inspect(value.identity.store_id)
 
     def enroll_anchor(self, enrollment, *, scope):

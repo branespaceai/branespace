@@ -9,9 +9,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Event, current_thread
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
     report_run_failure,
 )
@@ -122,10 +120,15 @@ class ComputerArtifactApprovalOwner:
         require_digest(model["authority_scope_digest"])
         self._model = model
         self._computer_label = bounded_text(computer_label, 4096, minimum=1)
-        if connection is not None or transactions is not None or expected_history is None:
+        if (
+            connection is not None
+            or transactions is not None
+            or expected_history is None
+            or type(storage) is not RunStorage
+            or storage.history != expected_history
+        ):
             self._unavailable()
         self._connection = connection
-        self._transactions = storage.transactions
         self._storage, self._history = storage, expected_history
         self._job_id, self._run_id, self._worker_generation = job_id, run_id, worker_generation
         self._challenge_id, self._host_generation_id = challenge_id, host_generation_id
@@ -138,7 +141,6 @@ class ComputerArtifactApprovalOwner:
         if self._presenter is None or self._presenter.host_generation_id != host_generation_id:
             self._unavailable()
         self._require_current = require_current
-        self._store = storage.artifact_approvals
         self._thread, self._closed = current_thread(), Event()
         self._utc_now = utc_now or (lambda: datetime.now(UTC))
         self._monotonic_now = monotonic_now
@@ -187,12 +189,13 @@ class ComputerArtifactApprovalOwner:
             rendering=rendering,
         )
 
-    def consume_read(self, scope, *, approval_id, operation_id, path):
+    def consume_read(self, scope, *, phase, approval_id, operation_id, path):
         digest = computer_artifact_read_digest(operation_id, self._source_binding_digest, path)
-        return self._consume(scope, approval_id, "read", operation_id, digest, repeat=False)
+        return self._consume(phase, scope, approval_id, "read", operation_id, digest, repeat=False)
 
-    def require_disclosure(self, scope, metadata, approval_id):
+    def require_disclosure(self, scope, metadata, approval_id, *, phase):
         return self._consume(
+            phase,
             scope,
             approval_id,
             "disclose",
@@ -215,13 +218,13 @@ class ComputerArtifactApprovalOwner:
             },
         )
 
-    def _consume(self, scope, approval_id, stage, operation_id, digest, *, repeat):
+    def _consume(self, phase, scope, approval_id, stage, operation_id, digest, *, repeat):
         self._check()
-        self._require_storage(scope)
-        self._require_current(scope)
+        store = self._require_storage(phase, scope)
+        self._require_current(scope, phase=phase)
         self._active(lambda: None)
         known = self._acknowledged.get(approval_id)
-        record = self._store.get_by_id(approval_id)
+        record = store.get_by_id(approval_id)
         if (
             known is None
             or record is None
@@ -251,7 +254,7 @@ class ComputerArtifactApprovalOwner:
         if self._monotonic_now() >= self._deadlines[approval_id]:
             self._unavailable()
         now = self._now()
-        return self._store.compare_and_set(
+        return store.compare_and_set(
             scope=scope,
             expected=record,
             replacement=record.transition("consumed", now=now),
@@ -297,11 +300,12 @@ class ComputerArtifactApprovalOwner:
             }
         )
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                self._require_storage(scope)
-                self._require_current(scope)
+            with self._storage.write("artifact_approval_prepare") as phase:
+                scope = phase.scope
+                store = self._require_storage(phase, scope)
+                self._require_current(scope, phase=phase)
                 self._active(lambda: None)
-                self._store.create_prepared(
+                store.create_prepared(
                     scope=scope, approval=record, actor_id=self._presenter.actor_id
                 )
         except TransactionOutcomeUnknownError:
@@ -326,14 +330,15 @@ class ComputerArtifactApprovalOwner:
         if record.payload["state"] != "prepared":
             return record
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                self._require_storage(scope)
-                self._require_current(scope)
+            with self._storage.write("artifact_approval_decide") as phase:
+                scope = phase.scope
+                store = self._require_storage(phase, scope)
+                self._require_current(scope, phase=phase)
                 result = self._presenters.apply_verified_computer_artifact_proof(
                     proof=proof,
                     approval=record,
                     host_generation_id=self._host_generation_id,
-                    approval_cas=lambda before, after, now: self._store.compare_and_set(
+                    approval_cas=lambda before, after, now: store.compare_and_set(
                         scope=scope,
                         expected=before,
                         replacement=after,
@@ -358,11 +363,12 @@ class ComputerArtifactApprovalOwner:
         if record is None:
             self._unavailable()
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                self._require_storage(scope)
-                self._require_current(scope)
+            with self._storage.write("artifact_approval_refresh") as phase:
+                scope = phase.scope
+                store = self._require_storage(phase, scope)
+                self._require_current(scope, phase=phase)
                 self._active(lambda: None, for_review=True)
-                current = self._store.get_by_id(record.payload["approval_id"])
+                current = store.get_by_id(record.payload["approval_id"])
         except TransactionOutcomeUnknownError:
             self._uncertain = True
             self._closed.set()
@@ -412,9 +418,10 @@ class ComputerArtifactApprovalOwner:
             self._unavailable()
         record, now = self._pending, self._now()
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                self._require_storage(scope)
-                result = self._store.compare_and_set(
+            with self._storage.write("artifact_approval_invalidate_pending") as phase:
+                scope = phase.scope
+                store = self._require_storage(phase, scope)
+                result = store.compare_and_set(
                     scope=scope,
                     expected=record,
                     replacement=record.transition(state, now=now),
@@ -441,11 +448,9 @@ class ComputerArtifactApprovalOwner:
         except WebShellPresenterUnavailableError:
             self._unavailable()
 
-    def _require_storage(self, scope):
-        self._storage.require_participants(scope)
-        self._storage.history.require_current(self._history, scope=scope)
-        if self._store is not self._storage.artifact_approvals:
-            self._unavailable()
+    def _require_storage(self, phase, scope):
+        self._storage.require_phase(phase, scope=scope)
+        return phase.session.artifact_approvals
 
     def _now(self):
         return self._utc_now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

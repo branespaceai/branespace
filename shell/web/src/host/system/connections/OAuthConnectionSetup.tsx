@@ -25,7 +25,7 @@ export function OAuthConnectionSetup(props: Props) {
   const [error, setError] = createSignal<string>();
   const [setup, setSetup] = createSignal<OAuthSetupView>();
   const [optionId, setOptionId] = createSignal("");
-  const [allowRefresh, setAllowRefresh] = createSignal(false);
+  const [allowRefresh, setAllowRefresh] = createSignal(true);
   const [busy, setBusy] = createSignal(false);
   const [unconfirmed, setUnconfirmed] = createSignal(false);
   const [recoveryChecked, setRecoveryChecked] = createSignal(false);
@@ -55,7 +55,8 @@ export function OAuthConnectionSetup(props: Props) {
     timer = undefined;
   }
 
-  async function refresh() {
+  async function refresh(recoverSetupAfterCommand = false) {
+    if (request !== undefined) return;
     const inspect = props.operations?.inspectOAuthAuthorization;
     if (inspect === undefined) return;
     const expected = generation;
@@ -74,7 +75,7 @@ export function OAuthConnectionSetup(props: Props) {
       setStatus(value);
       props.onStatusChange?.(value);
       const inspectSetup = props.operations?.inspectOAuthSetup;
-      if (!busy() && inspectSetup !== undefined && props.sourceId !== undefined) {
+      if ((!busy() || recoverSetupAfterCommand) && inspectSetup !== undefined && props.sourceId !== undefined) {
         try {
           const saved = await untilAborted(inspectSetup({ connectionId, signal: controller.signal }), controller.signal);
           if (expected !== generation || request !== controller) return;
@@ -118,7 +119,7 @@ export function OAuthConnectionSetup(props: Props) {
     setStatus(undefined);
     setError(undefined);
     setLoading(false);
-    setSetup(undefined); setOptionId(""); setAllowRefresh(false);
+    setSetup(undefined); setOptionId(""); setAllowRefresh(true);
     setBusy(false); setUnconfirmed(false); setRecoveryChecked(false);
     props.onStatusChange?.(undefined);
     untrack(() => refresh());
@@ -136,13 +137,13 @@ export function OAuthConnectionSetup(props: Props) {
     });
   });
 
-  async function runSetup(work: (signal: AbortSignal) => Promise<OAuthSetupView>) {
+  async function runSetup(work: (signal: AbortSignal) => Promise<OAuthSetupView>, phase: "prepare" | "submit" = "submit") {
     if (busy() || loading()) return;
     const expected = generation;
     const controller = new AbortController();
     command = controller;
-    // This bounds Shell waiting, not Core's effect. An unconfirmed command
-    // requires a current status inspection and is never dispatched again here.
+    // This bounds Shell waiting, not Core's effect. An unconfirmed submission
+    // needs inspection; preparing a local review can be requested again explicitly.
     const timeout = window.setTimeout(() => controller.abort(), 120_000);
     clearRequest();
     setBusy(true); setError(undefined); setUnconfirmed(false);
@@ -153,8 +154,10 @@ export function OAuthConnectionSetup(props: Props) {
       await refresh();
     } catch {
       if (generation !== expected || command !== controller) return;
-      setUnconfirmed(true);
-      setError("This step could not be confirmed. Refresh sign-in status to recover the saved review.");
+      setUnconfirmed(phase !== "prepare");
+      setError(phase === "prepare"
+        ? "The sign-in review could not be opened. Refresh sign-in status or try opening it again."
+        : "This step could not be confirmed. Refresh sign-in status to recover the saved review.");
     } finally {
       window.clearTimeout(timeout);
       if (generation === expected && command === controller) {
@@ -171,7 +174,7 @@ export function OAuthConnectionSetup(props: Props) {
     const target = { connectionId: props.connectionId, sourceId, expectedSourceRevision: revision,
       consumerClass: props.consumerClass,
       replaceExisting: current.lifecycleState !== "absent", ...(configureClient ? { configureClient: true } : {}) };
-    return runSetup((signal) => method({ ...target, signal }));
+    return runSetup((signal) => method({ ...target, signal }), "prepare");
   }
 
   function configureClient(clientSetupInput: OAuthClientSetupInput) {
@@ -222,7 +225,9 @@ export function OAuthConnectionSetup(props: Props) {
       if (generation !== expected || command !== controller) return;
       setStatus(value); props.onStatusChange?.(value);
       if (action === "reconcile") setRecoveryChecked(true);
-      await refresh();
+      // The command has settled. Keep its controls busy while reading the
+      // saved review; a status result alone cannot clear an uncertain step.
+      await refresh(true);
     } catch {
       if (generation !== expected || command !== controller) return;
       setUnconfirmed(true);
@@ -240,16 +245,23 @@ export function OAuthConnectionSetup(props: Props) {
   const needsRecovery = createMemo(() => status()?.lifecycleState === "outcome_unknown" ||
     ["authorizing", "refreshing"].includes(status()?.lifecycleState ?? "") &&
     (status()?.operationDeadlineEpochMs ?? 0) <= props.nowEpochMs);
+  const canCheckResult = createMemo(() => status()?.operationId != null && !status()?.disconnectPending &&
+    needsRecovery() && !recoveryChecked() && props.operations?.reconcileOAuth !== undefined);
   const signedIn = createMemo(() => status()?.lifecycleState === "ready" &&
     (status()?.refreshAvailable === true || (status()?.expiresAtEpochMs ?? 0) > props.nowEpochMs));
   const scopeMismatch = createMemo(() => status()?.diagnosticCode === "scope_changed" &&
     ["action_required", "outcome_unknown"].includes(status()?.lifecycleState ?? ""));
-  const changePermissions = createMemo(() => scopeMismatch() && setup()?.clientSetup?.state !== "ready" &&
+  const clientSetupReady = createMemo(() => setup()?.clientSetup?.state === "ready");
+  const savedScopes = createMemo(() => clientSetupReady() ? setup()?.clientSetup?.configuration?.scopes : undefined);
+  const savedNamedPermissions = createMemo(() => (savedScopes()?.length ?? 0) > 0);
+  const changePermissions = createMemo(() => scopeMismatch() && !clientSetupReady() &&
     (props.consumerClass ?? "remote_mcp") === "remote_mcp");
   const canStart = createMemo(() => {
     const current = status();
+    const needsNewReview = current?.lifecycleState === "authorizing" && setup()?.step === "idle" &&
+      ["discovery_approval", "ceremony_approval"].includes(current.operationStage ?? "");
     return current !== undefined && !current.disconnectPending &&
-      ["absent", "ready", "action_required", "disconnected", "revoked", "outcome_unknown"].includes(current.lifecycleState) &&
+      (needsNewReview || ["absent", "ready", "action_required", "disconnected", "revoked", "outcome_unknown"].includes(current.lifecycleState)) &&
       (current.lifecycleState !== "outcome_unknown" || recoveryChecked()) &&
       (setup() === undefined || setup()?.step === "idle" || setup()?.step === "registration_required" ||
         ["ready", "declined", "failed_no_effect"].includes(setup()?.clientSetup?.state ?? "")) && props.sourceId !== undefined && props.sourceRevision !== undefined &&
@@ -260,6 +272,7 @@ export function OAuthConnectionSetup(props: Props) {
     const current = status();
     if (current === undefined) return loading() ? "Reading sign-in status…" : "Sign-in status unavailable";
     if (current.disconnectPending) return "Disconnecting · local cleanup pending";
+    if (scopeMismatch() && clientSetupReady()) return "Client setup saved · sign-in required";
     if (props.reauthorizationRequired && current.lifecycleState === "ready") return "Sign-in needs review";
     if (["authorizing", "refreshing"].includes(current.lifecycleState) &&
         (current.operationDeadlineEpochMs ?? 0) <= props.nowEpochMs) return "Sign-in needs recovery";
@@ -273,31 +286,76 @@ export function OAuthConnectionSetup(props: Props) {
     }[current.lifecycleState];
   });
 
+  function RefreshStatusAction() {
+    return <UiAsyncButton variant="secondary" class="system-action" type="button"
+      disabled={busy() || loading() || props.operations?.inspectOAuthAuthorization === undefined}
+      onClick={() => refresh()}>Refresh sign-in status</UiAsyncButton>;
+  }
+
+  function CheckResultAction() {
+    return <UiAsyncButton variant="primary" class="system-action" type="button" disabled={busy() || loading()}
+      onClick={() => act("reconcile")}>Check sign-in result</UiAsyncButton>;
+  }
+
   return <section class="remote-tools__oauth" aria-label="OAuth sign-in">
     <Show when={!props.embedded}><h4>Sign-in</h4></Show>
     <p role="status">{label()}</p>
-    <Show when={error()}>{(message) => <UiAlert severity="error">{message()}</UiAlert>}</Show>
-    <Show when={scopeMismatch()}>
-      <UiAlert severity="warning" title="Sign-in permissions changed">
-        The service returned permissions that don’t match the approved sign-in. Branespace has not accepted this sign-in.
-        Review the permissions before signing in again. If the service lets you choose permissions during sign-in,
-        select “Choose permissions on the service’s sign-in page” in client setup.
+    <Show when={error() || unconfirmed()}><UiAlert severity="error" actions={<RefreshStatusAction />}>
+      {error() ?? "Refresh sign-in status to recover the saved review."}
+    </UiAlert></Show>
+    <Show when={scopeMismatch() && !clientSetupReady()}>
+      <UiAlert severity="warning" title="Previous sign-in was not accepted">
+        The service returned permissions that do not match the requested or previously approved access. Change the sign-in permissions,
+        then start a new sign-in. To approve permissions on the service’s page, select
+        “Choose permissions on the service’s sign-in page” during client setup.
+      </UiAlert>
+    </Show>
+    <Show when={scopeMismatch() && clientSetupReady()}>
+      <UiAlert severity={savedNamedPermissions() ? "warning" : "info"}
+        title={savedNamedPermissions() ? "Saved permission limit still applies" : "Client setup saved"}>
+        <Show when={savedNamedPermissions()} fallback={<>
+          Your client setup is saved. The previous sign-in was not accepted; no new sign-in has completed yet.
+        </>}>
+          The saved client setup still uses a fixed permission limit. Continuing keeps this limit and may lead to the same rejection.
+          Change the sign-in permissions if you want to choose them on the service’s sign-in page.
+        </Show>
       </UiAlert>
     </Show>
     <Show when={status()?.lifecycleState === "outcome_unknown"}>
-      <UiAlert severity="warning">
-        {recoveryChecked()
-          ? "No completed sign-in was recovered. Start a new sign-in to continue."
-          : "The service may have authorized your account, but Branespace could not confirm the local sign-in. Check the saved result to see whether it can be recovered."}
+      <UiAlert severity="warning" actions={<Show when={canCheckResult()}><CheckResultAction /></Show>}>
+        {status()?.outcome === "no_effect" && !recoveryChecked()
+          ? "The latest setup attempt stopped. An earlier sign-in result is still unconfirmed. Check the saved result before starting again."
+          : status()?.diagnosticCode === "refresh_outcome_unknown"
+          ? recoveryChecked()
+            ? "The sign-in refresh could not be recovered. Start a new sign-in to continue."
+            : "The sign-in refresh result could not be confirmed. Check the saved result before starting a new sign-in."
+          : recoveryChecked()
+            ? "No completed sign-in was recovered. Start a new sign-in to continue."
+            : "The service may have authorized your account, but Branespace could not confirm the local sign-in. Check the saved result to see whether it can be recovered."}
       </UiAlert>
     </Show>
     <Show when={status()?.operationStage === "pending_callback" && (status()?.operationDeadlineEpochMs ?? 0) > props.nowEpochMs}>
       <p>Finish signing in in the browser, then return here.</p>
     </Show>
+    <Show when={status()?.lifecycleState !== "outcome_unknown" && canCheckResult()}><CheckResultAction /></Show>
     <Show when={canStart() && (!signedIn() || props.reauthorizationRequired)}>
-      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked()} onClick={() => prepare(changePermissions())}>
-        {setup()?.clientSetup?.state === "ready" ? "Continue to sign-in" : changePermissions() ? "Change sign-in permissions" : setup()?.step === "registration_required" ? "Check registration again" : status()?.lifecycleState === "absent" ? "Connect" : "Sign in again"}
-      </UiAsyncButton>
+      <Show when={clientSetupReady()}>
+        <p><strong>Saved sign-in permissions: </strong><Show when={savedScopes() !== undefined}
+          fallback="Permission details are unavailable. Review client setup to check them.">
+          <Show when={savedNamedPermissions()} fallback="Choose permissions on the service’s sign-in page">
+            Request specific permissions — <code>{savedScopes()?.join(" ")}</code>
+          </Show>
+        </Show></p>
+      </Show>
+      <div class="remote-tools__actions">
+        <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked()} onClick={() => prepare(changePermissions())}>
+          {setup()?.clientSetup?.state === "ready" ? "Continue to sign-in" : changePermissions() ? "Change sign-in permissions" : setup()?.step === "registration_required" ? "Check registration again" : status()?.lifecycleState === "absent" ? "Connect" : "Sign in again"}
+        </UiAsyncButton>
+        <Show when={scopeMismatch() && savedNamedPermissions() && (props.consumerClass ?? "remote_mcp") === "remote_mcp"}>
+          <UiAsyncButton variant="secondary" class="system-action" type="button" disabled={locked()}
+            onClick={() => prepare(true)}>Change sign-in permissions</UiAsyncButton>
+        </Show>
+      </div>
     </Show>
     <Show when={setup()?.step === "registration_required"}>
       <UiAlert title="OAuth client registration required">
@@ -321,7 +379,7 @@ export function OAuthConnectionSetup(props: Props) {
         </div>
         <Show when={props.nowEpochMs >= client().expires_at_epoch_ms}><p>This review expired. Refresh sign-in status to start a fresh review.</p></Show>
       </Show>
-      <Show when={client().state === "ready"}><p>Branespace’s client identity is ready. Continue to sign-in to authorize your account.</p></Show>
+      <Show when={client().state === "ready" && !scopeMismatch() && (!signedIn() || props.reauthorizationRequired)}><p>Client setup is saved. Continue to sign-in to authorize your account.</p></Show>
       <Show when={client().state === "declined"}><p>Setup cancelled. No account sign-in was started.</p></Show>
       <Show when={client().state === "failed_no_effect"}><UiAlert severity="warning">
         {client().reason === "client_metadata_unavailable"
@@ -371,33 +429,22 @@ export function OAuthConnectionSetup(props: Props) {
       <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()}
         onClick={() => act("cancel")}>Cancel sign-in</UiAsyncButton>
     </Show>
-    <Show when={status()?.operationId != null && !status()?.disconnectPending &&
-      needsRecovery() && !recoveryChecked() &&
-      props.operations?.reconcileOAuth !== undefined}>
-      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={busy() || loading()}
-        onClick={() => act("reconcile")}>Check sign-in result</UiAsyncButton>
-    </Show>
-    <Show when={error() || unconfirmed()}>
-      <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button"
-        disabled={busy() || loading() || props.operations?.inspectOAuthAuthorization === undefined}
-        onClick={() => refresh()}>Refresh sign-in status</UiAsyncButton>
-    </Show>
     <ConnectionDisclosure title="Sign-in options">
       <div class="remote-tools__advanced-body">
       <Show when={canStart() && signedIn()}>
-        <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()} onClick={() => prepare()}>Sign in again</UiAsyncButton>
+        <UiAsyncButton variant="secondary" class="system-action" type="button" disabled={locked()} onClick={() => prepare()}>Sign in again</UiAsyncButton>
       </Show>
       <Show when={canStart() && (props.consumerClass ?? "remote_mcp") === "remote_mcp"}>
         <p>Change the client identity or permissions if this service requires different sign-in settings.</p>
-        <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()} onClick={() => prepare(true)}>Change client setup</UiAsyncButton>
+        <UiAsyncButton variant="secondary" class="system-action" type="button" disabled={locked()} onClick={() => prepare(true)}>Change client setup</UiAsyncButton>
       </Show>
       <Show when={status()?.authorizationId != null && props.operations?.disconnectOAuth !== undefined &&
       (status()?.disconnectPending || ["ready", "action_required", "revoked", "outcome_unknown"].includes(status()?.lifecycleState ?? ""))}>
       <p>Disconnect removes credentials from this device. Manage remote access with your provider.</p>
-      <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked()}
+      <UiAsyncButton variant="secondary" class="system-action" type="button" disabled={locked()}
         onClick={() => act("disconnect")}>{status()?.disconnectPending ? "Finish disconnecting" : "Disconnect"}</UiAsyncButton>
     </Show>
-      <Show when={!error() && !unconfirmed()}><UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button"
+      <Show when={!error() && !unconfirmed()}><UiAsyncButton variant="secondary" class="system-action" type="button"
       disabled={busy() || loading() || props.operations?.inspectOAuthAuthorization === undefined}
       onClick={() => refresh()}>Refresh sign-in status</UiAsyncButton></Show>
       </div>

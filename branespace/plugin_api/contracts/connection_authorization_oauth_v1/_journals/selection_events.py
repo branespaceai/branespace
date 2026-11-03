@@ -126,3 +126,49 @@ def replay_selection_event(current, event_type, payload):
         replacement=incoming,
         supersedes=predecessor,
     ), selected
+
+
+def selection_head(event_type, payload):
+    """Decode one immutable selection transition; the store verifies its provenance."""
+    publishing = event_type == SELECTION_PUBLISHED_EVENT
+    value = record(bounded_value(payload, maximum_bytes=65536), _PUBLISHED if publishing else _BASE)
+    predecessor = (
+        _identity(value["supersedes_selection_id_and_digest"])
+        if publishing
+        else ExternalRegistrationIdentity(value["selection_id"], value["record_digest"])
+    )
+    return replay_selection_event(
+        ExternalRegistrationSlot(
+            value["slot_digest"], value["expected_slot_revision"], predecessor
+        ),
+        event_type,
+        value,
+    )
+
+
+def selection_source_at_event(event_type, payload):
+    """Read the exact active source fact retained by a selection publication.
+
+    Source create/update events contain a complete value. Historical transition
+    auditing remains in the source journal's full replay, not this exact read.
+    """
+    from branespace.kernel.domain.tools.remote.sources import (
+        REMOTE_SOURCE_EVENTS,
+        CustomRemoteSource,
+        CustomRemoteSourceContent,
+        replay_remote_source_event,
+    )
+
+    if event_type not in REMOTE_SOURCE_EVENTS[:2]:
+        _invalid()
+    if event_type == REMOTE_SOURCE_EVENTS[0]:
+        return replay_remote_source_event(None, event_type, payload)
+    predecessor = CustomRemoteSource(
+        payload["source_brane_id"],
+        payload["expected_revision"],
+        "active",
+        CustomRemoteSourceContent(payload["content"]),
+        payload["connection_id"],
+        payload["connection_created_event_id"],
+    )
+    return replay_remote_source_event(predecessor, event_type, payload)

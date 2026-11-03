@@ -69,6 +69,37 @@ def _without_managed_identity_selector(path: Path, route: str, method: str) -> s
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_native_measurement_owns_authority_and_preparation_is_not_dispatch(self):
+        register = (PROJECT_ROOT / "docs/adr/README.md").read_text()
+        model = (PROJECT_ROOT / "docs/adr/decisions/models/"
+                 "ADR-071-model-inference-capability-and-provider-boundary.md").read_text()
+        context = (PROJECT_ROOT / "docs/adr/decisions/conversations/"
+                   "ADR-095-conversation-stage-ownership-boundary.md").read_text()
+        self.assertIn("measurement-ownership clarification", register)
+        self.assertIn("native measurement owns fresh disclosure", model)
+        self.assertIn("Host measurement callbacks own native disclosure", context)
+        self.assertIn("actual model dispatch rechecks the prepared request", context)
+
+    def test_context_admission_has_one_owner_and_explicit_fact_policy(self):
+        context = (PROJECT_ROOT / "docs/adr/decisions/conversations/"
+                   "ADR-095-conversation-stage-ownership-boundary.md").read_text()
+        register = (PROJECT_ROOT / "docs/adr/README.md").read_text()
+        self.assertIn("one explicit detached-fact read contract", register)
+        self.assertIn("Context policy still\nruns after that callback", context)
+        self.assertIn("Empty host tool exchange data has no retention effect", register)
+
+    def test_compaction_metadata_does_not_grant_later_source_or_effect_authority(self):
+        decision = (PROJECT_ROOT / "docs/adr/decisions/conversations/"
+                    "ADR-095-conversation-stage-ownership-boundary.md").read_text()
+        register = (PROJECT_ROOT / "docs/adr/README.md").read_text()
+        for clause in (
+            "metadata supplied at admitted compaction dispatch",
+            "No source\ntext, source identity or permission verdict is included",
+            "source loading, model disclosure and durable publication retain their",
+        ):
+            self.assertIn(clause, decision)
+        self.assertIn("no permission verdict is cached", register)
+
     def test_invocation_provenance_workflows_require_supplied_storage_ports(self):
         from inspect import Parameter, signature
 

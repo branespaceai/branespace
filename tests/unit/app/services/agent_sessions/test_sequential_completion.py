@@ -3,7 +3,6 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from branespace.app.services.agents.runs.core.profile_inspection import (
     AgentRunInspectionProfileKind,
@@ -12,6 +11,9 @@ from branespace.app.services.agents.sessions.contracts.errors import AgentSessio
 from branespace.app.services.agents.sessions.lifecycle.completion import (
     _require_proven_sequential_completion,
     _require_sequential_completion_execution_profile,
+)
+from branespace.app.services.agents.sessions.lifecycle.sequential_completion import (
+    require_standard_completion_record,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
@@ -32,7 +34,7 @@ class ProvenSequentialCompletionTests(unittest.TestCase):
                 response=None,
                 invocation_id="unused",
                 execution_profile="unused",
-                storage_provider=None,
+                storage=None,
             )
 
     def test_publication_admits_both_v1_and_additive_v2_sequential_profiles(self) -> None:
@@ -94,17 +96,10 @@ class ProvenSequentialCompletionTests(unittest.TestCase):
             ),
         )
 
-        with patch(
-            "branespace.app.services.agents.sessions.lifecycle.sequential_completion.SequentialAgentRunInspector.inspect",
-            return_value=inspection.sequential_inspection,
-        ):
-            _require_proven_sequential_completion(
-                app_home=Path("/unused"),
-                storage_provider=object(),
-                response=response,
-                invocation_id=invocation_id,
-                execution_profile="agent.run.sequential.trusted_host.v1",
-            )
+        require_standard_completion_record(
+            inspection.sequential_inspection, payload=response.payload,
+            invocation_id=invocation_id, execution_profile="agent.run.sequential.trusted_host.v1",
+        )
 
 
 if __name__ == "__main__":

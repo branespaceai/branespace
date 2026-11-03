@@ -45,8 +45,7 @@ def open_managed_operator(*, home: Path, configuration_file: Path, vault=None):
     """A captain's explicit local command, never an authority object exposed over HTTP."""
     configuration = load_service_configuration(configuration_file)
     home = resolve_home(home)
-    with personal_storage_runtime(home):
-        selected = _selected(home, vault)
+    with personal_storage_runtime(home), _selected(home, vault) as selected:
         namespace = selected.operator_namespace().operator_admission()
         try:
             yield ManagedOperatorComposition(
@@ -117,8 +116,7 @@ def compose_managed_service(
     _require_private_key(Path(configuration.private_key_file))
     plugin_source_roots = tuple(plugin_source_roots)
     home = resolve_home(home)
-    with personal_storage_runtime(home):
-        selected = _selected(home, vault)
+    with personal_storage_runtime(home), _selected(home, vault) as selected:
         namespace = selected.operator_namespace().start_service()
         try:
             storage = selected.runtime_storage()

@@ -9,6 +9,109 @@ from branespace.kernel.domain.substrate.objects import ObjectId, ObjectStoreInte
 
 
 class ScheduledCommandContract:
+    def read_schedule_definition_set(self, saved):
+        from branespace.data_layer.agent_custody.scheduling.definition_reads import read_definitions
+        from branespace.data_layer.agent_custody.scheduling.native import ScheduleCollectionReader
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.schedules
+            definitions = {
+                value.definition_id: store.definition(value.definition_id) for value in saved
+            }
+            engine = type(store).__module__.split(".")[2]
+            with (
+                patch.object(
+                    store._definitions, "read", side_effect=AssertionError("per-definition read")
+                ),
+                patch.object(
+                    session.structured_content,
+                    "read",
+                    side_effect=AssertionError("serialized read"),
+                ),
+            ):
+                return read_definitions(ScheduleCollectionReader(store, engine), definitions)
+
+    def test_schedule_definition_set_preserves_command_families_and_binding_alternatives(self):
+        definition = self.schedule_definition()
+        _, _, router, _ = self.router_queue_fixture()
+        body = dict(router["submission"])
+        body.pop("attachments", None)
+        body.pop("attachment_egress_confirmed", None)
+        body["read_requests"] = []
+        empty = definition | {"family": "routing", "submission": body}
+        first = self.capture_schedule(empty)
+        # With no read requests the old reader does not require captured candidate
+        # tool profiles; the set acquisition must retain that sparse semantics.
+        self.assertEqual(self.read_schedule_definition_set((first,)), {first.definition_id: empty})
+        _, _, tool, _ = self.tool_queue_fixture()
+        expected = {first.definition_id: empty}
+        saved = [first]
+        for command in (dict(family="ordinary", submission=definition["submission"]), tool, router):
+            body = dict(command["submission"])
+            body.pop("attachments", None)
+            body.pop("attachment_egress_confirmed", None)
+            body["goal"] = [
+                dict(type="text", text="First part"),
+                dict(type="text", text="Ostrava 🌦️"),
+            ]
+            value = definition | {"family": command["family"], "submission": body}
+            record = self.capture_schedule(value)
+            expected[record.definition_id] = value
+            saved.append(record)
+        self.assertEqual(self.read_schedule_definition_set(saved), expected)
+
+    def test_schedule_definition_set_rejects_native_field_and_binding_corruption(self):
+        definition = self.schedule_definition()
+        _, _, tool, profile = self.tool_queue_fixture()
+        body = dict(tool["submission"])
+        body.pop("attachments", None)
+        body.pop("attachment_egress_confirmed", None)
+        value = definition | {"family": "function_tools", "submission": body}
+        record = self.capture_schedule(value)
+        object_id = ObjectId.from_bytes(canonical_json_bytes(value)).value
+        for table, column, changed in (
+            ("personal_command_text_blocks", "block_text", "Changed native text"),
+            ("personal_execution_read_requests", "maximum_call_count", 3),
+            ("personal_execution_response_operators", "provider_id", "test.changed"),
+        ):
+            with self.subTest(table=table):
+                with self.provider.session() as session, session.transaction():
+                    self.native_update(session, table, column, changed, "object_id", object_id)
+                with self.assertRaises((ScheduleConflict, ObjectStoreIntegrityError)):
+                    self.read_schedule_definition_set((record,))
+                with self.provider.session() as session, session.transaction() as scope:
+                    session.schedules.rebuild(scope=scope)
+                self.assertEqual(
+                    self.read_schedule_definition_set((record,)), {record.definition_id: value}
+                )
+        binding = profile.document.function_tool_bindings.bindings[0]
+        original_position = binding.payload["ordinal"]
+        with self.provider.session() as session, session.transaction():
+            self.native_update(
+                session,
+                "captured_tool_binding_references",
+                "binding_position",
+                original_position + 1,
+                "binding_digest",
+                binding.digest,
+            )
+        try:
+            with self.assertRaises(ObjectStoreIntegrityError):
+                self.read_schedule_definition_set((record,))
+        finally:
+            with self.provider.session() as session, session.transaction():
+                self.native_update(
+                    session,
+                    "captured_tool_binding_references",
+                    "binding_position",
+                    original_position,
+                    "binding_digest",
+                    binding.digest,
+                )
+        self.assertEqual(
+            self.read_schedule_definition_set((record,)), {record.definition_id: value}
+        )
+
     def read_schedule_fields(self, saved):
         with (
             self.provider.session(readonly=True) as session,

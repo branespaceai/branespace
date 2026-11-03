@@ -6,6 +6,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from threading import Event
 from unittest.mock import patch
 from urllib.parse import parse_qs
@@ -15,8 +16,10 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import refresh
-from branespace.data_layer.authorization_journal.ceremonies import AuthorizationCeremonyJournal
-from branespace.data_layer.authorization_journal.metadata_effects import (
+from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+    AuthorizationCeremonyJournal,
+)
+from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -49,6 +52,42 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
     tool = ResourceCustodyContract.tool
     tool_receipt = ResourceCustodyContract.tool_receipt
 
+    def test_resource_facts_warm_clock_committed_change_and_raw_graph(self):
+        from tests.integration.extensions.authorization.phases.resource_retention import (
+            verify_resource_retention,
+        )
+
+        verify_resource_retention(self)
+
+    def latest_operation(self, current):
+        return next(
+            operation
+            for operation in current.operations
+            if operation.record.payload["operation_id"] == current.latest_operation_id
+        )
+
+    def latest_effect(self, current):
+        return next(
+            effect
+            for effect in current.effects
+            if effect.record.payload["operation_id"] == current.latest_operation_id
+        )
+
+    def latest_credential(self, current):
+        return next(
+            item
+            for item in current.custody
+            if item.record["operation_id"] == current.latest_operation_id
+            and item.record["bundle_kind"] == "credential"
+        )
+
+    def binding_approval(self, current):
+        return next(
+            approval
+            for approval in current.approvals
+            if approval.digest == current.binding["ceremony_approval_digest"]
+        )
+
     @contextmanager
     def initial(self, *, allow_refresh=True, expires_in=110):
         token = dict(
@@ -60,6 +99,13 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
         with self.pending_callback(allow_refresh=allow_refresh, token=token) as (query, uri, vault):
             with self.callback_context(query, uri) as (attempt, validated):
                 before = exchange.exchange_authorization_code(attempt, validated)
+            # Fixture composition establishes exact pins before measured work.
+            provider = self.reopen()
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                history = session.history.current()
+            self._refresh_pins = {"expected_history": history}
+            if hasattr(provider, "expected_identity"):
+                self._refresh_pins["expected_identity"] = history.identity
             yield before, vault
 
     def refresh(self, previous, vault, provider=None, *, pointer_digest=None):
@@ -72,7 +118,9 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             or value_digest(POINTER_SCHEMA_ID, previous.pointer),
             operation_deadline_epoch_ms=time.time_ns() // 1_000_000 + 60_000,
             vault=vault,
-            storage_provider=self.reopen() if provider is None else provider,
+            storage_provider=(
+                replace(self.reopen(), **self._refresh_pins) if provider is None else provider
+            ),
         )
 
     def test_refresh_reopens_a_new_revision_in_the_same_binding(self):
@@ -93,8 +141,8 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             self.assertEqual(after.binding, before.binding)
             self.assertEqual(after.pointer_revision, before.pointer_revision + 1)
             self.assertGreater(after.pointer["bundle_revision"], before.pointer["bundle_revision"])
-            self.assertEqual(after.operations[-1].state.outcome, "succeeded")
-            self.assertEqual(self.inspect(), after)
+            self.assertEqual(self.latest_operation(after).state.outcome, "succeeded")
+            self.assert_durable_current(after)
             self.assertEqual(len(self.sockets), 1)
             wire = self.sockets[0][1].sent
             form = parse_qs(wire[0].split(b"\r\n\r\n", 1)[1].decode())
@@ -110,12 +158,15 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
                 self.assertNotIn(secret, durable)
 
     def assert_refresh_token(self, snapshot, vault, expected):
+        validation = next(
+            item
+            for item in snapshot.validations
+            if item.digest == snapshot.pointer["validation_fact_digest"]
+        )
         with closing(
             OAuthCredentialVault(vault).read_candidate(
                 connection_id=self.connection.connection_id,
-                metadata=OAuthCredentialBundleMetadata(
-                    snapshot.validations[-1].payload["candidate_metadata"]
-                ),
+                metadata=OAuthCredentialBundleMetadata(validation.payload["candidate_metadata"]),
                 require_current=lambda: None,
             )
         ) as material:
@@ -138,7 +189,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             after = self.refresh(before, vault)
             self.assertEqual(after.lifecycle.state, "ready")
             self.assert_refresh_token(after, vault, "synthetic-rotated-refresh")
-            self.assertEqual(
+            self.assertCountEqual(
                 [c.state.status for c in after.custody],
                 [
                     "proven_deleted",
@@ -165,7 +216,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
         with self.initial(allow_refresh=False) as (before, vault), self.network(()):
             with self.assertRaises(refresh.OAuthRefreshUnavailable):
                 self.refresh(before, vault)
-            self.assertEqual(self.inspect(), before)
+            self.assert_durable_current(before)
             self.assertEqual(self.sockets, [])
 
     def test_stale_pointer_never_reserves_or_reads_credentials(self):
@@ -181,15 +232,26 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             with self.assertRaises(refresh.OAuthRefreshUnavailable):
                 self.refresh(before, vault, pointer_digest="f" * 64)
             read.assert_not_called()
-            self.assertEqual(self.inspect(), before)
+            self.assert_durable_current(before)
             self.assertEqual(self.sockets, [])
 
     def test_unavailable_selected_provider_cannot_reselect_or_read_credentials(self):
+        opened = []
+
         class UnavailableProvider:
             @contextmanager
-            def session(inner, **kwargs):
+            def phase_session(inner, **kwargs):
+                opened.append(True)
                 raise ValueError("synthetic_selected_provider_unavailable")
                 yield
+
+            session = phase_session
+            oauth_refresh_session = phase_session
+
+            def preparation_reader(inner):
+                raise ValueError("synthetic_selected_provider_unavailable")
+
+            oauth_refresh_confirmation_reader = preparation_reader
 
         with (
             self.initial() as (before, vault),
@@ -198,8 +260,9 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
         ):
             with self.assertRaises(refresh.OAuthRefreshUnavailable):
                 self.refresh(before, vault, UnavailableProvider())
+            self.assertEqual(opened, [True])
             read.assert_not_called()
-            self.assertEqual(self.inspect(), before)
+            self.assert_durable_current(before)
             self.assertEqual(self.sockets, [])
 
     def test_failed_private_read_settles_known_no_effect(self):
@@ -211,15 +274,17 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             after = self.refresh(before, vault)
             self.assertEqual(after.lifecycle.state, "ready")
             self.assertEqual(after.pointer, before.pointer)
-            self.assertEqual(after.operations[-1].state.outcome, "no_effect")
-            self.assertEqual(after.custody[-1].state.status, "proven_deleted")
+            self.assertEqual(self.latest_operation(after).state.outcome, "no_effect")
+            self.assertEqual(self.latest_credential(after).state.status, "proven_deleted")
             self.assertIsNone(after.lease.operation_id)
-            self.assertFalse(after.effects[-1].state.dispatched)
+            self.assertFalse(self.latest_effect(after).state.dispatched)
             self.assertEqual(self.sockets, [])
 
     def test_revocation_after_response_preserves_unknown_rotation_without_retry(self):
         with self.initial() as (before, vault):
-            authority = maintenance_scope(binding=before.binding, approval=before.approvals[-1])
+            authority = maintenance_scope(
+                binding=before.binding, approval=self.binding_approval(before)
+            )
             post = refresh.OAuthTokenHttpTransport.post_once
 
             def revoke(transport, **kwargs):
@@ -249,17 +314,17 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
                 self.assertEqual(after.lifecycle.state, "outcome_unknown")
                 self.assertTrue(after.lease.unresolved)
                 self.assertEqual(after.pointer, before.pointer)
-                self.assertEqual(after.custody[-1].state.status, "quarantined")
+                self.assertEqual(self.latest_credential(after).state.status, "quarantined")
                 self.assertIsNotNone(after.quarantines[-1]["candidate_metadata"])
                 with self.assertRaises(refresh.OAuthRefreshUnavailable):
                     self.refresh(before, vault)
-                self.assertEqual(self.inspect(), after)
+                self.assert_durable_current(after)
                 self.assertEqual(len(self.sockets), 1)
 
     def lose_acknowledgement(self, owner, method, *, dispatched, published=False):
         with self.initial() as (before, vault):
             armed = [False]
-            provider = self.reopen()
+            provider = replace(self.reopen(), **self._refresh_pins)
             original = getattr(owner, method)
 
             def mark(store, **kwargs):
@@ -268,14 +333,39 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
                 return result
 
             class FaultedProvider:
-                @contextmanager
                 def session(inner, **kwargs):
-                    with provider.session(**kwargs) as session:
-                        transaction = session.transaction
+                    return provider.session(**kwargs)
+
+                def preparation_reader(inner):
+                    return provider.preparation_reader()
+
+                def oauth_refresh_confirmation_reader(inner):
+                    return provider.oauth_refresh_confirmation_reader()
+
+                @contextmanager
+                def oauth_refresh_session(inner, **kwargs):
+                    with provider.oauth_refresh_session(**kwargs) as logical:
+                        factory = logical._factory
+                        logical._factory = lambda: inner.faulted_session(factory, {})
+                        try:
+                            yield logical
+                        finally:
+                            logical._factory = factory
+
+                def phase_session(inner, **kwargs):
+                    return inner.faulted_session(provider.phase_session, kwargs)
+
+                @contextmanager
+                def faulted_session(inner, factory, options):
+                    with factory(**options) as phase_owner:
+                        # This fixture alone reaches behind the opaque transport
+                        # to fault the exact UOW commit used by the phase owner.
+                        manager = phase_owner._session.transactions
+                        transaction = manager.transaction
 
                         @contextmanager
-                        def faulted():
-                            with transaction() as scope:
+                        def faulted(**options):
+                            with transaction(**options) as scope:
                                 yield scope
                             if armed[0]:
                                 armed[0] = False
@@ -283,8 +373,11 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
                                     "synthetic_refresh_ack_lost"
                                 )
 
-                        session.transaction = faulted
-                        yield session
+                        manager.transaction = faulted
+                        try:
+                            yield phase_owner
+                        finally:
+                            manager.transaction = transaction
 
             with (
                 self.network(
@@ -301,8 +394,12 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
                 with self.assertRaises(refresh.OAuthRefreshOutcomeUnknown):
                     self.refresh(before, vault, FaultedProvider())
                 after = self.inspect()
-                self.assertEqual(after.lifecycle.state, "refreshing")
-                self.assertIsNotNone(after.lease.operation_id)
+                self.assertEqual(after.lifecycle.state, "ready" if published else "refreshing")
+                if published:
+                    self.assertIsNone(after.lease.operation_id)
+                    self.assertEqual(after.operations[-1].state.outcome, "succeeded")
+                else:
+                    self.assertIsNotNone(after.lease.operation_id)
                 self.assertEqual(after.effects[-1].state.dispatched, dispatched)
                 self.assertEqual(after.pointer == before.pointer, not published)
                 with self.assertRaises(refresh.OAuthRefreshUnavailable):
@@ -316,7 +413,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
     def test_lost_dispatch_acknowledgement_never_sends_or_retries(self):
         self.lose_acknowledgement(AuthorizationMetadataEffectStore, "dispatch", dispatched=True)
 
-    def test_lost_publication_acknowledgement_never_settles_or_retries(self):
+    def test_lost_publication_acknowledgement_preserves_committed_settlement_without_retry(self):
         self.lose_acknowledgement(
             AuthorizationCeremonyJournal, "publish_candidate", dispatched=True, published=True
         )
@@ -366,7 +463,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
                     release.set()
             self.assertEqual(first, second)
             self.assertEqual(first.lifecycle.state, "ready")
-            self.assertEqual(self.inspect(), first)
+            self.assert_durable_current(first)
             self.assertEqual(len(self.sockets), 1)
             self.assertEqual(len(first.operations), len(before.operations) + 1)
             self.assertEqual(coordinator._owners, {})
@@ -385,7 +482,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             ),
         ):
             after = refresh.refresh_oauth_authorization(
-                storage_provider=self.reopen(),
+                storage_provider=replace(self.reopen(), **self._refresh_pins),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.mounted,
@@ -396,7 +493,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             )
             self.assertEqual(after.lifecycle.state, "ready")
             self.assertEqual(after.pointer_revision, before.pointer_revision + 1)
-            self.assertEqual(self.inspect(), after)
+            self.assert_durable_current(after)
 
     def test_recipient_rejection_after_private_read_prevents_dispatch(self):
         with self.initial() as (before, vault), self.network(()):
@@ -413,16 +510,16 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
                 after = self.refresh(before, vault)
             self.assertEqual(after.lifecycle.state, "ready")
             self.assertEqual(after.pointer, before.pointer)
-            self.assertEqual(after.operations[-1].state.outcome, "no_effect")
-            self.assertFalse(after.effects[-1].state.dispatched)
+            self.assertEqual(self.latest_operation(after).state.outcome, "no_effect")
+            self.assertFalse(self.latest_effect(after).state.dispatched)
             self.assertEqual(self.sockets, [])
 
-    def test_grant_revocation_inside_admission_rolls_back_before_private_read(self):
+    def test_closed_dispatch_rejects_a_substituted_effect_callback_before_network(self):
         with self.initial() as (before, vault), self.network(()):
             key = refresh_grant_key(
                 maintenance_scope(
                     binding=before.binding,
-                    approval=before.approvals[-1],
+                    approval=self.binding_approval(before),
                 )
             )
             original = AuthorizationCeremonyJournal.metadata_effects
@@ -450,18 +547,21 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             with (
                 patch.object(AuthorizationCeremonyJournal, "metadata_effects", effects),
                 patch.object(
-                    OAuthCredentialVault,
-                    "read_candidate",
-                    side_effect=AssertionError("revoked custody read"),
-                ) as read,
+                    refresh.OAuthPublicDnsResolver,
+                    "resolve",
+                    side_effect=AssertionError("revoked dispatch attempted DNS"),
+                ) as dns,
             ):
+                # Closed dispatch must reject the substituted callback before
+                # invoking it, even though the original host factory supplied it.
+                # Live grant changes have separate effect-boundary coverage.
                 after = self.refresh(before, vault)
-                read.assert_not_called()
-            self.assertEqual(revoked, [True])
+                dns.assert_not_called()
+            self.assertEqual(revoked, [])
             self.assertEqual(after.lifecycle.state, "ready")
             self.assertEqual(after.pointer, before.pointer)
-            self.assertEqual(after.operations[-1].state.outcome, "no_effect")
-            self.assertFalse(after.effects[-1].state.dispatched)
+            self.assertEqual(self.latest_operation(after).state.outcome, "no_effect")
+            self.assertFalse(self.latest_effect(after).state.dispatched)
             self.assertEqual(self.sockets, [])
             with self.reopen().session(readonly=True) as session, session.read_snapshot():
                 grant, _ = session.scoped_permissions.get_current_with_event_revision(**key)

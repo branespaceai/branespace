@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import unittest
 from contextlib import ExitStack, closing
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -36,6 +37,9 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.authorit
 )
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
+)
+from branespace.app.services.extensions.management.update_setup.permission_profiles import (
+    ProfilePermissions,
 )
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
@@ -117,6 +121,127 @@ RUNTIME_REVISION = "sha256:" + "b" * 64
 
 
 class NativeToolModelAuthorityTests(unittest.TestCase):
+    def test_review_fences_exact_selection_and_canonical_grant_revisions(self) -> None:
+        for native in (False, True):
+            with (
+                self.subTest(native=native),
+                tempfile.TemporaryDirectory() as tmpdir,
+                ExitStack() as stack,
+            ):
+                app_home = initialized_home(Path(tmpdir))
+                runtime = load_and_mount_plugin_runtime(
+                    home=app_home,
+                    plugin_source_roots=(),
+                    storage_provider=select_core_storage(app_home).conversation_storage(),
+                )
+                stack.callback(lambda runtime=runtime: asyncio.run(runtime.stop()))
+                selection = _selection(app_home=app_home, runtime=runtime)
+                if not native:
+                    selection = {
+                        key: value
+                        for key, value in selection.items()
+                        if not key.startswith(("image_generation_", "web_search_"))
+                        and "conversation_authority_" not in key
+                    }
+                    selection.update(
+                        agent_provider_id=COMPANION_AGENT_PROVIDER_ID,
+                        execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+                    )
+                for name, value in (
+                    ("prepare_sequential_agent_run_authority_selection", _prepared_selection()),
+                    ("prepare_agent_run_surface_binding", _prepared_companion()),
+                    ("current_runtime_loading_result", runtime.loading_result),
+                ):
+                    stack.enter_context(
+                        patch(
+                            "branespace.app.services.agents.runs.core.model_authority." + name,
+                            return_value=value,
+                        )
+                    )
+                command = {**selection, "actor_id": "local.node.operator"}
+                missing = inspect_agent_run_model_authority(**selection).review
+                self.assertIsNotNone(missing)
+                self.assertTrue(
+                    all(grant.grant_revision is None for grant in missing.required_grants)
+                )
+                self.assertTrue(all(grant.caller_plugin_id for grant in missing.required_grants))
+                with self.assertRaisesRegex(AgentRunModelAuthorityRejected, "permissions changed"):
+                    grant_agent_run_model_authority(
+                        **command, expected_review=replace(missing, binding_digest="changed")
+                    )
+                self.assertEqual(inspect_agent_run_model_authority(**selection).state, "missing")
+                currentness_checks = []
+
+                def require_current(currentness_checks=currentness_checks):
+                    currentness_checks.append(True)
+                    if len(currentness_checks) == 2:
+                        raise RuntimeError("Review expired before commit")
+
+                with self.assertRaisesRegex(RuntimeError, "Review expired before commit"):
+                    grant_agent_run_model_authority(
+                        **command, expected_review=missing, require_review_current=require_current
+                    )
+                self.assertEqual(len(currentness_checks), 2)
+                self.assertEqual(inspect_agent_run_model_authority(**selection).review, missing)
+                base = {
+                    "home",
+                    "runtime_snapshot",
+                    "storage_provider",
+                    "plugin_source_roots",
+                    "command_origin",
+                }
+                selected = {key: value for key, value in selection.items() if key not in base}
+                inspection = SimpleNamespace(
+                    home=app_home,
+                    mounted=runtime,
+                    roots=(),
+                    storage_provider=selection["storage_provider"],
+                    model_authority_selection=lambda record, native, selected=selected: selected,
+                )
+                adapter = ProfilePermissions(inspection, router_reviews=None)
+                observed = adapter._model(SimpleNamespace(revision="fixture"), native=native)
+                self.assertTrue(
+                    all(row["recipient"] and row["label"] for row in observed.requirements)
+                )
+                checks = []
+                proof = adapter.authorize(
+                    observed,
+                    "fixture-model-consent",
+                    {},
+                    require_review_current=lambda checks=checks: checks.append(True),
+                )
+                self.assertEqual(len(checks), 2)
+                self.assertEqual(set(proof), set(observed.states))
+                self.assertTrue(
+                    all(state == "active" and revision for state, revision in proof.values())
+                )
+                granted = inspect_agent_run_model_authority(**selection)
+                self.assertTrue(granted.conjunction_active)
+                self.assertTrue(
+                    all(grant.grant_revision for grant in granted.review.required_grants)
+                )
+
+                revoke_agent_run_model_authority(
+                    **command, grant_kind="leaf_model" if native else None
+                )
+                with self.assertRaisesRegex(AgentRunModelAuthorityRejected, "permissions changed"):
+                    grant_agent_run_model_authority(**command, expected_review=granted.review)
+                fresh = inspect_agent_run_model_authority(**selection)
+                self.assertFalse(fresh.conjunction_active)
+                reactivated = grant_agent_run_model_authority(
+                    **command, expected_review=fresh.review
+                )
+                self.assertTrue(reactivated.reactivated)
+                # Returning to the same active status cannot erase an intervening revocation.
+                with self.assertRaisesRegex(AgentRunModelAuthorityRejected, "permissions changed"):
+                    grant_agent_run_model_authority(**command, expected_review=granted.review)
+                current = inspect_agent_run_model_authority(**selection)
+                repeated = grant_agent_run_model_authority(
+                    **command, expected_review=current.review
+                )
+                self.assertTrue(repeated.already_granted)
+                self.assertEqual(repeated.review, current.review)
+
     def test_real_http_app_surface_grants_and_selectively_revokes_v2_authority(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             app_home = initialized_home(Path(tmpdir))

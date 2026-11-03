@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import struct
-import tempfile
 import unittest
 from dataclasses import replace
 from hashlib import sha256
@@ -34,7 +33,6 @@ from branespace.app.services.relevance.maintenance.service import (
 from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.domain_records.projections import DomainRecordCurrentRow
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
@@ -62,14 +60,19 @@ from tests.integration.relevance.storage.fixture import (
     MySQLVectorFixture,
     OracleVectorFixture,
     PostgreSQLVectorFixture,
+    SelectedMySQLRecordFixture,
+    SelectedOracleRecordFixture,
+    SelectedPostgreSQLRecordFixture,
+    SelectedSQLServerRecordFixture,
     SQLiteVectorFixture,
     SQLServerVectorFixture,
+    advance_vector_apply,
+    reserve_vector_apply,
 )
 from tests.integration.relevance.storage.test_message_vectors import (
     MessageVectorContract,
     vector_space,
 )
-from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.support.models import embedding_provider as embedding
 from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
@@ -78,6 +81,7 @@ from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQ
 
 class SelectedRecordRetrievalContract:
     arrange = records.SelectedRecordContract.arrange
+    prepare_record_schema = records.SelectedRecordContract.prepare_record_schema
     create = records.SelectedRecordContract.create
     foreign_record = records.SelectedRecordContract.foreign_record
     edit_projection = records.SelectedRecordContract.edit_projection
@@ -229,6 +233,13 @@ class SelectedRecordRetrievalContract:
         return self.planner.prepare_authorization_route(
             source=source, records=activated[source.source_plugin_id], generation=None
         )
+
+    def test_record_batch_source_change_after_capture_prevents_dispatch(self):
+        from tests.integration.relevance.maintenance.test_warm_batch_observation import (
+            require_record_batch_release_proof,
+        )
+
+        require_record_batch_release_proof(self)
 
     def test_real_record_index_and_query_use_selected_private_storage(self):
         self.prepare()
@@ -475,40 +486,40 @@ class SelectedRecordRetrievalContract:
 
 class SQLiteSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, unittest.TestCase):
     setUp = retrieval.SQLiteSelectedRetrievalTests.setUp
+    prepare_record_schema = records.SQLiteSelectedRecordTests.prepare_record_schema
 
 
 class PostgreSQLSelectedRecordRetrievalTests(
-    SelectedRecordRetrievalContract, PostgreSQLRestoreFixture
+    SelectedRecordRetrievalContract, SelectedPostgreSQLRecordFixture
 ):
-    def setUp(self):
-        super().setUp()
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        with self.provider().session(readonly=True) as session, session.read_snapshot():
-            self.history = session.history.current()
-        self.storage = self.provider(self.history)
-        self.addCleanup(lambda: self.assertFalse(database_path(self.home).exists()))
+    pass
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
-class OracleSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, unittest.TestCase):
-    setUp = worker.OracleSelectedWorkerTests.setUp
+class OracleSelectedRecordRetrievalTests(
+    SelectedRecordRetrievalContract, SelectedOracleRecordFixture
+):
+    pass
 
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
-class MySQLSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, unittest.TestCase):
-    setUp = worker.MySQLSelectedWorkerTests.setUp
+class MySQLSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, SelectedMySQLRecordFixture):
+    pass
 
 
 @unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
-class SQLServerSelectedRecordRetrievalTests(SelectedRecordRetrievalContract, unittest.TestCase):
-    setUp = worker.SQLServerSelectedWorkerTests.setUp
+class SQLServerSelectedRecordRetrievalTests(
+    SelectedRecordRetrievalContract, SelectedSQLServerRecordFixture
+):
+    pass
 
 
 class RecordVectorContract:
     _native_statement = MessageVectorContract._native_statement
+    artifact = MessageVectorContract.artifact
     retire_fixture_job = MessageVectorContract.retire_fixture_job
 
-    def vectors_fixture(self, *, dimensions=3, long_identities=False):
+    def vectors_fixture(self, *, dimensions=3, long_identities=False, open_apply=True):
         space = vector_space(dimensions)
         suffix = ".long_" + "a" * 5000 if long_identities else ""
         plugin = "test.records.a" + uuid4().hex + suffix
@@ -622,7 +633,7 @@ class RecordVectorContract:
             job = session.runtime.create_job(
                 job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=selected.payload
             )
-            session.relevance_projections.create(
+            parent = session.relevance_projections.create(
                 scope=scope,
                 authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
                     job_id=job.id, metadata=selected
@@ -630,6 +641,8 @@ class RecordVectorContract:
                 target_corpus_revision=2,
                 now=NOW,
             )
+            if open_apply:
+                reserve_vector_apply(session, parent, 2, NOW)
         self.addCleanup(self.retire_fixture_job, job.id)
         return job.id, space, tuple(sorted(vectors, key=lambda v: v.source.key)), source_rows
 
@@ -723,85 +736,7 @@ class RecordVectorContract:
                     )
                 self.assertEqual(session.record_vectors.read_page(job_id=job), vectors[:1])
 
-    def test_native_record_vector_constraints_and_source_cascade(self):
-        job, space, vectors, _ = self.vectors_fixture()
-        self.publish_records(job, space, vectors[:1])
-        source = vectors[0].source
-        raw = vectors[0].vector_f32le
-        tests = (
-            (
-                (
-                    "INSERT INTO relevance_vector_record_versions(version_id,record_id,content_object_id) "
-                    "VALUES (?,?,?)"
-                ),
-                (str(uuid4()), source.record_id, source.content_object_id.value),
-            ),
-            (
-                (
-                    "INSERT INTO relevance_record_vectors(job_id,version_id,facet_digest,vector_data) VALUES "
-                    "(?,?,?,?)"
-                ),
-                (job, source.version_id, "sha256:" + "0" * 64, raw),
-            ),
-            (
-                (
-                    "INSERT INTO "
-                    "relevance_record_lexical_terms(job_id,version_id,facet_digest,token,term_count) VALUES "
-                    "(?,?,?,?,?)"
-                ),
-                (job, source.version_id, source.facet_declaration_digest, "u:" + "f" * 24, 0),
-            ),
-            (
-                "UPDATE relevance_record_vectors SET version_id=? WHERE job_id=?",
-                (str(uuid4()), job),
-            ),
-        )
-        for statement, values in tests:
-            with self.provider.session() as session, session.transaction():
-                if self.engine == "oracle" and "vector_data" in statement:
-                    values = (*values[:-1], session.record_vectors._encode(values[-1]))
-                with self.assertRaises(self.native_error), session.message_vectors._atomic():
-                    self._native_statement(session, statement, values)
-        with self.provider.session() as session, session.transaction() as scope:
-            # The source owner releases its body reference; vectors and lexical
-            # terms must disappear with it without a provider-specific cleanup.
-            session.structured_content.remove_references(brane_id=source.version_id, scope=scope)
-            self.assertEqual(session.record_vectors.count(job_id=job), 0)
-        self.assertEqual(self.read_records(job), ())
-
-    def test_record_batch_fault_rolls_back_shared_descriptors_and_all_rows(self):
-        job, space, vectors, _ = self.vectors_fixture()
-        with self.provider.session() as session, session.transaction() as scope:
-            store = session.message_vectors
-            execute_many = store._execute_many
-
-            def fail_terms(statement, values):
-                if "INSERT INTO relevance_record_lexical_terms" in statement:
-                    raise RuntimeError("Synthetic failure before lexical insert")
-                return execute_many(statement, values)
-
-            with patch.object(store, "_execute_many", fail_terms), self.assertRaises(RuntimeError):
-                session.record_vectors.publish(
-                    job_id=job, vector_space=space, vectors=vectors, scope=scope
-                )
-            self.assertEqual(session.record_vectors.count(job_id=job), 0)
-            with self.assertRaises(MessageVectorStorageError):
-                session.record_vectors.read_page(job_id=job)
-        self.publish_records(job, space, vectors)
-        self.assertEqual(self.read_records(job), vectors)
-
-    def test_replacement_and_another_plugin_cannot_reuse_old_vectors(self):
-        job, space, vectors, rows = self.vectors_fixture()
-        other_job, _, other_vectors, _ = self.vectors_fixture()
-        foreign = replace(
-            other_vectors[0].source,
-            facet_id=vectors[0].source.facet_id,
-            facet_declaration_digest=vectors[0].source.facet_declaration_digest,
-        )
-        with self.assertRaises(MessageVectorStorageError):
-            self.publish_records(job, space, (replace(vectors[0], source=foreign),))
-        self.publish_records(job, space, vectors)
-        row = rows[0]
+    def replace_record_version(self, row):
         with self.provider.session() as session, session.transaction() as scope:
             registry = registry_for(session)
             version = registry.create_brane_in_current_transaction(
@@ -834,6 +769,94 @@ class RecordVectorContract:
                 changed_event_sequence=event.sequence,
                 changed_event_at=event.created_at,
             )
+        return version, body
+
+    def test_native_record_vector_constraints_and_source_cascade(self):
+        job, space, vectors, rows = self.vectors_fixture()
+        self.publish_records(job, space, vectors[:1])
+        source = vectors[0].source
+        artifact = self.artifact(job, space, vectors[0])
+        foreign = list(artifact.metadata)
+        foreign[0], foreign[5] = "sha256:" + "f" * 64, "sha256:" + "0" * 64
+        tests = (
+            (
+                "INSERT INTO relevance_vector_record_versions(version_id,record_id,content_object_id) "
+                "VALUES (?,?,?)",
+                (str(uuid4()), source.record_id, source.content_object_id.value),
+            ),
+            (
+                "INSERT INTO relevance_vector_artifacts(artifact_digest,scope_digest,source_kind,"
+                "source_id,version_id,facet_digest,content_object_id,space_digest) VALUES (?,?,?,?,?,?,?,?)",
+                tuple(foreign),
+            ),
+            (
+                "INSERT INTO relevance_artifact_terms(artifact_digest,token,term_count) VALUES (?,?,?)",
+                (artifact.artifact_digest, "u:" + "f" * 24, 0),
+            ),
+            (
+                "UPDATE relevance_vector_artifacts SET version_id=? WHERE artifact_digest=?",
+                (str(uuid4()), artifact.artifact_digest),
+            ),
+        )
+        for statement, values in tests:
+            with (
+                self.provider.session() as session,
+                session.transaction(),
+                self.assertRaises(self.native_error),
+                session.message_vectors._atomic(),
+            ):
+                self._native_statement(session, statement, values)
+        # A current record still owns its body. Replace it canonically before
+        # releasing the old version; otherwise the current-record FK must deny it.
+        self.replace_record_version(next(row for row in rows if row.record_id == source.record_id))
+        with self.provider.session() as session, session.transaction() as scope:
+            # The source owner releases its body reference; vectors and lexical
+            # terms must disappear with it without a provider-specific cleanup.
+            self.assertEqual(len(session.record_vectors._existing_vectors(job, vectors[:1])), 1)
+            session.structured_content.remove_references(brane_id=source.version_id, scope=scope)
+            retained = session.record_vectors._existing_vectors(job, vectors[:1])
+            self.assertEqual(len(retained), 1)
+            self.assertIsNone(retained[0]["vector_data"])
+            self.assertEqual(len(session.record_vectors._term_rows(job, (source.key,))), 0)
+            self.assertEqual(session.record_vectors.count(job_id=job), 0)
+        self.assertEqual(self.read_records(job), ())
+
+    def test_record_batch_fault_rolls_back_shared_descriptors_and_all_rows(self):
+        job, space, vectors, _ = self.vectors_fixture()
+        with self.provider.session() as session, session.transaction() as scope:
+            store = session.message_vectors
+            with (
+                patch.object(
+                    store._artifacts,
+                    "stage",
+                    side_effect=RuntimeError("Synthetic private stage failure"),
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                session.record_vectors.publish(
+                    job_id=job, vector_space=space, vectors=vectors, scope=scope
+                )
+            self.assertEqual(session.record_vectors.count(job_id=job), 0)
+            with self.assertRaises(MessageVectorStorageError):
+                session.record_vectors.read_page(job_id=job)
+        self.publish_records(job, space, vectors)
+        self.assertEqual(self.read_records(job), vectors)
+
+    def test_replacement_and_another_plugin_cannot_reuse_old_vectors(self):
+        job, space, vectors, rows = self.vectors_fixture()
+        other_job, _, other_vectors, _ = self.vectors_fixture()
+        foreign = replace(
+            other_vectors[0].source,
+            facet_id=vectors[0].source.facet_id,
+            facet_declaration_digest=vectors[0].source.facet_declaration_digest,
+        )
+        with self.assertRaises(MessageVectorStorageError):
+            self.publish_records(job, space, (replace(vectors[0], source=foreign),))
+        self.publish_records(job, space, vectors)
+        with self.provider.session() as session, session.transaction():
+            advance_vector_apply(session, job, NOW)
+        row = rows[0]
+        version, body = self.replace_record_version(row)
         retained = tuple(item for item in vectors if item.source.record_id != row.record_id)
         self.assertEqual(self.read_records(job), retained)
         with self.assertRaises(MessageVectorStorageError):
@@ -859,19 +882,24 @@ class RecordVectorContract:
     def test_native_record_dimensions_fail_without_weakening_other_references(self):
         job, space, vectors, _ = self.vectors_fixture()
         self.publish_records(job, space, vectors[:1])
-        source = vectors[0].source
+        artifact = self.artifact(job, space, vectors[0])
         with self.provider.session() as session, session.transaction():
             with self.assertRaises(self.native_error), session.message_vectors._atomic():
                 self._native_statement(
                     session,
-                    "DELETE FROM relevance_record_vectors WHERE job_id=? AND version_id=? AND facet_digest=?",
-                    (job, *source.key),
+                    "DELETE FROM relevance_vector_payloads WHERE artifact_digest=?",
+                    (artifact.artifact_digest,),
                 )
-                short = session.record_vectors._encode(struct.pack("<2f", 1, 0))
                 self._native_statement(
                     session,
-                    "INSERT INTO relevance_record_vectors(job_id,version_id,facet_digest,vector_data) VALUES (?,?,?,?)",
-                    (job, *source.key, short),
+                    "INSERT INTO relevance_vector_payloads(artifact_digest,version_id,content_object_id,vector_data) "
+                    "VALUES (?,?,?,?)",
+                    (
+                        artifact.artifact_digest,
+                        artifact.version_id,
+                        artifact.content_object_id,
+                        struct.pack("<2f", 1, 0),
+                    ),
                 )
             self.assertEqual(session.record_vectors.read_page(job_id=job), vectors[:1])
 
@@ -887,13 +915,13 @@ class RecordVectorContract:
         ):
             with self.assertRaises(MessageVectorStorageError):
                 self.read_records(job, **options)
-        with self.provider.session() as first, self.provider.session() as second:
+        with self.provider.session() as first, self.provider.session(readonly=True) as second:
             first.record_vectors = second.record_vectors
             with self.assertRaises(TransactionScopeError), first.read_snapshot():
                 self.fail("Foreign record-vector participant entered selected snapshot")
         with (
             self.provider.session() as first,
-            self.provider.session() as second,
+            self.provider.session(readonly=True) as second,
             first.transaction() as scope,
             self.assertRaises(TransactionScopeError),
         ):

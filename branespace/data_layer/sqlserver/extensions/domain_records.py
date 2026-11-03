@@ -8,6 +8,7 @@ from itertools import groupby
 
 from pyodbc import Connection
 
+from branespace.data_layer.domain_record_fields.current_set import require_owned_ids
 from branespace.data_layer.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
     FieldRow,
@@ -101,6 +102,10 @@ class SQLServerDomainRecordProjectionStore:
 
     def _row(self, row):
         self._require_owned(row["record_id"])
+        return self._decode_row(row)
+
+    @staticmethod
+    def _decode_row(row):
         record = _row_from_sqlserver(row)
         if row["storage_key"] != _key(
             record.declaring_plugin_id, record.record_type_id, record.record_id
@@ -289,6 +294,55 @@ class SQLServerDomainRecordProjectionStore:
     def list_page(
         self,
         *,
+        declaring_plugin_id,
+        record_type_id,
+        declaration_digest,
+        limit,
+        after_changed_event_sequence=None,
+        after_record_id=None,
+    ):
+        return tuple(
+            self._row(row)
+            for row in self._page_rows(
+                declaring_plugin_id=declaring_plugin_id,
+                record_type_id=record_type_id,
+                declaration_digest=declaration_digest,
+                limit=limit,
+                after_changed_event_sequence=after_changed_event_sequence,
+                after_record_id=after_record_id,
+            )
+        )
+
+    def read_page_evidence(self, request):
+        from branespace.data_layer.domain_record_fields.page import read_page
+
+        fields = SQLServerDomainRecordFieldStore(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=self._principal_scope,
+        )
+        return read_page(self, request, engine="sqlserver", fields=fields)
+
+    def read_set_evidence(self, request):
+        from branespace.data_layer.domain_record_fields.page import read_set
+
+        fields = SQLServerDomainRecordFieldStore(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal=self._principal_scope,
+        )
+        return read_set(self, request, engine="sqlserver", fields=fields)
+
+    def get_many(self, selectors):
+        from branespace.data_layer.domain_record_fields.current_set import read_many
+
+        return read_many(self, selectors, engine="sqlserver")
+
+    def _page_rows(
+        self,
+        *,
         declaring_plugin_id: str,
         record_type_id: str,
         declaration_digest: str,
@@ -337,7 +391,7 @@ class SQLServerDomainRecordProjectionStore:
             ),
             parameters,
         )
-        return tuple(self._row(record) for record in records)
+        return tuple(records)
 
     def list_semantic_snapshot(self, *, limit: int) -> tuple[DomainRecordCurrentRow, ...]:
         """Read a deterministic bounded active corpus window for derived projections."""
@@ -462,8 +516,7 @@ class SQLServerDomainRecordProjectionStore:
                         parameters,
                     )
                 ) as identities:
-                    for item in identities:
-                        self._require_owned(item["record_id"])
+                    require_owned_ids(self, (item["record_id"] for item in identities))
             records = native_rows(
                 self._connection,
                 "SELECT requested.ordinal,COUNT(record_view.record_id) AS active_count FROM "
@@ -535,7 +588,7 @@ class SQLServerDomainRecordProjectionStore:
         with self._transactions.coherent_read():
             statement = (
                 (
-                    "SELECT storage_key,record_type_id,record_id,changed_event_sequence FROM "
+                    "SELECT storage_key,declaring_plugin_id,record_type_id,record_id,changed_event_sequence FROM "
                     "plugin_domain_record_current WHERE lifecycle_state='active'"
                 )
                 + predicate
@@ -563,15 +616,31 @@ class SQLServerDomainRecordProjectionStore:
                     if len(selected) == limit:
                         break
             result = []
-            for key in selected:
-                record = native_row(
-                    self._connection,
-                    "SELECT * FROM plugin_domain_record_current WHERE storage_key=%(key)s",
-                    {"key": key["storage_key"]},
+            for item in selected:
+                if item["storage_key"] != _key(
+                    item["declaring_plugin_id"], item["record_type_id"], item["record_id"]
+                ):
+                    raise DomainRecordProjectionConflict(
+                        "Domain record coordinate index is inconsistent."
+                    )
+            for offset in range(0, len(selected), 100):
+                wanted = tuple(
+                    (item["declaring_plugin_id"], item["record_type_id"], item["record_id"])
+                    for item in selected[offset : offset + 100]
                 )
-                if record is None:
+                current = (
+                    self.get_many(wanted)
+                    if self._principal_scope is not None
+                    else tuple(
+                        self.get(
+                            declaring_plugin_id=plugin, record_type_id=kind, record_id=identity
+                        )
+                        for plugin, kind, identity in wanted
+                    )
+                )
+                if any(row is None for row in current):
                     raise DomainRecordProjectionConflict("Domain record snapshot disappeared.")
-                result.append(self._row(record))
+                result.extend(current)
             return tuple(result)
 
 
@@ -757,16 +826,15 @@ class SQLServerDomainRecordFieldStore:
 
     def _fields(self, request, record_type_id):
         from .record_recovery import SchemaCatalog
-        from .record_schema import schema_plan
 
         self._transactions.require_readable(self._connection)
         if self._principal is None:
             raise RecordSchemaUnavailable("Native record access requires a private owner.")
         self._ownership.require_private_scope(self._principal)
-        if self._compiled is None or self._compiled.request != request:
-            self._compiled = schema_plan(request)
-        plan = self._compiled
         catalog = SchemaCatalog(self._connection, self._transactions)
+        if self._compiled is None or self._compiled.request != request:
+            self._compiled = catalog.plan(request)
+        plan = self._compiled
         prepared = catalog.preparation(plan)
         if prepared is None or prepared["completion_event_id"] is None:
             raise RecordSchemaUnavailable("Native record preparation is unsettled.")

@@ -106,6 +106,7 @@ from .outer_values import (
     _require_sequential_outer_execution_values,
     _sequential_outer_model_scope,
     _sequential_outer_model_scope_for_binding,
+    _SequentialAgentRoleEvidence,
 )
 
 __all__: tuple[str, ...] = ()
@@ -117,37 +118,6 @@ _UNAVAILABLE_REASON = "sequential agent Memory outer prebinding unavailable."
 
 class _AgentRunSequentialMemoryOuterPrebindingUnavailable(RuntimeError):
     """Raised when exact sequential outer-role evidence is unavailable."""
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _SequentialAgentRoleEvidence:
-    facet: AgentRunSequentialWorkerRuntimeFacet = field(repr=False, compare=False)
-    provider_snapshot: ActiveCapabilityProviderDescriptor
-    activation: ActivatedPluginManifestDigest = field(repr=False, compare=False)
-    activation_snapshot: ActivatedPluginManifestDigest
-    load_result: PluginRuntimeLoadResult = field(repr=False, compare=False)
-    load_result_snapshot: PluginRuntimeLoadResult
-    runtime_requirement: AgentRunSequentialRuntimeRequirementDescriptor = field(
-        repr=False,
-        compare=False,
-    )
-    runtime_requirement_snapshot: AgentRunSequentialRuntimeRequirementDescriptor
-    worker_recipe: AgentRunSequentialWorkerLaunchRecipe = field(
-        repr=False,
-        compare=False,
-    )
-    worker_recipe_snapshot: AgentRunSequentialWorkerLaunchRecipe = field(
-        repr=False,
-        compare=False,
-    )
-    contract_sidecar: ProviderContractSidecarResult = field(repr=False, compare=False)
-    contract_sidecar_snapshot: ProviderContractSidecarResult
-    handler_registration: AgentRunSequentialWorkerHandlerRegistration = field(
-        repr=False,
-        compare=False,
-    )
-    handler_registration_snapshot: AgentRunSequentialWorkerHandlerRegistration
-    plugin_version: str
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -200,7 +170,14 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
         self.__state = "live"
         self._deposit_response_construction_outer_source(_response_construction_handoff)
 
-    def _revalidate_currentness(self) -> None:
+    def _runtime_publications(self):
+        with self.__lock:
+            source = self.__live_evidence().source_preparation
+            if type(source) is not _PreparedMemoryOuterSource:
+                raise _unavailable()
+            return (source.publication,)
+
+    def _revalidate_currentness(self, *, runtime_observation=None) -> None:
         try:
             with self.__lock:
                 evidence = self.__live_evidence()
@@ -212,6 +189,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                     model_provider_id=evidence.model.provider_snapshot.provider_id,
                     model_id=evidence.model.model_id,
                     source_preparation=evidence.source_preparation,
+                    runtime_observation=runtime_observation,
                 )
                 _require_same_evidence(current=current, expected=evidence)
                 self.__revalidate_memory_pair_currentness(evidence.loading_result)
@@ -745,6 +723,7 @@ def _resolve_sequential_outer_evidence(
     model_provider_id: str,
     model_id: str,
     source_preparation: _PreparedMemoryOuterSource | None = None,
+    runtime_observation=None,
 ) -> _SequentialOuterEvidence:
     if type(mounted_runtime) is not MountedPluginRuntime:
         raise _unavailable()
@@ -785,6 +764,7 @@ def _resolve_sequential_outer_evidence(
             model_provider.provider_plugin_id,
         ),
         prepared=source_preparation,
+        runtime_observation=runtime_observation,
         source_plugin_ids=(
             AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
             MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import shutil
-import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4, uuid5
@@ -62,9 +62,6 @@ from tests.contract.authorization.ceremonies.test_ceremony_records import (
     approval_payload,
     operation_payload,
     uid,
-)
-from tests.integration.extensions.authorization.registration.test_registration_journal import (
-    _LostCommitConnection,
 )
 
 
@@ -122,7 +119,7 @@ class CeremonyJournalTests(unittest.TestCase):
         self.fail_participant = None
         self.store = self.make_store(self.database, self.transactions)
         clock = patch(
-            "branespace.data_layer.authorization_journal.ceremonies.time.time_ns",
+            "branespace.data_layer.authorization_journal.ceremony.commands.ceremonies.time.time_ns",
             return_value=EPOCH * 1_000_000,
         )
         self.clock = clock.start()
@@ -161,6 +158,72 @@ class CeremonyJournalTests(unittest.TestCase):
         with self.transactions.transaction() as scope:
             return self.store.consume(scope=scope, expected=expected)
 
+    def test_reservation_lookup_uses_exact_subject_index_as_unrelated_history_grows(self):
+        self.prepare()
+        operation_id = self.operation.payload["operation_id"]
+        expected = self.store._reservation(operation_id)
+
+        def work():
+            instructions = []
+            self.database.set_progress_handler(lambda: instructions.append(1) or 0, 1)
+            try:
+                self.assertEqual(self.store._reservation(operation_id), expected)
+            finally:
+                self.database.set_progress_handler(None, 0)
+            return len(instructions)
+
+        before = work()
+        with self.transactions.transaction():
+            for _ in range(1000):
+                self.events.append(
+                    event_type="test.unrelated.ceremony.fact",
+                    source=OPERATION_EVENT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload={"subject_id": str(uuid4())},
+                )
+        self.assertLessEqual(work(), before + 10)
+        plan = self.database.execute(
+            "EXPLAIN QUERY PLAN SELECT * FROM events WHERE oauth_ceremony_subject_id=? "
+            "ORDER BY sequence LIMIT 1",
+            (operation_id,),
+        ).fetchall()
+        self.assertTrue(any("oauth_ceremony_subject_idx" in row[3] for row in plan))
+
+    def test_reservation_lookup_distinguishes_absence_from_malformed_first_witness(self):
+        operation_id = self.operation.payload["operation_id"]
+        self.assertIsNone(self.store._reservation(operation_id))
+        with self.transactions.transaction():
+            self.events.append(
+                event_type="test.invalid.ceremony.reservation",
+                source=OPERATION_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload={"subject_id": operation_id},
+            )
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            self.store._reservation(operation_id)
+        self.assertIsNone(self.store._reservation(str(uuid4())))
+
+    def test_reservation_first_witness_requires_the_exact_envelope_and_identity(self):
+        from branespace.data_layer.authorization_journal.ceremony.commands.current import (
+            operation_reservation,
+        )
+
+        self.prepare()
+        operation_id = self.operation.payload["operation_id"]
+        event = self.store._reservation(operation_id)
+        for altered in (
+            replace(event, source="test.foreign.source"),
+            replace(event, actor_id="ai.branespace.core.connections"),
+            replace(event, event_type=APPROVAL_TRANSITIONED_EVENT),
+        ):
+            with (
+                self.subTest(envelope=altered.event_type, actor=altered.actor_id),
+                self.assertRaises(AuthorizationCeremonyUnavailable),
+            ):
+                operation_reservation(altered, operation_id)
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            operation_reservation(event, str(uuid4()))
+
     def count(self):
         return self.database.execute(
             "SELECT count(*) FROM events WHERE source = ?", (OPERATION_EVENT_SOURCE,)
@@ -172,23 +235,60 @@ class CeremonyJournalTests(unittest.TestCase):
                 scope=scope, expected_operation=operation, diagnostic_code=diagnostic
             )
 
-    def test_replay_reuse_ends_on_writes_and_never_caches_live_approval_expiry(self):
+    def assert_current_matches_history(self, history, current):
+        for field in (
+            "authorization_id",
+            "lifecycle",
+            "lease",
+            "binding",
+            "pointer",
+            "binding_revision",
+            "pointer_revision",
+            "disconnect_requested",
+        ):
+            self.assertEqual(getattr(history, field), getattr(current, field), field)
+        for field in (
+            "operations",
+            "approvals",
+            "effects",
+            "custody",
+            "callbacks",
+            "validations",
+            "quarantines",
+            "disconnects",
+        ):
+            for item in getattr(current, field):
+                self.assertIn(item, getattr(history, field), field)
+        self.assertEqual(
+            current.initial_operation_id, history.operations[0].record.payload["operation_id"]
+        )
+        self.assertEqual(
+            current.latest_operation_id, history.operations[-1].record.payload["operation_id"]
+        )
+        self.assertEqual(
+            current.maximum_generation,
+            max((item.record["generation"] for item in history.custody), default=0),
+        )
+
+    def test_current_reads_do_not_replay_history_or_cache_live_approval_expiry(self):
         self.prepare()
         with (
             self.transactions.transaction() as scope,
             self.store.coherent_reads(scope),
             patch.object(self.store, "_replay", wraps=self.store._replay) as replay,
         ):
-            before = self.store.get_authorization(uid(2))
-            self.assertEqual(self.store.get_authorization(uid(2)), before)
-            self.assertEqual(replay.call_count, 1)
+            before = self.store.get_current(uid(2))
+            self.assertEqual(self.store.get_current(uid(2)), before)
+            self.assertEqual(replay.call_count, 0)
             approved = self.store.decide(scope=scope, expected=self.approval, successor="approved")
-            self.assertEqual(self.store.get_authorization(uid(2)), approved)
-            self.assertEqual(replay.call_count, 2)
+            self.assertEqual(self.store.get_current(uid(2)), approved)
+            self.assertEqual(replay.call_count, 0)
+            self.assert_current_matches_history(self.store.get_authorization(uid(2)), approved)
+            self.assertEqual(replay.call_count, 1)
             self.clock.return_value = (EPOCH + 121_000) * 1_000_000
             with self.assertRaises(AuthorizationCeremonyConflict):
                 self.store.consume(scope=scope, expected=approved.approvals[0])
-        self.assertEqual(self.store.get_authorization(uid(2)), approved)
+        self.assert_current_matches_history(self.store.get_authorization(uid(2)), approved)
         with (
             closing(connect_existing_database(self.path)) as other,
             SQLiteUnitOfWork(other).transaction(),
@@ -202,22 +302,24 @@ class CeremonyJournalTests(unittest.TestCase):
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             self.store.get_authorization(uid(2))
 
-    def test_writer_reuses_committed_replay_but_rechecks_live_expiry(self):
+    def test_writer_uses_current_projection_and_rechecks_live_expiry(self):
         prepared = self.prepare()
         writer = SQLiteAuthorizationWriter(self.database)
         with patch.object(self.store, "_replay", wraps=self.store._replay) as replay:
             for _ in range(3):
                 with writer.transaction(self.store):
-                    self.assertEqual(self.store.get_authorization(uid(2)), prepared)
-            self.assertEqual(replay.call_count, 1)
+                    self.assertEqual(self.store.get_current(uid(2)), prepared)
+            self.assertEqual(replay.call_count, 0)
             with writer.transaction(self.store) as scope:
                 approved = self.store.decide(
                     scope=scope, expected=self.approval, successor="approved"
                 )
-            self.assertEqual(replay.call_count, 2)
+            self.assertEqual(replay.call_count, 0)
             with writer.transaction(self.store):
-                self.assertEqual(self.store.get_authorization(uid(2)), approved)
-            self.assertEqual(replay.call_count, 2)
+                self.assertEqual(self.store.get_current(uid(2)), approved)
+            self.assertEqual(replay.call_count, 0)
+            self.assert_current_matches_history(self.store.get_authorization(uid(2)), approved)
+            self.assertEqual(replay.call_count, 1)
             self.clock.return_value = (EPOCH + 121_000) * 1_000_000
             with (
                 self.assertRaises(AuthorizationCeremonyConflict),
@@ -225,11 +327,11 @@ class CeremonyJournalTests(unittest.TestCase):
             ):
                 self.store.consume(scope=scope, expected=approved.approvals[0])
 
-    def test_writer_invalidates_replay_on_other_connection_graph_changes(self):
+    def test_writer_current_reads_reject_other_connection_graph_changes(self):
         self.prepare()
         writer = SQLiteAuthorizationWriter(self.database)
         with writer.transaction(self.store):
-            self.store.get_authorization(uid(2))
+            self.store.get_current(uid(2))
         with closing(connect_existing_database(self.path)) as other:
             with (
                 self.assertRaises(AuthorizationCeremonyConflict),
@@ -239,22 +341,26 @@ class CeremonyJournalTests(unittest.TestCase):
             with SQLiteUnitOfWork(other).transaction():
                 other.execute("DELETE FROM relation_adjacency")
         with self.assertRaises(AuthorizationCeremonyUnavailable), writer.transaction(self.store):
+            self.store.get_current(uid(2))
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
             self.store.get_authorization(uid(2))
 
-    def test_writer_discards_a_replayed_uncommitted_transition_after_rollback(self):
+    def test_writer_discards_uncommitted_current_state_after_rollback(self):
         prepared = self.prepare()
         writer = SQLiteAuthorizationWriter(self.database)
         with writer.transaction(self.store):
-            self.store.get_authorization(uid(2))
+            self.assertEqual(self.store.get_current(uid(2)), prepared)
         with (
             self.assertRaisesRegex(RuntimeError, "fixture rollback"),
             writer.transaction(self.store) as scope,
         ):
             approved = self.store.decide(scope=scope, expected=self.approval, successor="approved")
-            self.assertEqual(self.store.get_authorization(uid(2)), approved)
+            self.assertEqual(self.store.get_current(uid(2)), approved)
+            self.assert_current_matches_history(self.store.get_authorization(uid(2)), approved)
             raise RuntimeError("fixture rollback")
         with writer.transaction(self.store):
-            self.assertEqual(self.store.get_authorization(uid(2)), prepared)
+            self.assertEqual(self.store.get_current(uid(2)), prepared)
+            self.assert_current_matches_history(self.store.get_authorization(uid(2)), prepared)
 
     def test_restart_retains_prepared_approved_consumed_and_exact_predecessor(self):
         prepared = self.prepare()
@@ -267,7 +373,7 @@ class CeremonyJournalTests(unittest.TestCase):
         self.assertEqual(self.count(), 4)
         with closing(connect_existing_database(self.path)) as reopened:
             store = self.make_store(reopened, SQLiteUnitOfWork(reopened))
-            self.assertEqual(store.get_authorization(uid(2)), approved)
+            self.assertEqual(store.get_current(uid(2)), approved)
         consumed = self.consume(approved.approvals[0])
         self.assertEqual(self.count(), 7)
         self.assertEqual(
@@ -499,7 +605,7 @@ class CeremonyJournalTests(unittest.TestCase):
         with self.transactions.transaction() as scope:
             self.assertEqual(self.store.rebuild(scope=scope, authorization_id=uid(2)), before)
         self.assertEqual(self.count(), 3)
-        self.assertEqual(self.store.get_authorization(uid(2)), before)
+        self.assert_current_matches_history(self.store.get_authorization(uid(2)), before)
 
     def test_unrelated_identity_is_not_overwritten_and_prepare_rolls_back(self):
         with self.transactions.transaction():
@@ -548,18 +654,24 @@ class CeremonyJournalTests(unittest.TestCase):
     def test_lost_commit_acknowledgement_retains_consumption_without_reentry(self):
         self.prepare()
         approved = self.decide().approvals[0]
-        with closing(
-            sqlite3.connect(self.path, isolation_level=None, factory=_LostCommitConnection)
-        ) as database:
-            database.row_factory = sqlite3.Row
-            database.execute("PRAGMA foreign_keys = ON")
+        with closing(connect_existing_database(self.path)) as database:
             transactions = SQLiteUnitOfWork(database)
             store = self.make_store(database, transactions)
             writer = SQLiteAuthorizationWriter(database)
             with writer.transaction(store):
                 self.assertEqual(store.get_authorization(uid(2)).approvals[0], approved)
-            database.lose_commit = True
+            transaction = transactions.transaction
+
+            @contextmanager
+            def lost_acknowledgement():
+                # Keep the real adapter's trustworthy write witness. Inject
+                # only the caller's lost acknowledgement after durable COMMIT.
+                with transaction() as scope:
+                    yield scope
+                raise TransactionCommitOutcomeUnknownError("synthetic commit acknowledgement lost")
+
             with (
+                patch.object(transactions, "transaction", lost_acknowledgement),
                 self.assertRaises(TransactionCommitOutcomeUnknownError),
                 writer.transaction(store) as scope,
             ):
@@ -581,3 +693,84 @@ class CeremonyJournalTests(unittest.TestCase):
         with self.assertRaises(AuthorizationCeremonyConflict):
             self.consume(approved)
         self.assertEqual(self.count(), 7)
+
+
+class CurrentCeremonyProjectionOwnerTests(unittest.TestCase):
+    """Atomic current projection prefixes never escape or survive rollback."""
+
+    @classmethod
+    def setUpClass(cls):
+        CeremonyJournalTests.setUpClass.__func__(cls)
+
+    def setUp(self):
+        self.f = CeremonyJournalTests()
+        self.f.root, self.f.base = self.root, self.base
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+
+    def test_nested_projection_write_failure_restores_private_reducer_and_saved_state(self):
+        prepared = self.f.prepare()
+        owner = self.f.store._projection
+        original = owner._write
+
+        def fail_head(statement, parameters):
+            if statement.startswith("UPDATE oauth_ceremony_heads"):
+                raise RuntimeError("synthetic projection failure")
+            return original(statement, parameters)
+
+        with self.f.transactions.transaction() as scope, self.f.store._mutation(scope):
+            self.assertEqual(self.f.store.get_current(uid(2)), prepared)
+            with (
+                patch.object(owner, "_write", side_effect=fail_head),
+                self.assertRaises(AuthorizationCeremonyUnavailable),
+            ):
+                self.f.store.decide(scope=scope, expected=self.f.approval, successor="approved")
+            self.assertEqual(self.f.store.get_current(uid(2)), prepared)
+            approved = self.f.store.decide(
+                scope=scope, expected=self.f.approval, successor="approved"
+            )
+        self.assertEqual(self.f.store.get_current(uid(2)), approved)
+        self.assertEqual(self.f.count(), 4)
+        self.assertEqual(owner._entries, {})
+
+    def test_incomplete_prefix_is_not_visible_through_another_owner(self):
+        self.f.prepare()
+        approved = self.f.decide()
+        approval = approved.approvals[0]
+        other = self.f.make_store(self.f.database, self.f.transactions)
+
+        with self.f.transactions.transaction() as scope:
+            try:
+                with self.f.store._mutation(scope):
+                    self.f.store._append(
+                        APPROVAL_TRANSITIONED_EVENT,
+                        approval_event(
+                            approval, approval.transition(expected=approval, successor="consumed")
+                        ),
+                    )
+                    with self.assertRaises(AuthorizationCeremonyUnavailable):
+                        other.get_current(uid(2))
+                    raise AuthorizationCeremonyConflict
+            except AuthorizationCeremonyConflict:
+                pass
+            self.assertEqual(self.f.store.get_current(uid(2)), approved)
+        self.assertEqual(self.f.count(), 4)
+
+    def test_changed_projection_predecessor_cannot_be_overwritten(self):
+        prepared = self.f.prepare()
+        with (
+            self.f.transactions.transaction() as scope,
+            self.assertRaises(AuthorizationCeremonyConflict),
+            self.f.store._mutation(scope),
+        ):
+            self.assertEqual(self.f.store.get_current(uid(2)), prepared)
+            self.f.database.execute("UPDATE oauth_ceremony_heads SET complete=0")
+            self.f.store._append(
+                APPROVAL_TRANSITIONED_EVENT,
+                approval_event(
+                    self.f.approval,
+                    self.f.approval.transition(expected=self.f.approval, successor="approved"),
+                ),
+            )
+        self.assertEqual(self.f.store.get_current(uid(2)), prepared)
+        self.assertEqual(self.f.count(), 3)

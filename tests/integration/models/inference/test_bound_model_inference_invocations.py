@@ -116,8 +116,11 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_missing_publication_is_unavailable_and_child_identity_stays_exact(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = _build_fixture(Path(directory))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+                ),
             )
             with patch.object(
                 bound_invocations,
@@ -130,10 +133,15 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             self.assertEqual(_model_event_types(fixture), ())
             arguments = dict(app_home=fixture.app_home, plugin_source_roots=(fixture.source_root,))
             previous = bound_invocations._inspect_current_inference_child(
-                **arguments, child=fixture.child
+                **arguments,
+                child=fixture.child,
+                _own_runtime=self.enterContext,
             )
             copied = bound_invocations._inspect_current_inference_child(
-                **arguments, child=replace(fixture.child), _previous=previous
+                **arguments,
+                child=replace(fixture.child),
+                _previous=previous,
+                _own_runtime=self.enterContext,
             )
             self.assertEqual(copied.state, "unavailable")
 
@@ -148,9 +156,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_fixture(Path(tmpdir))
-                runtime = bound_invocations.load_plugin_runtime_providers(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
+                runtime = _borrow_runtime(
+                    self,
+                    bound_invocations.load_plugin_runtime_providers(
+                        home=fixture.app_home,
+                        plugin_source_roots=(fixture.source_root,),
+                    ),
                 )
                 contextual_sidecar = replace(
                     fixture.child.provider_contract,
@@ -312,9 +323,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_runtime_identity_drift_is_denied_without_provider_egress(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
             drifted = replace(
                 runtime,
@@ -408,9 +422,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_runtime_drift_during_outer_checkpoint_is_caught_before_egress(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
             drifted_sidecar = replace(
                 fixture.child.provider_contract,
@@ -467,9 +484,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_provider_exception_is_outcome_unknown_with_closed_terminal_fact(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
 
             def raises(_request):
@@ -492,9 +512,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_escaped_provider_coroutine_is_closed_without_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
 
             async def escaped(_request):
@@ -524,9 +547,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_custom_awaitable_cleanup_hook_is_not_invoked(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
 
             class CustomAwaitable:
@@ -590,9 +616,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_malformed_provider_response_is_response_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
 
             def malformed(_request):
@@ -621,9 +650,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_mismatched_provider_trace_is_response_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
 
             def mismatched_trace(_request):
@@ -656,6 +688,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 app_home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
                 child=fixture.child,
+                _own_runtime=self.enterContext,
             )
             request = bound_invocations._host_authored_request(
                 child=fixture.child,
@@ -693,7 +726,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 "outcome_unknown",
                 0,
             ),
-            ("terminal_failed", RuntimeError("terminal failed"), "unavailable", 1),
+            ("terminal_failed", RuntimeError("terminal failed"), "outcome_unknown", 1),
             (
                 "terminal_unknown",
                 TransactionOutcomeUnknownError("terminal uncertain"),
@@ -756,9 +789,12 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
     def test_base_exception_from_provider_propagates_with_started_only_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = bound_invocations.load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
+            runtime = _borrow_runtime(
+                self,
+                bound_invocations.load_plugin_runtime_providers(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                ),
             )
             fatal = _FatalProbe("fatal provider control flow")
             entered = False
@@ -806,15 +842,16 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
 
 def _build_fixture(root: Path, *, grant: bool = True) -> _Fixture:
     fixture, call_log = _build_dependency_fixture(root)
-    dependency = _retention_dependency(fixture)
-    child = _PresealedModelInferenceChild(
-        caller_activation=dependency.caller_activation,
-        provider=dependency.provider,
-        provider_activation=dependency.provider_activation,
-        provider_contract=dependency.provider_contract,
-        authority_scope=dependency.authority_scope,
-        binding_context=dependency.binding_context,
-    )
+    with fixture.runtime:
+        dependency = _retention_dependency(fixture)
+        child = _PresealedModelInferenceChild(
+            caller_activation=dependency.caller_activation,
+            provider=dependency.provider,
+            provider_activation=dependency.provider_activation,
+            provider_contract=dependency.provider_contract,
+            authority_scope=dependency.authority_scope,
+            binding_context=dependency.binding_context,
+        )
     result = _Fixture(
         app_home=fixture.app_home,
         source_root=fixture.source_root,
@@ -840,16 +877,17 @@ def _grant(fixture: _Fixture) -> None:
 
 
 def _revoke(fixture: _Fixture) -> None:
-    revoke_model_inference_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
-        provider_id=MODEL_INFER_PROVIDER_ID,
-        model_id=RETENTION_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.source_root,),
-        actor_id="test-user",
-    )
+    with select_core_storage(fixture.app_home) as selected:
+        revoke_model_inference_authority(
+            storage_provider=selected.conversation_storage(),
+            home=fixture.app_home,
+            caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            provider_id=MODEL_INFER_PROVIDER_ID,
+            model_id=RETENTION_MODEL_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(fixture.source_root,),
+            actor_id="test-user",
+        )
 
 
 def _invoke(
@@ -941,3 +979,8 @@ def _runtime_with_model_contract_sidecars(runtime, *, sidecars):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _borrow_runtime(test, runtime):
+    test.enterContext(runtime)
+    return replace(runtime, _owned_storage=None)

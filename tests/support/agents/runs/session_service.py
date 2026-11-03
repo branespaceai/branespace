@@ -309,8 +309,9 @@ class _SuccessfulAgentRunCommand:
     invocation_reason = "completed"
     finalize_idempotency = True
 
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(self, *, app_home: Path, storage_provider=None) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
         self.invocation_count = 0
         self.calls: list[dict[str, object]] = []
         self.history_sources: list[object] = []
@@ -354,6 +355,7 @@ class _SuccessfulAgentRunCommand:
         self.calls.append(dict(kwargs))
         fixture = begin_canonical_agent_run(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             authority_scope=kwargs["authority_scope"],
             idempotency_key=kwargs["idempotency_key"],
             agent_provider_id=kwargs["agent_provider_id"],
@@ -644,3 +646,126 @@ class _OutcomeUnknownAgentRunCommand(_SuccessfulAgentRunCommand):
     result_state = "outcome_unknown"
     result_reason = "agent run idempotency outcome is unknown."
     finalize_idempotency = False
+
+
+def verify_native_session_title_page(test, provider, home):
+    """One real list/source path shared by selected adapter fixtures; no effects."""
+    from unittest.mock import Mock, patch
+
+    from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+        require_personal_scope,
+    )
+    from branespace.app.services.governance.identity.local import (
+        initialize_local_identity_in_session,
+    )
+
+    ensure_home(home)
+    with provider.session() as session, session.transaction() as scope:
+        initialize_local_identity_in_session(session, scope=scope)
+    preset = create_agent_run_composition_preset(
+        home=home,
+        storage_provider=provider,
+        display_name="Native title source",
+        agent_provider_id="ai.example.agent.default",
+        agent_provider_plugin_id="ai.example.agent",
+        model_provider_id="ai.example.model.default",
+        model_provider_plugin_id="ai.example.model",
+        model_id="example-model",
+        command_origin="local.cli",
+        actor_id="local.node.operator",
+    ).preset
+    service = AgentSessionService(
+        app_home=home,
+        storage_provider=provider,
+        plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+    )
+    test.addCleanup(service.close)
+    expected, submissions = {}, []
+    for index in range(4):
+        text = f"  Unicode  Łódź 東京 {index}  "
+        created = service.create_session(
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key=f"source-{index}",
+        )
+        submitted = service.submit_turn(
+            session_id=created.session.session_id,
+            preset_id=preset.preset_id,
+            preset_revision=preset.revision,
+            model_id=None,
+            text_blocks=(text,),
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key=f"submit-source-{index}",
+        )
+        submissions.append(submitted.turn)
+        expected[created.session.session_id] = " ".join(text.split())
+    with provider.session(readonly=True) as session:
+        ownership_type = type(session.ownership)
+        source_reader = type(session.conversations).read_first_submission_content.__globals__[
+            "read_first_submission_content"
+        ]
+    source_globals = source_reader.__globals__
+    ownership_globals = ownership_type._require_ownership_facts.__globals__
+    original_observe = ownership_globals["read_observed_record"]
+    ownership_reads = []
+
+    def observe(reader, *, read, **values):
+        def acquire():
+            ownership_reads.append(values["key"])
+            return read()
+
+        return original_observe(reader, read=acquire, **values)
+
+    acquired = Mock(wraps=source_globals["_sources"])
+    with (
+        patch.dict(source_globals, {"_sources": acquired}),
+        patch.dict(ownership_globals, {"read_observed_record": observe}),
+        patch.object(
+            ownership_type,
+            "_require_ownership_records",
+            wraps=ownership_type._require_ownership_records,
+        ) as validate,
+    ):
+        page = service.list_sessions(limit=100)
+    test.assertEqual(acquired.call_count, 1)
+    test.assertEqual(len(ownership_reads), 1)
+    test.assertEqual(validate.call_count, 2 * len(expected))
+    test.assertEqual({item.session_id: item.title for item in page}, expected)
+    test.assertEqual(
+        page, tuple(sorted(page, key=lambda item: (item.updated_at, item.session_id), reverse=True))
+    )
+    with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+        test.assertEqual(
+            session.conversations.read_first_submission_content(
+                require_personal_scope(session),
+                conversation_ids=tuple(expected),
+                max_bytes=1,
+            ),
+            (None,) * len(expected),
+        )
+    # Index candidates must not make a longer or non-string selector equal to
+    # the requested UUID. A second exact acceptance must still invalidate it.
+    first = submissions[0]
+    with provider.session() as session, session.transaction():
+        for suffix in (" 東京" * 2000, None):
+            session.events.append(
+                event_type="kernel.conversation.turn.accepted",
+                actor_id="local.node.operator",
+                source="test.title.selector",
+                payload={
+                    "conversation_id": first.session_id + suffix if suffix else 7,
+                    "turn_id": first.turn_id + suffix if suffix else 7,
+                },
+            )
+    test.assertEqual({item.session_id: item.title for item in service.list_sessions()}, expected)
+    with provider.session() as session, session.transaction():
+        session.events.append(
+            event_type="kernel.conversation.turn.accepted",
+            actor_id="local.node.operator",
+            source="test.title.selector",
+            payload={"conversation_id": first.session_id, "turn_id": first.turn_id},
+        )
+    expected[first.session_id] = "Agent session"
+    test.assertEqual({item.session_id: item.title for item in service.list_sessions()}, expected)
+    service.close()

@@ -19,6 +19,7 @@ from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.data_layer.oracle.tools.authorization_graph import read_registration_graph
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
@@ -51,12 +52,21 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     REGISTRATION_PUBLISHED_EVENT,
     REGISTRATION_RETIRED_EVENT,
     publication_event,
+    registration_head,
+    registration_publication,
     replay_registration_event,
     retirement_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     identity,
     parse_protocol_json,
+)
+
+# This exact expression already has the baseline's unique index. Oracle gives
+# it a hidden virtual column; an equivalent named column would fail ORA-54015.
+REGISTRATION_ID_EXPRESSION = (
+    "CASE WHEN event_type='kernel.connection_authorization.oauth.client_registration.published' "
+    "THEN JSON_VALUE(payload_json, '$.registration_id.stringOnly()' RETURNING VARCHAR2(36)) END"
 )
 
 
@@ -88,8 +98,18 @@ class OracleAuthorizationRegistrationStore:
             event = self._publication(registration_id)
             if event is None:
                 return None
-            _, records, _ = self._checked_slot(event.payload["slot_digest"])
-            return records[registration_id][0]
+            _, registration = registration_publication(event.payload)
+            self._require_actor(registration, event.actor_id)
+            graph = read_registration_graph(
+                self, {registration_id: (registration, event)}, "registration_id"
+            )
+            self._require_graph(registration, event, graph=graph)
+            return registration
+
+    def audit(self, slot_digest):
+        """Explicit complete historical and projection audit, never a current-read prerequisite."""
+        with self._snapshot():
+            return self._audit_slot(slot_digest)[0]
 
     def publish(self, *, scope, expected, registration, actor_id):
         """Idempotency returns historical metadata; it never makes a retired record current."""
@@ -152,6 +172,122 @@ class OracleAuthorizationRegistrationStore:
             return slot
 
     def _checked_slot(self, slot_digest):
+        observations = getattr(self._transactions, "observations", None)
+        if (
+            observations is not None
+            and self._transactions._connection is self._connection
+            and type(self) is OracleAuthorizationRegistrationStore
+            and not any(
+                name in vars(self)
+                for name in (
+                    "_lineage",
+                    "_require_graph",
+                    "_publication",
+                    "_head",
+                    "_read_checked_slot",
+                    "_require_pointer",
+                    "_source_at_publication",
+                )
+            )
+            and all(
+                type(participant) is expected_type
+                and vars(participant)
+                == {"_connection": self._connection, "_transactions": self._transactions}
+                for participant, expected_type in (
+                    (self._branes, OracleBraneStore),
+                    (self._relations, OracleRelationStore),
+                    (self._events, OracleEventStore),
+                )
+            )
+        ):
+            return observations.read(
+                (OracleAuthorizationRegistrationStore, slot_digest),
+                lambda: self._read_checked_slot(slot_digest),
+            )
+        return self._read_checked_slot(slot_digest)
+
+    def _read_checked_slot(self, slot_digest):
+        heads = self._head(slot_digest)
+        last = heads[0] if heads else None
+        records = {}
+        if last is None:
+            slot = ExternalRegistrationSlot(slot_digest)
+        else:
+            if last.source != REGISTRATION_EVENT_SOURCE:
+                raise RegistrationPersistenceUnavailable
+            previous = heads[1] if len(heads) > 1 else None
+            slot, registration = registration_head(
+                last.event_type,
+                last.payload,
+                None if previous is None else (previous.event_type, previous.payload),
+            )
+            predecessor = ExternalRegistrationSlot(slot_digest)
+            if previous is not None:
+                if previous.source != REGISTRATION_EVENT_SOURCE:
+                    raise RegistrationPersistenceUnavailable
+                before_previous = heads[2] if len(heads) > 2 else None
+                predecessor, previous_record = registration_head(
+                    previous.event_type,
+                    previous.payload,
+                    None
+                    if before_previous is None
+                    else (before_previous.event_type, before_previous.payload),
+                )
+                if previous_record is not None:
+                    self._require_actor(previous_record, previous.actor_id)
+                else:
+                    if previous.actor_id != "local.node.operator" or before_previous is None:
+                        raise RegistrationPersistenceUnavailable
+                    if before_previous.source != REGISTRATION_EVENT_SOURCE:
+                        raise RegistrationPersistenceUnavailable
+                    self._require_actor(
+                        registration_publication(before_previous.payload)[1],
+                        before_previous.actor_id,
+                    )
+            try:
+                observed = replay_registration_event(predecessor, last.event_type, last.payload)
+            except ExternalRegistrationConflict:
+                raise RegistrationPersistenceUnavailable from None
+            if observed != (slot, registration):
+                raise RegistrationPersistenceUnavailable
+            publication = last if registration is not None else previous
+            if registration is None:
+                if last.actor_id != "local.node.operator" or publication is None:
+                    raise RegistrationPersistenceUnavailable
+                _, registration = registration_publication(publication.payload)
+            if publication.source != REGISTRATION_EVENT_SOURCE:
+                raise RegistrationPersistenceUnavailable
+            self._require_actor(registration, publication.actor_id)
+            registration_id = registration.payload["registration_id"]
+            if self._publication(registration_id) != publication:
+                raise RegistrationPersistenceUnavailable
+            records[registration_id] = (registration, publication)
+        row = native_row(
+            self._connection,
+            "SELECT slot_digest, revision, registration_id, record_digest, last_event_id "
+            "FROM external_authorization_registration_slots WHERE slot_digest = :1",
+            (slot_digest,),
+        )
+        if (last is None and row is not None) or (
+            last is not None
+            and (row is None or tuple(row.values()) != self._pointer(slot, last.id))
+        ):
+            raise RegistrationPersistenceUnavailable
+        graph = read_registration_graph(self, records, "registration_id") if records else None
+        for registration, event in records.values():
+            self._require_graph(registration, event, graph=graph)
+        return slot, records, last
+
+    def _head(self, slot_digest):
+        rows = native_rows(
+            self._connection,
+            "SELECT * FROM events WHERE oauth_slot_digest = :1 "
+            "AND event_type IN (:2, :3) ORDER BY sequence DESC FETCH FIRST 3 ROWS ONLY",
+            (slot_digest, *REGISTRATION_EVENTS),
+        )
+        return tuple(_event(row) for row in rows)
+
+    def _audit_slot(self, slot_digest):
         slot, records, last = self._lineage(slot_digest)
         row = native_row(
             self._connection,
@@ -164,8 +300,9 @@ class OracleAuthorizationRegistrationStore:
                 raise RegistrationPersistenceUnavailable
         elif row is None or tuple(row.values()) != self._pointer(slot, last.id):
             raise RegistrationPersistenceUnavailable
+        graph = read_registration_graph(self, records, "registration_id") if records else None
         for registration, event in records.values():
-            self._require_graph(registration, event)
+            self._require_graph(registration, event, graph=graph)
         return (slot, records, last)
 
     def _lineage(self, slot_digest):
@@ -173,8 +310,10 @@ class OracleAuthorizationRegistrationStore:
         records, last = ({}, None)
         rows = iter_rows(
             self._connection,
-            "SELECT * FROM events WHERE event_type IN (:1, :2) AND (JSON_VALUE(payload_json, "
-            "'$.slot_digest.stringOnly()' RETURNING VARCHAR2(4000))) = :3 ORDER BY sequence",
+            (
+                "SELECT * FROM events WHERE event_type IN (:1, :2) "
+                "AND oauth_slot_digest = :3 ORDER BY sequence"
+            ),
             (*REGISTRATION_EVENTS, slot_digest),
         )
         with closing(rows):
@@ -202,17 +341,19 @@ class OracleAuthorizationRegistrationStore:
     def _publication(self, registration_id):
         rows = native_rows(
             self._connection,
-            "SELECT * FROM events WHERE event_type = :1 AND (JSON_VALUE(payload_json, "
-            "'$.registration_id.stringOnly()' RETURNING VARCHAR2(4000))) = :2 ORDER BY sequence FETCH FIRST"
-            " 2 ROWS ONLY",
-            (REGISTRATION_PUBLISHED_EVENT, registration_id),
+            "SELECT * FROM events WHERE (" + REGISTRATION_ID_EXPRESSION + ") = :1 "
+            "ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
+            (registration_id,),
         )
         if len(rows) > 1:
             raise RegistrationPersistenceUnavailable
         if not rows:
             return None
         event = _event(rows[0])
-        if event.source != REGISTRATION_EVENT_SOURCE:
+        if (event.event_type, event.source) != (
+            REGISTRATION_PUBLISHED_EVENT,
+            REGISTRATION_EVENT_SOURCE,
+        ):
             raise RegistrationPersistenceUnavailable
         return event
 
@@ -263,9 +404,10 @@ class OracleAuthorizationRegistrationStore:
         )
         self._require_graph(registration, event)
 
-    def _require_graph(self, registration, event):
+    def _require_graph(self, registration, event, *, graph=None):
+        branes, relations = (self._branes, self._relations) if graph is None else (graph, graph)
         identity = registration.payload["registration_id"]
-        brane = self._branes.get_brane(identity)
+        brane = branes.get_brane(identity)
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
             event.id,
@@ -274,17 +416,17 @@ class OracleAuthorizationRegistrationStore:
         relation_id, participants = self._relation(registration)
         related = tuple(
             item
-            for item in self._relations.list_relations_for_brane(identity)
+            for item in relations.list_relations_for_brane(identity)
             if item.relation_type == OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION
         )
         if participants is None:
             if related:
                 raise RegistrationPersistenceUnavailable
             return
-        source = self._branes.get_brane(participants[1].target_id)
+        source = branes.get_brane(participants[1].target_id)
         if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
             raise RegistrationPersistenceUnavailable
-        relation = self._relations.get_relation(relation_id)
+        relation = relations.get_relation(relation_id)
         if (
             relation is None
             or related != (relation,)

@@ -9,6 +9,9 @@ Accepted
 Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
 see the dated amendment below and coordinated ADR-071/095 ownership.
 
+Clarified 2026-11-02 with ADR-095: native measurement owns fresh disclosure and
+result checks; an internal prepared request is data, not dispatch authority.
+
 Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
 presentation and correlation. Existing role ownership, approvals, grants, limits,
 byte custody and historical packages retain their meanings.
@@ -412,6 +415,13 @@ structured output and media. A remote counter is content disclosure under model
 authority, never a metadata-catalog read. Measured, estimated and unsupported
 accounting remain distinct. Core owns generic validation, not model tables,
 tokenizers, provider wire formats or summarization policy.
+
+The native measurement owner checks authority immediately before its provider
+callback and before accepting its result. Compaction orchestration consumes that
+protected callback without repeating model admission around it. Retained exact
+measurement facts may be reused locally; source access and final model dispatch
+retain their own fresh checks. Internal preparation return validates identity,
+payload and budget without claiming that a later disclosure is authorized.
 
 The selected compaction module supplies explicit fallback policy: a user-editable
 32,000-token initial default and exact provider/connection/model overrides. These

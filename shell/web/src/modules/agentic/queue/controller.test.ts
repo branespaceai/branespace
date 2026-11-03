@@ -5,7 +5,7 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { PendingInputOperations, PendingInputSnapshot } from "../../../contracts/agents/pendingInputs";
 
 let queue: PromptQueueController | undefined;
-afterEach(() => { queue?.dispose(); queue = undefined; document.body.replaceChildren(); });
+afterEach(() => { queue?.dispose(); queue = undefined; document.body.replaceChildren(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const item = { inputId: "input-1", revision: 1, mode: "queue" as const, state: "pending" as const,
   text: "Follow up", turnId: null, reason: null };
 function setup(snapshot: PendingInputSnapshot) {
@@ -86,17 +86,19 @@ describe("Core-owned prompt queue", () => {
     expect(ops.control).not.toHaveBeenCalled(); queue!.pause.click(); await tick();
     expect(ops.control).toHaveBeenCalledWith(expect.objectContaining({ revision: 3, paused: false }));
   });
-  it("explains a routing failure and offers a visible recovery button without implying permission review", async () => {
+  it("guides review of a held routed request without assuming which startup check failed", async () => {
     const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
       items: [{ ...item, state: "held", reason: "routing_failed" }] });
     await tick();
     const recovery = button(queue!.panel, "Review held prompt");
     expect(recovery).toBeDefined();
-    expect(recovery.textContent).toContain("Could not route");
+    expect(recovery.textContent).toContain("Could not start");
     expect(recovery.textContent).toContain("Review");
     const dialog = await details();
-    expect(dialog.textContent).toContain("Routing failed before a chat response could start");
-    expect(dialog.textContent).not.toContain("needs review");
+    expect(dialog.textContent).toContain("The routed request stopped before a chat response could start");
+    expect(dialog.textContent).toContain("router configuration and the destination profiles’ availability and permissions in Settings → Profiles");
+    expect(dialog.textContent).not.toContain("This is a routing failure");
+    expect(dialog.textContent).toContain("This saved prompt will not run again automatically");
     expect(button(dialog, "Copy to composer")).toBeDefined();
     expect(ops.enqueue).not.toHaveBeenCalled();
     expect(ops.control).not.toHaveBeenCalled();
@@ -133,18 +135,50 @@ describe("Core-owned prompt queue", () => {
     expect(queue!.panel.dataset.paused).toBe("true");
     expect(queue!.pause.textContent).toBe("Resume queue");
   });
-  it("retains the newest read when concurrent reads complete out of order", async () => {
+  it("shares an in-flight queue read between simultaneous callers", async () => {
     const initial = { revision: 0, paused: false, steeringTurnId: null, items: [item] };
     const { ops } = setup(initial);
     await tick();
-    let resolve!: (snapshot: PendingInputSnapshot) => void;
-    vi.mocked(ops.read).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
-    const older = queue!.refresh();
-    vi.mocked(ops.read).mockResolvedValueOnce({ ...initial, items: [] });
-    await queue!.refresh();
-    resolve(initial); await older;
+    const pending = deferred<PendingInputSnapshot>();
+    vi.mocked(ops.read).mockReturnValueOnce(pending.promise);
+    const one = queue!.refresh();
+    const two = queue!.refresh();
+    expect(ops.read).toHaveBeenCalledTimes(2); // initial and one shared refresh
+    pending.resolve({ ...initial, items: [] });
+    await Promise.all([one, two]);
     expect(queue!.panel.hidden).toBe(true);
     expect(queue!.list.children).toHaveLength(0);
+  });
+
+  it("pauses inactive polling and refreshes immediately on activation", async () => {
+    vi.useFakeTimers();
+    const { ops } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [item] });
+    await queue!.refresh();
+    queue!.setActive(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await queue!.refresh();
+    expect(ops.read).toHaveBeenCalledOnce();
+    queue!.setActive(true); await queue!.refresh();
+    expect(ops.read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(ops.read).toHaveBeenCalledTimes(3);
+  });
+
+  it("backs off an empty queue and resumes promptly when the browser becomes visible", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const { ops } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [] });
+    await queue!.refresh();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(ops.read).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(true); document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ops.read).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(false); document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await queue!.refresh(); expect(ops.read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(ops.read).toHaveBeenCalledTimes(3);
   });
   it("keeps a rejected command visible while readback refreshes successfully", async () => {
     const { ops, elements } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [] });
@@ -268,3 +302,10 @@ describe("Core-owned prompt queue", () => {
     expect(button(dialog, "Pause queue")).toBeUndefined();
   });
 });
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, failed) => { resolve = done; reject = failed; });
+  return { promise, resolve, reject };
+}

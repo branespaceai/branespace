@@ -222,7 +222,7 @@ class RetainedRemoteResultLifetimeTests(TestCase):
             host_generation_id=host,
             presenters=registry,
             presenter_session_id=session.presenter_session_id,
-            require_current=self.h.bound.require_current,
+            require_current=lambda scope, *, phase: self.h.bound.require_current(phase),
             source_binding_digest="sha256:" + "a" * 64,
             computer_label="Synthetic computer",
             destination_model={
@@ -232,7 +232,7 @@ class RetainedRemoteResultLifetimeTests(TestCase):
                 "authority_scope_schema_id": self.h.scope.schema_id,
                 "authority_scope_digest": self.h.scope.digest,
             },
-            storage=self.h.storage,
+            storage=self.h.run_storage,
             expected_history=self.h.history,
         )
         self.addCleanup(owner.close)

@@ -39,6 +39,8 @@ class ExternalAuthorizationEffectStore(Protocol):
 
     def require_current(self, *, scope: TransactionScope, expected: object) -> None: ...
 
+    def inspect_current(self, *, expected: object) -> tuple[object, object, object]: ...
+
     def trace(self, *, scope: TransactionScope, expected: object, trace: object) -> object: ...
 
 
@@ -116,6 +118,33 @@ class ExternalAuthorizationCeremonyStore(Protocol):
 
     def get_authorization(self, authorization_id: str) -> object | None: ...
 
+    def get_current_source_inputs(
+        self,
+        *,
+        connection_id: str,
+        registration_id: str,
+        selection_id: str,
+        source_id: str | None = None,
+    ) -> object:
+        """Read exact current source/registration evidence in one coherent snapshot.
+
+        This observes facts, never grants authority. Every call reads anew; it
+        cannot expand the dependency set of an already closed refresh phase.
+        """
+        ...
+
+    def get_current(self, authorization_id: str) -> object | None:
+        """Observe a current head and bounded dependencies, never complete history."""
+        ...
+
+    def get_current_operation(self, operation_id: str) -> object | None:
+        """Observe the current head plus one exact operation, without admitting it."""
+        ...
+
+    def get_current_for_connection(
+        self, connection_id: str, authorization_profile_id: str
+    ) -> object | None: ...
+
     def get_operation(self, operation_id: str) -> object | None: ...
 
     def get_for_connection(
@@ -129,6 +158,14 @@ class ExternalAuthorizationCeremonyStore(Protocol):
     ) -> str | None: ...
 
     def find_pending_callback(self, state_digest: str) -> object: ...
+
+    def observe_current_facts(self, facts: object) -> AbstractContextManager[object]:
+        """Use coherent facts; a writer may yield its private equality-evidence builder."""
+        ...
+
+    def observe_source_facts(self, facts: object) -> AbstractContextManager[None]:
+        """Reuse exact source facts only within their owning storage observation."""
+        ...
 
     def coherent_reads(self, scope: TransactionScope) -> AbstractContextManager[None]: ...
 

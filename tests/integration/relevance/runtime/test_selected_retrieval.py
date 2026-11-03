@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -99,20 +100,47 @@ class SelectedRetrievalContract:
             json={"focus_session_id": self.focus, "max_results": 8},
         )
 
-    def test_query_reuses_maintenance_session_without_retaining_authorization(self):
+    def test_query_uses_fresh_sessions_reuses_transport_and_releases_leases_before_dispatch(self):
+        from branespace.app.services.governance.capabilities.invocations import membrane
         from branespace.app.services.relevance.runtime import query_binding
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
         self.prepare_index()
         self.authorize_query()
-        observed = {}
+        observed, transports, owners, dispatches = {}, [], set(), []
         original = query_binding.require_relevance_host_projection_maintenance_authorization
+        lease = ConnectionOwner.lease
+        pre_handler = membrane._pre_handler_revalidation_result
+
+        @contextmanager
+        def borrow(owner, *args, **kwargs):
+            owners.add(owner)
+            with lease(owner, *args, **kwargs) as selected:
+                yield selected
+
+        def before_handler(**kwargs):
+            result = pre_handler(**kwargs)
+            if result is None:
+                self.assertTrue(owners)
+                self.assertTrue(all(owner.state().active == 0 for owner in owners))
+                dispatches.append(kwargs["request_envelope"].capability_name)
+            return result
 
         def validate(**kwargs):
-            observed.setdefault(threading.get_ident(), []).append(kwargs["storage"].source.session)
+            session = kwargs["storage"].source.session
+            observed.setdefault(threading.get_ident(), []).append(session)
+            transports.append(session._connection.native_for_validation())
             return original(**kwargs)
 
-        with patch.object(
-            query_binding, "require_relevance_host_projection_maintenance_authorization", validate
+        with (
+            patch.object(
+                query_binding,
+                "require_relevance_host_projection_maintenance_authorization",
+                validate,
+            ),
+            patch.object(ConnectionOwner, "lease", borrow),
+            patch.object(membrane, "_pre_handler_revalidation_result", before_handler),
         ):
             response = self.query()
         self.assertEqual(response.status_code, 200, response.text)
@@ -120,7 +148,14 @@ class SelectedRetrievalContract:
         # Keep references so closed session objects cannot recycle their identity.
         worker_checks = max(observed.values(), key=len)
         self.assertGreater(len(worker_checks), 2)
-        self.assertEqual(len({id(session) for session in worker_checks}), 1)
+        self.assertGreater(len({id(session) for session in worker_checks}), 1)
+        sessions = {id(session): session for group in observed.values() for session in group}
+        self.assertLess(len({id(connection) for connection in transports}), len(sessions))
+        self.assertIn("relevance.query", dispatches)
+        self.assertTrue(all(owner.state().active == 0 for owner in owners))
+        for session in sessions.values():
+            with self.assertRaises(TransactionScopeError):
+                session._connection.execute("SELECT 1")
         # A later query gets its own worker scope rather than a retained session.
         later = self.query()
         self.assertEqual(later.status_code, 200, later.text)
@@ -452,6 +487,66 @@ class SelectedRetrievalContract:
         reads.assert_not_called()
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
+    def test_composed_read_rejects_unconfirmed_cleanup_and_owner_substitution(self):
+        from types import SimpleNamespace
+
+        from branespace.app.services.relevance.persistence.operations import query_storage_read
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        self.prepare()
+        query_owner = self.composition.query_service
+        projection_owner = query_owner._projection_storage
+        provider = query_owner._storage_provider
+        original = type(provider).phase_session
+        released = []
+
+        @contextmanager
+        def unconfirmed(selected, **kwargs):
+            with original(selected, **kwargs) as phase:
+                yield phase
+            phase._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+            released.append(phase)
+
+        for name, read, owner, field in (
+            ("route", lambda: query_storage_read(query_owner), query_owner, "_storage_provider"),
+            ("projection", projection_owner.read, projection_owner, "_provider"),
+        ):
+            with self.subTest(owner=name):
+                with (patch.object(type(provider), "phase_session", unconfirmed),
+                      self.assertRaises(CoreStorageUnavailable), read()):
+                    pass
+                before = getattr(owner, field)
+                try:
+                    with self.assertRaises(CoreStorageUnavailable), read():
+                        setattr(owner, field, object())
+                finally:
+                    setattr(owner, field, before)
+                # Neither failure silently changes the retained provider.
+                with read() as current:
+                    self.assertEqual(current.source.history, query_owner._storage_history)
+        self.assertEqual(len(released), 2)
+
+    def test_supplied_projection_open_override_keeps_its_original_query_boundary(self):
+        self.prepare_index()
+        self.authorize_query()
+        resolver = self.composition.query_service._resolve_host_local_execution_binding.__self__
+        owner = resolver._storage
+        original = owner.open
+        reads = []
+
+        @contextmanager
+        def supplied_open(*, readonly=False):
+            reads.append(readonly)
+            with original(readonly=readonly) as storage:
+                yield storage
+
+        with patch.object(owner, "open", supplied_open):
+            response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(self.target, response.text)
+        self.assertTrue(reads)
+        self.assertTrue(all(reads))
+
 
 class SQLiteSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase):
     setUp = reindex.SQLiteSelectedReindexTests.setUp
@@ -723,11 +818,11 @@ class OracleNativeSelectedRetrievalTests(unittest.TestCase):
             )
             parent = session.relevance_projections.get_promoted_for_route(route)
             self.assertEqual(
-                parent.ranking_descriptor.index_kind_id, "oracle.ivf.float32.cosine.v1"
+                parent.ranking_descriptor.index_kind_id, "oracle.hnsw.float32.cosine.v1"
             )
             self.assertEqual(
                 parent.ranking_descriptor.algorithm_id,
-                "relevance.local_vector.hybrid_native_ivf.v1",
+                "relevance.local_vector.hybrid_native_hnsw.v1",
             )
             self.assertEqual(session.message_vectors.count(job_id=parent.job_id), 2)
             store_type = type(session.message_vectors)

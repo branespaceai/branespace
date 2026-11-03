@@ -49,13 +49,13 @@ def _client_secret(attempt, approval):
         connection = store.require_current_connection(attempt._operation)
         return SecretRef.parse(connection.secret_refs[requirement])
 
-    ref = attempt._writer(selected)
+    ref = attempt._reader(selected)
     value = default_secret_vault_registry().read_secret(ref)
     attempt._check_current()
     return value.reveal()
 
 
-def _candidate_entry(attempt):
+def _candidate_entry(attempt, *, inspect):
     def current(store, effects, admission, scope, resolve):
         snapshot, _, _ = attempt._current(store)
         entries = tuple(
@@ -68,7 +68,7 @@ def _candidate_entry(attempt):
             raise OAuthTokenAttemptUnavailable
         return entries[0]
 
-    return attempt._writer(current, live=False)
+    return inspect(current, live=False)
 
 
 def _candidate_material(attempt, observation, issued_at_epoch_ms):
@@ -120,7 +120,13 @@ def _settle_failure(attempt, *, material, diagnostic_code, protocol_error_code=N
             require_evidence=proof,
         )
 
-    result = attempt._writer(record_failure, live=False)
+    # A known rejection still requires current parents, just as the journal's
+    # settlement rule does. Uncertain outcomes only preserve local custody and
+    # must remain recordable after permission or runtime retirement.
+    result = attempt._writer(
+        record_failure,
+        live=diagnostic_code not in ("exchange_outcome_unknown", "refresh_outcome_unknown"),
+    )
     attempt._closed = True
     return result
 
@@ -202,7 +208,7 @@ def exchange_authorization_code(attempt, validated):
         )
         custody = OAuthTokenCustody(
             request=request,
-            require_current=attempt._check_current,
+            require_current=lambda: attempt._require_custody_active(route),
             mark_dispatch=mark,
             load_parameters=parameters,
             post_once=transport.post_once,
@@ -228,7 +234,7 @@ def exchange_authorization_code(attempt, validated):
                 protocol_error_code=observation["diagnostic_code"],
             )
         material = _candidate_material(attempt, observation, custody.dispatched_at_epoch_ms)
-        entry = _candidate_entry(attempt)
+        entry = _candidate_entry(attempt, inspect=attempt._reader)
         evidence = vault.write_candidate(
             connection_id=attempt._operation.payload["connection_id"],
             material=material,
@@ -284,11 +290,11 @@ def exchange_authorization_code(attempt, validated):
                             material = _candidate_material(
                                 attempt, observed, custody.dispatched_at_epoch_ms
                             )
-                entry = _candidate_entry(attempt)
+                entry = _candidate_entry(attempt, inspect=attempt._reader)
                 if material is not None and entry.state.status == "reserved":
 
                     def held():
-                        if _candidate_entry(attempt) != entry:
+                        if _candidate_entry(attempt, inspect=attempt._reader) != entry:
                             raise OAuthTokenAttemptUnavailable
 
                     try:

@@ -1,7 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
 import type { WebShellPresenterSessionMetadata } from "../../../contracts/governance/authority/shellAuthority";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
-import { createUpdateSetupOperations, parseUpdateSetup } from "./updateSetupClient";
+import { UpdatePermissionAuthorizationError } from "../../../contracts/plugins/updateSetup";
+import { ApiClientError } from "../../transport/apiClient";
+import { createUpdateSetupOperations, parseUpdatePermissionReview, parseUpdateSetup } from "./updateSetupClient";
 
 const authority = { presenterSessionId: "presenter", authorityScope: "home-one", shellOrigin: "http://127.0.0.1:5173" } as WebShellPresenterSessionMetadata;
 function snapshot(state = "settings_review") {
@@ -62,5 +64,76 @@ describe("read-only update setup", () => {
     expect(() => parseUpdateSetup({ ...snapshot(), checked_owner_count: 0 })).toThrow();
     const row = snapshot().items[0]!;
     expect(() => parseUpdateSetup({ ...snapshot(), items: [{ ...row, unexpected: "hidden" }] })).toThrow();
+  });
+});
+
+function permissionReview() {
+  return { review_id: "review", expires_in_seconds: 60, entries: [{ owner_key: "basic_profile:basic", owner_kind: "basic_profile", display_name: "Basic", state: "eligible", reason_code: null,
+    target: { ...snapshot().items[0]!.target, kind: "basic_profile", plugin_id: null, profile_id: "basic", profile_revision: "r1", family: "agent.run.composition_preset.model_only.v1" },
+    requirements: [{ key: "model", label: "Use exact model with conversation context", capability_name: "model.inference", caller_plugin_id: "caller", recipient: "Provider · model", data_egress_class: "external", risk_class: "high", effect_class: null, disclosures: ["Context goes to the selected model."], authority_scope_digest: "digest", grant_status: "missing" }] }] };
+}
+describe("combined permission review transport", () => {
+  test("all-setup review sends the backend's empty list for an absent plugin filter", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(permissionReview());
+    await createUpdateSetupOperations({ post } as unknown as TrustedRouteClient, () => authority).permissions!.review({});
+    expect(post).toHaveBeenCalledWith("/api/v1/update-setup/permissions/review", expect.objectContaining({ body: {
+      updated_plugin_ids: [], computer_allowance: null, delegation_lifetime_seconds: null, focus_session_id: null, focus_turn_id: null,
+    } }));
+  });
+  test("review reads owner facts with exact context, then sends only the approved handle and owner", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValueOnce(permissionReview())
+      .mockResolvedValueOnce({ owner_key: "basic_profile:basic", state: "authorized" });
+    const operations = createUpdateSetupOperations({ post } as unknown as TrustedRouteClient, () => authority).permissions!;
+    await operations.review({ updatedPluginIds: ["updated"], computerAllowance: 16, delegationLifetimeSeconds: 1800, focus: { sessionId: "session" } });
+    expect(post).toHaveBeenNthCalledWith(1, "/api/v1/update-setup/permissions/review", expect.objectContaining({
+      body: { updated_plugin_ids: ["updated"], computer_allowance: 16, delegation_lifetime_seconds: 1800, focus_session_id: "session", focus_turn_id: null },
+      headers: { "Branespace-Presenter-Session-Id": "presenter" },
+    }));
+    expect(post).toHaveBeenCalledTimes(1);
+    await expect(operations.authorize({ reviewId: "review", ownerKey: "basic_profile:basic", idempotencyKey: "request" })).resolves.toEqual({ ownerKey: "basic_profile:basic", state: "authorized" });
+    expect(post).toHaveBeenNthCalledWith(2, "/api/v1/update-setup/permissions/authorize", expect.objectContaining({ body: { review_id: "review", owner_key: "basic_profile:basic", idempotency_key: "request" } }));
+  });
+  test("closed parsing rejects duplicate owners, hidden fields, inconsistent permission state and wrong targets", () => {
+    const value = permissionReview();
+    expect(parseUpdatePermissionReview(value).entries[0]?.requirements[0]?.recipient).toBe("Provider · model");
+    expect(() => parseUpdatePermissionReview({ ...value, entries: [...value.entries, ...value.entries] })).toThrow();
+    const row = value.entries[0]!;
+    for (const changed of [
+      { ...row, hidden: true }, { ...row, requirements: [] },
+      { ...row, state: "ready" }, { ...row, target: { ...row.target, kind: "agent_profile" } },
+      { ...row, requirements: [{ ...row.requirements[0], grant_status: "unknown" }] },
+      { ...row, requirements: [...row.requirements, ...row.requirements] },
+    ]) expect(() => parseUpdatePermissionReview({ ...value, entries: [changed] })).toThrow();
+    expect(() => parseUpdatePermissionReview({ ...value, expires_in_seconds: 0 })).toThrow();
+  });
+  test("discards stale review; uncertain command replies are never converted into success or replayed", async () => {
+    let parent = authority;
+    const post = vi.fn<TrustedRouteClient["post"]>().mockImplementationOnce(async () => { parent = { ...authority, authorityScope: "other" }; return permissionReview(); });
+    const operations = createUpdateSetupOperations({ post } as unknown as TrustedRouteClient, () => parent).permissions!;
+    await expect(operations.review({})).rejects.toThrow("presenter changed");
+    parent = authority;
+    post.mockImplementationOnce(async () => { parent = { ...authority, presenterSessionId: "replacement" }; return { owner_key: "basic_profile:basic", state: "authorized" }; });
+    await expect(operations.authorize({ reviewId: "review", ownerKey: "basic_profile:basic", idempotencyKey: "once" })).rejects.toMatchObject({ disposition: "unknown" });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+  test.each([
+    [new ApiClientError("changed", "http", 409), "rejected"],
+    [new ApiClientError("unavailable", "http", 503), "unknown"],
+    [new ApiClientError("network", "network"), "unknown"],
+  ] as const)("classifies command failure without retry", async (failure, disposition) => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(failure);
+    const operations = createUpdateSetupOperations({ post } as unknown as TrustedRouteClient, () => authority).permissions!;
+    const result = operations.authorize({ reviewId: "review", ownerKey: "owner", idempotencyKey: "once" });
+    await expect(result).rejects.toBeInstanceOf(UpdatePermissionAuthorizationError);
+    await expect(result).rejects.toMatchObject({ disposition });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+  test("malformed or wrong-owner success remains unknown", async () => {
+    for (const response of [{ owner_key: "other", state: "authorized" }, { owner_key: "owner", state: "unknown" }, { owner_key: "owner", state: "authorized", grants: [] }]) {
+      const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(response);
+      await expect(createUpdateSetupOperations({ post } as unknown as TrustedRouteClient, () => authority).permissions!
+        .authorize({ reviewId: "review", ownerKey: "owner", idempotencyKey: "once" })).rejects.toMatchObject({ disposition: "unknown" });
+      expect(post).toHaveBeenCalledTimes(1);
+    }
   });
 });

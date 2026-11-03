@@ -66,19 +66,27 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
         )
         return request, query, vectors, parent
 
-    def search(self, query):
+    def query_session(self, query):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+        return self.provider.projection_query_session(
+            generation=query.generation,
+            authorization_digest=query.authorization_digest,
+            vector_space=query.vector_space,
+            expected_history=history,
+        )
+
+    def search(self, query):
+        with self.query_session(query) as session:
             try:
                 return session.message_vectors.search_native(query)
             except self.native_error as error:
-                # Preserve only the native code before the production connection
-                # boundary replaces driver errors with its transport-neutral error.
                 self.fail(f"Native query failed: {error.args[0].full_code}")
 
     def test_native_candidates_hydrate_exact_vectors_in_same_snapshot(self):
         request, query, vectors, _ = self.ready(count=64)
         expected = {item.message_id: item for item in vectors}
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
+        with self.query_session(query) as session:
             found = session.message_vectors.search_native(query)
             selected = session.message_vectors.read_candidates(
                 job_id=request.job_id, vector_space=request.vector_space, candidates=found
@@ -87,7 +95,7 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
         self.assertEqual(selected, tuple(expected[item.message_id] for item in found))
         self.assertEqual(selected[0], vectors[0])
 
-    def test_typed_runtime_query_uses_ivf_and_source_deletion_is_transactional(self):
+    def test_typed_runtime_query_uses_hnsw_and_source_deletion_is_transactional(self):
         if os.environ.get("BRANESPACE_TEST_ORACLE_INSPECT_PLANS") != "1":
             self.skipTest("requires explicit disposable execution-plan observation")
         with self.admin() as connection, connection.cursor() as cursor:
@@ -122,8 +130,11 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
         prefix = "VECTOR$" + index_name(request.job_id) + "$"
         self.assertTrue(
             any(
-                (item["object_name"] or "").startswith(prefix)
-                and "IVF_FLAT_CENTROID_PARTITIONS" in item["object_name"]
+                (
+                    item["object_name"] == index_name(request.job_id)
+                    or (item["object_name"] or "").startswith(prefix)
+                )
+                and "HNSW" in (item["operation"] or "") + " " + (item["options"] or "")
                 for item in plan
             )
         )
@@ -146,9 +157,12 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
             session.structured_content.remove_references(
                 brane_id=vectors[0].message_id, scope=scope
             )
-            self.assertNotIn(
-                vectors[0].message_id,
-                {item.message_id for item in session.message_vectors.search_native(query)},
+            self.assertEqual(
+                session.message_vectors._rows(
+                    "SELECT artifact_digest FROM relevance_vector_payloads WHERE version_id=:id",
+                    {"id": vectors[0].message_id},
+                ),
+                (),
             )
             raise RuntimeError("rollback")
         self.assertEqual(self.search(query)[0], found[0])
@@ -182,7 +196,7 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
             self.search(query)
         for changed in (
             create_index_sql(request).replace("DISTANCE COSINE", "DISTANCE DOT"),
-            create_index_sql(request).replace("NEIGHBOR PARTITIONS 8", "NEIGHBOR PARTITIONS 1"),
+            create_index_sql(request).replace("NEIGHBORS 16", "NEIGHBORS 8"),
         ):
             with open_connection(self.owner) as connection:
                 execute(connection, changed)
@@ -222,12 +236,19 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
         request, query, _, _ = self.ready()
         with self.provider.session() as session, self.assertRaises(TransactionScopeError):
             session.message_vectors.search_native(query)
-        with (
-            open_connection(self.owner) as connection,
-            session_lock(connection, self.owner.namespace, "vector:" + request.job_id),
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            self.search(query)
+        from branespace.data_layer.oracle.models.native_vector_publication import binding
+
+        with open_connection(self.owner) as connection:
+            selected = binding(connection, request.job_id)
+            with (
+                session_lock(
+                    connection,
+                    self.owner.namespace,
+                    "vector-slot:" + selected["scope_digest"] + ":" + str(selected["slot"]),
+                ),
+                self.assertRaises(MessageVectorStorageError),
+            ):
+                self.search(query)
         self.assertTrue(self.search(query))
 
     def test_empty_promoted_generation_has_native_index_and_returns_no_candidates(self):

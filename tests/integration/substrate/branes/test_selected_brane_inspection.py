@@ -151,12 +151,15 @@ class SQLiteSelectedBraneInspectionTests(_InspectionCases, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
 
     def foreign_provider(self):
         other = self.home.parent / "other"
         initialize_selected_core(other)
-        return replace(self.storage, path=select_core_storage(other).conversation_storage().path)
+        with select_core_storage(other) as selected:
+            return replace(self.storage, path=selected.conversation_storage().path)
 
     def test_absent_selection_does_not_read_unselected_database_or_create_home(self):
         missing = self.home.parent / "missing"
@@ -185,7 +188,7 @@ class SQLiteSelectedBraneInspectionTests(_InspectionCases, unittest.TestCase):
                 raise ConversationStorageError("postgresql://private-credential")
 
         with patch(
-            "branespace.app.services.substrate_inspection.branes.queries.select_core_storage",
+            "branespace.app.runtime.storage.selection.select_core_storage",
             side_effect=AssertionError("unexpected fallback"),
         ):
             response = self.client(Unavailable()).get("/api/v1/branes")

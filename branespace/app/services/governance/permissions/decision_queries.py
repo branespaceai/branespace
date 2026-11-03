@@ -11,8 +11,8 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.governance.permissions.storage import (
+    permission_storage_scope,
     read_permission_grants,
-    select_permission_storage,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.permissions import (
@@ -82,11 +82,48 @@ def inspect_permission_decision(
 ) -> PermissionDecisionInspectionResult:
     require_non_empty("caller_plugin_id", caller_plugin_id)
     require_non_empty("capability_name", capability_name)
+    try:
+        with permission_storage_scope(
+            home, storage_provider, runtime_loading_result=runtime_loading_result
+        ) as provider:
+            return _inspect_permission_decision(
+                home=home,
+                caller_plugin_id=caller_plugin_id,
+                capability_name=capability_name,
+                plugin_source_roots=plugin_source_roots,
+                runtime_loading_result=runtime_loading_result,
+                storage_provider=provider,
+            )
+    except PermissionGrantReadError as error:
+        return unavailable_result(
+            app_home=resolve_home(home),
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            database_error=str(error),
+            runtime_lifecycle_error=None,
+            runtime_activation_error=None,
+            runtime_failures=RuntimeFailureDiagnostics.none(),
+            source_error_count=0,
+            source_conflict_count=0,
+            diagnostics=ProviderDiagnostics.none(),
+            caller_active=False,
+            caller_declares_capability=False,
+        )
 
+
+def _inspect_permission_decision(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    plugin_source_roots: Iterable[Path] = (),
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider: ConversationStorageProvider | None = None,
+) -> PermissionDecisionInspectionResult:
     app_home = resolve_home(home)
     runtime_source_roots = tuple(plugin_source_roots)
     try:
-        provider = select_permission_storage(app_home, storage_provider)
+        provider = storage_provider
         runtime_result = runtime_loading_result
         if runtime_result is None:
             runtime_result = load_plugin_runtime_providers(

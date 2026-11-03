@@ -3,8 +3,8 @@ import type { PendingInput } from "../../../contracts/agents/pendingInputs";
 /** Closed presentation of Core's hold reasons; a hold is not an approval request. */
 export function heldFeedback(item: PendingInput): { label: string; explanation: string } {
   switch (item.reason) {
-    case "routing_failed": return { label: "Could not route",
-      explanation: "Routing failed before a chat response could start. This is a routing failure, not a request for permission to send your message." };
+    case "routing_failed": return { label: "Could not start",
+      explanation: "The routed request stopped before a chat response could start. Check the router configuration and the destination profiles’ availability and permissions in Settings → Profiles." };
     case "routing_cancelled": return { label: "Routing cancelled",
       explanation: "Routing was cancelled before a chat response could start." };
     case "turn_failed": return { label: "Run failed",

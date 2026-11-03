@@ -39,19 +39,19 @@ def remembered_consent_scopes(owner, binding):
 def find_remembered_consent(owner, binding):
     if not remembered_consent_scopes(owner, binding):
         return None
-    with owner._snapshot():
-        record = owner._store.remembered.find_active(
+    with owner._snapshot() as phase:
+        record = phase.session.tool_approvals.remembered.find_active(
             **owner._remember_context, identity=_identity(owner, binding)
         )
         if record is not None:
-            _require_private(owner, record)
+            _require_private(owner, record, phase=phase)
         return record
 
 
-def publish_remembered_consent(owner, pending, approval, *, choice, scope, timestamp):
+def publish_remembered_consent(owner, pending, approval, *, choice, phase, scope, timestamp):
     if choice == "once":
         return None
-    binding, _, _, _ = owner._require_history(pending, scope=scope)
+    binding, _, _, _ = owner._require_history(pending, phase=phase, scope=scope)
     if (
         choice not in remembered_consent_scopes(owner, binding)
         or approval.payload["state"] != "approved"
@@ -81,15 +81,15 @@ def publish_remembered_consent(owner, pending, approval, *, choice, scope, times
             "updated_at": timestamp,
         }
     )
-    _require_private(owner, record)
-    return owner._store.remembered.publish(scope=scope, record=record)
+    _require_private(owner, record, phase=phase)
+    return phase.session.tool_approvals.remembered.publish(scope=scope, record=record)
 
 
-def require_remembered_consent(owner, binding, approval):
+def require_remembered_consent(owner, binding, approval, *, phase):
     if not approval.remembered:
         return
     context = owner._remember_context
-    record = owner._store.remembered.get(approval.payload["remembered_approval_id"])
+    record = phase.session.tool_approvals.remembered.get(approval.payload["remembered_approval_id"])
     if (
         context is None
         or record is None
@@ -103,16 +103,15 @@ def require_remembered_consent(owner, binding, approval):
     ):
         raise FunctionToolAdmissionError("remembered_consent_revoked_or_changed")
     record.require_operation(approval)
-    _require_private(owner, record)
+    _require_private(owner, record, phase=phase)
 
 
-def _require_private(owner, record):
-    storage = owner._journal._storage
-    if storage is not None:
-        principal = require_personal_scope(storage)
-        if principal != owner._remember_context.get("principal_scope"):
-            raise FunctionToolAdmissionError("remembered_consent_owner_changed")
-        require_private_consent(storage, record, principal)
+def _require_private(owner, record, *, phase):
+    storage = owner._journal._require_storage(phase)
+    principal = require_personal_scope(storage)
+    if principal != owner._remember_context.get("principal_scope"):
+        raise FunctionToolAdmissionError("remembered_consent_owner_changed")
+    require_private_consent(storage, record, principal)
 
 
 def _identity(owner, binding):

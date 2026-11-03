@@ -23,7 +23,7 @@ from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionPersistenceOutcomeUnknownError,
     ComputerExecutionPersistenceUnavailableError,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

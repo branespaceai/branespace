@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.runtime import (
     Job,
@@ -120,12 +120,11 @@ def list_moves(
 
 @contextmanager
 def _runtime_reader(home, storage_provider):
-    provider = (
-        select_core_storage(home).conversation_storage()
-        if storage_provider is None
-        else storage_provider
-    )
-    with provider.session(readonly=True) as session, session.read_snapshot():
+    with (
+        conversation_storage_scope(home, storage_provider) as provider,
+        provider.session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
         yield session.runtime
 
 

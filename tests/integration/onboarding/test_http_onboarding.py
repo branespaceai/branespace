@@ -129,7 +129,7 @@ class HttpOnboardingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertEqual(response.json()["state"], "needs_setup")
-        self.assertEqual(response.json()["schema_version"], 6)
+        self.assertEqual(response.json()["schema_version"], 7)
         self.assertEqual(response.json()["readiness_state"], "indeterminate")
         self.assertEqual(response.json()["readiness_blockers"], [])
         self.assertIsNone(response.json()["providers"][0]["suggested_base_url"])
@@ -308,9 +308,13 @@ class _Reader:
             suggested_base_url=None,
             connection_configured=False,
             default_connection_available=False,
+            connection_settings_schema={"type": "object", "properties": {}},
+            connection_secret_requirements={
+                "api_key": {"kind": "api_key", "required": True, "display_name": "API key"}
+            },
         )
         return OnboardingProjection(
-            schema_version=6,
+            schema_version=7,
             contribution_id="ai.branespace.shell.onboarding",
             state="needs_setup",
             has_default_preset=False,

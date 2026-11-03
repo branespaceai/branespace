@@ -4,12 +4,13 @@ Explicit database qualification preserves the original lock scope when native
 RESTORE temporarily requires the caller's current database to be master.
 """
 
-import sys
 from contextlib import contextmanager
 from hashlib import sha256
 from threading import get_ident
 
+from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
 from branespace.data_layer.sqlserver.database.statements import identifier, row
+from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
@@ -98,11 +99,19 @@ def session_lock(connection, namespace, purpose, *, shared=False):
     )
     if acquired["result"] not in (0, 1):
         raise CoreStorageUnavailable("SQL Server namespace operation is busy or unavailable.")
+    native = (
+        connection.native_for_validation() if type(connection) is LeaseConnection else connection
+    )
+    if type(native) is SQLServerConnection:
+        native._session_locks.add(key)
     lease = _SessionLock(connection, key, mode, acquired["session"])
+    primary = None
     try:
         yield lease
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        primary = sys.exception()
         if not lease.closed:
             try:
                 lease.require_held()
@@ -117,6 +126,8 @@ def session_lock(connection, namespace, purpose, *, shared=False):
                 lease.closed = True
                 if released["result"] != 0:
                     raise CoreStorageUnavailable("SQL Server exclusion release was not confirmed.")
+                if type(native) is SQLServerConnection:
+                    native._session_locks.remove(key)
             except BaseException:
                 lease.closed = lease.failed = True
                 if primary is not None:

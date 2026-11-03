@@ -6,22 +6,25 @@ from pathlib import Path
 from typing import Literal
 
 from branespace.app.runtime.computer.platforms import UnsupportedComputerHostPlatform
+from branespace.app.runtime.plugins.sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.agents.composition_presets import (
-    AgentRunCompositionPresetQueryError,
     AgentRunCompositionPresetResult,
-    get_agent_run_composition_preset,
-    list_agent_run_composition_presets,
 )
-from branespace.app.services.agents.sequential_presets import (
-    SequentialAgentRunCompositionPresetQueryError,
-    list_sequential_agent_run_composition_presets,
+from branespace.app.services.agents.composition_presets.queries import (
+    preset_result as inference_preset_result,
 )
-from branespace.app.services.extensions.management.lifecycle import PluginListEntry, list_plugins
-from branespace.app.services.extensions.management.settings import (
-    PluginSettingsQueryError,
-)
+from branespace.app.services.extensions.management.lifecycle import PluginListEntry
+from branespace.app.services.extensions.management.lifecycle.queries import project_plugin_list
 from branespace.app.services.extensions.management.settings.commands import (
     PluginSettingsContractResolutionError,
+    project_plugin_settings_schema,
+)
+from branespace.app.services.extensions.management.settings.queries import (
+    plugin_settings_snapshot_result,
 )
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
@@ -30,16 +33,34 @@ from branespace.app.services.extensions.runtime.mounted.onboarding_expansion imp
 )
 from branespace.app.services.governance.connections import (
     ConnectionQueryError,
-    list_connections,
-    resolve_global_default_connection,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    ConnectionContractResolutionError,
+    _resolve_connection_type_from_activated,
+)
+from branespace.app.services.governance.connections.lifecycle.queries import (
+    connection_record_result,
+    project_global_default_connection,
 )
 from branespace.app.services.models.embedding_presets import (
-    ModelEmbeddingTargetPresetQueryError,
     ModelEmbeddingTargetPresetResult,
-    get_model_embedding_target_preset,
-    list_model_embedding_target_presets,
 )
+from branespace.app.services.models.embedding_presets.queries import (
+    preset_result as embedding_preset_result,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionError
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    currently_activated_plugin_manifests,
+)
+from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
+    DeclaredPluginConnectionTypeCatalog,
+)
 
 from .dtos import (
     OnboardingDefaultSelectionResult,
@@ -48,6 +69,7 @@ from .dtos import (
     OnboardingReadinessBlockerResult,
     OnboardingResult,
 )
+from .observation import OnboardingObservation, acquire_onboarding_observation
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
@@ -61,9 +83,8 @@ from .provider_catalog import (
 )
 from .standard_memory_settings import (
     StandardMemorySettingsState,
-    inspect_standard_memory_settings_currentness,
+    project_standard_memory_settings_currentness,
 )
-from .storage import select_onboarding_storage
 
 ONBOARDING_CONTRIBUTION_ID = "ai.branespace.shell.onboarding"
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download"
@@ -82,10 +103,11 @@ def inspect_onboarding(
     executable_lookup: Callable[[str], str | None] = shutil.which,
     storage_provider=None,
 ) -> OnboardingResult:
-    try:
-        selected_provider = select_onboarding_storage(home, storage_provider).provider
-    except CoreStorageUnavailable:
-        raise OnboardingQueryError("onboarding storage is unavailable.") from None
+    """Acquire one configuration observation, then project detached facts.
+
+    Mounted-runtime validation remains an explicit independent currentness
+    boundary. It runs before acquisition and never inside its database lease.
+    """
     roots = tuple(Path(root) for root in plugin_source_roots)
     if mounted_runtime is not None:
         try:
@@ -94,78 +116,169 @@ def inspect_onboarding(
             )
         except OnboardingRuntimeExpansionError:
             raise OnboardingQueryError("onboarding runtime currentness is unavailable.") from None
-    plugin_result = list_plugins(
-        home=home,
-        plugin_source_roots=roots,
-        runtime_loaded_plugin_ids=runtime_loaded_plugin_ids,
-        storage_provider=selected_provider,
-    )
-    by_plugin_id = {entry.plugin_id: entry for entry in plugin_result.entries}
     try:
-        connections = list_connections(home=home, storage_provider=selected_provider).connections
-        presets = list_agent_run_composition_presets(
-            home=home, limit=1, storage_provider=selected_provider
-        )
-        embedding_presets = list_model_embedding_target_presets(
-            home=home, limit=1, storage_provider=selected_provider
-        )
-        sequential_presets = list_sequential_agent_run_composition_presets(
-            home=home, limit=1, storage_provider=selected_provider
-        )
-        memory_plugin = by_plugin_id.get(LOCAL_MEMORY_PLUGIN_ID)
-        memory_settings_state: StandardMemorySettingsState = "missing"
-        if memory_plugin is not None and memory_plugin.activated:
-            memory_settings_state = inspect_standard_memory_settings_currentness(
-                home=home, plugin_source_roots=roots, storage_provider=selected_provider
-            ).state
-        default_inference = (
-            None
-            if presets.default is None
-            else _inference_default_selection(
-                get_agent_run_composition_preset(
-                    home=home,
-                    preset_id=presets.default.preset_id,
-                    storage_provider=selected_provider,
-                )
-            )
-        )
-        default_embedding = (
-            None
-            if embedding_presets.default is None
-            else _embedding_default_selection(
-                get_model_embedding_target_preset(
-                    home=home,
-                    preset_id=embedding_presets.default.preset_id,
-                    storage_provider=selected_provider,
-                )
-            )
+        with conversation_storage_scope(home, storage_provider) as selected_provider:
+            observation = acquire_onboarding_observation(selected_provider)
+        # Neither inert discovery nor any callback inherits a native lease.
+        discovery = discover_source_plugins(roots)
+        candidates = discover_activation_manifest_candidates(discovery)
+        return project_onboarding_observation(
+            home=home,
+            roots=roots,
+            observation=observation,
+            discovery=discovery,
+            activation_candidates=candidates,
+            runtime_loaded_plugin_ids=frozenset(runtime_loaded_plugin_ids),
+            executable_lookup=executable_lookup,
         )
     except (
-        ConnectionQueryError,
-        AgentRunCompositionPresetQueryError,
-        ModelEmbeddingTargetPresetQueryError,
+        ConversationStorageError,
+        PluginConfigurationStorageError,
+        TransactionError,
         PluginSettingsContractResolutionError,
-        PluginSettingsQueryError,
-        SequentialAgentRunCompositionPresetQueryError,
+        ConnectionQueryError,
+        ValueError,
     ) as exc:
         raise OnboardingQueryError("onboarding status is temporarily unavailable.") from exc
 
+    except CoreStorageUnavailable:
+        raise OnboardingQueryError("onboarding storage is unavailable.") from None
+
+
+def project_onboarding_observation(
+    *,
+    home,
+    roots,
+    observation: OnboardingObservation,
+    discovery,
+    activation_candidates,
+    runtime_loaded_plugin_ids,
+    executable_lookup,
+) -> OnboardingResult:
+    """Project supplied stored/source facts; no storage participant is accepted.
+
+    This describes readiness at the acquired snapshot. It grants no setup or
+    execution authority and is never retained between requests.
+    """
+    app_home = resolve_home(home)
+    statuses = activation_statuses_from_events(
+        item.activation_event
+        for item in observation.activation_facts
+        if item.activation_event is not None
+    )
+    plugins = project_plugin_list(
+        app_home=app_home,
+        source_roots=roots,
+        discovery=discovery,
+        lifecycle_records=observation.lifecycle_records,
+        lifecycle_error=observation.lifecycle_error,
+        activation_statuses=statuses,
+        activation_error=observation.activation_error,
+        runtime_loaded_plugin_ids=runtime_loaded_plugin_ids,
+    )
+    activated = currently_activated_plugin_manifests(
+        lifecycle_records=observation.lifecycle_records,
+        activation_candidates=activation_candidates,
+        activation_statuses=statuses,
+    )
+    memory = next(
+        (item for item in plugins.entries if item.plugin_id == LOCAL_MEMORY_PLUGIN_ID), None
+    )
+    memory_state = "missing"
+    if memory is not None and memory.activated:
+        if observation.memory_settings_error:
+            raise OnboardingQueryError("onboarding status is temporarily unavailable.")
+        memory_state = project_standard_memory_settings_currentness(
+            snapshot=(
+                None
+                if observation.memory_settings is None
+                else plugin_settings_snapshot_result(observation.memory_settings)
+            ),
+            schema=project_plugin_settings_schema(activated, LOCAL_MEMORY_PLUGIN_ID),
+        ).state
+    records = {record.connection_id: record for record in observation.connections}
+    defaults = {default.connection_type_id: default for default in observation.connection_defaults}
+    default_connections = {}
+    for provider in ONBOARDING_PROVIDERS:
+        type_id = provider.connection_type_id
+        default = defaults.get(type_id)
+        if default is None:
+            default_connections[type_id] = False
+            continue
+        if observation.activation_error is not None:
+            raise ConnectionQueryError("selected connection contracts are unavailable.")
+        try:
+            resolved = _resolve_connection_type_from_activated(activated, type_id)
+        except ConnectionContractResolutionError:
+            default_connections[type_id] = False
+            continue
+        default_connections[type_id] = project_global_default_connection(
+            app_home=app_home,
+            default=default,
+            record=records.get(default.connection_id),
+            resolved=resolved,
+        ).available
+    if (
+        observation.inference_default is not None
+        and observation.inference_record is None
+        or observation.embedding_default is not None
+        and observation.embedding_record is None
+    ):
+        raise OnboardingQueryError("onboarding status is temporarily unavailable.")
+    return _project_onboarding_status(
+        plugin_result=plugins,
+        connections=tuple(connection_record_result(record) for record in observation.connections),
+        default_inference=(
+            None
+            if observation.inference_default is None
+            else _inference_default_selection(inference_preset_result(observation.inference_record))
+        ),
+        default_embedding=(
+            None
+            if observation.embedding_default is None
+            else _embedding_default_selection(embedding_preset_result(observation.embedding_record))
+        ),
+        has_default=observation.inference_default is not None,
+        has_embedding_default=observation.embedding_default is not None,
+        has_default_sequential=observation.sequential_default is not None,
+        memory_settings_state=memory_state,
+        discovery=discovery,
+        default_connections=default_connections,
+        executable_lookup=executable_lookup,
+    )
+
+
+def _project_onboarding_status(
+    *,
+    plugin_result,
+    connections,
+    default_inference,
+    default_embedding,
+    has_default,
+    has_embedding_default,
+    has_default_sequential,
+    memory_settings_state,
+    discovery,
+    default_connections,
+    executable_lookup,
+):
+    by_plugin_id = {entry.plugin_id: entry for entry in plugin_result.entries}
     active_connection_types = {
         connection.connection_type_id for connection in connections if connection.status == "active"
+    }
+    # Inert declarations drive presentation only. Prepare revalidates the exact
+    # activated contract before persisting settings or resolving credentials.
+    declared = DeclaredPluginConnectionTypeCatalog.from_manifests(
+        record.manifest for record in discovery.records
+    )
+    connection_types = {
+        (item.plugin_id, item.connection_type_id): item for item in declared.connection_types()
     }
     providers: list[OnboardingProviderResult] = []
     for provider in ONBOARDING_PROVIDERS:
         plugin = by_plugin_id.get(provider.plugin_id)
-        try:
-            default = resolve_global_default_connection(
-                home=home,
-                plugin_source_roots=roots,
-                connection_type_id=provider.connection_type_id,
-                storage_provider=selected_provider,
-            )
-            default_available = default.available
-        except ConnectionQueryError as exc:
-            raise OnboardingQueryError("onboarding status is temporarily unavailable.") from exc
+        connection_type = connection_types.get((provider.plugin_id, provider.connection_type_id))
+        default_available = default_connections[provider.connection_type_id]
         providers.append(
             OnboardingProviderResult(
                 provider_key=provider.provider_key,
@@ -178,7 +291,21 @@ def inspect_onboarding(
                 model_provider_id=provider.model_provider_id,
                 embedding_provider_id=provider.embedding_provider_id,
                 connection_type_id=provider.connection_type_id,
-                required_secret_names=provider.required_secret_names,
+                required_secret_names=tuple(
+                    name
+                    for name, requirement in connection_type.secret_requirements.items()
+                    if requirement["required"]
+                )
+                if connection_type
+                else provider.required_secret_names,
+                connection_settings_schema=to_json_compatible(connection_type.settings_schema)
+                if connection_type
+                else {},
+                connection_secret_requirements=to_json_compatible(
+                    connection_type.secret_requirements
+                )
+                if connection_type
+                else {},
                 suggested_model_ids=provider.suggested_model_ids,
                 suggested_embedding_model_ids=provider.suggested_embedding_model_ids,
                 suggested_base_url=provider.suggested_base_url,
@@ -202,8 +329,6 @@ def inspect_onboarding(
         _plugin_result(by_plugin_id.get(foundation.plugin_id), foundation)
         for foundation in foundation_definitions
     )
-    has_default = presets.default is not None
-    has_embedding_default = embedding_presets.default is not None
     readiness_state, readiness_blockers, restart_required = _onboarding_readiness(
         configured=has_default and has_embedding_default,
         plugin_entries=by_plugin_id,
@@ -212,12 +337,12 @@ def inspect_onboarding(
         default_inference=default_inference,
         default_embedding=default_embedding,
         memory_settings_state=memory_settings_state,
-        has_default_sequential=sequential_presets.default is not None,
+        has_default_sequential=has_default_sequential,
         foundations=foundation_definitions,
         platform_supported=platform_supported,
     )
     return OnboardingResult(
-        schema_version=6,
+        schema_version=7,
         contribution_id=ONBOARDING_CONTRIBUTION_ID,
         state="configured" if has_default and has_embedding_default else "needs_setup",
         has_default_preset=has_default,

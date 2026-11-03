@@ -31,21 +31,22 @@ from .contracts import (
     RelevanceHostProjectionMaintenanceState,
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionPermissionUnavailable,
+    RelevanceHostProjectionPlanRevalidator,
     RelevanceHostProjectionProviderPlanCompleter,
     RelevanceHostProjectionRouteDrifted,
     RelevanceHostProjectionSourceAdvanced,
     _attempt,
 )
+from .contracts import (
+    record_matches_prepared as _record_matches_prepared,
+)
+from .contracts import (
+    same_relevance_host_projection_ranking_recipe as _same_ranking_recipe,
+)
 from .custody import _ProjectionAdmissionBusy, database_admission_wait
 from .diagnostics import report_maintenance_failure
 from .planning import (
     promoted_source_generation,
-)
-from .planning import (
-    record_matches_prepared as _record_matches_prepared,
-)
-from .planning import (
-    same_relevance_host_projection_ranking_recipe as _same_ranking_recipe,
 )
 from .service import (
     RelevanceHostProjectionMaintenanceService,
@@ -180,11 +181,13 @@ def create_relevance_host_projection_maintenance_runtime(
     mounted_runtime: MountedPluginRuntime,
     resolve_embedding_preplan: RelevanceHostProjectionEmbeddingPreplanResolver,
     complete_provider_plan: RelevanceHostProjectionProviderPlanCompleter,
+    revalidate_provider_plan: RelevanceHostProjectionPlanRevalidator | None = None,
     vault: SecretVault | None = None,
     native_vector_layouts: NativeVectorLayoutProvisioner | None = None,
     poll_interval_seconds: float = 5.0,
     max_attempts_per_cycle: int = 4,
     provider_planning_scope: Callable[[], AbstractContextManager] | None = None,
+    projection_storage=None,
 ) -> RelevanceHostProjectionMaintenanceRuntime:
     """Compose the stable server-owned maintenance service and worker shell."""
 
@@ -194,6 +197,8 @@ def create_relevance_host_projection_maintenance_runtime(
         mounted_runtime=mounted_runtime,
         resolve_embedding_preplan=resolve_embedding_preplan,
         complete_provider_plan=complete_provider_plan,
+        revalidate_provider_plan=revalidate_provider_plan,
+        projection_storage=projection_storage,
         vault=vault,
         native_vector_layouts=native_vector_layouts,
         provider_planning_scope=provider_planning_scope,
@@ -328,6 +333,10 @@ def run_maintenance_attempt(
         return _run_maintenance_attempt(owner, target=target)
 
 
+class _FailureCaptureUnavailable(RuntimeError):
+    """Optional reporting lookup failed; discard its shared read before proceeding."""
+
+
 def _run_maintenance_attempt(
     owner: RelevanceHostProjectionMaintenanceService,
     *,
@@ -342,19 +351,49 @@ def _run_maintenance_attempt(
     )
 
     record = None
+    captured = None
     try:
-        with owner._read_storage() as storage:
-            store = storage.projections
-            if target is None:
-                records = store.list_recoverable(limit=1)
-                if not records:
-                    return _attempt(
-                        RelevanceHostProjectionMaintenanceState.IDLE,
-                        "relevance.maintenance.idle",
-                    )
-                record = records[0]
-            else:
-                record = target.require_record(store)
+        # Only the optional reporting read may fall back. Its whole snapshot
+        # closes first, then required Job/grant inputs are acquired afresh.
+        # No operation, writer or provider effect has started at this point.
+        for capture_failure in (True, False):
+            job, authority_scope, permission_unavailable = None, None, False
+            try:
+                with owner._read_storage() as storage:
+                    store = storage.projections
+                    if target is None:
+                        records = store.list_recoverable(limit=1)
+                        if not records:
+                            return _attempt(
+                                RelevanceHostProjectionMaintenanceState.IDLE,
+                                "relevance.maintenance.idle",
+                            )
+                        record = records[0]
+                    else:
+                        record = target.require_record(store)
+                    if (
+                        record.lifecycle_state
+                        is not RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+                    ):
+                        job = storage.runtime.get_job(record.job_id)
+                    if record.inflight_operation is None and record.lifecycle_state in {
+                        RelevanceHostProjectionLifecycleState.ACTIVE,
+                        RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED,
+                    }:
+                        try:
+                            authority_scope = owner._authority_scope_for_record(
+                                record, storage=storage
+                            )
+                        except RelevanceHostProjectionPermissionUnavailable:
+                            permission_unavailable = True
+                    if capture_failure:
+                        try:
+                            captured = capture_active_failure(owner, record, storage=storage)
+                        except Exception as error:
+                            raise _FailureCaptureUnavailable from error
+            except _FailureCaptureUnavailable:
+                continue
+            break
     except RelevanceExactRecoveryUnavailable:
         raise
     except Exception as error:
@@ -366,8 +405,14 @@ def _run_maintenance_attempt(
         )
         report_maintenance_attempt(owner, attempt)
         return attempt
-    captured = capture_active_failure(owner, record)
-    attempt = _drive_maintenance_attempt(owner, record, exact=target is not None)
+    attempt = _drive_maintenance_attempt(
+        owner,
+        record,
+        exact=target is not None,
+        job=job,
+        authority_scope=authority_scope,
+        permission_unavailable=permission_unavailable,
+    )
     if attempt.state is RelevanceHostProjectionMaintenanceState.PROMOTED:
         publish_index_completion(
             record.job_id,
@@ -378,7 +423,9 @@ def _run_maintenance_attempt(
     return attempt
 
 
-def _drive_maintenance_attempt(owner, record, *, exact: bool):
+def _drive_maintenance_attempt(
+    owner, record, *, exact: bool, job, authority_scope, permission_unavailable: bool
+):
     stage = "read_job"
     try:
         if record.lifecycle_state is RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN:
@@ -388,12 +435,10 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
                 record,
                 more_work=False,
             )
-        with owner._read_storage() as storage:
-            job = storage.runtime.get_job(record.job_id)
-            if job is None:
-                raise RelevanceHostProjectionMaintenanceUnavailable(
-                    "relevance projection Job disappeared"
-                )
+        if job is None:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance projection Job disappeared"
+            )
         if record.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTED:
             owner._job_custody.terminalize_job(record.job_id, JobState.COMPLETED)
             return _attempt(
@@ -417,11 +462,8 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
             stage = "recovery_check"
             require_current_recovery_target(owner, record)
         stage = "authority"
-        authority_scope = None
         if record.inflight_operation is None:
-            try:
-                authority_scope = owner._authority_scope_for_record(record)
-            except RelevanceHostProjectionPermissionUnavailable:
+            if permission_unavailable:
                 return _attempt(
                     RelevanceHostProjectionMaintenanceState.RETRY,
                     "relevance.maintenance.permission_registry_unavailable",
@@ -457,22 +499,21 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
             return database_admission_wait(record)
         record = acquired
         stage = "drive"
-        with owner._storage.open() as storage:
-            try:
-                return owner._drive_acquired(storage=storage, record=acquired)
-            except _ProjectionAdmissionBusy:
-                return database_admission_wait(acquired)
-            except RelevanceHostProjectionSourceAdvanced:
-                with storage.snapshot():
-                    current = storage.projections.get(acquired.job_id)
-                if current != acquired or acquired.inflight_operation is not None:
-                    raise
-                return _attempt(
-                    RelevanceHostProjectionMaintenanceState.RETRY,
-                    "relevance.maintenance.source_advanced_before_plan",
-                    acquired,
-                    more_work=False,
-                )
+        try:
+            return owner._drive_acquired(record=acquired)
+        except _ProjectionAdmissionBusy:
+            return database_admission_wait(acquired)
+        except RelevanceHostProjectionSourceAdvanced:
+            with owner._read_storage() as storage:
+                current = storage.projections.get(acquired.job_id)
+            if current != acquired or acquired.inflight_operation is not None:
+                raise
+            return _attempt(
+                RelevanceHostProjectionMaintenanceState.RETRY,
+                "relevance.maintenance.source_advanced_before_plan",
+                acquired,
+                more_work=False,
+            )
     except RelevanceExactRecoveryUnavailable:
         raise
     except RelevanceHostProjectionPermissionUnavailable:
@@ -507,16 +548,37 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
         )
 
 
+def _reconcile_host_inputs(owner):
+    """Acquire bounded host inputs once; no provider code runs in this snapshot."""
+    pending, unavailable = [], 0
+    with owner._read_storage() as storage:
+        active_scopes = owner._active_authority_scopes(storage=storage)
+        if not active_scopes:
+            return active_scopes, (), 0
+        sources, records_by_plugin = owner._planner.source_catalogs(storage=storage)
+        for source in sources:
+            if not source.semantic_facets:
+                continue
+            records = records_by_plugin.get(source.source_plugin_id, ())
+            try:
+                inputs = owner._planner.prepare_reconciliation_inputs(
+                    source=source, records=records, active_scopes=active_scopes, storage=storage,
+                )
+            except Exception:
+                unavailable += 1
+                continue
+            if inputs is not None:
+                pending.append((source, records, inputs))
+    return active_scopes, tuple(pending), unavailable
+
+
 def reconcile_maintenance(owner) -> RelevanceHostProjectionReconciliation:
     """Create or coalesce exact current Jobs; never execute projection work."""
     created = 0
     coalesced = 0
     unavailable = 0
     try:
-        active_scopes = owner._active_authority_scopes()
-        if not active_scopes:
-            return RelevanceHostProjectionReconciliation(0, 0, 0)
-        sources, records_by_plugin = owner._planner.source_catalogs()
+        active_scopes, pending, unavailable = _reconcile_host_inputs(owner)
     except RelevanceHostProjectionMaintenanceUnavailable:
         return RelevanceHostProjectionReconciliation(0, 0, 1)
 
@@ -533,30 +595,19 @@ def reconcile_maintenance(owner) -> RelevanceHostProjectionReconciliation:
                 "relevance maintenance permission is needed"
             )
 
-    for source in sources:
-        if not source.semantic_facets:
-            continue
+    for source, records, inputs in pending:
         try:
-            if owner._planner.source_is_fully_promoted(
-                source=source,
-                records=records_by_plugin.get(source.source_plugin_id, ()),
-                admit_route=admit_route,
-            ):
-                continue
             planning_scope = getattr(owner, "_provider_planning_scope", None)
             with nullcontext() if planning_scope is None else planning_scope():
-                authorization = owner._planner.prepare_authorization_route(
-                    source=source,
-                    records=records_by_plugin.get(source.source_plugin_id, ()),
-                    generation=None,
-                    admit_route=admit_route,
+                authorization = owner._planner._authorization_from_inputs(
+                    source=source, records=records, inputs=inputs,
                 )
-                owner._require_authorization(authorization.maintenance_authority_scope)
                 maintenance_route_digest = authorization.source_coordinate.maintenance_route_digest(
                     authorization.sealed_route
                 )
                 coordinate = authorization.source_coordinate
                 with owner._read_storage() as storage:
+                    owner._require_authorization(authorization.maintenance_authority_scope, storage=storage)
                     store = storage.projections
                     build = store.get_build_for_source(
                         source_authority_id=coordinate.source_authority_id,
@@ -579,7 +630,7 @@ def reconcile_maintenance(owner) -> RelevanceHostProjectionReconciliation:
                 if build is not None:
                     build_authorization = owner._planner.prepare_authorization_route(
                         source=source,
-                        records=records_by_plugin.get(source.source_plugin_id, ()),
+                        records=records,
                         generation=build.authorization.target_generation.generation,
                         admit_route=admit_route,
                     )
@@ -596,12 +647,10 @@ def reconcile_maintenance(owner) -> RelevanceHostProjectionReconciliation:
                         and build_route.source_coordinate.corpus_revision
                         > build.checkpoint.target_corpus_revision
                     ):
-                        with (
-                            owner._storage.open() as storage,
-                            owner._write_projection(
-                                storage, build_route.maintenance_authority_scope
-                            ) as store,
-                        ):
+                        with owner._write_projection(
+                            build_route.maintenance_authority_scope
+                        ) as storage:
+                            store = storage.projections
                             store.coalesce_target(
                                 job_id=build.job_id,
                                 authorization_digest=build.authorization_digest,

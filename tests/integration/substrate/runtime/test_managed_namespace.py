@@ -16,12 +16,14 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
+from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.runtime import test_core_storage_maintenance as packages
 from tests.integration.substrate.runtime import test_managed_storage_bootstrap as tls
 
@@ -221,7 +223,8 @@ class SQLiteManagedNamespaceTests(_LifecycleCases, unittest.TestCase):
         initialize_selected_core(foreign_home)
         self.path = database_path(home)
         foreign = database_path(foreign_home)
-        identity = select_core_storage(home).binding
+        with select_core_storage(home) as selected:
+            identity = selected.binding
         self.namespace = SQLiteManagedNamespace(self.path, expected_store_id=identity.store_id)
         self.namespace.provision()
         self.assertEqual(self.namespace.inspect()[0].history_id, identity.history_id)
@@ -246,6 +249,46 @@ class SQLiteManagedNamespaceTests(_LifecycleCases, unittest.TestCase):
             ):
                 with self.assertRaises(sqlite3.DatabaseError):
                     session._connection.execute(query)
+
+    def test_managed_admission_reuses_selected_transport_without_replacing_its_guard(self):
+        owner = SQLiteConnectionOwner(self.path)
+        self.addCleanup(owner.close)
+        provider = replace(self.provider, connection_owner=owner)
+        service = self.namespace.start_service()
+        self.addCleanup(service.close)
+        operator = self.namespace.operator_admission()
+        self.addCleanup(operator.close)
+        native = None
+        for admission in (service, operator, service):
+            with provider.session() as session, admission.admission(session):
+                connection = session._connection
+                if native is None:
+                    native = connection.native_for_validation()
+                self.assertIs(connection.native_for_validation(), native)
+                with session.transactions.transaction() as scope:
+                    admission.validate_transaction(session, scope)
+                for sql in (
+                    "PRAGMA cache_size=17", "PRAGMA query_only=ON",
+                    "CREATE TABLE forbidden(value INTEGER)",
+                    "DELETE FROM managed_namespace_history",
+                ):
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        connection.execute(sql)
+            self.assertEqual((owner.state().idle, owner.state().owned), (1, 1))
+        with self.assertRaises(TransactionScopeError):
+            connection.require_runtime_profile()
+
+    def test_managed_admission_rejects_an_escaped_selected_profile(self):
+        owner = SQLiteConnectionOwner(self.path)
+        self.addCleanup(owner.close)
+        provider = replace(self.provider, connection_owner=owner)
+        service = self.namespace.start_service()
+        self.addCleanup(service.close)
+        with provider.session() as session:
+            session._connection.set_authorizer(lambda *_: sqlite3.SQLITE_OK)
+            with self.assertRaises(TransactionScopeError), service.admission(session):
+                self.fail("An escaped lease entered managed admission")
+        self.assertEqual(owner.state().owned, 0)
 
     def test_closed_owner_cannot_be_replaced_across_live_permit(self):
         service = self.namespace.start_service()
@@ -294,9 +337,9 @@ class PostgreSQLManagedNamespaceTests(_LifecycleCases, unittest.TestCase):
         self.migration_error = ConversationStorageError
         from psycopg import sql
 
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.data_layer.postgresql.database.connection import (
             PostgreSQLDestination,
             open_connection,

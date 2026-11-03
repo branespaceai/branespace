@@ -386,6 +386,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
     retryManagedRuntimeVerification = undefined;
     setManagedRuntimeRetryAvailable(false);
     let keepManagedHold = false;
+    let sourceChangedDuringVerification = false;
+    const sourceChangedMessage = "The plugin source changed during this update. Restart Branespace, then review this plugin's current release before making another change.";
     let verifiedInventory: PluginInventory | undefined;
     let verify: (
       reader: PluginInventoryOperations,
@@ -407,6 +409,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         runtimeGenerationId: string,
         result: PluginLifecycleMutationResult | undefined,
       ) => {
+        sourceChangedDuringVerification = false;
         const verificationController = new AbortController();
         const verificationTimeout = window.setTimeout(
           () => verificationController.abort(),
@@ -421,6 +424,12 @@ export function SystemSurface(props: SystemSurfaceProps) {
           verificationController.abort();
           window.clearTimeout(verificationTimeout);
         }
+        const currentPlugin = refreshed.entries.find((entry) => entry.pluginId === plugin.pluginId);
+        sourceChangedDuringVerification = refreshed.runtimeStarted && refreshed.runtimeGenerationId === runtimeGenerationId
+          && refreshed.sourceErrorCount === 0 && refreshed.sourceConflictCount === 0
+          && currentPlugin?.sourceDiscovered === true && plugin.sourceDiscovered
+          && currentPlugin.sourceVersion !== null && currentPlugin.sourceManifestDigest !== null
+          && (currentPlugin.sourceVersion !== plugin.sourceVersion || currentPlugin.sourceManifestDigest !== plugin.sourceManifestDigest);
         const verified = pluginRuntimeInventoryMatchesCandidate(
           refreshed,
           runtimeGenerationId,
@@ -502,7 +511,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         await refreshSystem();
         const restart =
           result.runtimeReconciliation === "manual_development_restart"
-            ? " Restart the Branespace development server to apply the runtime change."
+            ? " Restart Branespace to apply this plugin change."
             : "";
         setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleStatus(
@@ -538,7 +547,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       } else if (error instanceof ManagedRuntimeReconciliationPendingError) {
         keepManagedHold = true;
         const reconcile = props.reconcileManagedRuntime;
-        if (reconcile !== undefined) {
+        if (reconcile !== undefined && !sourceChangedDuringVerification) {
           retryManagedRuntimeVerification = async () => {
             setLifecycleBusyPluginId(plugin.pluginId);
             setLifecycleError(undefined);
@@ -579,6 +588,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
                 retryManagedRuntimeVerification = undefined;
                 setManagedRuntimeRetryAvailable(false);
                 setLifecycleError(MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE);
+              } else if (sourceChangedDuringVerification) {
+                retryManagedRuntimeVerification = undefined;
+                setManagedRuntimeRetryAvailable(false);
+                setLifecycleError(sourceChangedMessage);
               } else {
                 setLifecycleError(
                   retryError instanceof ManagedRuntimeReconciliationPendingError
@@ -593,7 +606,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
           setManagedRuntimeRetryAvailable(true);
         }
         setLifecycleError(
-          "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification.",
+          sourceChangedDuringVerification ? sourceChangedMessage
+            : "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification.",
         );
       } else if (error instanceof ApiClientError && error.status === 409) {
         setManagedRuntimeReconciliationPending(false);
@@ -635,6 +649,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
   const moduleName = (pluginId: string) =>
     inventory()?.entries.find(entry => entry.pluginId === pluginId)?.name;
+  const batchFeedbackCurrent = () => updateBatch.state()?.interruptedPluginId !== undefined
+    && updateBatch.state()?.interruptedPluginId === lifecycleFeedbackPluginId();
 
   return (
     <Tabs as="section" class="br-tabs system-surface" value={section()}
@@ -851,6 +867,16 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
       <Show when={updateBatch.state()}>{(batch) => <PluginUpdateBatchDialog
         state={batch()} onConfirm={() => void updateBatch.start()} onClose={updateBatch.close}
+        lifecycleError={batchFeedbackCurrent() ? lifecycleError() : undefined}
+        lifecycleStatus={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined ? lifecycleStatus() : undefined}
+        verificationAvailable={batchFeedbackCurrent() && managedRuntimeRetryAvailable()}
+        verificationBusy={batchFeedbackCurrent() && lifecycleBusyPluginId() !== undefined}
+        onVerify={() => { void retryManagedRuntimeVerification?.(); }}
+        onInspect={(pluginId) => {
+          updateBatch.closeForInspection();
+          setSection("plugins");
+          setPluginDetailsRequest({ id: ++pluginDetailsRequestId, pluginId });
+        }}
       />}</Show>
     </Tabs>
   );

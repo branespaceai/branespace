@@ -3,12 +3,13 @@
 import asyncio
 import tempfile
 import unittest
+from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.models.embedding.bindings import (
@@ -106,6 +107,29 @@ class ProjectionEmbeddingBindingTests(unittest.TestCase):
             resolve_projection_embedding_binding(**self.options, _mounted_runtime=self.mounted)
         options.assert_not_called()
 
+    def test_published_caller_metadata_must_belong_to_configured_source_roots(self):
+        discovery = self.runtime._published_source_discovery
+        altered = replace(
+            discovery,
+            records=tuple(
+                replace(record, source_root=str(self.fixture.app_home / "foreign"))
+                if record.manifest.id == FIXTURE_CALLER_PLUGIN_ID
+                else record
+                for record in discovery.records
+            ),
+        )
+        with (
+            patch.object(
+                type(self.runtime),
+                "_published_source_discovery",
+                new_callable=PropertyMock,
+                return_value=altered,
+            ),
+            self.assertRaises(ModelEmbeddingBindingError),
+        ):
+            resolve_projection_embedding_binding(**self.options, _mounted_runtime=self.mounted)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
 
 class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
     def setUp(self):
@@ -137,9 +161,85 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         )
 
     def resolve(self, **changes):
-        return self.plans.resolve(
-            **{"resolver": self.resolver, "facts": self.facts, "target": self.target, **changes}
-        )
+        values = {"resolver": self.resolver, "facts": self.facts, "target": self.target, **changes}
+        resolution = self.plans.resolve(**values)
+        if not self.plans.has_retained_binding() and self.plans._active_attempt() is not None:
+            with (
+                patch(
+                    "branespace.app.services.relevance.runtime.embedding_plans.planner_configuration",
+                    return_value=nullcontext(SimpleNamespace(storage=object())),
+                ),
+                self.plans.observe_binding(**values, resolution=resolution),
+            ):
+                pass
+        return resolution
+
+    def test_failed_binding_observation_cannot_warm_the_attempt(self):
+        values = dict(resolver=self.resolver, facts=self.facts, target=self.target)
+
+        @contextmanager
+        def observation(resolver):
+            self.assertIs(resolver, self.resolver)
+            yield SimpleNamespace(storage=object())
+            raise RuntimeError("snapshot confirmation failed")
+
+        for failure in ("permission", "confirmation"):
+            with self.subTest(failure=failure), self.plans.scope():
+                resolution = self.plans.resolve(**values)
+                self.assertFalse(self.plans.has_retained_binding())
+                with (
+                    patch(
+                        "branespace.app.services.relevance.runtime.embedding_plans."
+                        "planner_configuration",
+                        side_effect=observation,
+                    ),
+                    self.assertRaises(RuntimeError),
+                    self.plans.observe_binding(**values, resolution=resolution),
+                ):
+                    if failure == "permission":
+                        raise RuntimeError("permission unavailable")
+                self.assertFalse(self.plans.has_retained_binding())
+                before = self.metadata.call_count
+                self.resolve()
+                self.assertEqual(self.metadata.call_count, before + 1)
+
+    def test_binding_observation_cannot_replace_changed_dependencies(self):
+        values = dict(resolver=self.resolver, facts=self.facts, target=self.target)
+        with self.plans.scope():
+            resolution = self.resolve()
+            self.dependencies.return_value = ("changed provider state",)
+            with (
+                patch(
+                    "branespace.app.services.relevance.runtime.embedding_plans.planner_configuration",
+                    return_value=nullcontext(SimpleNamespace(storage=object())),
+                ),
+                self.assertRaises(RelevanceHostProjectionRouteDrifted),
+                self.plans.observe_binding(**values, resolution=resolution),
+            ):
+                self.fail("Changed dependency evidence was accepted")
+            with self.assertRaises(RelevanceHostProjectionRouteDrifted):
+                self.plans.resolve_retained(**values)
+            self.assertEqual(self.metadata.call_count, 1)
+
+    def test_retained_only_lookup_never_resolves_new_metadata(self):
+        values = dict(resolver=self.resolver, facts=self.facts, target=self.target)
+        self.assertIsNone(self.plans.resolve_retained(**values))
+        with self.plans.scope():
+            self.assertIsNone(self.plans.resolve_retained(**values))
+            self.metadata.assert_not_called()
+            first = self.resolve()
+            self.assertIs(self.plans.resolve_retained(**values), first)
+            copied = copy_context()
+            results = []
+            thread = Thread(
+                target=lambda: results.append(copied.run(self.plans.resolve_retained, **values))
+            )
+            thread.start()
+            thread.join(1)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(results, [None])
+        self.assertIsNone(copied.run(self.plans.resolve_retained, **values))
+        self.assertEqual(self.metadata.call_count, 1)
 
     def test_many_plan_rechecks_resolve_metadata_once_per_attempt(self):
         with self.plans.scope():
@@ -154,6 +254,37 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         self.resolve()
         self.resolve()
         self.assertEqual(self.metadata.call_count, 4, "outside attempts metadata stays fresh")
+
+    def test_selection_cannot_escape_attempt_or_move_to_another_thread(self):
+        self.metadata.return_value.binding = SimpleNamespace(digest="binding")
+        values = dict(
+            resolver=self.resolver,
+            facts=self.facts,
+            request="same pure request",
+            configuration=SimpleNamespace(storage=object()),
+        )
+        with (
+            self.plans.scope(),
+            patch(
+                "branespace.app.services.relevance.runtime.embedding_plans.require_embedding_grant"
+            ) as grant,
+        ):
+            resolution = self.resolve()
+            selected = SimpleNamespace(
+                target=self.target, binding=resolution.binding, authority_scope=object()
+            )
+            self.plans.retain_selection(values["request"], selected)
+            self.assertIs(self.plans.resolve_selection(**values), selected)
+            copied, results = copy_context(), []
+            thread = Thread(
+                target=lambda: results.append(copied.run(self.plans.resolve_selection, **values))
+            )
+            thread.start()
+            thread.join(1)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(results, [None])
+            grant.assert_called_once()
+        self.assertIsNone(copied.run(self.plans.resolve_selection, **values))
 
     def test_local_settings_target_and_connection_drift_reject_without_metadata_replay(self):
         with self.plans.scope():
@@ -210,7 +341,10 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
     def test_owner_scopes_each_run_once_and_exact_recovery_attempt(self):
         from branespace.app.services.relevance.maintenance.runtime import run_maintenance_attempt
 
-        owner = SimpleNamespace(_provider_planning_scope=self.plans.scope)
+        owner = SimpleNamespace(
+            _provider_planning_scope=self.plans.scope,
+            _storage=SimpleNamespace(phase_scope=nullcontext),
+        )
 
         def drive(*_, **__):
             for _ in range(8):
@@ -226,3 +360,49 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
         self.assertEqual(self.metadata.call_count, 2)
         self.resolve()
         self.assertEqual(self.metadata.call_count, 3)
+
+
+class ProjectionRankingScopeTests(unittest.TestCase):
+    def setUp(self):
+        from tests.unit.relevance.test_host_projection_jobs import _descriptor
+
+        self.plans = ProjectionEmbeddingPlanBindings()
+        self.descriptor = _descriptor()
+        self.invoke = Mock(return_value=SimpleNamespace(ranking_descriptor=self.descriptor))
+        scope = SimpleNamespace(_run_while_active=lambda work: work(), revoke=lambda: None)
+        self.resolver = SimpleNamespace(
+            _invoke_planner=self.invoke,
+            _mounted_runtime=SimpleNamespace(open_operation_scope=lambda: scope),
+        )
+        self.facts = SimpleNamespace(planner=object())
+
+    def describe(self, request):
+        return self.plans.describe_ranking(
+            resolver=self.resolver, facts=self.facts, request=request
+        )
+
+    def test_full_request_changes_replace_the_single_retained_result(self):
+        with self.plans.scope():
+            for request in ((1, "index-a"), (2, "index-a"), (2, "index-b"), (1, "index-a")):
+                before = self.invoke.call_count
+                self.assertEqual(self.describe(request), self.descriptor)
+                self.assertEqual(self.describe(request), self.descriptor)
+                self.assertEqual(self.invoke.call_count, before + 1)
+
+    def test_ranking_cannot_leak_through_copied_context_or_an_exception(self):
+        request = (1, "index-a")
+        with self.assertRaisesRegex(RuntimeError, "fixture"), self.plans.scope():
+            self.describe(request)
+            copied = copy_context()
+            results = []
+            thread = Thread(target=lambda: results.append(copied.run(self.describe, request)))
+            thread.start()
+            thread.join(1)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(results, [self.descriptor])
+            self.assertEqual(self.invoke.call_count, 2)
+            self.describe(request)
+            self.assertEqual(self.invoke.call_count, 2)
+            raise RuntimeError("fixture")
+        copied.run(self.describe, request)
+        self.assertEqual(self.invoke.call_count, 3)

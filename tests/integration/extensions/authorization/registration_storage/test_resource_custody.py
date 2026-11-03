@@ -4,10 +4,13 @@ import os
 import time
 import unittest
 from dataclasses import asdict
+from importlib import import_module
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal.resource_custody import OAuthResourceUseUnavailable
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
+    OAuthResourceUseUnavailable,
+)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -293,7 +296,7 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             return current
 
     def tool_receipt(self, current, *, rejection=False, source=None, actor="local.node.operator"):
-        from branespace.data_layer.authorization_journal.resource_custody import (
+        from branespace.data_layer.authorization_journal.resource.resource_custody import (
             TOOL_CUSTODY_CLOSED_EVENT,
             tool_custody_closure_receipt,
         )
@@ -357,17 +360,30 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
                     ).settlement
                 )
 
+    def corrupt_resource_fact(self, append, **values):
+        # Ordinary append now rejects invalid custody atomically. Deliberately
+        # bypass only the derived writer to retain the adversarial stored-
+        # history case: the current reader must reject the unmatched frontier.
+        with self.assertRaises(OAuthResourceUseUnavailable):
+            append(**values)
+        with self.reopen().session(readonly=True) as session:
+            module = import_module(type(session.events).__module__)
+        with patch.object(module, "project_resource_event", return_value=None):
+            append(**values)
+
     def test_duplicate_host_closure_preserves_custody(self):
         with self.ready() as (before, vault):
             current = self.tool(before.pointer["binding_digest"])
             self.tool_receipt(current)
-            self.tool_receipt(current)
+            self.corrupt_resource_fact(self.tool_receipt, current=current)
             self.assert_pending(vault, dict(vault.values))
 
     def test_untrusted_host_closure_preserves_custody(self):
         with self.ready() as (before, vault):
             current = self.tool(before.pointer["binding_digest"])
-            self.tool_receipt(current, source="untrusted.fixture")
+            self.corrupt_resource_fact(
+                self.tool_receipt, current=current, source="untrusted.fixture"
+            )
             self.assert_pending(vault, dict(vault.values))
 
     def test_completed_direct_history_allows_disconnect_and_custody_deletion(self):
@@ -456,7 +472,7 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
     def test_direct_dispatch_without_reservation_cannot_be_mistaken_for_idle(self):
         with self.ready() as (before, vault):
             self.resource(before.pointer["binding_digest"])
-            self.append(dispatch=self.dispatch)
+            self.corrupt_resource_fact(self.append, dispatch=self.dispatch)
             self.assert_pending(vault, dict(vault.values))
 
     def test_duplicate_direct_terminal_prefix_preserves_custody(self):
@@ -470,7 +486,7 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
                 "response_admission_digest": DIGEST,
             }
             self.append(dispatch=self.dispatch, settlement=terminal)
-            self.append(dispatch=self.dispatch, settlement=terminal)
+            self.corrupt_resource_fact(self.append, dispatch=self.dispatch, settlement=terminal)
             self.assert_pending(vault, dict(vault.values))
 
     def test_ended_catalog_custody_allows_disconnect(self):

@@ -25,7 +25,7 @@ from branespace.app.services.governance.connections import (
     disable_connection,
     set_global_default_connection,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path

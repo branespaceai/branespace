@@ -234,6 +234,7 @@ class SequentialMoveSessionPredicate(Protocol):
         scope: TransactionScope,
         role: SequentialMoveRole,
         callback_ordinal: int,
+        storage_phase=None,
     ) -> int: ...
 
     def callback_delivery_is_current(
@@ -242,6 +243,7 @@ class SequentialMoveSessionPredicate(Protocol):
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str,
+        storage_phase=None,
     ) -> bool: ...
 
 

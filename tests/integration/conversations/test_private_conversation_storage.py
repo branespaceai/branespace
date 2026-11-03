@@ -3,8 +3,12 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
+from importlib import import_module
 from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
@@ -14,14 +18,14 @@ from branespace.app.services.agents.sessions.lifecycle.private_storage import (
 )
 from branespace.app.services.agents.sessions.lifecycle.storage import create_conversation
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
+from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.identity import (
     PRINCIPAL_BRANE_TYPE,
@@ -32,21 +36,514 @@ from branespace.kernel.domain.governance.identity import (
     ResourceAuthorityError,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicyDenied
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 
 
 def _clock() -> datetime:
     return datetime(2026, 10, 5, 12, tzinfo=UTC)
 
 
-class PrivateConversationStorageTests(unittest.TestCase):
+class ResourceOwnershipEvidenceContract:
+    """The same bounded canonical ownership proof on every selected adapter."""
+
+    def ownership_provider(self):
+        return self.provider()
+
+    def test_local_identity_is_shared_only_inside_one_admitted_read(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        provider = self.ownership_provider()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        provider = replace(provider, expected_history=history)
+        with provider.phase_session() as owner:
+            # Absence is also a fact, but only for this immutable observation.
+            with owner.admitted_read() as (session, _):
+                module = import_module(type(session.local_identity).__module__)
+                with patch.object(
+                    module, "read_local_identity", wraps=module.read_local_identity
+                ) as load:
+                    for _ in range(4):
+                        self.assertIsNone(session.local_identity.read())
+                    load.assert_called_once()
+            with (
+                owner.admitted_transaction() as (session, scope, _),
+                patch.object(
+                    module, "read_local_identity", wraps=module.read_local_identity
+                ) as load,
+            ):
+                self.assertIsNone(session.local_identity.read())
+                self.assertIsNone(session.local_identity.read())
+                self.assertEqual(load.call_count, 2)
+                identity = initialize_local_identity_in_session(session, scope=scope)
+                self.assertEqual(session.local_identity.read(), identity)
+                session.transactions.accept_phase_owned_writes(scope)
+            for _ in range(2):
+                with (
+                    owner.admitted_read() as (session, _),
+                    patch.object(
+                        module, "read_local_identity", wraps=module.read_local_identity
+                    ) as load,
+                ):
+                    self.assertEqual(session.local_identity.read(), identity)
+                    with patch.object(
+                        session.transactions._storage_phase,
+                        "_observe",
+                        side_effect=AssertionError("Repeated native observation"),
+                    ):
+                        for _ in range(4):
+                            self.assertEqual(session.local_identity.read(), identity)
+                    load.assert_called_once()
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        foreign = executor.submit(session.local_identity.read)
+                        with self.assertRaises(TransactionScopeError):
+                            foreign.result()
+                    with (
+                        patch.object(session.local_identity, "_connection", object()),
+                        self.assertRaises(TransactionScopeError),
+                    ):
+                        session.local_identity.read()
+                    load.assert_called_once()
+        # A later observation must inspect the current canonical graph again.
+        with provider.session() as session, session.transaction():
+            self.ownership_edit(
+                session,
+                "UPDATE branes SET brane_type=:kind WHERE id=:id",
+                {"kind": "fixture.invalid_identity", "id": identity.principal_id},
+            )
+        with (
+            provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+            self.assertRaises(LocalIdentityUnavailable),
+        ):
+            session.local_identity.read()
+
+    def owned_resource(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
+
+        provider = self.ownership_provider()
+        with provider.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+            registry = self.ownership_registry(session)
+            resource = registry.create_brane_in_current_transaction(
+                scope=scope, brane_type="fixture.owned.resource", actor_id=None
+            )
+            ownership = record_resource_ownership(
+                registry=registry,
+                ownership=session.ownership,
+                transaction_scope=scope,
+                principal_scope=principal,
+                resource_id=resource.id,
+                actor_id=None,
+            )
+        return provider, principal, resource, ownership
+
+    def ownership_registry(self, session):
+        return BraneRegistryService(
+            branes=session.branes,
+            relations=session.relations,
+            events=session.events,
+            transactions=session.transactions,
+        )
+
+    def ownership_edit(self, session, statement, parameters):
+        # Deliberately corrupt only the disposable projection, through its own
+        # adapter and current transaction. Events remain append-only.
+        module = import_module(type(session.ownership).__module__)
+        if ".sqlite." in module.__name__:
+            return session._connection.execute(statement, parameters)
+        if ".oracle." not in module.__name__:
+            for name in parameters:
+                statement = statement.replace(":" + name, "%(" + name + ")s")
+        if ".postgresql." in module.__name__:
+            return session._connection.execute(statement, parameters)
+        return module.execute(session._connection, statement, parameters)
+
+    def owned_conversations(self, count=3):
+        provider, principal, _, _ = self.owned_resource()
+        with provider.session() as session, session.transaction() as scope:
+            records = tuple(
+                create_private_conversation_in_transaction(
+                    session=session,
+                    transaction_scope=scope,
+                    principal_scope=principal,
+                    clock=_clock,
+                    authority_scope="metadata-read-fixture",
+                    idempotency_key=str(uuid4()),
+                )[0]
+                for _ in range(count)
+            )
+        return provider, principal, records
+
+    def test_private_metadata_join_preserves_exact_page_and_current_ownership(self):
+        provider, principal, records = self.owned_conversations()
+        ordered = tuple(sorted(records, key=lambda item: (item.created_at, item.conversation_id)))
+        # Direct repository callers also receive one coherent snapshot.
+        with provider.session(readonly=True) as session:
+            self.assertEqual(
+                session.conversations.list_private_sessions(
+                    principal, limit=2, order_by="created_asc"
+                ),
+                ordered[:2],
+            )
+            self.assertEqual(
+                session.conversations.list_private_sessions(principal, limit=2),
+                tuple(
+                    sorted(
+                        records,
+                        key=lambda item: (item.updated_at, item.conversation_id),
+                        reverse=True,
+                    )
+                )[:2],
+            )
+            self.assertEqual(
+                session.conversations.get_private_session(records[0].conversation_id, principal),
+                records[0],
+            )
+            self.assertIsNone(session.conversations.get_private_session(str(uuid4()), principal))
+
+        class RollbackProbe(Exception):
+            pass
+
+        with self.assertRaises(RollbackProbe), provider.session() as session, session.transaction():
+            self.ownership_edit(
+                session,
+                "DELETE FROM resource_ownerships WHERE resource_id=:id",
+                {"id": records[0].conversation_id},
+            )
+            self.assertIsNone(
+                session.conversations.get_private_session(records[0].conversation_id, principal)
+            )
+            self.assertEqual(
+                len(session.conversations.list_private_sessions(principal, limit=10)), 2
+            )
+            raise RollbackProbe
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.conversations.get_private_session(records[0].conversation_id, principal),
+                records[0],
+            )
+            self.assertEqual(
+                len(session.conversations.list_private_sessions(principal, limit=10)), 3
+            )
+
+    def test_private_metadata_join_rejects_corrupt_projection_and_canonical_graph(self):
+        provider, principal, records = self.owned_conversations(1)
+        record = records[0]
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            ownership = session.ownership.get_owned(record.conversation_id, principal)
+            private_relation = session.local_identity.read().ownership_relation_id
+        changes = (
+            (
+                "UPDATE resource_ownerships SET source_event_id=:value WHERE resource_id=:id",
+                record.conversation_id,
+                record.source_event_id,
+            ),
+            (
+                "UPDATE resource_ownerships SET ownership_relation_id=:value WHERE resource_id=:id",
+                record.conversation_id,
+                private_relation,
+            ),
+            (
+                "UPDATE relations SET weight=:value WHERE id=:id",
+                ownership.ownership_relation_id,
+                2.0,
+            ),
+            (
+                "UPDATE relation_participants SET role=:value WHERE relation_id=:id AND position=2",
+                ownership.ownership_relation_id,
+                "other",
+            ),
+        )
+        for statement, identity, value in changes:
+            for listing in (False, True):
+                with (
+                    self.subTest(statement=statement, listing=listing),
+                    self.assertRaises(ResourceAuthorityError),
+                    provider.session() as session,
+                    session.transaction(),
+                ):
+                    self.ownership_edit(session, statement, {"id": identity, "value": value})
+                    if listing:
+                        session.conversations.list_private_sessions(principal, limit=10)
+                    else:
+                        session.conversations.get_private_session(record.conversation_id, principal)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.conversations.get_private_session(record.conversation_id, principal), record
+            )
+
+    def test_private_metadata_exclusions_precede_page_limit_and_graph_materialization(self):
+        provider, principal, records = self.owned_conversations()
+        ordered = tuple(sorted(records, key=lambda item: (item.created_at, item.conversation_id)))
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            metadata = session.conversations
+            # Supply the canonical exclusion reader's output; the real native SQL
+            # must exclude it before pagination and before validating returned rows.
+            if hasattr(session.ownership, "restored_exclusions"):
+                exclusion = patch.object(
+                    session.ownership,
+                    "restored_exclusions",
+                    return_value=(ordered[0].conversation_id,),
+                )
+            else:
+                module = import_module(type(metadata).__module__)
+                exclusion = patch.object(
+                    module, "excluded_conversation_ids", return_value=(ordered[0].conversation_id,)
+                )
+            proof = session.ownership._require_ownership_fact
+            with (
+                exclusion,
+                patch.object(session.ownership, "_require_ownership_fact", wraps=proof) as checked,
+            ):
+                self.assertIsNone(
+                    metadata.get_private_session(ordered[0].conversation_id, principal)
+                )
+                checked.assert_not_called()
+                self.assertEqual(
+                    metadata.list_private_sessions(principal, limit=1, order_by="created_asc"),
+                    ordered[1:2],
+                )
+                self.assertEqual(checked.call_count, 1)
+            self.assertEqual(
+                metadata.list_private_sessions(principal, limit=1, order_by="created_asc"),
+                ordered[:1],
+            )
+
+    def test_owned_resource_proof_is_fresh_exact_and_rollback_safe(self):
+        provider, principal, resource, ownership = self.owned_resource()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.ownership.get_owned(resource.id, principal), ownership)
+            self.assertIsNone(session.ownership.get_owned(str(uuid4()), principal))
+            self.assertIsNone(
+                session.ownership.get_owned(
+                    resource.id, replace(principal, principal_id=str(uuid4()))
+                )
+            )
+
+        class RollbackProbe(Exception):
+            pass
+
+        with self.assertRaises(RollbackProbe), provider.session() as session, session.transaction():
+            self.assertEqual(session.ownership.get_owned(resource.id, principal), ownership)
+            self.ownership_edit(
+                session,
+                "DELETE FROM resource_ownerships WHERE resource_id=:id",
+                {"id": resource.id},
+            )
+            self.assertIsNone(session.ownership.get_owned(resource.id, principal))
+            raise RollbackProbe
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.ownership.get_owned(resource.id, principal), ownership)
+
+    def test_owned_resource_proof_rejects_projection_and_graph_tampering(self):
+        provider, principal, resource, ownership = self.owned_resource()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            private_owner = session.local_identity.read().ownership_relation_id
+        changes = (
+            (
+                "UPDATE resource_ownerships SET source_event_id=:value WHERE resource_id=:id",
+                resource.source_event_id,
+                resource.id,
+            ),
+            (
+                "UPDATE resource_ownerships SET ownership_relation_id=:value WHERE resource_id=:id",
+                private_owner,
+                resource.id,
+            ),
+            (
+                "UPDATE branes SET source_event_id=:value WHERE id=:id",
+                ownership.source_event_id,
+                resource.id,
+            ),
+            (
+                "UPDATE relations SET source_event_id=:value WHERE id=:id",
+                resource.source_event_id,
+                ownership.ownership_relation_id,
+            ),
+            (
+                "UPDATE relations SET weight=:value WHERE id=:id",
+                2.0,
+                ownership.ownership_relation_id,
+            ),
+            (
+                "UPDATE relations SET schema_version=:value WHERE id=:id",
+                2,
+                ownership.ownership_relation_id,
+            ),
+            (
+                "UPDATE relation_participants SET role=:value WHERE relation_id=:id AND position=2",
+                "other",
+                ownership.ownership_relation_id,
+            ),
+            (
+                "DELETE FROM relation_participants WHERE relation_id=:id AND position=:value",
+                3,
+                ownership.ownership_relation_id,
+            ),
+        )
+        for statement, value, identity in changes:
+            with self.subTest(statement=statement):
+                # The expected authority failure rolls back each corruption.
+                with (
+                    self.assertRaises(ResourceAuthorityError),
+                    provider.session() as session,
+                    session.transaction(),
+                ):
+                    self.ownership_edit(session, statement, {"id": identity, "value": value})
+                    session.ownership.get_owned(resource.id, principal)
+                with provider.session(readonly=True) as session, session.read_snapshot():
+                    self.assertEqual(session.ownership.get_owned(resource.id, principal), ownership)
+
+    def test_owned_resource_proof_rejects_competing_resource_at_any_position(self):
+        for position in (1, 4):
+            with self.subTest(resource_position=position):
+                provider, principal, resource, ownership = self.owned_resource()
+                with (
+                    self.assertRaises(ResourceAuthorityError),
+                    provider.session() as session,
+                    session.transaction() as scope,
+                ):
+                    participants = (
+                        RelationParticipant("resource", "brane", resource.id, position),
+                        RelationParticipant("owner", "brane", principal.principal_id, 2),
+                        RelationParticipant("space", "brane", principal.private_space_id, 3),
+                    )
+                    if position == 4:
+                        context = self.ownership_registry(
+                            session
+                        ).create_brane_in_current_transaction(
+                            scope=scope, brane_type="fixture.context", actor_id=None
+                        )
+                        participants = (
+                            RelationParticipant("context", "brane", context.id, 1),
+                            *participants,
+                        )
+                    participants = tuple(sorted(participants, key=lambda p: p.position))
+                    registry = self.ownership_registry(session)
+                    for kind in (
+                        "fixture.other.one",
+                        "fixture.other.two",
+                        "fixture.other.three",
+                    ):
+                        registry.create_relation_in_current_transaction(
+                            scope=scope,
+                            relation_type=kind,
+                            participants=participants,
+                            actor_id=None,
+                        )
+                    self.assertEqual(session.ownership.get_owned(resource.id, principal), ownership)
+                    registry.create_relation_in_current_transaction(
+                        scope=scope,
+                        relation_type=RESOURCE_OWNERSHIP_RELATION_TYPE,
+                        participants=participants,
+                        actor_id=None,
+                    )
+                    session.ownership.get_owned(resource.id, principal)
+
+    def test_owned_resource_proof_bounds_excess_participants(self):
+        provider, principal, resource, ownership = self.owned_resource()
+        with (
+            self.assertRaises(ResourceAuthorityError),
+            provider.session() as session,
+            session.transaction() as scope,
+        ):
+            registry = self.ownership_registry(session)
+            for position in range(4, 104):
+                extra = registry.create_brane_in_current_transaction(
+                    scope=scope, brane_type="fixture.extra", actor_id=None
+                )
+                self.ownership_edit(
+                    session,
+                    "INSERT INTO relation_participants (relation_id,position,role,target_type,target_id) "
+                    "VALUES (:id,:position,'extra','brane',:target)",
+                    {
+                        "id": ownership.ownership_relation_id,
+                        "position": position,
+                        "target": extra.id,
+                    },
+                )
+            module = import_module(type(session.ownership).__module__)
+            parameters = dict(
+                kind=RESOURCE_OWNERSHIP_RELATION_TYPE,
+                resource_id=resource.id,
+                relation_id=ownership.ownership_relation_id,
+                event_id=ownership.source_event_id,
+            )
+            if hasattr(module, "rows"):
+                records = module.rows(session._connection, module._FACT_QUERY, parameters)
+            else:
+                records = session._connection.execute(module._FACT_QUERY, parameters).fetchall()
+            self.assertEqual(len(records), 4)
+            session.ownership.get_owned(resource.id, principal)
+
+
+class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittest.TestCase):
+    def ownership_provider(self):
+        return self.provider
+
+    def test_private_metadata_read_budget_does_not_repeat_history_for_each_row(self):
+        provider, principal, records = self.owned_conversations(20)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            for size in (1, 20):
+                statements = []
+                session._connection.set_trace_callback(statements.append)
+                try:
+                    result = session.conversations.list_private_sessions(principal, limit=size)
+                finally:
+                    session._connection.set_trace_callback(None)
+                self.assertEqual(len(result), size)
+                reads = [
+                    sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                ]
+                # One private-scope proof, four history/exclusion reads, one
+                # joined metadata query, then one canonical proof per result.
+                self.assertEqual(len(reads), 6 + size, reads)
+
+    def test_owned_resource_read_budget_is_independent_of_unrelated_graph_size(self):
+        provider, principal, resource, ownership = self.owned_resource()
+        for unrelated in (0, 100):
+            if unrelated:
+                with provider.session() as session, session.transaction() as scope:
+                    registry = self.ownership_registry(session)
+                    for _ in range(unrelated):
+                        registry.create_brane_in_current_transaction(
+                            scope=scope, brane_type="fixture.unrelated", actor_id=None
+                        )
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                statements = []
+                session._connection.set_trace_callback(statements.append)
+                try:
+                    self.assertEqual(session.ownership.get_owned(resource.id, principal), ownership)
+                finally:
+                    session._connection.set_trace_callback(None)
+                reads = [
+                    sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                ]
+                # Four current history/exclusion reads, one ownership lookup,
+                # and one bounded graph/evidence join. No fixture setup counted.
+                self.assertEqual(len(reads), 6, reads)
+
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.home = ensure_home(Path(self.directory.name) / "managed")
-        initialize_database(self.home)
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        SQLiteCoreStorageBootstrap(database_path(self.home)).initialize(identity)
         self.provider = SQLiteConversationStorageProvider(database_path(self.home))
         self.first = self._provision()
         self.second = self._provision()
@@ -351,3 +848,7 @@ class PrivateConversationStorageTests(unittest.TestCase):
                 "conversation_agent_sessions",
             )
         )
+
+
+class PostgreSQLResourceOwnershipTests(ResourceOwnershipEvidenceContract, PostgreSQLRestoreFixture):
+    pass

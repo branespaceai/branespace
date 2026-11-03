@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
@@ -108,8 +109,20 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         h.binding = prepared.bind_memory_disabled(computer=computer)
         h.document, h.prepared_model = prepared.record.document, prepared.agent.model
         h.bindings, h.scope = h.document.function_tool_bindings, h.prepared_model.authority_scope
+        # Remote preparation publishes a new mounted generation. Bind execution
+        # to that generation's selected owner, never the replaced fixture root.
+        h.run_storage.close()
+        h.run_storage = RunStorage(
+            prepared.agent.generation._publication_metadata.storage_provider, h.history
+        )
+        self.addCleanup(h.run_storage.close)
         if session_initializer is not None:
-            h.claim = session_initializer(home=h.home, binding=h.binding, computer=computer)
+            h.claim = session_initializer(
+                home=h.home,
+                binding=h.binding,
+                computer=computer,
+                storage_provider=h.run_storage.provider,
+            )
             h.job, h.run = h.claim.job, h.claim.run
         runtime = prepared.agent.generation
         activated = next(
@@ -140,7 +153,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         )
         if worker_initializer is not None:
             h.worker = worker_initializer(h, prepared, computer)
-        self.persistence = dict(storage=h.storage, expected_history=h.history)
+        self.persistence = dict(storage=h.run_storage, expected_history=h.history)
         h.admission = FunctionToolRunAdmission(
             **self.persistence,
             binding=h.binding,
@@ -173,7 +186,8 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
                     self.grant(
                         "agent.run.tool_use", h.admission.agent_use_scopes[index], scope=scope
                     )
-            h.requirements = h.admission.derive_requirements(scope=scope)
+        with h.run_storage.write("fixture_remote_requirements") as phase:
+            h.requirements = h.admission.derive_requirements(scope=phase.scope, phase=phase)
         h.now = datetime.now(UTC).replace(microsecond=0)
         h.deadline = (h.now + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         h.custody = RunToolCustody(
@@ -208,11 +222,13 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         model_arguments = h.bound_arguments()
         model_arguments.update(self.persistence, configured_profile=prepared)
         h.bound = _BoundFunctionToolModel(**model_arguments)
-        h.moves = FunctionToolModelMoves(
-            bound=h.bound,
-            deadline=h.deadline,
-            utc_now=lambda: h.now,
-        )
+        with h.bound._storage.read("test.run.initialize") as phase:
+            h.moves = FunctionToolModelMoves(
+                phase=phase,
+                bound=h.bound,
+                deadline=h.deadline,
+                utc_now=lambda: h.now,
+            )
         self.addCleanup(h.moves.close)
 
     def grant(self, capability, authority, *, scope):
@@ -476,10 +492,10 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         read = self.journal._read_record
         lost = False
 
-        def lose_ack(identity, *, scope=None):
+        def lose_ack(identity, *, phase=None):
             nonlocal lost
-            value = read(identity, scope=scope)
-            if not lost and value and value.dispatch is not None and scope is None:
+            value = read(identity, phase=phase)
+            if not lost and value and value.dispatch is not None and phase is None:
                 lost = True
                 return None
             return value
@@ -695,9 +711,9 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         h = self.harness
         read = self.journal._read_record
 
-        def lose_ack(identity, *, scope=None):
-            value = read(identity, scope=scope)
-            return None if value and value.settlement is not None and scope is None else value
+        def lose_ack(identity, *, phase=None):
+            value = read(identity, phase=phase)
+            return None if value and value.settlement is not None and phase is None else value
 
         with (
             fault_server(

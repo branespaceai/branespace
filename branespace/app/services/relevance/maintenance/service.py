@@ -12,9 +12,6 @@ from typing import TYPE_CHECKING, Any
 from branespace.app.services.extensions.domain_records.authority import CoreLocalRecordStorage
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.domain_records.changes import (
-    MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,
-)
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState,
@@ -34,12 +31,12 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
+from ..persistence.projections import uses_original_projection_writer
 from ..runtime.native_indexes import prepare_native_projection
-from ..sources.canonical import is_message_source
 from .authorization import (
     active_relevance_host_projection_maintenance_scope_for_digest,
     list_active_relevance_host_projection_maintenance_scopes,
-    require_relevance_host_projection_maintenance_authorization,
+    observe_maintenance_authorization,
 )
 from .contracts import (
     MAX_RELEVANCE_HOST_PROJECTION_BATCH_ITEMS,
@@ -57,6 +54,7 @@ from .contracts import (
     RelevanceHostProjectionMaintenanceAttempt,
     RelevanceHostProjectionMaintenanceState,
     RelevanceHostProjectionMaintenanceUnavailable,
+    RelevanceHostProjectionPlanRevalidator,
     RelevanceHostProjectionProviderPlan,
     RelevanceHostProjectionProviderPlanCompleter,
     RelevanceHostProjectionReconciliation,
@@ -67,12 +65,16 @@ from .contracts import (
 from .custody import (
     RelevanceHostProjectionJobCustody,
     _ProjectionAdmissionBusy,
+    advance_projection_checkpoint_fixed,
     database_admission_wait,
     execute_after_operation_admission,
 )
 from .diagnostics import report_maintenance_failure, report_worker_failure
 from .materialization import (
+    build_relevance_host_projection_batch,
+    build_revalidated_relevance_host_projection_batch,
     materialize_relevance_host_projection_batch,
+    prepare_with_relevance_host_projection_batch,
 )
 from .planning import (
     RelevanceHostProjectionPlanner,
@@ -111,11 +113,13 @@ class RelevanceHostProjectionMaintenanceService:
         mounted_runtime: MountedPluginRuntime,
         resolve_embedding_preplan: RelevanceHostProjectionEmbeddingPreplanResolver,
         complete_provider_plan: RelevanceHostProjectionProviderPlanCompleter,
+        revalidate_provider_plan: RelevanceHostProjectionPlanRevalidator | None = None,
         vault: SecretVault | None = None,
         native_vector_layouts: NativeVectorLayoutProvisioner | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_operation_id: Callable[[], str] = lambda: str(uuid.uuid4()),
         provider_planning_scope: Callable[[], AbstractContextManager] | None = None,
+        projection_storage=None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(
@@ -142,6 +146,8 @@ class RelevanceHostProjectionMaintenanceService:
             mounted_runtime=mounted_runtime,
             resolve_embedding_preplan=resolve_embedding_preplan,
             complete_provider_plan=complete_provider_plan,
+            revalidate_provider_plan=revalidate_provider_plan,
+            projection_storage=projection_storage,
         )
         self._storage = self._planner._storage
         self._record_storage = (
@@ -168,6 +174,7 @@ class RelevanceHostProjectionMaintenanceService:
         self._job_custody = RelevanceHostProjectionJobCustody(
             self._app_home,
             mounted_runtime=mounted_runtime,
+            projection_storage=self._storage,
         )
         self._vault = vault
         self._native_vector_layouts = native_vector_layouts
@@ -180,20 +187,19 @@ class RelevanceHostProjectionMaintenanceService:
         authority_scope: RelevanceHostProjectionMaintenanceAuthorityScope,
         *,
         storage=None,
-    ) -> None:
+    ):
         if storage is not None:
-            require_relevance_host_projection_maintenance_authorization(
+            return observe_maintenance_authorization(
                 authority_scope=authority_scope,
                 storage=storage,
             )
-            return
         with self._read_storage() as storage:
-            self._require_authorization(authority_scope, storage=storage)
+            return self._require_authorization(authority_scope, storage=storage)
 
     @contextmanager
     def _read_storage(self):
         try:
-            with self._storage.open(readonly=True) as storage, storage.snapshot():
+            with self._storage.read() as storage:
                 yield storage
         except (CoreStorageUnavailable, ConversationStorageError) as exc:
             raise RelevanceHostProjectionMaintenanceUnavailable(
@@ -201,15 +207,15 @@ class RelevanceHostProjectionMaintenanceService:
             ) from exc
 
     @contextmanager
-    def _write_projection(self, storage, authority_scope=None):
-        """Commit one coordination transition before any provider callback."""
+    def _write_projection(self, authority_scope=None):
+        """Own coordination and Job transitions together before any provider callback."""
         entered = False
         try:
-            with storage.admission_transaction():
+            with self._storage.write() as storage:
                 entered = True
                 if authority_scope is not None:
                     self._require_authorization(authority_scope, storage=storage)
-                yield storage.projections
+                yield storage
         except TransactionAdmissionBusy as error:
             if entered:
                 raise
@@ -218,14 +224,18 @@ class RelevanceHostProjectionMaintenanceService:
     def _authority_scope_for_record(
         self,
         record: RelevanceHostProjectionCoordinationRecord,
+        *,
+        storage=None,
     ) -> RelevanceHostProjectionMaintenanceAuthorityScope | None:
-        with self._read_storage() as storage:
-            return active_relevance_host_projection_maintenance_scope_for_digest(
-                authority_scope_digest=record.authorization.payload[
-                    "maintenance_authority_scope_digest"
-                ],
-                storage=storage,
-            )
+        if storage is None:
+            with self._read_storage() as selected:
+                return self._authority_scope_for_record(record, storage=selected)
+        return active_relevance_host_projection_maintenance_scope_for_digest(
+            authority_scope_digest=record.authorization.payload[
+                "maintenance_authority_scope_digest"
+            ],
+            storage=storage,
+        )
 
     def _acquire_job(self, *, record, authority_scope, now):
         return self._job_custody.acquire_job(
@@ -234,9 +244,11 @@ class RelevanceHostProjectionMaintenanceService:
             now=now,
         )
 
-    def _active_authority_scopes(self):
-        with self._read_storage() as storage:
+    def _active_authority_scopes(self, *, storage=None):
+        if storage is not None:
             return list_active_relevance_host_projection_maintenance_scopes(storage=storage)
+        with self._read_storage() as selected:
+            return self._active_authority_scopes(storage=selected)
 
     def reconcile(self) -> RelevanceHostProjectionReconciliation:
         """Create or coalesce exact current Jobs; never execute projection work."""
@@ -355,26 +367,34 @@ class RelevanceHostProjectionMaintenanceService:
     def _drive_acquired(
         self,
         *,
-        storage,
         record: RelevanceHostProjectionCoordinationRecord,
     ) -> RelevanceHostProjectionMaintenanceAttempt:
         if record.inflight_operation is not None:
             return self._recover_operation(
-                storage=storage,
                 record=record,
                 prepared=self._planner.prepare_recovery_for_record(record),
             )
-        prepared = self._planner.prepare_for_record(
-            record,
-            require_maintenance_authorization=self._require_authorization,
-        )
+        batch = None
+        if (
+            record.lifecycle_state is RelevanceHostProjectionLifecycleState.ACTIVE
+            and record.checkpoint.indexed_through_revision
+            < record.checkpoint.target_corpus_revision
+            and (record.base_generation is None or record.checkpoint.revision > 0)
+            and (self._native_vector_layouts is None or record.checkpoint.revision > 0)
+        ):
+            prepared, batch = prepare_with_relevance_host_projection_batch(self, record=record)
+        else:
+            prepared = self._planner.prepare_for_record(
+                record,
+                require_maintenance_authorization=self._require_authorization,
+            )
         if record.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED:
             if (
                 prepared.source_coordinate.corpus_revision
                 != record.checkpoint.target_corpus_revision
             ):
-                self._require_authorization(prepared.maintenance_authority_scope)
-                with self._write_projection(storage, prepared.maintenance_authority_scope) as store:
+                with self._write_projection(prepared.maintenance_authority_scope) as storage:
+                    store = storage.projections
                     invalidated = store.invalidate(
                         job_id=record.job_id,
                         authorization_digest=record.authorization_digest,
@@ -384,14 +404,16 @@ class RelevanceHostProjectionMaintenanceService:
                         expected_target_revision=record.checkpoint.target_revision,
                         now=self._now(),
                     )
-                self._job_custody.terminalize_job(invalidated.job_id, JobState.FAILED)
+                    self._job_custody.terminalize_job(
+                        invalidated.job_id, JobState.FAILED, storage=storage
+                    )
                 return _attempt(
                     RelevanceHostProjectionMaintenanceState.INVALIDATED,
                     "relevance.maintenance.target_advanced_before_promotion",
                     invalidated,
                 )
-            self._require_authorization(prepared.maintenance_authority_scope)
-            with self._write_projection(storage, prepared.maintenance_authority_scope) as store:
+            with self._write_projection(prepared.maintenance_authority_scope) as storage:
+                store = storage.projections
                 promoted = store.promote(
                     job_id=record.job_id,
                     authorization_digest=record.authorization_digest,
@@ -400,7 +422,9 @@ class RelevanceHostProjectionMaintenanceService:
                     expected_target_revision=record.checkpoint.target_revision,
                     now=self._now(),
                 )
-            self._job_custody.terminalize_job(promoted.job_id, JobState.COMPLETED)
+                self._job_custody.terminalize_job(
+                    promoted.job_id, JobState.COMPLETED, storage=storage
+                )
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.PROMOTED,
                 "relevance.maintenance.promoted",
@@ -418,8 +442,8 @@ class RelevanceHostProjectionMaintenanceService:
                 reason_code="relevance.maintenance.target_advanced_before_promotion",
             )
         if prepared.source_coordinate.corpus_revision > record.checkpoint.target_corpus_revision:
-            self._require_authorization(prepared.maintenance_authority_scope)
-            with self._write_projection(storage, prepared.maintenance_authority_scope) as store:
+            with self._write_projection(prepared.maintenance_authority_scope) as storage:
+                store = storage.projections
                 coalesced = store.coalesce_target(
                     job_id=record.job_id,
                     authorization_digest=record.authorization_digest,
@@ -437,10 +461,8 @@ class RelevanceHostProjectionMaintenanceService:
             prepare_native_projection(self, record, prepared)
         if record.base_generation is not None and record.checkpoint.revision == 0:
             base = record.base_generation
-            self._require_authorization(prepared.maintenance_authority_scope)
             return execute_after_operation_admission(
                 self,
-                storage=storage,
                 record=record,
                 prepared=prepared,
                 batch=None,
@@ -449,13 +471,12 @@ class RelevanceHostProjectionMaintenanceService:
                 through_revision=base.indexed_through_revision,
             )
         if record.checkpoint.indexed_through_revision < record.checkpoint.target_corpus_revision:
-            batch = self._build_batch(record=record, prepared=prepared)
+            if batch is None:
+                current, batch = self._build_revalidated_batch(record=record, prepared=prepared)
+            else:
+                current = prepared
             if (
-                self._planner.revalidate_prepared(
-                    record=record,
-                    prepared=prepared,
-                    require_maintenance_authorization=self._require_authorization,
-                ).source_coordinate.corpus_revision
+                current.source_coordinate.corpus_revision
                 != record.checkpoint.target_corpus_revision
             ):
                 return _attempt(
@@ -463,10 +484,8 @@ class RelevanceHostProjectionMaintenanceService:
                     "relevance.maintenance.source_advanced_before_batch",
                     record,
                 )
-            self._require_authorization(prepared.maintenance_authority_scope)
             return execute_after_operation_admission(
                 self,
-                storage=storage,
                 record=record,
                 prepared=prepared,
                 batch=batch,
@@ -483,8 +502,8 @@ class RelevanceHostProjectionMaintenanceService:
                     record=record,
                     reason_code="relevance.maintenance.provider_finalization_unavailable",
                 )
-            self._require_authorization(prepared.maintenance_authority_scope)
-            with self._write_projection(storage, prepared.maintenance_authority_scope) as store:
+            with self._write_projection(prepared.maintenance_authority_scope) as storage:
+                store = storage.projections
                 reserved = store.reserve_promotion(
                     job_id=record.job_id,
                     authorization_digest=record.authorization_digest,
@@ -498,11 +517,9 @@ class RelevanceHostProjectionMaintenanceService:
                 "relevance.maintenance.promotion_reserved",
                 reserved,
             )
-        self._require_authorization(prepared.maintenance_authority_scope)
         prepare_native_projection(self, record, prepared, build=True)
         return execute_after_operation_admission(
             self,
-            storage=storage,
             record=record,
             prepared=prepared,
             batch=None,
@@ -514,7 +531,6 @@ class RelevanceHostProjectionMaintenanceService:
     def _execute_operation(
         self,
         *,
-        storage,
         record: RelevanceHostProjectionCoordinationRecord,
         prepared: PreparedRelevanceHostProjectionOperation,
         batch: RelevanceHostProjectionBatch | None,
@@ -548,7 +564,6 @@ class RelevanceHostProjectionMaintenanceService:
                 record,
             )
         return self._settle_known_receipt(
-            storage=storage,
             record=record,
             prepared=prepared,
             operation=operation,
@@ -559,7 +574,6 @@ class RelevanceHostProjectionMaintenanceService:
     def _recover_operation(
         self,
         *,
-        storage,
         record: RelevanceHostProjectionCoordinationRecord,
         prepared: PreparedRelevanceHostProjectionRecovery,
     ) -> RelevanceHostProjectionMaintenanceAttempt:
@@ -604,7 +618,8 @@ class RelevanceHostProjectionMaintenanceService:
             )
         if type(result) is _ValidatedRecoveryOutcome:
             if result.outcome == "outcome_unknown":
-                with self._write_projection(storage) as store:
+                with self._write_projection() as storage:
+                    store = storage.projections
                     frozen = store.freeze_after_unknown_provider_effect(
                         job_id=record.job_id,
                         authorization_digest=record.authorization_digest,
@@ -622,7 +637,8 @@ class RelevanceHostProjectionMaintenanceService:
                     frozen,
                     more_work=False,
                 )
-            with self._write_projection(storage) as store:
+            with self._write_projection() as storage:
+                store = storage.projections
                 invalidated = store.invalidate_after_terminal_provider_outcome(
                     job_id=record.job_id,
                     authorization_digest=record.authorization_digest,
@@ -635,7 +651,9 @@ class RelevanceHostProjectionMaintenanceService:
                     terminal_provider_outcome_digest=result.digest,
                     now=self._now(),
                 )
-            self._job_custody.terminalize_job(invalidated.job_id, JobState.FAILED)
+                self._job_custody.terminalize_job(
+                    invalidated.job_id, JobState.FAILED, storage=storage
+                )
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.INVALIDATED,
                 "relevance.maintenance.provider_operation_not_committed",
@@ -643,7 +661,6 @@ class RelevanceHostProjectionMaintenanceService:
             )
         receipt = result
         return self._settle_known_receipt(
-            storage=storage,
             record=record,
             prepared=prepared,
             operation=operation,
@@ -666,22 +683,48 @@ class RelevanceHostProjectionMaintenanceService:
                 values["record"],
             )
 
+    def _advance_checkpoint(self, *, record, prepared, operation, receipt, recovered,
+                            effective_coverage):
+        if (type(self) is RelevanceHostProjectionMaintenanceService
+                and all(getattr(getattr(self, name), "__func__", None) is original
+                    for name, original in _FIXED_WRITER_METHODS)
+                and uses_original_projection_writer(self._storage)):
+            return advance_projection_checkpoint_fixed(self, record=record, prepared=prepared,
+                operation=operation, receipt=receipt, recovered=recovered,
+                effective_coverage=effective_coverage)
+        with self._write_projection(
+            None if recovered else prepared.maintenance_authority_scope
+        ) as storage:
+            store = storage.projections
+            return store.advance_checkpoint(
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
+                expected_acquisition_generation=record.acquisition_generation,
+                expected_checkpoint_revision=record.checkpoint.revision,
+                expected_target_revision=record.checkpoint.target_revision,
+                operation_id=operation.operation_id,
+                operation_kind=operation.operation_kind,
+                batch_digest=operation.batch_digest,
+                indexed_through_revision=receipt.indexed_through_revision,
+                coverage=effective_coverage,
+                ranking_descriptor=record.ranking_descriptor,
+                provider_receipt_digest=receipt.digest,
+                now=self._now(),
+            )
+
     def _settle_receipt(
         self,
         *,
-        storage,
         record: RelevanceHostProjectionCoordinationRecord,
         prepared: PreparedRelevanceHostProjectionOperation,
         operation: RelevanceHostProjectionOperation,
         receipt: _ValidatedReceipt,
         recovered: bool,
     ) -> RelevanceHostProjectionMaintenanceAttempt:
-        if not recovered:
-            if type(prepared) is PreparedRelevanceHostProjectionRecovery:
-                raise RelevanceHostProjectionMaintenanceUnavailable(
-                    "ordinary relevance receipt lost its maintenance authority"
-                )
-            self._require_authorization(prepared.maintenance_authority_scope)
+        if not recovered and type(prepared) is PreparedRelevanceHostProjectionRecovery:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "ordinary relevance receipt lost its maintenance authority"
+            )
         effective_coverage = (
             RelevanceHostProjectionCoverageState.PARTIAL
             if receipt.provider_coverage is RelevanceHostProjectionCoverageState.PARTIAL
@@ -692,24 +735,10 @@ class RelevanceHostProjectionMaintenanceService:
             )
         )
         try:
-            with self._write_projection(
-                storage, None if recovered else prepared.maintenance_authority_scope
-            ) as store:
-                settled = store.advance_checkpoint(
-                    job_id=record.job_id,
-                    authorization_digest=record.authorization_digest,
-                    expected_acquisition_generation=record.acquisition_generation,
-                    expected_checkpoint_revision=record.checkpoint.revision,
-                    expected_target_revision=record.checkpoint.target_revision,
-                    operation_id=operation.operation_id,
-                    operation_kind=operation.operation_kind,
-                    batch_digest=operation.batch_digest,
-                    indexed_through_revision=receipt.indexed_through_revision,
-                    coverage=effective_coverage,
-                    ranking_descriptor=record.ranking_descriptor,
-                    provider_receipt_digest=receipt.digest,
-                    now=self._now(),
-                )
+            settled = self._advance_checkpoint(
+                record=record, prepared=prepared, operation=operation, receipt=receipt,
+                recovered=recovered, effective_coverage=effective_coverage,
+            )
         except _ProjectionAdmissionBusy:
             # Keep the exact operation for receipt recovery; never redispatch.
             return database_admission_wait(record)
@@ -717,7 +746,8 @@ class RelevanceHostProjectionMaintenanceService:
             receipt.provider_coverage is not RelevanceHostProjectionCoverageState.COMPLETE
             or receipt.readiness != "ready"
         ):
-            with self._write_projection(storage) as store:
+            with self._write_projection() as storage:
+                store = storage.projections
                 invalidated = store.invalidate(
                     job_id=settled.job_id,
                     authorization_digest=settled.authorization_digest,
@@ -727,7 +757,9 @@ class RelevanceHostProjectionMaintenanceService:
                     expected_target_revision=settled.checkpoint.target_revision,
                     now=self._now(),
                 )
-            self._job_custody.terminalize_job(invalidated.job_id, JobState.FAILED)
+                self._job_custody.terminalize_job(
+                    invalidated.job_id, JobState.FAILED, storage=storage
+                )
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.INVALIDATED,
                 "relevance.maintenance.provider_finalization_unavailable",
@@ -741,17 +773,25 @@ class RelevanceHostProjectionMaintenanceService:
                 more_work=False,
             )
         try:
-            current = self._planner.revalidate_prepared(
-                record=settled,
-                prepared=prepared,
+            from ..runtime.planner_facts import try_revalidate_settled_text
+
+            current = try_revalidate_settled_text(
+                self._planner, record=settled, prepared=prepared,
                 require_maintenance_authorization=self._require_authorization,
             )
+            if current is None:
+                current = self._planner.revalidate_prepared(
+                    record=settled,
+                    prepared=prepared,
+                    require_maintenance_authorization=self._require_authorization,
+                )
         except RelevanceHostProjectionSourceAdvanced:
             # The exact receipt is already durable. Defer only the new source
             # plan; the next poll observes growth without replaying this effect.
             current = None
         except RelevanceHostProjectionRouteDrifted:
-            with self._write_projection(storage) as store:
+            with self._write_projection() as storage:
+                store = storage.projections
                 invalidated = store.invalidate(
                     job_id=settled.job_id,
                     authorization_digest=settled.authorization_digest,
@@ -761,7 +801,9 @@ class RelevanceHostProjectionMaintenanceService:
                     expected_target_revision=settled.checkpoint.target_revision,
                     now=self._now(),
                 )
-            self._job_custody.terminalize_job(invalidated.job_id, JobState.FAILED)
+                self._job_custody.terminalize_job(
+                    invalidated.job_id, JobState.FAILED, storage=storage
+                )
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.INVALIDATED,
                 "relevance.maintenance.route_drifted_after_receipt",
@@ -770,8 +812,8 @@ class RelevanceHostProjectionMaintenanceService:
         if current is not None and (
             current.source_coordinate.corpus_revision > settled.checkpoint.target_corpus_revision
         ):
-            self._require_authorization(current.maintenance_authority_scope)
-            with self._write_projection(storage, current.maintenance_authority_scope) as store:
+            with self._write_projection(current.maintenance_authority_scope) as storage:
+                store = storage.projections
                 settled = store.coalesce_target(
                     job_id=settled.job_id,
                     authorization_digest=settled.authorization_digest,
@@ -808,48 +850,18 @@ class RelevanceHostProjectionMaintenanceService:
             require_exact_target=require_exact_target,
         )
 
+    def _build_revalidated_batch(self, *, record, prepared):
+        return build_revalidated_relevance_host_projection_batch(
+            self, record=record, prepared=prepared
+        )
+
     def _build_batch(
         self,
         *,
         record: RelevanceHostProjectionCoordinationRecord,
         prepared: PreparedRelevanceHostProjection,
     ) -> RelevanceHostProjectionBatch:
-        def require_current() -> None:
-            self._require_authorization(prepared.maintenance_authority_scope)
-
-        require_current()
-        with self._read_storage() as storage:
-            source = (
-                storage.source.messages
-                if is_message_source(prepared.source)
-                else storage.source.record_changes
-            )
-            changes = source.list_changes(
-                after_revision=record.checkpoint.indexed_through_revision,
-                through_revision=record.checkpoint.target_corpus_revision,
-                limit=MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,
-            )
-            for change in changes:
-                if is_message_source(prepared.source):
-                    storage.source.require_message_material_authority(
-                        change.source, tombstone=not change.source.eligible
-                    )
-                elif (
-                    change.event.payload.get("declaring_plugin_id")
-                    == prepared.source.source_plugin_id
-                ):
-                    storage.source.require_owned_record(change.event.payload.get("record_id"))
-        require_current()
-        return materialize_relevance_host_projection_batch(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            prepared=prepared,
-            changes=changes,
-            target_generation_digest=record.target_generation_digest,
-            require_current=require_current,
-            record_storage=self._record_storage,
-            source_storage=self._storage,
-        )
+        return build_relevance_host_projection_batch(self, record=record, prepared=prepared)
 
     def _invalidate_record(
         self,
@@ -859,7 +871,8 @@ class RelevanceHostProjectionMaintenanceService:
         unresolved_reason: str = "provider_recovery_authority_unavailable",
     ) -> RelevanceHostProjectionMaintenanceAttempt:
         try:
-            with self._storage.open() as storage, self._write_projection(storage) as store:
+            with self._write_projection() as storage:
+                store = storage.projections
                 if record.lifecycle_state not in {
                     RelevanceHostProjectionLifecycleState.ACTIVE,
                     RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED,
@@ -901,7 +914,9 @@ class RelevanceHostProjectionMaintenanceService:
                     expected_target_revision=record.checkpoint.target_revision,
                     now=self._now(),
                 )
-            self._job_custody.terminalize_job(invalidated.job_id, JobState.FAILED)
+                self._job_custody.terminalize_job(
+                    invalidated.job_id, JobState.FAILED, storage=storage
+                )
             return _attempt(
                 RelevanceHostProjectionMaintenanceState.INVALIDATED,
                 reason_code,
@@ -960,3 +975,6 @@ __all__ = (
     "RelevanceHostProjectionWorkerRequest",
     "materialize_relevance_host_projection_batch",
 )
+
+_FIXED_WRITER_METHODS = tuple((name, getattr(RelevanceHostProjectionMaintenanceService, name))
+    for name in ("_require_authorization", "_write_projection"))

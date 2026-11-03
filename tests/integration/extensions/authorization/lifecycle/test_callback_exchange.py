@@ -97,7 +97,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             revoked, revoked_revision = grants.get_current_with_event_revision(**key)
             self.assertEqual(revoked.status.value, "revoked")
             self.assertGreater(revoked_revision, revision)
-        self.assertEqual(self.inspect(), result)
+        self.assert_durable_current(result)
 
     def test_refresh_consent_without_a_refresh_credential_mints_no_maintenance_grant(self):
         from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
@@ -397,7 +397,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             with self.assertRaises(token_attempt.OAuthTokenAttemptUnavailable):
                 token_attempt.exchange_authorization_code(attempt, validated)
             self.assertEqual(len(self.sockets), 3)
-        self.assertEqual(self.inspect(), result)
+        self.assert_durable_current(result)
         with closing(connect_existing_database(database_path(self.home))) as db:
             persisted = json.dumps(
                 [to_json_compatible(e.payload) for e in SQLiteEventStore(db).list_events()]
@@ -451,10 +451,21 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assertEqual(second.pointer["generation"], 2)
         self.assertEqual(second.lease.generation, 3)
         self.assertEqual((second.binding_revision, second.pointer_revision), (2, 2))
-        self.assertEqual(second.custody[1].state.status, "superseded_unretired")
-        candidate = second.validations[-1].payload["candidate_metadata"]
+        old_custody = next(
+            item
+            for item in second.custody
+            if item.record["generation"] == first.pointer["generation"]
+            and item.record["bundle_kind"] == "credential"
+        )
+        self.assertEqual(old_custody.state.status, "superseded_unretired")
+        validation = next(
+            item
+            for item in second.validations
+            if item.digest == second.pointer["validation_fact_digest"]
+        )
+        candidate = validation.payload["candidate_metadata"]
         self.assertFalse(candidate["refresh_available"])
-        self.assertEqual(second.validations[-1].payload["expected_credential_revision"], 1)
+        self.assertEqual(validation.payload["expected_credential_revision"], 1)
         self.assertNotEqual(second.pointer["binding_digest"], first.pointer["binding_digest"])
 
     def test_reauthorization_preserves_unknown_through_denial_and_scope_change_until_success(self):
@@ -485,6 +496,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assertEqual(changed.lifecycle.state, "outcome_unknown")
         self.assertTrue(changed.lease.unresolved)
         self.assertEqual(len(changed.quarantines), 2)
+        changed_history = self.inspect()
         final, _ = self._exchange_case(
             {
                 "access_token": "repaired-private-access",
@@ -499,8 +511,10 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assertEqual(final.pointer["generation"], 3)
         self.assertEqual(final.lease.generation, 4)
         self.assertFalse(final.lease.unresolved)
-        self.assertEqual(final.quarantines, changed.quarantines)
-        self.assertEqual(final.operations[0], first.operations[0])
+        final_history = self.inspect()
+        self.assertEqual(final_history.quarantines, changed_history.quarantines)
+        self.assertEqual(final_history.operations[0], first.operations[0])
+        self.assertEqual(final.initial_operation_id, first.initial_operation_id)
 
     def test_resource_readiness_rechecks_parents_and_expiry_without_secrets_or_network(self):
         from types import SimpleNamespace

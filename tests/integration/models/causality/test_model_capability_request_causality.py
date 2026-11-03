@@ -11,7 +11,7 @@ from branespace.app.services.agents.conversations import (
     ConversationCommandError,
     record_model_capability_request_causality,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

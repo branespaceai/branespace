@@ -316,6 +316,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-162/164: exact Core/Shell bootstrap and child-process custody.
             Path("app/runtime/web_shell/supervisor.py"),
             Path("app/runtime/web_shell/processes.py"),
+            # ADR-162: exact application lease transfer, native package-consumer
+            # inventory and settled replacement guard. Subprocess custody only;
+            # these files remain subject to the dynamic plugin-loading guard.
+            Path("app/runtime/custody/application.py"),
+            Path("app/runtime/custody/registrations.py"),
+            Path("app/runtime/custody/application_guard.py"),
             # ADR-162: signed app checks, native startup managers and admitted
             # OS/ABI observations. These are not plugin import entry points.
             Path("app/runtime/desktop/bundles.py"),
@@ -443,6 +449,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/governance/capabilities/invocations/queries.py"),
             # ADR-016: exact handler selection within the existing invocation owner.
             Path("app/services/governance/capabilities/invocations/handler_selection.py"),
+            # ADR-016: the selected handler executes only through this existing
+            # capability-admission, currentness and scoped-context membrane.
+            Path("app/services/governance/capabilities/invocations/membrane.py"),
+            # ADR-081/095 (2026-10-25): exact model request measurement and
+            # separately authorized compaction/summary bindings. These retain
+            # selected handler custody; they do not load or elect plugin code.
+            Path("app/services/models/context/provider.py"),
+            Path("app/services/models/context/measurement.py"),
+            Path("app/services/models/context/summary.py"),
+            Path("app/services/models/context/composition.py"),
             # ADR-116 derives and revalidates the dedicated agent/model binding here.
             Path("app/services/agents/runs/core/bindings.py"),
             Path("app/services/agents/runs/memory_aware/outer_evidence.py"),

@@ -173,8 +173,10 @@ def inspect_layout(connection, request, key, rebuild, *, allow_index=False):
 
 
 def create_generation_sql(table, key, generation, extension_schema):
+    from branespace.data_layer.postgresql.transactions.change_tracking import tracked_create_sql
+
     require_space(generation.vector_space)
-    return sql.SQL(
+    statement = sql.SQL(
         'CREATE TABLE {} (scope_key TEXT COLLATE "C" NOT NULL, generation_pin TEXT COLLATE '
         '"C" NOT NULL, memory_id TEXT COLLATE "C" NOT NULL, revision BIGINT NOT NULL, '
         "vector_data {}.vector({}) NOT NULL, CONSTRAINT {} PRIMARY "
@@ -193,3 +195,4 @@ def create_generation_sql(table, key, generation, extension_schema):
         sql.Literal(generation.generation_pin),
         sql.Identifier(table + "_f"),
     )
+    return tracked_create_sql(table, statement)

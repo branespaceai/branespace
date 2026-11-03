@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -24,12 +24,6 @@ class SelectedCoreStatus:
     activation_statuses: Mapping[str, PluginActivationStatus] | None = None
     grant_counts: tuple[int, int] = (0, 0)
     grant_count_bounded: bool = False
-
-
-def selected_conversation_storage(home, storage_provider=None):
-    if storage_provider is not None:
-        return storage_provider
-    return select_core_storage(home).conversation_storage()
 
 
 def require_selected_core_ready(storage_provider):
@@ -58,8 +52,11 @@ def _require_substrate_readers(session):
 def read_selected_core_status(home, *, storage_provider=None):
     """No partial snapshot, raw driver error, or fallback database is disclosed."""
     try:
-        provider = selected_conversation_storage(home, storage_provider)
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            conversation_storage_scope(home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             _require_substrate_readers(session)
             lifecycle = session.lifecycle.list_records(limit=1001)
             if len(lifecycle) > 1000:

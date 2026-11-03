@@ -2,13 +2,19 @@
 
 import asyncio
 import os
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from threading import Event
+from types import FunctionType
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+    FunctionToolRunCurrentness,
+)
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
@@ -20,6 +26,9 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
     SequentialAgentRunTerminalIntegrityFence,
+)
+from branespace.app.services.agents.runs.sequential.memory.execution.callback_adr121 import (
+    SequentialADR121MemoryRecallOwner,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
@@ -40,6 +49,10 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
 )
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.memory.operation_authority import invocation_events
+from branespace.app.services.memory.operation_coordination.active_generation import (
+    profile_validation,
+)
+from branespace.app.services.models.embedding import bindings as embedding_bindings
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )
@@ -59,9 +72,17 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tools.storage import test_launch
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+    _NativeFactsFixture,
+)
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.agents.function_tools.storage.test_model import existing
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 
 
@@ -69,7 +90,7 @@ class SelectedMemoryContract(SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
 
     def setup_memory(self, setup):
-        harness = test_preparation.FunctionToolProfilePreparationTests.harness
+        harness = with_context_profile(test_preparation.FunctionToolProfilePreparationTests.harness)
         memory, dependencies = memory_fixture.memory, memory_fixture.dependencies
 
         def source(owner, **values):
@@ -87,8 +108,16 @@ class SelectedMemoryContract(SelectedWorkerFixture):
             )
             return result
 
+        worker = memory_fixture.WORKER.replace(
+            "layout=handles + base",
+            "layout=(*context.conversation_history_handles, *handles, *base)",
+        )
         with (
-            patch.object(existing, "WORKER_SOURCE", memory_fixture.WORKER),
+            patch.object(existing, "WORKER_SOURCE", worker),
+            patch.object(
+                test_preparation.options_fixture, "_install",
+                with_context_install(test_preparation.options_fixture._install),
+            ),
             patch.object(test_preparation.FunctionToolProfilePreparationTests, "harness", source),
         ):
             setup(self)
@@ -199,6 +228,136 @@ class SelectedMemoryContract(SelectedWorkerFixture):
 
     def test_recall_reaches_model_then_observe_and_private_conversation_publication(self):
         self.assert_published(self.execute())
+
+    def test_profile_observation_ends_before_computer_resource_resolver(self):
+        from branespace.app.services.extensions.runtime.facets.computer_facets import (
+            ComputerResourceResolverReference,
+        )
+
+        custody = self.consume()
+        observe = type(self.profile)._configuration_in_storage
+        resolve = ComputerResourceResolverReference.resolve
+        active, observations, callbacks = [], [], []
+
+        @contextmanager
+        def observed(profile, *args, **kwargs):
+            with observe(profile, *args, **kwargs):
+                active.append(profile)
+                observations.append(profile)
+                try:
+                    yield
+                finally:
+                    active.pop()
+
+        def resolved(resolver):
+            callbacks.append(resolver)
+            self.assertEqual(active, [], "Profile facts must not span a plugin callback")
+            return resolve(resolver)
+
+        with (
+            patch.object(type(self.profile), "_configuration_in_storage", observed),
+            patch.object(ComputerResourceResolverReference, "resolve", resolved),
+        ):
+            self.assert_published(self.execute(custody))
+        self.assertTrue(observations)
+        self.assertTrue(callbacks)
+
+    def test_recall_owns_revision_phase_and_retires_it_before_provider(self):
+        revision = FunctionToolRunCurrentness.require_callback_delegation_revision
+        invoke = SequentialADR121MemoryRecallOwner.invoke_once
+        owners, stages = [], []
+
+        def read_revision(owner, *, storage_phase, **values):
+            if storage_phase.operation == "memory.callback.delegation":
+                owner._storage.require_phase(storage_phase, scope=None)
+                owners.append(owner)
+                stages.append("revision")
+            return revision(owner, storage_phase=storage_phase, **values)
+
+        def effect(owner, **values):
+            self.assertEqual(len(owners), 1)
+            self.assertIsNone(owners[0]._storage._phase)
+            stages.append("provider")
+            return invoke(owner, **values)
+
+        with (
+            patch.object(FunctionToolRunCurrentness, "require_callback_delegation_revision", read_revision),
+            patch.object(SequentialADR121MemoryRecallOwner, "invoke_once", effect),
+        ):
+            self.assert_published(self.execute())
+        self.assertEqual(stages, ["revision", "provider"])
+
+    def test_memory_authority_reads_one_set_in_its_admitted_phase(self):
+        custody = self.consume()
+        provider = type(self.mounted.loading_result._publication_metadata.storage_provider)
+        acquire, opened = provider.memory_pair_authority_facts, provider.phase_session
+        acquired = []
+
+        def read_pair(selected, request):
+            modes = []
+
+            @contextmanager
+            def phase(owner, **options):
+                modes.append(options.get("readonly", False))
+                with opened(owner, **options) as current:
+                    yield current
+
+            with patch.object(provider, "phase_session", phase):
+                result = acquire(selected, request)
+            self.assertEqual(modes, [True])
+            self.assertEqual(result.request, request)
+            acquired.append(request.scoped_grants)
+            return result
+
+        with patch.object(provider, "memory_pair_authority_facts", read_pair):
+            self.assert_published(self.execute(custody))
+        self.assertTrue(acquired)
+        self.assertTrue(all({"memory.recall", "memory.observe"} <=
+                            {grant.capability_name for grant in grants} for grants in acquired))
+
+    def test_shared_runtime_observations_retire_before_real_provider_calls(self):
+        custody = self.consume()
+        codes = {
+            entry.handler.__code__ for entry in self.mounted.loading_result.provider_handlers
+            if type(entry.handler) is FunctionType
+        }
+        original = profile_validation.observe_runtime_publications
+        active, observations, calls, violations = [], [], [], []
+
+        @contextmanager
+        def observed(publications):
+            with original(publications) as value:
+                if value is not None:
+                    observations.append(value)
+                    active.append(value)
+                try:
+                    yield value
+                finally:
+                    if value is not None:
+                        active.pop()
+
+        previous = sys.getprofile()
+
+        def profile(frame, event, argument):
+            if event == "call" and frame.f_code in codes:
+                calls.append(frame.f_code.co_name)
+                if active:
+                    violations.append(frame.f_code.co_name)
+            if previous is not None:
+                previous(frame, event, argument)
+
+        try:
+            sys.setprofile(profile)
+            with (patch.object(profile_validation, "observe_runtime_publications", observed),
+                  patch.object(embedding_bindings, "observe_runtime_publications", observed)):
+                self.assert_published(self.execute(custody))
+        finally:
+            sys.setprofile(previous)
+        self.assertTrue(calls)
+        self.assertTrue(observations)
+        self.assertFalse(violations)
+        self.assertFalse(active)
+        self.assertTrue(all(value._closed for value in observations))
 
     def test_terminal_readback_keeps_independent_readers_live_with_a_waiting_writer(self):
         started, admitted = Event(), Event()
@@ -490,6 +649,25 @@ class SQLiteMemoryTests(SelectedMemoryContract, unittest.TestCase):
 )
 class PostgreSQLMemoryTests(SelectedMemoryContract, unittest.TestCase):
     def setUp(self):
+        self._selected_launch_provider = None
         self.setup_memory(test_profile.PostgreSQLProfileTests.setUp)
 
-    reopen = test_profile.PostgreSQLProfileTests.reopen
+    reopen = test_launch.PostgreSQLLaunchTests.reopen
+
+
+class _NativeMemoryFixture(SelectedMemoryContract, _NativeFactsFixture):
+    def setUp(self):
+        self.setup_memory(_NativeFactsFixture.setup_selected_fixture)
+
+
+class MySQLMemoryTests(_NativeMemoryFixture, test_launch.MySQLRestoreFixture):
+    fixture_type = test_launch.MySQLRestoreFixture
+    reopen = test_launch.MySQLLaunchTests.reopen
+
+
+class OracleMemoryTests(_NativeMemoryFixture, test_launch.OracleRestoreFixture):
+    fixture_type = test_launch.OracleRestoreFixture
+
+
+class SQLServerMemoryTests(_NativeMemoryFixture, test_launch.SQLServerRestoreFixture):
+    fixture_type = test_launch.SQLServerRestoreFixture

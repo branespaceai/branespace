@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
@@ -189,6 +192,43 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 seal=seal,
             )
 
+            self.assertEqual(calls, ["options"])
+
+            # The resolved definition belongs to the pre-callback configuration
+            # frontier. A later same-value settings write still retires it.
+            from branespace.kernel.domain.extensions.plugin_settings import (
+                PLUGIN_SETTINGS_EVENT_SOURCE,
+                PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
+            )
+            from tests.support.substrate.home import sqlite_storage_provider
+
+            provider = sqlite_storage_provider(
+                fixture.app_home, expected_history=runtime._publication_metadata.history
+            )
+            observation = seal._route._metadata_observation
+            self.assertIsNotNone(observation.cursor)
+            for plugin_id in (
+                _UNRELATED_PLUGIN_ID,
+                FIXTURE_PROVIDER_PLUGIN_ID,
+                FIXTURE_PROVIDER_PLUGIN_ID,
+            ):
+                with provider.session() as session, session.transaction() as scope:
+                    session.events.append_in_current_transaction(
+                        scope=scope,
+                        event_type=PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
+                        source=PLUGIN_SETTINGS_EVENT_SOURCE,
+                        actor_id="synthetic.operator",
+                        payload={"plugin_id": plugin_id, "schema_version": 1},
+                    )
+                with (
+                    provider.phase_session(readonly=True) as owner,
+                    owner.admitted_read() as (session, _),
+                ):
+                    if plugin_id == _UNRELATED_PLUGIN_ID:
+                        observation.require_current(session, seal._route)
+                    else:
+                        with self.assertRaises(bindings.ModelEmbeddingBindingError):
+                            observation.require_current(session, seal._route)
             self.assertEqual(calls, ["options"])
 
     def test_selected_handler_and_options_resolver_callable_drift_fails(self) -> None:
@@ -486,6 +526,133 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
             self.assertEqual(resolved.binding.digest, expected.digest)
             self.assertEqual(operation.digest, expected.digest)
             self.assertEqual(fixture.provider_call_count, 0)
+
+
+class EmbeddingPreparationOwnerTests(unittest.TestCase):
+    def setUp(self):
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.fixture = _build_profile_embedding_fixture(Path(temporary))
+        self.runtime = self.enterContext(_runtime(self.fixture))
+        self.roots = (self.fixture.plugin_source_root,)
+        self.provider = self.runtime._publication_metadata.storage_provider
+        self.mounted = mount_plugin_runtime(
+            home=self.fixture.app_home, loading_result=self.runtime, source_roots=self.roots,
+        )
+        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+
+    def capture(self):
+        return bindings._capture_profile_scoped_model_embedding_route_currentness(
+            home=self.fixture.app_home, plugin_source_roots=self.roots,
+            runtime_snapshot=self.runtime, caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID, model_id=FIXTURE_MODEL_ID,
+            mounted_runtime=self.mounted,
+        )
+
+    def resolved(self):
+        return bindings._resolve_profile_scoped_model_embedding_operation_binding(
+            home=self.fixture.app_home, plugin_source_roots=self.roots,
+            runtime_snapshot=self.runtime, caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID, model_id=FIXTURE_MODEL_ID,
+            host_revalidate=lambda: None, mounted_runtime=self.mounted,
+        )
+
+    def seal(self, binding, previous):
+        return bindings._seal_profile_scoped_model_embedding_operation_binding(
+            plugin_source_roots=self.roots, runtime_snapshot=self.runtime,
+            binding=binding, route=previous._route,
+        )
+
+    def _cleanup_refusal(self, *, sealing, close_mount=False):
+        prepared = self.resolved() if sealing else None
+        original = type(self.provider).phase_session
+        exits = []
+
+        @contextmanager
+        def fail_after_cleanup(provider, **options):
+            with original(provider, **options) as owner:
+                yield owner
+            exits.append(True)
+            if close_mount:
+                asyncio.run(self.mounted.stop())
+            else:
+                owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+
+        with (
+            patch.object(type(self.provider), "phase_session", fail_after_cleanup),
+            self.assertRaises(bindings.ModelEmbeddingBindingError),
+        ):
+            self.seal(*prepared) if sealing else self.capture()
+        self.assertEqual(exits, [True])
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_capture_withholds_result_after_false_cleanup_receipt(self):
+        self._cleanup_refusal(sealing=False)
+
+    def test_seal_withholds_result_after_false_cleanup_receipt(self):
+        self._cleanup_refusal(sealing=True)
+
+    def test_capture_withholds_result_when_mount_closes_during_cleanup(self):
+        self._cleanup_refusal(sealing=False, close_mount=True)
+
+    def test_seal_withholds_result_when_mount_closes_during_cleanup(self):
+        self._cleanup_refusal(sealing=True, close_mount=True)
+
+    def test_capture_rejects_foreign_original_history_before_resolver(self):
+        publication = self.runtime._publication_metadata
+        identity = replace(publication.history.identity, history_id=str(uuid4()))
+        history = replace(publication.history, identity=identity, history_id=identity.history_id)
+        object.__setattr__(self.runtime, "_publication_metadata", replace(publication, history=history))
+        with self.assertRaises(bindings.ModelEmbeddingBindingError):
+            self.capture()
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_capture_rejects_publication_replacement_during_acquisition(self):
+        original = bindings._resolve_profile_scoped_model_embedding_route_currentness
+        publication = self.runtime._publication_metadata
+
+        def replace_after_read(**values):
+            result = original(**values)
+            object.__setattr__(self.runtime, "_publication_metadata", replace(publication))
+            return result
+
+        with (
+            patch.object(bindings, "_resolve_profile_scoped_model_embedding_route_currentness",
+                         side_effect=replace_after_read),
+            self.assertRaises(bindings.ModelEmbeddingBindingError),
+        ):
+            self.capture()
+
+    def test_capture_refuses_native_transaction_control_during_validation(self):
+        original = bindings._resolve_profile_scoped_model_embedding_route_currentness
+        attempted = []
+
+        def replace_before_validation(**values):
+            session = values["storage_session"]
+            self.assertIsNotNone(session)
+            attempted.append(True)
+            session._connection.execute("ROLLBACK")
+            session._connection.execute("BEGIN")
+            return original(**values)
+
+        with (
+            patch.object(bindings, "_resolve_profile_scoped_model_embedding_route_currentness",
+                         side_effect=replace_before_validation),
+            self.assertRaises(bindings.ModelEmbeddingBindingError),
+        ):
+            self.capture()
+        self.assertEqual(attempted, [True])
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_capture_rejects_committed_revocation_before_static_validation(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+
+        disable_plugin(
+            home=self.fixture.app_home, plugin_source_roots=self.roots,
+            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID, command_origin="local.cli",
+        )
+        with self.assertRaises(bindings.ModelEmbeddingBindingError):
+            self.capture()
+        self.assertEqual(self.fixture.provider_call_count, 0)
 
 
 def _resolve_profile(fixture: ModelEmbeddingProviderFixture, runtime: Any):

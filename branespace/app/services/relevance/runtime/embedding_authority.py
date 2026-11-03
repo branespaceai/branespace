@@ -1,5 +1,7 @@
 """Distinguish a missing model grant from unavailable relevance infrastructure."""
 
+from contextlib import nullcontext
+
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
@@ -21,6 +23,7 @@ def require_embedding_grant(
     binding_digest: str,
     compatible_promoted_generation=None,
     storage,
+    selected=None,
 ) -> None:
     grant = ScopedPermissionGrant(
         caller_plugin_id=caller_plugin_id,
@@ -29,7 +32,7 @@ def require_embedding_grant(
         authority_scope_schema_id=authority_scope.schema_id,
         authority_scope_digest=authority_scope.digest,
     )
-    with storage.open(readonly=True) as session, session.snapshot():
+    with storage.read() if selected is None else nullcontext(selected) as session:
         record = session.permission_record(
             caller_plugin_id=grant.caller_plugin_id,
             capability_name=grant.capability_name,
@@ -37,6 +40,18 @@ def require_embedding_grant(
             authority_scope_schema_id=grant.authority_scope_schema_id,
             authority_scope_digest=grant.authority_scope_digest,
         )
+    return require_embedding_grant_record(
+        record=record, grant=grant, authority_scope=authority_scope,
+        binding_digest=binding_digest,
+        compatible_promoted_generation=compatible_promoted_generation,
+    )
+
+
+def require_embedding_grant_record(
+    *, record, grant, authority_scope, binding_digest, compatible_promoted_generation=None,
+):
+    """Apply the same policy to exact raw facts acquired by a closed owner."""
+    caller_plugin_id = grant.caller_plugin_id
     if record is not None:
         if (
             type(record) is not ScopedPermissionGrantRecord

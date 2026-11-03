@@ -1,0 +1,652 @@
+"""Selected-owner retention of validated immutable fact types.
+
+Fresh protected dependency heads remain mandatory on every new observation.
+Mutable facts publish only from successfully closed physically read-only scopes.
+Append-only events may also come from a writer's already committed prefix.
+Neither authority decisions nor database/transaction objects enter this owner.
+"""
+
+from collections import OrderedDict
+from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import wraps
+from threading import Lock, get_ident
+
+from branespace.data_layer.transactions.observations import detached, retained_size
+from branespace.data_layer.transactions.schema_current import SchemaManifest
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PluginSettingsSnapshot,
+    validate_plugin_settings_plugin_id,
+)
+from branespace.kernel.domain.governance.identity import LocalIdentity
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
+)
+from branespace.kernel.domain.substrate.events import Event, EventValidationError, require_non_empty
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+)
+from branespace.kernel.ports.models.currentness import (
+    ContextCurrentnessFacts,
+    ContextCurrentnessRequest,
+)
+from branespace.kernel.ports.relevance.planning_current import (
+    ProjectionPlanningCurrentRequest,
+    ProjectionPlanningFixedFacts,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.tools.currentness import (
+    FunctionToolCurrentnessFacts,
+    FunctionToolCurrentnessRequest,
+    FunctionToolNativeCurrentnessRequest,
+)
+
+_MAX_ENTRIES = 64
+_MAX_BYTES = 16 * 1024 * 1024
+_MAX_REVISION = 2**63 - 1
+GRANT_KEYS = (
+    "caller_plugin_id",
+    "capability_name",
+    "risk_class",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class EventFactKey:
+    """Both public event selectors address the same immutable canonical record."""
+
+    selector: str | int
+
+    def __post_init__(self):
+        if type(self.selector) is int:
+            if not 0 < self.selector <= _MAX_REVISION:
+                raise EventValidationError("event sequence is invalid.")
+        elif type(self.selector) is str:
+            require_non_empty("event_id", self.selector)
+        else:
+            raise EventValidationError("event selector is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolFactKey:
+    """Full semantic selectors; the fresh acquisition UUID is not a dependency."""
+
+    request: FunctionToolCurrentnessRequest | FunctionToolNativeCurrentnessRequest
+
+    def __post_init__(self):
+        if type(self.request) not in (
+            FunctionToolCurrentnessRequest, FunctionToolNativeCurrentnessRequest,
+        ):
+            raise ValueError("Selected Run fact key requires exact typed selectors.")
+        self.request.__post_init__()
+
+    def __hash__(self):
+        # Equality still compares every field, including the detached expected
+        # payloads. This stable coarse hash does not omit selector validation.
+        return hash((self.request.history, self.request.run_id))
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolFactValue:
+    clock: object
+    facts: FunctionToolCurrentnessFacts
+
+    @property
+    def head(self):
+        if type(self.clock) is int:
+            return (self.clock,)
+        if (
+            type(self.clock) is tuple and len(self.clock) in (2, 3)
+            and type(self.clock[0]) is str and self.clock[0]
+        ):
+            return self.clock[1:]
+        raise ValueError("Selected Run facts require an exact native committed clock.")
+
+
+@dataclass(frozen=True, slots=True)
+class PluginSettingsFactKey:
+    plugin_id: str
+
+    def __post_init__(self):
+        validate_plugin_settings_plugin_id(self.plugin_id)
+
+
+def _complete_clock_head(clock):
+    if type(clock) is int:
+        return (clock,)
+    if (
+        type(clock) is tuple and len(clock) in (2, 3)
+        and type(clock[0]) is str and clock[0]
+    ):
+        return clock[1:]
+    raise ValueError("Retained operation facts require an exact native committed clock.")
+
+
+@dataclass(frozen=True, slots=True)
+class ContextFactKey:
+    request: ContextCurrentnessRequest
+
+    def __post_init__(self):
+        if type(self.request) is not ContextCurrentnessRequest:
+            raise ValueError("Context fact key requires exact typed selectors.")
+        self.request.__post_init__()
+
+    def __hash__(self):
+        return hash((self.request.history, self.request.conversation_id))
+
+
+@dataclass(frozen=True, slots=True)
+class ContextFactValue:
+    clock: object
+    facts: ContextCurrentnessFacts
+
+    @property
+    def head(self):
+        return _complete_clock_head(self.clock)
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionPlanningFactKey:
+    request: ProjectionPlanningCurrentRequest
+
+    def __post_init__(self):
+        if type(self.request) is not ProjectionPlanningCurrentRequest:
+            raise ValueError("Projection planning fact key requires exact typed selectors.")
+        self.request.__post_init__()
+
+    def __hash__(self):
+        return hash((self.request.history, self.request.record.job_id))
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionPlanningFactValue:
+    clock: object
+    facts: ProjectionPlanningFixedFacts
+
+    @property
+    def head(self):
+        return _complete_clock_head(self.clock)
+
+
+@dataclass(frozen=True, slots=True)
+class FactNamespace:
+    history: CoreHistoryAdmission
+    revision: CoreStorageRevision
+    schema: SchemaManifest
+
+    def __post_init__(self):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.revision) is not CoreStorageRevision
+            or type(self.schema) is not SchemaManifest
+            or self.history.identity != self.revision.identity
+        ):
+            raise ValueError("Retained facts require exact selected storage coordinates.")
+
+
+@dataclass(frozen=True, slots=True)
+class RetainedFact:
+    head: tuple[int, ...]
+    value: object
+
+
+def _validate(key, head, value):
+    if type(key) is EventFactKey:
+        valid = (
+            type(value) is Event and head == (value.sequence,)
+            and key.selector == (value.id if type(key.selector) is str else value.sequence)
+        )
+    elif key == "identity":
+        valid = (value is None or type(value) is LocalIdentity) and len(head) == 1
+    elif type(key) is PluginSettingsFactKey:
+        valid = len(head) == 1 and (
+            value is None
+            or (type(value) is PluginSettingsSnapshot and value.plugin_id == key.plugin_id)
+        )
+    elif type(key) is FunctionToolFactKey:
+        valid = (
+            type(value) is FunctionToolFactValue and head == value.head
+            and type(value.facts) is FunctionToolCurrentnessFacts
+            and value.facts.request == key.request
+            and value.facts.history == key.request.history
+            and (
+                value.facts.context is None if key.request.context is None else
+                type(value.facts.context) is ContextCurrentnessFacts
+                and value.facts.context.request == key.request.context
+                and value.facts.context.authority.request == key.request.context.authority
+            )
+        )
+    elif type(key) is ContextFactKey:
+        valid = (
+            type(value) is ContextFactValue and head == value.head
+            and type(value.facts) is ContextCurrentnessFacts
+            and value.facts.request == key.request
+            and value.facts.history == key.request.history
+            and value.facts.authority.request == key.request.authority
+        )
+    elif type(key) is ProjectionPlanningFactKey:
+        valid = (
+            type(value) is ProjectionPlanningFactValue and head == value.head
+            and type(value.facts) is ProjectionPlanningFixedFacts
+            and value.facts.request == key.request
+            and value.facts.authority.request == key.request.authority
+        )
+    else:
+        valid = (
+            type(key) is ScopedPermissionGrant
+            and len(head) == 2
+            and type(value) is tuple
+            and len(value) == 2
+            and type(value[0]) is ScopedPermissionGrantRecord
+            and type(value[1]) is int
+            and 1 <= value[1] <= _MAX_REVISION
+            and all(getattr(value[0], name) == getattr(key, name) for name in GRANT_KEYS)
+        )
+    if not valid or any(type(item) is not int or not 0 <= item <= _MAX_REVISION for item in head):
+        raise ValueError("Retained facts have an invalid typed dependency or value.")
+
+
+class SelectedFactRetention:
+    def __init__(self):
+        self._lock = Lock()
+        self._entries = OrderedDict()
+        self._bytes = 0
+        self._pending_bytes = self._pending_count = 0
+        self._closed = False
+        self._components = None
+
+    def components(self, dialect, factory):
+        """Compile immutable installed adapter coordinates once per selected owner."""
+        with self._lock:
+            if self._closed:
+                raise TransactionScopeError("Selected fact owner is closed.")
+            if self._components is None:
+                self._components = dialect, factory()
+            if self._components[0] != dialect:
+                raise TransactionScopeError("Selected fact owner has another native adapter.")
+            return self._components[1]
+
+    def scope(self, namespace, *, readonly):
+        if type(namespace) is not FactNamespace or type(readonly) is not bool:
+            raise ValueError("Retained fact scope is invalid.")
+        with self._lock:
+            if self._closed:
+                raise TransactionScopeError("Selected fact owner is closed.")
+        return FactRetentionScope(self, namespace, readonly)
+
+    def _lookup(self, namespace, key):
+        with self._lock:
+            if self._closed:
+                raise TransactionScopeError("Selected fact owner is closed.")
+            stored = self._entries.get((namespace, key))
+            if stored is None:
+                return None
+            self._entries.move_to_end((namespace, key))
+            return detached(stored[0])
+
+    def _discard(self, namespace, key):
+        with self._lock:
+            removed = self._entries.pop((namespace, key), None)
+            if removed is not None:
+                self._bytes -= removed[1]
+
+    def _reserve_pending(self, size, previous_size):
+        with self._lock:
+            if self._closed:
+                return False
+            count = 1 if previous_size is None else 0
+            delta = size - (previous_size or 0)
+            while self._entries and (
+                len(self._entries) + self._pending_count + count > _MAX_ENTRIES
+                or self._bytes + self._pending_bytes + delta > _MAX_BYTES
+            ):
+                _, (_, removed) = self._entries.popitem(last=False)
+                self._bytes -= removed
+            if (
+                self._pending_count + count > _MAX_ENTRIES
+                or self._pending_bytes + delta > _MAX_BYTES
+            ):
+                return False
+            self._pending_count += count
+            self._pending_bytes += delta
+            return True
+
+    def _release_pending(self, count, size):
+        with self._lock:
+            self._pending_count -= count
+            self._pending_bytes -= size
+
+    def _publish(self, scope):
+        with self._lock:
+            # Candidates remain charged until this atomic transfer. A concurrent
+            # reader cannot claim their budget while they still await publication.
+            # Until the lock is acquired, scope.close still owns their release if
+            # publication is interrupted while waiting.
+            namespace, candidates, pending_bytes = scope.namespace, scope._candidates, scope._bytes
+            scope._candidates, scope._bytes = OrderedDict(), 0
+            self._pending_count -= len(candidates)
+            self._pending_bytes -= pending_bytes
+            if self._closed:
+                return
+            for key, fact in candidates.items():
+                coordinate = namespace, key
+                previous = self._entries.get(coordinate)
+                if previous is not None:
+                    if type(key) is EventFactKey and previous[0].value != fact.value:
+                        raise TransactionScopeError("An immutable event has conflicting values.")
+                    if previous[0].head > fact.head:
+                        continue
+                    if previous[0].head == fact.head:
+                        if previous[0].value != fact.value:
+                            raise TransactionScopeError("One fact revision has conflicting values.")
+                        continue
+                size = retained_size((coordinate, fact))
+                if size > _MAX_BYTES:
+                    continue
+                if previous is not None:
+                    self._bytes -= self._entries.pop(coordinate)[1]
+                while self._entries and (
+                    len(self._entries) + self._pending_count >= _MAX_ENTRIES
+                    or self._bytes + self._pending_bytes + size > _MAX_BYTES
+                ):
+                    _, (_, removed) = self._entries.popitem(last=False)
+                    self._bytes -= removed
+                if self._pending_count >= _MAX_ENTRIES or self._pending_bytes + size > _MAX_BYTES:
+                    continue
+                # The candidate already owns its detached value; transfer it
+                # without temporarily duplicating the retained payload.
+                self._entries[coordinate] = fact, size
+                self._bytes += size
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._entries.clear()
+            self._components = None
+            self._bytes = 0
+
+
+class FactRetentionScope:
+    """Private candidates of one physical lease; no implicit transaction owner."""
+
+    def __init__(self, owner, namespace, readonly):
+        self.owner, self.namespace, self.readonly = owner, namespace, readonly
+        self._thread, self._active = get_ident(), True
+        self._candidates = OrderedDict()
+        self._bytes = 0
+
+    def _require(self):
+        if not self._active or self._thread != get_ident():
+            raise TransactionScopeError("Retained fact scope is inactive or foreign.")
+
+    def known(self, key):
+        self._require()
+        local = self._candidates.get(key)
+        retained = self.owner._lookup(self.namespace, key)
+        if local is None:
+            return retained
+        if retained is None or local.head >= retained.head:
+            return detached(local)
+        return retained
+
+    def remember(self, key, head, value):
+        self._require()
+        _validate(key, head, value)
+        if not self.readonly and type(key) is not EventFactKey:
+            return
+        fact = RetainedFact(head, detached(value))
+        previous = self._candidates.get(key)
+        if previous is not None and type(key) is EventFactKey and previous.value != value:
+            raise TransactionScopeError("An immutable event has conflicting values.")
+        if previous is not None and previous.head > head:
+            return
+        if previous is not None and previous.head == head and previous.value != value:
+            raise TransactionScopeError("One fact revision has conflicting values.")
+        size = retained_size(((self.namespace, key), fact))
+        if size > _MAX_BYTES:
+            return
+        previous_size = (
+            None if previous is None else retained_size(((self.namespace, key), previous))
+        )
+        if not self.owner._reserve_pending(size, previous_size):
+            return
+        if previous is not None:
+            self._bytes -= previous_size
+            self._candidates.pop(key)
+        self._candidates[key] = fact
+        self._bytes += size
+
+    def publish(self):
+        """Called only after successful native scope and physical-lease closure."""
+        self._require()
+        try:
+            self.owner._publish(self)
+        finally:
+            self.close()
+
+    def close(self):
+        self._active = False
+        self.owner._release_pending(len(self._candidates), self._bytes)
+        self._candidates.clear()
+        self._bytes = 0
+
+
+def _event_owner(transactions):
+    scope = getattr(transactions, "_scope", None)
+    if scope is not None:
+        return scope
+    token = getattr(transactions, "_read_token", None)
+    return None if token is None else token[0]
+
+
+@contextmanager
+def initial_event_admission(transactions):
+    """Private fixed entry after BEGIN, before any participant or owner writes."""
+    if getattr(transactions, "_event_admitting_writer", None) is not None:
+        raise TransactionScopeError("Event prefix already has an admission owner.")
+    transactions._event_admitting_writer = transactions._scope
+    try:
+        yield
+    finally:
+        transactions._event_admitting_writer = None
+
+
+def remember_event_prefix(transactions, observation):
+    """Keep the prefix already acquired by admission, within its exact native owner.
+
+    This adds no query and admits no later transaction. Phase owners carry the
+    same evidence in their observation; ordinary snapshots/writers use this
+    receipt. A writer's subsequent appends cannot advance this committed prefix.
+    """
+    if transactions is None or getattr(transactions, "_event_fact_session", None) is None:
+        return
+    writer = getattr(transactions, "_scope", None)
+    if writer is not None and getattr(transactions, "_event_admitting_writer", None) is not writer:
+        # A later arbitrary writer read could include its own uncommitted
+        # appends. Only the callback-free session entry proves a committed H.
+        return
+    owner = _event_owner(transactions)
+    if owner is not None:
+        previous = getattr(transactions, "_event_prefix", None)
+        if previous is None or previous[0] is not owner:
+            transactions._event_prefix = owner, get_ident(), transactions._connection, observation
+
+
+def _event_binding(store):
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    transactions = store._transactions
+    session = getattr(transactions, "_event_fact_session", None)
+    if session is None:
+        return None
+    scope = session._fact_retention_scope
+    scope._require()
+    if (
+        session.transactions is not transactions
+        or session._connection is not store._connection
+        or transactions._connection is not store._connection
+        or type(getattr(session, "events", None)) is not type(store)
+        or getattr(transactions, "_uncertain", False)
+        or getattr(transactions, "_read_retired", False)
+        or getattr(transactions, "_observation_retired", False)
+    ):
+        raise TransactionScopeError("Event facts belong to another or unavailable native owner.")
+    session._require_read_participants()
+    phase = getattr(transactions, "_storage_phase", None)
+    if type(phase) is StorageObservationPhase:
+        if phase.session is not session:
+            raise TransactionScopeError("Event facts belong to another storage phase.")
+        phase.require_scope(phase.scope)
+        observation = phase.observation
+    elif phase is not None:
+        return None
+    else:
+        receipt = getattr(transactions, "_event_prefix", None)
+        owner = _event_owner(transactions)
+        if owner is None or receipt is None or receipt[0] is not owner:
+            return None
+        if receipt[1] != get_ident() or receipt[2] is not store._connection:
+            raise TransactionScopeError("Event prefix belongs to another native owner.")
+        observation = receipt[3]
+    if (
+        observation.history != scope.namespace.history
+        or observation.revision != scope.namespace.revision
+        or getattr(session, "_expected_revision", observation.revision) != observation.revision
+        or getattr(session, "_expected_history", observation.history) not in (None, observation.history)
+        or (observation.cursor.store_id, observation.cursor.history_id)
+        != (scope.namespace.history.identity.store_id, scope.namespace.history.history_id)
+    ):
+        raise TransactionScopeError("Event prefix differs from selected storage coordinates.")
+    return scope, observation.cursor.sequence
+
+
+def _read_event_facts(store, selectors, read):
+    binding = _event_binding(store)
+    if binding is None:
+        return read(selectors)
+    scope, prefix = binding
+    values, missing = {}, []
+    for selector in dict.fromkeys(selectors):
+        known = scope.known(EventFactKey(selector))
+        if known is not None and known.value.sequence <= prefix:
+            values[selector] = known.value
+        else:
+            missing.append(selector)
+    if missing:
+        acquired = read(tuple(missing))
+        if len(acquired) != len(missing):
+            raise EventValidationError("Exact event lookup returned an invalid result count.")
+        for selector, event in zip(missing, acquired, strict=True):
+            values[selector] = event
+            # Absence can change on append. Own uncommitted appends can roll
+            # back. Neither may enter the selected owner's retained facts.
+            if event is not None and event.sequence <= prefix:
+                _validate(EventFactKey(selector), (event.sequence,), event)
+                for identity in (event.id, event.sequence):
+                    scope.remember(EventFactKey(identity), (event.sequence,), event)
+    return tuple(detached(values[selector]) for selector in selectors)
+
+
+def retain_event_read(reader):
+    """Share point, sequence and batch reads below all five native event ports.
+
+    Admission and callback witnesses remain at their existing boundaries.
+    A hit performs only local custody checks, never another freshness query.
+    """
+    if reader.__name__ == "get_event":
+        @wraps(reader)
+        def get_event(store, event_id):
+            identity = str.__str__(require_non_empty("event_id", event_id))
+            return _read_event_facts(store, (identity,), lambda ids: (reader(store, ids[0]),))[0]
+        return get_event
+    if reader.__name__ == "get_event_at_sequence":
+        @wraps(reader)
+        def get_event_at_sequence(store, sequence):
+            if type(sequence) is not int or not 0 < sequence <= _MAX_REVISION:
+                raise EventValidationError("event sequence is invalid.")
+            return _read_event_facts(store, (sequence,), lambda ids: (reader(store, ids[0]),))[0]
+        return get_event_at_sequence
+    if reader.__name__ == "get_events":
+        @wraps(reader)
+        def get_events(store, event_ids):
+            if type(event_ids) is not tuple:
+                raise ValueError("Event identities must be an exact tuple.")
+            identities = tuple(str.__str__(require_non_empty("event_id", value)) for value in event_ids)
+            return _read_event_facts(store, identities, lambda ids: reader(store, ids))
+        return get_events
+    raise ValueError("Retained event reader is not an existing event port.")
+
+
+def retain_session_facts(dialect, *, owner_attribute="connection_owner",
+                         participant_names=("local_identity", "scoped_permissions", "settings"),
+                         readonly=None):
+    """Publish only after the decorated native session and its transport close."""
+    from branespace.data_layer.transactions.fact_readers import (
+        installed_fact_components,
+    )
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+    if owner_attribute not in ("connection_owner", "resources", "connections"):
+        raise ValueError("Selected fact owner attribute is invalid.")
+    if readonly is not None and type(readonly) is not bool:
+        raise ValueError("Retained session read policy is invalid.")
+
+    if (type(participant_names) is not tuple or not participant_names
+            or len(set(participant_names)) != len(participant_names)
+            or set(participant_names) - {"local_identity", "scoped_permissions", "settings"}):
+        raise ValueError("Retained fact participant declaration is invalid.")
+
+    def decorate(open_session):
+        @wraps(open_session)
+        @contextmanager
+        def retained(provider, *args, **kwargs):
+            scope = None
+            try:
+                with open_session(provider, *args, **kwargs) as yielded:
+                    session = getattr(yielded, "_session", yielded)
+                    owner = getattr(provider, owner_attribute)
+                    history = getattr(session, "_fact_history", session._expected_history)
+                    # An unpinned deferred phase admits only initial history.
+                    if (history is None and type(yielded) is DeferredStorageSession
+                            and session._expected_revision is not None):
+                        identity = session._expected_revision.identity
+                        history = CoreHistoryAdmission(identity, identity.history_id)
+                    if owner is not None and session._expected_revision is not None and history is not None:
+                        components = owner.fact_retention.components(
+                            dialect, lambda: installed_fact_components(dialect),
+                        )
+                        try:
+                            namespace = FactNamespace(
+                                history, session._expected_revision, components.manifest,
+                            )
+                        except ValueError as error:
+                            raise CoreStorageUnavailable(
+                                "Retained facts differ from the selected storage coordinates."
+                            ) from error
+                        scope = owner.fact_retention.scope(
+                            namespace, readonly=kwargs.get("readonly", False) if readonly is None else readonly
+                        )
+                        session._fact_retention_scope = scope
+                        session.transactions._event_fact_session = session
+                        session._fact_components = components
+                        for name in participant_names:
+                            getattr(session, name)._retained_fact_binding = scope, session, components
+                    yield yielded
+            except BaseException:
+                if scope is not None:
+                    scope.close()
+                raise
+            else:
+                if scope is not None:
+                    receipt = getattr(session, "_fact_cleanup_receipt", None)
+                    if receipt is not None and receipt.confirmed is not True:
+                        scope.close()
+                    else:
+                        scope.publish()
+        return retained
+    return decorate

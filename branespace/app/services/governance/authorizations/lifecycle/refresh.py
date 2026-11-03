@@ -2,7 +2,7 @@
 
 import secrets
 import time
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.metadata_http import (
@@ -15,21 +15,18 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _seal_exact_provider_runtime_route,
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _borrow_published_runtime_sources,
-)
-from branespace.app.services.governance.authorizations.ceremony.callback import (
-    _inspection_only,
-    saved_source,
+    _borrow_observed_runtime_sources,
 )
 from branespace.app.services.governance.authorizations.ceremony.exchange import (
     _candidate_entry,
-    _client_secret,
     _settle_failure,
 )
 from branespace.app.services.governance.authorizations.ceremony.review import (
+    prepare_refresh_environment,
     require_saved_ceremony_inputs,
 )
 from branespace.app.services.governance.authorizations.ceremony.sources import (
+    inspect_oauth_discovery_source,
     resolve_oauth_discovery_source,
 )
 from branespace.app.services.governance.authorizations.custody.credentials import (
@@ -37,6 +34,9 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.custody.token import OAuthTokenCustody
+from branespace.app.services.governance.authorizations.lifecycle.refresh_credentials import (
+    read_refresh_client_secret,
+)
 from branespace.app.services.governance.authorizations.lifecycle.refresh_diagnostics import (
     report_refresh_failure,
 )
@@ -48,6 +48,7 @@ from branespace.kernel.domain.governance.permissions import (
     RiskClass,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.services.capabilities.registry import ActivePluginDescriptor
 from branespace.kernel.services.permissions.broker import PermissionBroker
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
@@ -60,26 +61,17 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
-    MAINTENANCE_SCOPE_SCHEMA_ID,
-    REFRESH_SEAL_SCHEMA_ID,
-    OAuthRefreshEffect,
-    maintenance_scope,
-    refresh_grant_key,
-    refresh_intent,
-    refresh_operation_seal,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
-    INVOCATION_SCHEMA_ID,
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+    DispatchRefresh,
+    PublishRefreshCandidate,
+    ReadRefreshCurrent,
+    RecordRefreshCustody,
+    ReserveRefresh,
+    TraceRefresh,
+    ValidateRefreshCandidate,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
     operation_authority,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
-    trace_record,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
-    OAuthAuthorizationOperation,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     value_digest,
@@ -225,11 +217,16 @@ class _RefreshAttempt:
         self._vault = vault
         self._operation = self._invocation = self._effect = self._before = self._route = None
         self._runtime = self._runtime_scope = self._validated_result = None
+        self._source_reference = self._environment = None
         self._closed = self._uncertain = False
         self._end = None
         self._owner = None
         self._provider = connection_storage(storage_provider)
-        self._resources, self._storage = ExitStack(), None
+        self._resources = ExitStack()
+        self._phase_reader = self._confirmation_reader = None
+        self._closed_storage = self._closed_read_storage = None
+        self._closed_history = None
+        self._planned_operation_id, self._planned_effect_id = str(uuid4()), str(uuid4())
 
     @property
     def operation_id(self):
@@ -238,7 +235,7 @@ class _RefreshAttempt:
     def close(self):
         self._closed = True
         self._resources.close()
-        self._storage = None
+        self._closed_storage = self._closed_read_storage = None
         if self._owner is not None:
             self._owner.close()
             self._owner = None
@@ -253,7 +250,9 @@ class _RefreshAttempt:
                 require_presenter_decision=denied,
                 require_coordinator_start=denied,
             )
-            current = store.get_for_connection(self._connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
+            current = store.get_current_for_connection(
+                self._connection_id, OAUTH_AUTHORIZATION_PROFILE_ID
+            )
             if (
                 current is None
                 or current.lifecycle.state != "ready"
@@ -274,110 +273,170 @@ class _RefreshAttempt:
                 raise OAuthRefreshUnavailable
             return current
 
-    def _writer(self, work, *, live=True):
+    @contextmanager
+    def _phase(self, *, writer, live):
+        if live:
+            self._runtime_current()
+            if self._runtime is None:
+                self._runtime = self._mounted.loading_result_for_host(
+                    app_home=self._home, source_roots=self._roots
+                )
+        if self._confirmation_reader is None:
+            self._confirmation_reader = self._provider.preparation_reader()
+            self._resources.callback(self._confirmation_reader.close)
+        source_fence = (
+            _borrow_observed_runtime_sources(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+                runtime=self._runtime,
+            )
+            if live
+            else nullcontext(None)
+        )
+        with (
+            self._provider.phase_session(readonly=not writer) as owner,
+            source_fence as source_inputs,
+        ):
+            facts = None
+
+            def acquire(storage, scope):
+                nonlocal facts
+                if self._phase_reader is None:
+                    self._phase_reader = storage.oauth_refresh_reader()
+                observation, facts = self._phase_reader.acquire(
+                    storage,
+                    connection_id=self._connection_id,
+                    profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
+                    operation_id=None if self._operation is None else self.operation_id,
+                    plugin_ids=() if source_inputs is None else source_inputs.plugin_ids,
+                    runtime_cursor=None if source_inputs is None else source_inputs.cursor,
+                    live=live,
+                    planned_operation_id=self._planned_operation_id
+                    if self._operation is None
+                    else None,
+                    planned_effect_id=self._planned_effect_id if self._operation is None else None,
+                    fresh_after_epoch_ms=(
+                        self._dependent_deadline + 60000
+                        if self._operation is None and type(self._dependent_deadline) is int
+                        else None
+                    ),
+                )
+                if facts.source_reference is not None:
+                    self._source_reference = facts.source_reference
+                return observation, facts
+
+            def confirm(cursor):
+                if source_inputs is not None:
+                    source_inputs.require_current()
+                current = self._confirmation_reader.observe_phase(facts.confirmation, cursor=cursor)
+                if not facts.frontier.same_dependencies(current):
+                    raise OAuthRefreshUnavailable
+                if live:
+                    self._runtime_current()
+                    source_inputs.require_current()
+                if self._owner is not None:
+                    self._owner.require_current()
+                return current.storage_observation
+
+            with owner.observation_phase(acquire, confirm, writer=writer) as (
+                storage,
+                scope,
+                admitted_facts,
+            ):
+                yield (
+                    storage,
+                    scope,
+                    admitted_facts,
+                    None if source_inputs is None else source_inputs.source_inputs,
+                )
+
+    def _writer(self, work, *, live=True, result_commitment=None):
         def execute():
             if self._operation is not None:
                 if self._owner is None:
                     raise OAuthRefreshUnavailable
                 self._owner.require_current()
-            if live:
-                self._runtime_current()
-            if self._storage is None:
-                self._storage = self._resources.enter_context(self._provider.session())
-            storage = self._storage
+            with self._phase(writer=True, live=live) as (storage, scope, facts, source_inputs):
 
-            def resolve():
-                approval = self._approval
-                source = saved_source(
-                    storage.registration_selection_store(require_choice_current=_inspection_only),
-                    approval,
-                )
-                return resolve_oauth_discovery_source(
-                    storage_session=storage,
-                    scope=scope,
-                    home=self._home,
-                    plugin_source_roots=self._roots,
-                    runtime=self._mounted.loading_result_for_host(
-                        app_home=self._home, source_roots=self._roots
-                    ),
-                    source_id=source["source_id"],
-                    revision=source["source_revision"],
-                    consumer_class=source["consumer_class"],
-                    connection_id=approval.payload["parents"]["connection_id"],
-                    callback_uri=approval.payload["parents"]["registration_record"]["callback_uri"],
-                    _source_inputs=source_inputs,
-                )
-
-            def parents(operation, approval, participant_scope):
-                storage.require_active(participant_scope)
-                if (
-                    participant_scope is not scope
-                    or operation != self._operation
-                    or approval != self._approval
-                ):
-                    raise OAuthRefreshUnavailable
-                self._runtime_current()
-                inputs = resolve()
-                require_saved_ceremony_inputs(
-                    inputs=inputs,
-                    operation=self._ceremony_operation.record,
-                    approval=approval,
-                    pending=self._ceremony_effect.pending,
-                )
-                store.require_recipient_current(self._before.pointer["binding_digest"])
-                if self._invocation is not None:
-                    store.require_refresh_grant(
-                        authority=self._invocation.payload["authority_scope"],
-                        revision=self._invocation.payload["grant_event_revision"],
+                def resolve():
+                    approval, source = self._approval, self._source_reference
+                    if source is None or facts.inputs is None:
+                        raise OAuthRefreshUnavailable
+                    return resolve_oauth_discovery_source(
+                        storage_session=storage,
+                        scope=scope,
+                        home=self._home,
+                        plugin_source_roots=self._roots,
+                        runtime=self._runtime,
+                        source_id=source["source_id"],
+                        revision=source["source_revision"],
+                        consumer_class=source["consumer_class"],
+                        connection_id=approval.payload["parents"]["connection_id"],
+                        callback_uri=approval.payload["parents"]["registration_record"][
+                            "callback_uri"
+                        ],
+                        _source_inputs=source_inputs,
+                        _current_inputs=facts.inputs,
+                        _activation_facts=facts.activations,
                     )
 
-            def prohibited(*args):
-                raise OAuthRefreshUnavailable
+                def parents(operation, approval, participant_scope):
+                    storage.require_active(participant_scope)
+                    if (
+                        participant_scope is not scope
+                        or operation != self._operation
+                        or approval != self._approval
+                    ):
+                        raise OAuthRefreshUnavailable
+                    self._runtime_current()
+                    require_saved_ceremony_inputs(
+                        inputs=resolve(),
+                        operation=self._ceremony_operation.record,
+                        approval=approval,
+                        pending=self._ceremony_effect.pending,
+                    )
+                    store.require_recipient_current(self._before.pointer["binding_digest"])
+                    if self._invocation is not None:
+                        store.require_refresh_grant(
+                            authority=self._invocation.payload["authority_scope"],
+                            revision=self._invocation.payload["grant_event_revision"],
+                        )
 
-            store = storage.authorization_ceremony_store(
-                require_parents_current=parents,
-                require_presenter_decision=prohibited,
-                require_coordinator_start=prohibited,
-            )
-
-            def current(invocation, operation, approval, lease, participant_scope):
-                # The effect store checks these parents before and after this
-                # callback; this participant owns only effect identity and policy.
-                if invocation != self._invocation or lease.operation_id != self.operation_id:
+                def prohibited(*args):
                     raise OAuthRefreshUnavailable
-                self._require_policy()
 
-            def result(invocation, trace, participant_scope):
-                storage.require_active(participant_scope)
-                if self._validated_result != (
-                    invocation.digest,
-                    trace["private_result_commitment_digest"],
-                ):
-                    raise OAuthRefreshUnavailable
-
-            effects = store.metadata_effects(require_effect_current=current, require_result=result)
-            # Borrow inert release declarations only. Current source, connection,
-            # registration, grant and recipient checks still run in this writer.
-            # Both publication checks complete before this transaction commits;
-            # rejection must roll back its dispatch/publication mutation too.
-            source_fence = (
-                _borrow_published_runtime_sources(
-                    home=self._home,
-                    plugin_source_roots=self._roots,
-                    mounted_runtime=self._mounted,
-                    runtime=self._mounted.loading_result_for_host(
-                        app_home=self._home, source_roots=self._roots
-                    ),
+                store = storage.authorization_ceremony_store(
+                    require_parents_current=parents,
+                    require_presenter_decision=prohibited,
+                    require_coordinator_start=prohibited,
                 )
-                if live
-                else nullcontext(None)
-            )
-            with (
-                storage.transaction() as scope,
-                store.coherent_reads(scope),
-                source_fence as source_inputs,
-            ):
-                return work(store, effects, None, scope, resolve)
+
+                def current(invocation, operation, approval, lease, participant_scope):
+                    if invocation != self._invocation or lease.operation_id != self.operation_id:
+                        raise OAuthRefreshUnavailable
+                    self._require_policy()
+
+                def result(invocation, trace, participant_scope):
+                    storage.require_active(participant_scope)
+                    if self._validated_result != (
+                        invocation.digest,
+                        trace["private_result_commitment_digest"],
+                    ):
+                        raise OAuthRefreshUnavailable
+
+                with store.observe_current_facts(facts.ceremony) as observed:
+                    required_result = result
+                    if result_commitment is not None:
+                        if self._validated_result != (self._invocation.digest, result_commitment):
+                            raise OAuthRefreshUnavailable
+                        required_result = observed.result_evidence(
+                            self._invocation, result_commitment
+                        )
+                    effects = store.metadata_effects(
+                        require_effect_current=current, require_result=required_result
+                    )
+                    return work(store, effects, observed, scope, resolve)
 
         try:
             return self._runtime_scope._run_while_active(execute) if live else execute()
@@ -413,8 +472,26 @@ class _RefreshAttempt:
         if not decision.allowed:
             raise OAuthRefreshUnavailable
 
+    def _require_custody_active(self):
+        """Check the local protocol lifetime; this does not admit an external effect.
+
+        Private reads/writes and each transport boundary acquire current durable
+        authority through their own coordinator callbacks. Request comparison,
+        form encoding and result commitment only need the still-live exact
+        runtime, owner and deadline. They must not reopen the database graph.
+        """
+
+        def inspect():
+            self._runtime_current()
+            self._owner.require_current()
+            self._require_policy()
+
+        self._runtime_scope._run_while_active(inspect)
+
     def _current(self, store):
-        snapshot = store.get_authorization(self._before.authorization_id)
+        snapshot = store.get_current_operation(self.operation_id)
+        if snapshot is None or snapshot.authorization_id != self._before.authorization_id:
+            raise OAuthRefreshUnavailable
         operation = next((o for o in snapshot.operations if o.record == self._operation), None)
         if (
             operation is None
@@ -429,18 +506,100 @@ class _RefreshAttempt:
             operation_authority(snapshot.approvals, operation, snapshot.binding),
         )
 
-    def _check_current(self):
-        def check(store, effects, admission, scope, resolve):
-            snapshot, _, _ = self._current(store)
-            if snapshot.pointer != self._before.pointer or snapshot.binding != self._before.binding:
-                raise OAuthRefreshUnavailable
-            effects.require_current(scope=scope, expected=self._effect)
+    def _closed_owner(self, *, readonly):
+        attribute = "_closed_read_storage" if readonly else "_closed_storage"
+        owner = getattr(self, attribute)
+        if owner is None:
+            owner = self._resources.enter_context(
+                self._provider.oauth_refresh_session(
+                    readonly=readonly, expected_history=self._closed_history,
+                )
+            )
+            setattr(self, attribute, owner)
+            if not readonly and self._closed_read_storage is not None:
+                owner.share_oauth_refresh_selectors(self._closed_read_storage)
+        return owner
 
-        self._writer(check)
+    @contextmanager
+    def _closed_sources(self):
+        self._runtime_current()
+        if self._runtime is None:
+            self._runtime = self._mounted.loading_result_for_host(
+                app_home=self._home, source_roots=self._roots
+            )
+        with _borrow_observed_runtime_sources(
+            home=self._home,
+            plugin_source_roots=self._roots,
+            mounted_runtime=self._mounted,
+            runtime=self._runtime,
+        ) as borrowed:
+            if self._closed_history is not None and self._closed_history != borrowed.history:
+                raise OAuthRefreshUnavailable
+            self._closed_history = borrowed.history
+            yield borrowed
+            borrowed.require_current()
+            if self._owner is not None:
+                self._owner.require_current()
+
+    @contextmanager
+    def _closed_facts(self):
+        with self._closed_sources() as borrowed:
+            initial = self._operation is None
+            result = self._closed_owner(readonly=True).read_oauth_refresh_current(
+                ReadRefreshCurrent(
+                    connection_id=self._connection_id,
+                    profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
+                    operation_id=None if initial else self.operation_id,
+                    plugin_ids=borrowed.plugin_ids,
+                    runtime_cursor=borrowed.cursor,
+                    planned_operation_id=self._planned_operation_id if initial else None,
+                    planned_effect_id=self._planned_effect_id if initial else None,
+                    fresh_after_epoch_ms=self._dependent_deadline + 60000 if initial else None,
+                    expected_effect=None if initial else self._effect,
+                    expected_operation=None if initial else self._operation,
+                )
+            )
+            if result.facts.source_reference is not None:
+                self._source_reference = result.facts.source_reference
+            yield result, borrowed
+            self._runtime_current()
+
+    def _transition(self, request):
+        from .refresh_receipts import execute_transition
+
+        return execute_transition(self, request)
+
+    def _check_current(self):
+        def inspect():
+            self._owner.require_current()
+            with self._closed_facts() as (result, borrowed):
+                if (
+                    result.operation.record != self._operation
+                    or result.approval != self._approval
+                    or result.current.pointer != self._before.pointer
+                    or result.current.binding != self._before.binding
+                ):
+                    raise OAuthRefreshUnavailable
+                inputs = result.facts.inputs
+                self._environment.require_current_inputs(
+                    source=inputs.source,
+                    connection=inputs.connection,
+                    connection_revision=inputs.connection_revision,
+                    registration=inputs.registration,
+                    selection=inputs.selection,
+                    activations=result.facts.activations,
+                )
+                self._require_policy()
+                return inputs
+
+        return self._runtime_scope._run_while_active(inspect)
 
     def _reserve(self):
-        def reserve(store, effects, admission, scope, resolve):
-            snapshot = store.get_for_connection(self._connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
+        return self._runtime_scope._run_while_active(self._reserve_current)
+
+    def _reserve_current(self):
+        with self._closed_facts() as (preview, borrowed):
+            snapshot, facts = preview.current, preview.facts
             if (
                 snapshot is None
                 or snapshot.lifecycle.state != "ready"
@@ -466,7 +625,6 @@ class _RefreshAttempt:
                 return snapshot
             if not self._metadata.payload["refresh_available"]:
                 raise OAuthRefreshUnavailable
-            self._before = snapshot
             self._owner = OAuthWriterOwner(
                 home=self._home, authorization_id=snapshot.authorization_id
             )
@@ -487,12 +645,7 @@ class _RefreshAttempt:
                 and e.pending is not None
                 and e.record.kind == "code_exchange"
             )
-            authority = maintenance_scope(binding=snapshot.binding, approval=self._approval)
-            revision = store.require_refresh_grant(authority=authority)
             package = OAUTH_TOKEN_REFRESH
-            self._runtime = self._mounted.loading_result_for_host(
-                app_home=self._home, source_roots=self._roots
-            )
             self._route = _seal_exact_provider_runtime_route(
                 runtime_snapshot=self._runtime,
                 provider_id=package.provider_id,
@@ -509,93 +662,101 @@ class _RefreshAttempt:
                 for k in ("activated_manifest_digest", "runtime_artifact_revision")
             ):
                 raise OAuthRefreshUnavailable
-            self._end = time.monotonic() + min(30000, self._dependent_deadline - now) / 1000
-            original = self._ceremony_operation.record.payload
-            self._operation = OAuthAuthorizationOperation(
-                {
-                    **original,
-                    "operation_id": str(uuid4()),
-                    "operation_kind": "refresh",
-                    "predecessor_state": "ready",
-                    "expected_authorization_revision": snapshot.lifecycle.revision,
-                    "lease_generation": snapshot.lease.generation + 1,
-                    "owner_digest": value_digest(
-                        "connection.authorization.oauth.refresh_owner.v1", secrets.token_hex(32)
-                    ),
-                    "request_commitment_digest": refresh_intent(
-                        scope=authority, pointer=snapshot.pointer, grant_event_revision=revision
-                    ),
-                    "deadline_epoch_ms": min(now + 30000, self._dependent_deadline),
-                }
+            source = self._source_reference
+            inputs = inspect_oauth_discovery_source(
+                storage_session=None,
+                home=self._home,
+                plugin_source_roots=self._roots,
+                runtime=self._runtime,
+                source_id=source["source_id"],
+                revision=source["source_revision"],
+                consumer_class=source["consumer_class"],
+                connection_id=self._connection_id,
+                callback_uri=self._approval.payload["parents"]["registration_record"][
+                    "callback_uri"
+                ],
+                _source_inputs=borrowed.source_inputs,
+                _current_inputs=facts.inputs,
+                _activation_facts=facts.activations,
+                _observed_history=facts.frontier.storage_observation.history,
             )
-            self._invocation = self._prepare_effect(authority, revision)
-            self._require_policy()
-            result = store.reserve_refresh(
-                scope=scope,
-                expected=snapshot,
-                operation=self._operation,
-                invocation=self._invocation,
-                require_current=lambda *args: self._require_policy(),
+            self._environment = prepare_refresh_environment(
+                inputs=inputs,
+                approval=self._approval,
+                activation_facts=facts.activations,
+                runtime_cursor=borrowed.cursor,
+                runtime_history=facts.frontier.storage_observation.history,
+                publication_plugin_ids=borrowed.plugin_ids,
+                refresh_provider=self._route._provider,
+                refresh_caller=ActivePluginDescriptor(
+                    OAUTH_STEWARD_PLUGIN_ID,
+                    self._runtime.active_capabilities.required_by_plugin(OAUTH_STEWARD_PLUGIN_ID),
+                ),
             )
-            self._effect = result.effects[-1]
-            return result
-
-        return self._writer(reserve)
-
-    def _prepare_effect(self, authority, revision):
-        p, o = OAUTH_TOKEN_REFRESH, self._operation.payload
-        v = {
-            "schema_id": INVOCATION_SCHEMA_ID,
-            "schema_version": 1,
-            "effect_id": str(uuid4()),
-            **{
-                k: o[k]
-                for k in (
-                    "operation_id",
-                    "authorization_id",
-                    "lease_generation",
-                    "deadline_epoch_ms",
-                )
-            },
-            "operation_revision": 2,
-            "caller_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
-            "capability_name": p.capability_name,
-            "provider_id": p.provider_id,
-            "provider_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
-            "contract_steward_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
-            "contract_id": p.contract_id,
-            "contract_digest": p.contract_digest,
-            "risk_class": p.risk_class,
-            "activated_manifest_digest": self._route._activation_snapshot[1],
-            "runtime_artifact_revision": self._route._activation_snapshot[2],
-            "authority_scope_schema_id": MAINTENANCE_SCOPE_SCHEMA_ID,
-            "authority_scope": authority,
-            "authority_scope_digest": refresh_grant_key(authority)["authority_scope_digest"],
-            "operation_seal_schema_id": REFRESH_SEAL_SCHEMA_ID,
-            "nonce": secrets.token_hex(32),
-            "credential_revision": self._before.pointer["bundle_revision"],
-            "credential_pointer_digest": self._expected_pointer,
-            "grant_event_revision": revision,
-        }
-        v["operation_seal_digest"] = refresh_operation_seal(v)
-        return OAuthRefreshEffect(v)
+            self._environment.require_parents(
+                operation=self._ceremony_operation.record,
+                approval=self._approval,
+                pending=self._ceremony_effect.pending,
+            )
+        self._end = time.monotonic() + min(30000, self._dependent_deadline - now) / 1000
+        result = self._transition(
+            ReserveRefresh(
+                self._planned_operation_id,
+                self._planned_effect_id,
+                secrets.token_hex(32),
+                value_digest(
+                    "connection.authorization.oauth.refresh_owner.v1", secrets.token_hex(32)
+                ),
+                now,
+                self._dependent_deadline,
+                self._expected_pointer,
+            )
+        )
+        self._before = result.before
+        if result.reservation is not None:
+            reserved = result.reservation
+            self._operation, self._invocation = reserved.operation, reserved.invocation
+            self._metadata, self._approval = reserved.metadata, reserved.approval
+            self._ceremony_operation, self._ceremony_effect = (
+                reserved.ceremony_operation,
+                reserved.ceremony_effect,
+            )
+            self._effect = next(e for e in result.value.effects if e.record == self._invocation)
+        return result.value
 
     def _record_vault(self, item, successor, evidence):
-        def proved(actual, status, digest, scope):
-            if (actual, status, digest) != (item, successor, evidence):
-                raise OAuthRefreshUnavailable
+        def record(store, effects, observed, scope, resolve):
+            selected = item
+            if selected is None:
+                current, _, _ = self._current(store)
+                entries = tuple(
+                    entry
+                    for entry in current.custody
+                    if entry.record["operation_id"] == self.operation_id
+                    and entry.record["bundle_kind"] == "credential"
+                )
+                if len(entries) != 1:
+                    raise OAuthRefreshUnavailable
+                selected = entries[0]
 
-        return self._writer(
-            lambda store, effects, admission, scope, resolve: store.observe_custody(
+            def proved(actual, status, digest, scope):
+                if (actual, status, digest) != (selected, successor, evidence):
+                    raise OAuthRefreshUnavailable
+
+            return store.observe_custody(
                 scope=scope,
-                expected=item,
+                expected=selected,
                 successor=successor,
                 operation_id=self.operation_id,
                 evidence_digest=evidence,
-                require_evidence=proved,
-            ),
-            live=False,
-        )
+                require_evidence=(
+                    observed.custody_evidence(selected, successor, evidence)
+                    if item is None
+                    else proved
+                ),
+            )
+
+        return self._writer(record, live=False)
 
     def _material(self, observation, issued, previous_refresh):
         observation = dict(observation)
@@ -647,7 +808,10 @@ class _RefreshAttempt:
                         "token_endpoint": endpoint,
                         "client_id": registration["client_id"],
                         "client_auth_method": registration["token_endpoint_auth_method"],
-                        "client_secret": _client_secret(self, self._approval),
+                        "client_secret": read_refresh_client_secret(
+                            registration=self._environment.registration,
+                            require_current=self._check_current,
+                        ),
                         "resource": registration["protected_resource"],
                         "scope": " ".join(self._before.binding["granted_scopes"]),
                         "grant_type": "refresh_token",
@@ -658,11 +822,9 @@ class _RefreshAttempt:
             def mark(commitment):
                 if commitment != request.digest:
                     raise OAuthRefreshUnavailable
-                self._effect = self._writer(
-                    lambda store, effects, admission, scope, resolve: effects.dispatch(
-                        scope=scope, expected=self._effect
-                    )
-                )
+                self._effect = self._transition(
+                    DispatchRefresh(self._operation, self._invocation, self._effect)
+                ).value
 
             def dispatched(proposed, uri):
                 if proposed != request or uri != endpoint or not self._effect.state.dispatched:
@@ -677,7 +839,10 @@ class _RefreshAttempt:
             )
             custody = OAuthTokenCustody(
                 request=request,
-                require_current=self._check_current,
+                # Custody's protocol guards retain local lifetime checks.
+                # parameters(), mark() and the sealed transport independently
+                # own fresh database admission at their actual effect boundary.
+                require_current=self._require_custody_active,
                 mark_dispatch=mark,
                 load_parameters=parameters,
                 post_once=transport.post_once,
@@ -690,13 +855,9 @@ class _RefreshAttempt:
             )
             self._validated_result = (self._invocation.digest, commitment)
             phase = "effect_trace"
-            self._effect = self._writer(
-                lambda store, effects, admission, scope, resolve: effects.trace(
-                    scope=scope,
-                    expected=self._effect,
-                    trace=trace_record(self._effect, result_commitment_digest=commitment),
-                )
-            )
+            self._effect = self._transition(
+                TraceRefresh(self._operation, self._invocation, self._effect, commitment)
+            ).value
             observation = private.consume_for(request)
             if observation["response_kind"] == "error":
                 return _settle_failure(
@@ -712,43 +873,27 @@ class _RefreshAttempt:
                 material=material,
                 require_current=self._check_current,
             )
-            self._record_vault(_candidate_entry(self), "written", evidence)
             if tuple(material.metadata.payload["granted_scopes"]) != tuple(
                 self._before.binding["granted_scopes"]
             ):
+                # Scope-ineligible material cannot enter candidate validation.
+                self._transition(RecordRefreshCustody(self._operation, self._invocation, evidence))
                 return _settle_failure(self, material=material, diagnostic_code="scope_changed")
 
-            def proof(validation, scope):
-                if (
-                    validation.payload["candidate_metadata"] != material.metadata.payload
-                    or evidence is None
-                ):
-                    raise OAuthRefreshUnavailable
-
-            def validate(store, effects, admission, scope, resolve):
-                _, operation, _ = self._current(store)
-                return store.validate_candidate(
-                    scope=scope,
-                    expected_operation=operation,
-                    candidate=material.metadata,
-                    require_evidence=proof,
-                )
-
             phase = "candidate_validation"
-            validation = self._writer(validate)
-            phase = "publication"
-            self._writer(
-                lambda store, effects, admission, scope, resolve: store.publish_candidate(
-                    scope=scope, validation=validation, require_evidence=proof
+            validation = self._transition(
+                ValidateRefreshCandidate(
+                    self._operation, self._invocation, material.metadata, evidence
                 )
-            )
-            phase = "settlement"
-            result = self._writer(
-                lambda store, effects, admission, scope, resolve: store.settle_published(
-                    scope=scope, expected_operation=self._current(store)[1]
-                ),
-                live=False,
-            )
+            ).value
+            # Retain separately durable eligibility for local recovery; publish
+            # and settle together without an intervening external effect.
+            phase = "publication"
+            result = self._transition(
+                PublishRefreshCandidate(
+                    self._operation, self._invocation, material.metadata, evidence, validation
+                )
+            ).value
             self._closed = True
             return result
         except Exception as error:
@@ -759,6 +904,8 @@ class _RefreshAttempt:
                 deadline=self._end,
                 error=error,
             )
+            if getattr(self, "_committed_publication", None) is not None:
+                raise OAuthRefreshUnavailable from None
             if self._uncertain:
                 raise OAuthRefreshOutcomeUnknown from None
             if self._effect is not None:
@@ -772,12 +919,12 @@ class _RefreshAttempt:
                                     observed, custody.dispatched_at_epoch_ms, refresh
                                 )
                             captured.close()
-                    entry = _candidate_entry(self)
+                    entry = _candidate_entry(self, inspect=self._writer)
                     if material is not None and entry.state.status == "reserved":
                         try:
 
                             def held():
-                                if _candidate_entry(self) != entry:
+                                if _candidate_entry(self, inspect=self._writer) != entry:
                                     raise OAuthRefreshUnavailable
 
                             evidence = vault.write_candidate(
@@ -791,7 +938,7 @@ class _RefreshAttempt:
                     return _settle_failure(
                         self, material=material, diagnostic_code="refresh_outcome_unknown"
                     )
-                entry = _candidate_entry(self)
+                entry = _candidate_entry(self, inspect=self._writer)
                 evidence = vault.prove_absence(
                     connection_id=self._connection_id,
                     record=entry.record,
@@ -800,7 +947,9 @@ class _RefreshAttempt:
                     ),
                 )
                 self._record_vault(entry, "deletion_pending", evidence)
-                self._record_vault(_candidate_entry(self), "proven_deleted", evidence)
+                self._record_vault(
+                    _candidate_entry(self, inspect=self._writer), "proven_deleted", evidence
+                )
                 return self._writer(
                     lambda store, effects, admission, scope, resolve: store.cancel_refresh(
                         scope=scope, expected_operation=self._current(store)[1]

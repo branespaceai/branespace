@@ -1,25 +1,10 @@
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../contracts/agents/agentic";
-import type { OnboardingProviderStatus, OnboardingSnapshot } from "../../contracts/onboarding/onboarding";
+import type { OnboardingProviderStatus } from "../../contracts/onboarding/onboarding";
 import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../modules/agentic/profiles/catalog";
 import { authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../modules/agentic/profiles/presentation";
 import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "./OnboardingWizardView";
-
-export function providerSettings(
-  providerKey: string,
-  organizationId: string,
-  baseUrl: string,
-): Readonly<Record<string, string>> {
-  const settings: Record<string, string> = {};
-  if (providerKey === "openai" && organizationId.trim()) {
-    settings.organization_id = organizationId.trim();
-  }
-  if (providerKey === "ollama" && baseUrl.trim()) {
-    settings.base_url = baseUrl.trim();
-  }
-  return settings;
-}
 
 export function discoveryRoleForStep(
   step: OnboardingStepIndex,
@@ -49,30 +34,6 @@ export function modelDiscoveryActivity(
     role,
     providerKey: provider?.providerKey,
   };
-}
-
-export function initialBaseUrl(
-  provider: OnboardingProviderStatus | undefined,
-): string {
-  if (provider === undefined || provider.defaultConnectionAvailable) return "";
-  return provider.suggestedBaseUrl ?? "";
-}
-
-export function validateApiKey(
-  role: "Inference" | "Embedding",
-  provider: OnboardingSnapshot["providers"][number],
-  settings: Readonly<Record<string, string>>,
-  value: string,
-): string | undefined {
-  if (!provider.requiredSecretNames.includes("api_key")) return undefined;
-  if (value && value !== value.trim()) {
-    return `${role} API key must not begin or end with whitespace.`;
-  }
-  if (value) return undefined;
-  if (provider.defaultConnectionAvailable && Object.keys(settings).length === 0) {
-    return undefined;
-  }
-  return `${role} API key is required for ${provider.label}.`;
 }
 
 export function message(caught: unknown): string {

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -12,8 +12,8 @@ from branespace.app.services.extensions.runtime.mounted.mount import MountedPlug
 from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
 )
+from branespace.app.services.models.embedding.bound_storage import _EmbeddingParentRead
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.commands import (
     INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
 )
@@ -23,7 +23,6 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionJobMetadata,
-    RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperation,
     RelevanceHostProjectionOperationKind,
 )
@@ -36,21 +35,28 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    projection_request_digest,
+)
 
+from ..persistence.current_operation import (
+    current_operation_request,
+    require_operation_authority_current,
+)
 from ..persistence.projections import projection_storage_snapshot
 from ..persistence.provider_state import SelectedProjectionStateController
-from ..persistence.vector_sources import capture_vector_sources
+from ..persistence.vector_sources import (
+    capture_vector_sources,
+    capture_vector_tombstones,
+    require_material_sources_current,
+)
 from ..runtime.worker_context import (
-    RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
     _seal_relevance_host_projection_worker_context,
     _validated_base_generation_handoff,
 )
 from ..sources.canonical import is_message_source
-from ..sources.message_images import require_message_image_material_authority
-from .authorization import (
-    require_relevance_host_projection_maintenance_authorization,
-)
+from .authorization import observe_maintenance_authorization
 from .contracts import (
     RELEVANCE_HOST_PROJECTION_PROVIDER_RECEIPT_SCHEMA_ID,
     RELEVANCE_HOST_PROJECTION_PROVIDER_RECOVERY_OUTCOME_SCHEMA_ID,
@@ -172,22 +178,6 @@ class RelevanceHostProjectionWorkerInvoker:
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "relevance projection worker phase is unavailable"
             )
-        self._require_operation_current(
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            require_exact_target=require_exact_target,
-            retirement=retirement,
-        )
-        handoff = _base_generation_handoff(
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            phase=request.payload["phase"],
-            storage=self._storage,
-        )
-        if request.payload.get("base_generation_handoff") != handoff:
-            raise RelevanceHostProjectionMaintenanceUnavailable("base-generation handoff changed")
 
         def require_current() -> None:
             self._require_operation_current(
@@ -196,8 +186,8 @@ class RelevanceHostProjectionWorkerInvoker:
                 operation=operation,
                 require_exact_target=require_exact_target,
                 retirement=retirement,
+                require_material_authority=require_material_authority,
             )
-            require_material_authority()
 
         def require_material_authority(selected=None) -> None:
             # A retained batch is no authority to disclose a now-unowned resource.
@@ -207,37 +197,20 @@ class RelevanceHostProjectionWorkerInvoker:
                 if selected is None
                 else nullcontext(selected)
             ) as storage:
-                for item, tombstone in (
-                    *((item, False) for item in request.payload.get("items", ())),
-                    *((item, True) for item in request.payload.get("tombstones", ())),
-                ):
-                    identity = item["target"]["brane_id"]
-                    if is_message_source(prepared.source):
-                        message = storage.source.messages.get(identity)
-                        if message is None:
-                            raise RelevanceHostProjectionMaintenanceUnavailable(
-                                "relevance source authority is unavailable"
-                            )
-                        storage.source.require_message_material_authority(
-                            message, tombstone=tombstone
-                        )
-                        if not tombstone:
-                            require_message_image_material_authority(
-                                storage.source,
-                                source=message,
-                                item=item,
-                                declaration=prepared.source,
-                            )
-                    else:
-                        storage.source.require_owned_record(identity)
+                require_material_sources_current(
+                    source=prepared.source,
+                    items=request.payload.get("items", ()),
+                    tombstones=request.payload.get("tombstones", ()),
+                    storage=storage,
+                )
 
-        def require_database_effect_current(selected=None) -> None:
+        def require_database_effect_current(selected=None):
             # The full source/provider/ranking plan is fenced before provider
             # dispatch, around every embedding egress, and before receipt
             # release. Selected-database provider effects need the cheaper exact
             # durable-operation and maintenance-grant fence so transaction
             # count cannot multiply catalog/model-plan reconstruction cost.
-            self._require_operation_authority_current(
+            return self._require_operation_authority_current(
                 record=record,
                 prepared=prepared,
                 operation=operation,
@@ -246,77 +219,39 @@ class RelevanceHostProjectionWorkerInvoker:
             )
 
         def require_embedding_current() -> None:
-            require_database_effect_current()
-            require_material_authority()
+            with self._storage.read_operation(
+                self._current_operation_request(record, prepared, retirement=retirement)
+            ) as selected:
+                require_database_effect_current(selected)
+                require_material_authority(selected)
+
+        @contextmanager
+        def embedding_parent_inputs():
+            # The child and its parent consume one fresh operation observation;
+            # no stored permission or earlier source-ownership verdict is reused.
+            with self._storage.read_operation(
+                self._current_operation_request(record, prepared, retirement=retirement)
+            ) as selected:
+
+                def require_parent():
+                    require_database_effect_current(selected)
+                    require_material_authority(selected)
+
+                yield selected.source.session, embedding_revalidation(require_parent)
 
         vector_space = (
             None
             if recovery
             else prepared.provider_plan.document_embedding_child.binding.vector_space
         )
-        with projection_storage_snapshot(storage=self._storage) as storage:
-            require_material_authority(storage)
-            allowed_vectors, allowed_records = capture_vector_sources(
-                source=prepared.source,
-                activated_records=() if recovery else prepared.activated_records,
-                target_authority_id=prepared.target_authority_id,
-                items=request.payload.get("items", ()),
-                storage=storage,
-            )
 
-        def require_selected_current(session):
-            selected = self._storage.bind_session(session)
-            require_database_effect_current(selected)
+        def observe_selected_current(session, current_operation=None):
+            selected = self._storage.bind_session(session, current_operation=current_operation)
+            durable = require_database_effect_current(selected)
             require_material_authority(selected)
+            return durable
 
-        database = SelectedProjectionStateController(
-            provider=self._storage.provider,
-            history=self._storage.history,
-            record=record,
-            request_digest=request.digest,
-            phase=request.payload["phase"],
-            retirement_lookup=retirement_lookup,
-            require_current=require_selected_current,
-            vector_space=vector_space,
-            allowed_vectors=allowed_vectors,
-            allowed_records=allowed_records,
-        )
-        binding = RelevanceHostProjectionWorkerOperationBindingContext(
-            schema_id=RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
-            schema_version=1,
-            operation_id=operation.operation_id,
-            operation_digest=operation.digest,
-            job_id=record.job_id,
-            operation_kind=operation.operation_kind.value,
-            operation_route_digest=record.operation_route_digest,
-            maintenance_route_digest=record.maintenance_route_digest,
-            maintenance_authority_scope_digest=record.authorization.payload[
-                "maintenance_authority_scope_digest"
-            ],
-            source_authority_id=record.authorization.payload["source_authority_id"],
-            authority_binding_digest=prepared.source_coordinate.authority_binding_digest,
-            privacy_scope_digest=record.authorization.payload["privacy_scope_digest"],
-            tenant_scope_digest=record.authorization.payload["tenant_scope_digest"],
-            target_authority_id=prepared.target_authority_id,
-            source_corpus_id=record.authorization.payload["source_corpus_id"],
-            source_plugin_id=record.authorization.payload["source_plugin_id"],
-            provider_id=record.authorization.payload["provider_id"],
-            provider_plugin_id=record.authorization.payload["provider_plugin_id"],
-            provider_runtime_artifact_digest=record.authorization.payload[
-                "provider_runtime_artifact_digest"
-            ],
-            worker_facet_id=prepared.worker.worker_facet_id,
-            target_generation_digest=record.target_generation_digest,
-            base_generation=record.base_generation,
-            base_generation_digest=(
-                None if record.base_generation is None else record.base_generation.digest
-            ),
-            target_corpus_revision=operation.target_corpus_revision,
-            from_revision=operation.from_revision,
-            through_revision=operation.through_revision,
-            batch_digest=operation.batch_digest,
-            base_generation_handoff=handoff,
-        )
+        database = context = None
 
         def embed_documents(
             *,
@@ -367,7 +302,7 @@ class RelevanceHostProjectionWorkerInvoker:
                 # The child sink rechecks its exact model/runtime grant. Keep
                 # operation, maintenance and resource ownership current at the
                 # actual model boundary, after any intervening preparation.
-                pre_provider_revalidation=lambda: embedding_revalidation(require_embedding_current),
+                pre_provider_revalidation=_EmbeddingParentRead(embedding_parent_inputs),
                 before_provider_dispatch=prepare_dispatch,
             )
             if result.invocation_state != "succeeded" or result.response is None:
@@ -376,15 +311,92 @@ class RelevanceHostProjectionWorkerInvoker:
                 )
             return result.response
 
-        context = _seal_relevance_host_projection_worker_context(
-            operation_binding_context=binding,
-            projection_storage=database,
-            vector_space=vector_space,
-            embed_documents=None if recovery else embed_documents,
-        )
-
         def invoke_current_worker() -> Any:
-            require_current()
+            nonlocal database, context
+            inputs = []
+
+            def capture_inputs(selected=None):
+                with (
+                    projection_storage_snapshot(storage=self._storage)
+                    if selected is None
+                    else nullcontext(selected)
+                ) as storage:
+                    require_material_authority(storage)
+                    handoff = _base_generation_handoff(
+                        record=record,
+                        prepared=prepared,
+                        operation=operation,
+                        phase=request.payload["phase"],
+                        storage=self._storage,
+                        selected=storage,
+                    )
+                    if request.payload.get("base_generation_handoff") != handoff:
+                        raise RelevanceHostProjectionMaintenanceUnavailable(
+                            "base-generation handoff changed"
+                        )
+                    vectors, records = capture_vector_sources(
+                        source=prepared.source,
+                        activated_records=() if recovery else prepared.activated_records,
+                        target_authority_id=prepared.target_authority_id,
+                        items=request.payload.get("items", ()),
+                        storage=storage,
+                    )
+                    tombstones = capture_vector_tombstones(
+                        source=prepared.source,
+                        activated_records=() if recovery else prepared.activated_records,
+                        target_authority_id=prepared.target_authority_id,
+                        tombstones=request.payload.get("tombstones", ()),
+                    )
+                    inputs.append((handoff, vectors, records, tombstones))
+
+            # Acquire the plan, grants, Job, source ownership and exact allowed
+            # vectors together. The remaining constructors are pure host code;
+            # the next boundary is the worker dispatch itself.
+            self._require_operation_current(
+                record=record,
+                prepared=prepared,
+                operation=operation,
+                require_exact_target=require_exact_target,
+                retirement=retirement,
+                require_material_authority=capture_inputs,
+            )
+            if not inputs:
+                raise RelevanceHostProjectionMaintenanceUnavailable("worker inputs unavailable")
+            handoff, allowed_vectors, allowed_records, tombstones = inputs[-1]
+            database = SelectedProjectionStateController(
+                provider=self._storage.provider,
+                history=self._storage.history,
+                record=record,
+                request_digest=request.digest,
+                phase=request.payload["phase"],
+                retirement_lookup=retirement_lookup,
+                observe_current=observe_selected_current,
+                current_request=self._current_operation_request(
+                    record,
+                    prepared,
+                    retirement=retirement,
+                ),
+                vector_space=vector_space,
+                allowed_vectors=allowed_vectors,
+                allowed_records=allowed_records,
+                tombstones=tombstones,
+            )
+            binding = RelevanceHostProjectionWorkerOperationBindingContext.from_operation(
+                record=record,
+                operation=operation,
+                authority_binding_digest=prepared.source_coordinate.authority_binding_digest,
+                target_authority_id=prepared.target_authority_id,
+                worker_facet_id=prepared.worker.worker_facet_id,
+                base_generation_handoff=handoff,
+            )
+
+            context = _seal_relevance_host_projection_worker_context(
+                operation_binding_context=binding,
+                projection_storage=database,
+                vector_space=vector_space,
+                embed_documents=None if recovery else embed_documents,
+            )
+
             return prepared.worker.invoke(request, context)
 
         scope = self._mounted_runtime.open_operation_scope()
@@ -426,7 +438,8 @@ class RelevanceHostProjectionWorkerInvoker:
             )
             return result
         finally:
-            context._revoke()
+            if context is not None:
+                context._revoke()
             scope.revoke()
 
     def _require_operation_current(
@@ -437,54 +450,71 @@ class RelevanceHostProjectionWorkerInvoker:
         operation: RelevanceHostProjectionOperation,
         require_exact_target: bool,
         retirement: bool = False,
+        require_material_authority=None,
     ) -> None:
-        self._require_operation_authority_current(
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            retirement=retirement,
-        )
         if type(prepared) is PreparedRelevanceHostProjectionRecovery:
+            self._require_operation_authority_current(
+                record=record, prepared=prepared, operation=operation, retirement=retirement
+            )
             if retirement:
                 self._planner.revalidate_recovery(record=record, prepared=prepared, retirement=True)
             else:
                 self._planner.revalidate_recovery(record=record, prepared=prepared)
+            if require_material_authority is not None:
+                require_material_authority()
             return
 
-        def require_authorized(authority_scope) -> None:
-            with projection_storage_snapshot(storage=self._storage) as storage:
-                require_relevance_host_projection_maintenance_authorization(
+        current_request = self._current_operation_request(record, prepared, retirement=retirement)
+        checked = False
+
+        def require_current_facts(storage, authorization):
+            nonlocal checked
+            if authorization.maintenance_authority_scope != prepared.maintenance_authority_scope:
+                raise RelevanceHostProjectionRouteDrifted("relevance maintenance scope changed")
+            self._require_operation_authority_current(
+                record=record, prepared=prepared, operation=operation, selected=storage
+            )
+            current_revision = authorization.source_coordinate.corpus_revision
+            target_revision = operation.target_corpus_revision
+            # Immutable appended messages may be coalesced after the exact
+            # sealed operation. Eligibility changes and change-back still fail.
+            growth = (
+                require_exact_target
+                and current_revision > target_revision
+                and is_message_source(authorization.source)
+                and storage.source.messages.growth_preserves_messages(
+                    after_revision=target_revision, minimum_revision=current_revision
+                )
+            )
+            if current_revision < target_revision or (
+                require_exact_target and current_revision != target_revision and not growth
+            ):
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance source target is no longer exact"
+                )
+            if require_material_authority is not None:
+                require_material_authority(storage)
+            checked = True
+
+        def require_authorized(authority_scope, *, storage=None):
+            with (
+                self._storage.read_operation(current_request)
+                if storage is None
+                else nullcontext(storage)
+            ) as storage:
+                return observe_maintenance_authorization(
                     authority_scope=authority_scope, storage=storage
                 )
 
-        current = self._planner.revalidate_prepared(
+        self._planner.revalidate_prepared(
             record=record,
             prepared=prepared,
             require_maintenance_authorization=require_authorized,
+            require_current_facts=require_current_facts,
+            current_request=current_request,
         )
-        current_revision = current.source_coordinate.corpus_revision
-        target_revision = operation.target_corpus_revision
-        if require_exact_target and current_revision > target_revision:
-            # An assistant reply can be published after a user-message batch
-            # was sealed. Prove that only immutable messages were appended;
-            # retain the exact batch/operation and coalesce after its receipt.
-            # Eligibility changes, change-back and other sources still fail.
-            with projection_storage_snapshot(storage=self._storage) as storage:
-                growth = (
-                    storage.source.messages.growth_preserves_messages(
-                        after_revision=target_revision, minimum_revision=current_revision
-                    )
-                    if is_message_source(current.source)
-                    else False
-                )
-                if growth:
-                    return
-        if current_revision < target_revision or (
-            require_exact_target and current_revision != target_revision
-        ):
-            raise RelevanceHostProjectionMaintenanceUnavailable(
-                "relevance source target is no longer exact"
-            )
+        if not checked:
+            raise RelevanceHostProjectionMaintenanceUnavailable("current operation was not checked")
 
     def _require_operation_authority_current(
         self,
@@ -494,59 +524,23 @@ class RelevanceHostProjectionWorkerInvoker:
         operation: RelevanceHostProjectionOperation,
         retirement: bool = False,
         selected=None,
-    ) -> None:
+    ) -> RelevanceHostProjectionCoordinationRecord:
         """Fence one selected-database effect without reconstructing the full plan."""
 
-        with (
-            projection_storage_snapshot(storage=self._storage)
-            if selected is None
-            else nullcontext(selected)
-        ) as storage:
-            store = storage.projections
-            durable = store.get(record.job_id)
-            frozen = store.get_outcome_unknown_for_source(
-                source_authority_id=record.authorization.payload["source_authority_id"],
-                source_corpus_id=record.authorization.payload["source_corpus_id"],
-                source_plugin_id=record.authorization.payload["source_plugin_id"],
-            )
-            job = storage.runtime.get_job(record.job_id)
-            abandoned = store.read_abandonment(record) if retirement else None
-            if not retirement and type(prepared) is not PreparedRelevanceHostProjectionRecovery:
-                require_relevance_host_projection_maintenance_authorization(
-                    authority_scope=prepared.maintenance_authority_scope,
-                    storage=storage,
-                )
-        if retirement:
-            if (
-                type(prepared) is not PreparedRelevanceHostProjectionRecovery
-                or record.lifecycle_state
-                is not RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
-                or durable != record
-                or frozen != record
-                or abandoned is not None
-                or job is None
-                or job.state is not JobState.RUNNING
-                or record.inflight_operation != operation
-            ):
-                raise RelevanceHostProjectionRouteDrifted("index retirement target changed")
-            return
-        if (
-            durable is None
-            or frozen is not None
-            or job is None
-            or job.state is not JobState.RUNNING
-            or durable.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE
-            or durable.authorization_digest != record.authorization_digest
-            or durable.acquisition_generation != record.acquisition_generation
-            or durable.checkpoint.revision != record.checkpoint.revision
-            or durable.checkpoint.target_revision != record.checkpoint.target_revision
-            or durable.inflight_operation != operation
-        ):
-            raise RelevanceHostProjectionRouteDrifted(
-                "relevance projection durable operation is no longer current"
-            )
-        if type(prepared) is PreparedRelevanceHostProjectionRecovery:
-            return
+        return require_operation_authority_current(
+            storage_owner=self._storage,
+            request=self._current_operation_request(record, prepared, retirement=retirement),
+            record=record, prepared=prepared, operation=operation,
+            retirement=retirement, selected=selected,
+        )
+
+    @staticmethod
+    def _current_operation_request(record, prepared, *, retirement=False):
+        return current_operation_request(
+            record,
+            recovery=type(prepared) is PreparedRelevanceHostProjectionRecovery,
+            retirement=retirement,
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -586,7 +580,7 @@ class RelevanceHostProjectionWorkerRequest:
 
     @property
     def digest(self) -> str:
-        return _canonical_digest(self.payload)
+        return projection_request_digest(self.payload)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -693,7 +687,7 @@ def build_relevance_host_projection_worker_request(
     return RelevanceHostProjectionWorkerRequest(payload)
 
 
-def _base_generation_handoff(*, record, prepared, operation, phase, storage):
+def _base_generation_handoff(*, record, prepared, operation, phase, storage, selected=None):
     """Reconstruct prior custody; the historical grant supplies facts, never authority."""
     base = record.base_generation
     if (
@@ -702,7 +696,9 @@ def _base_generation_handoff(*, record, prepared, operation, phase, storage):
         or base.maintenance_route_digest == record.maintenance_route_digest
     ):
         return None
-    with projection_storage_snapshot(storage=storage) as session:
+    with (
+        projection_storage_snapshot(storage=storage) if selected is None else nullcontext(selected)
+    ) as session:
         store = session.projections
         previous = store.get(base.job_id)
         job = session.runtime.get_job(base.job_id)

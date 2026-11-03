@@ -1,5 +1,6 @@
 """Fresh MySQL startup, browser authority and statistics through storage ports."""
 
+import json
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -39,7 +40,7 @@ class MySQLFreshStartupTests(unittest.TestCase):
         )
 
     def test_personal_initialization_is_immediately_readable_and_idempotent(self):
-        from branespace.data_layer.mysql.agents.composition.session import (
+        from branespace.data_layer.mysql.agents.composition.provider import (
             MySQLConversationProofProvider,
         )
         from branespace.data_layer.mysql.runtime.personal import MySQLPersonalCoreStorageBootstrap
@@ -113,6 +114,27 @@ class MySQLFreshStartupTests(unittest.TestCase):
 
 
 class MySQLLocalAuthorityTests(MySQLRestoreFixture):
+    def test_shared_permission_and_embedding_reads_withhold_false_cleanup(self):
+        from tests.integration.models.provider_options.test_selected_storage import (
+            assert_shared_authority_read_cleanup,
+        )
+
+        assert_shared_authority_read_cleanup(self, self.provider())
+
+    def test_preparation_cursor_row_reuses_only_current_read_phase(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            assert_preparation_cursor_row_owned_reuse,
+        )
+
+        assert_preparation_cursor_row_owned_reuse(self, self.provider())
+
+    def test_unconfirmed_read_cleanup_withholds_browser_binding(self):
+        from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
+            assert_unconfirmed_binding_read_withheld,
+        )
+
+        assert_unconfirmed_binding_read_withheld(self, self.store())
+
     def store(self):
         from branespace.data_layer.mysql.governance.identity.browser_bindings import (
             MySQLLocalShellBrowserBindingStore,
@@ -121,6 +143,146 @@ class MySQLLocalAuthorityTests(MySQLRestoreFixture):
         return MySQLLocalShellBrowserBindingStore(
             self.runtime, self.identity.store_id, expected_revision=self.revision
         )
+
+    def test_identity_lookups_keep_indexed_access_as_the_canonical_graph_grows(self):
+        from branespace.data_layer.mysql.governance.identity import current
+        from branespace.kernel.domain.governance.identity import (
+            PRINCIPAL_BRANE_TYPE,
+            PRIVATE_SPACE_BRANE_TYPE,
+            PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+            RESOURCE_OWNERSHIP_RELATION_TYPE,
+            PrincipalScope,
+        )
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+        from branespace.kernel.services.branes.service import BraneRegistryService
+
+        def participant(role, target, position):
+            return RelationParticipant(role, RelationTargetType.BRANE, target, position)
+
+        def plan_tables(value):
+            if isinstance(value, dict):
+                if "table_name" in value:
+                    yield value
+                for child in value.values():
+                    yield from plan_tables(child)
+            elif isinstance(value, list):
+                for child in value:
+                    yield from plan_tables(child)
+
+        def handler_reads(connection):
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW SESSION STATUS WHERE Variable_name LIKE 'Handler_read_%'")
+                return {name: int(value) for name, value in cursor.fetchall()}
+
+        with self.provider().session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+        principal_scope = PrincipalScope(identity.principal_id, identity.private_space_id)
+        measurements = []
+        real_rows = current.rows
+        size = 0
+        for count in (1, 100):
+            with self.provider().session() as session, session.transaction() as scope:
+                registry = BraneRegistryService(
+                    branes=session.branes,
+                    relations=session.relations,
+                    events=session.events,
+                    transactions=session.transactions,
+                )
+                # Use distinct canonical branes/events, not repeated participants
+                # over a tiny brane table that can conceal unindexed source reads.
+                while size < count:
+                    resource, principal, space = (
+                        registry.create_brane_in_current_transaction(
+                            scope=scope, brane_type=kind, actor_id=None
+                        )
+                        for kind in (
+                            "fixture.resource",
+                            PRINCIPAL_BRANE_TYPE,
+                            PRIVATE_SPACE_BRANE_TYPE,
+                        )
+                    )
+                    registry.create_relation_in_current_transaction(
+                        scope=scope,
+                        relation_type=RESOURCE_OWNERSHIP_RELATION_TYPE,
+                        participants=(
+                            participant("resource", resource.id, 1),
+                            participant("owner", identity.principal_id, 2),
+                            participant("space", identity.private_space_id, 3),
+                        ),
+                        actor_id=None,
+                    )
+                    registry.create_relation_in_current_transaction(
+                        scope=scope,
+                        relation_type=PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+                        participants=(
+                            participant("owner", principal.id, 1),
+                            participant("space", space.id, 2),
+                        ),
+                        actor_id=None,
+                    )
+                    size += 1
+
+            calls = []
+
+            def observe(connection, statement, parameters, *, observed=calls):
+                before = handler_reads(connection)
+                records = real_rows(connection, statement, parameters)
+                after = handler_reads(connection)
+                with connection.cursor() as cursor:
+                    cursor.execute("EXPLAIN FORMAT=JSON " + statement, parameters)
+                    tables = tuple(plan_tables(json.loads(cursor.fetchone()[0])))
+                observed.append((len(records), tables, sum(after[k] - before[k] for k in before)))
+                return records
+
+            with (
+                self.provider().session(readonly=True) as session,
+                session.read_snapshot(),
+                patch.object(current, "rows", side_effect=observe),
+            ):
+                self.assertEqual(current.read_local_identity(session._connection), identity)
+                current.require_private_scope(session._connection, principal_scope)
+            self.assertEqual([call[0] for call in calls], [10, 8])
+            measurements.append(calls)
+
+        for index, name in enumerate(("local identity", "private scope")):
+            with self.subTest(lookup=name):
+                _, tables, work = measurements[-1][index]
+                # Correct rows alone do not catch lost functional-index matching
+                # (literal charset or scalar predicate), or global participant scans.
+                for alias, key, access in (
+                    ("s", "identity_space_participant_idx", "ref"),
+                    ("p", "PRIMARY", "ref"),
+                    ("r", "PRIMARY", "eq_ref"),
+                ):
+                    self.assertTrue(
+                        any(
+                            row["table_name"] == alias
+                            and row.get("key") == key
+                            and row["access_type"] == access
+                            for row in tables
+                        ),
+                        (alias, key, tables),
+                    )
+                brane_reads = [row for row in tables if row["table_name"] in ("n", "branes")]
+                self.assertEqual(len(brane_reads), 4)
+                for row in brane_reads:
+                    self.assertEqual(row.get("key"), "PRIMARY", row)
+                    self.assertIn(row["access_type"], ("const", "eq_ref", "ref"), row)
+                self.assertEqual(
+                    sum(
+                        row["table_name"] == "e"
+                        and row.get("key") == "id"
+                        and row["access_type"] in ("const", "eq_ref", "ref")
+                        for row in tables
+                    ),
+                    3,
+                )
+                # Allow small optimizer bookkeeping changes, never growth-sized
+                # work. These counts exclude transaction-custody control queries.
+                self.assertLessEqual(work, measurements[0][index][2] + 16)
 
     def test_browser_registration_reopen_observation_revocation_and_rebuild(self):
         registration = _registration()

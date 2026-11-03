@@ -50,7 +50,7 @@ def register_artifact_parsers(
     import_parser.set_defaults(func=run_artifact_import)
 
 
-def run_artifact_import(args: argparse.Namespace) -> int:
+def run_artifact_import(args: argparse.Namespace, *, storage_provider=None) -> int:
     display_name = args.display_name if args.display_name is not None else args.path.name
     media_type = args.media_type
     if media_type is None:
@@ -60,6 +60,7 @@ def run_artifact_import(args: argparse.Namespace) -> int:
         content = read_local_artifact_file(args.path)
         result = import_artifact(
             home=args.home,
+            storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots_from_args(args),
             content=content,
             display_name=display_name,

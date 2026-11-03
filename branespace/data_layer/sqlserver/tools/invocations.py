@@ -9,6 +9,10 @@ from typing import Any
 
 from pyodbc import Connection, Error
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import (
+    read_invocation_dependencies,
+    read_invocation_rows,
+)
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
@@ -16,8 +20,13 @@ from branespace.data_layer.sqlserver.extensions.runtime import SQLServerRuntimeS
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
-from branespace.data_layer.sqlserver.tools.approvals import SQLServerToolOperationApprovalStore
+from branespace.data_layer.sqlserver.tools.approvals import (
+    SQLServerRememberedToolApprovalStore,
+    SQLServerToolDelegationStore,
+    SQLServerToolOperationApprovalStore,
+)
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -69,6 +78,13 @@ class SQLServerToolInvocationStore:
         self._relations = SQLServerRelationStore(connection, transactions)
         self._runtime = SQLServerRuntimeStore(connection, transactions)
         self._approvals = SQLServerToolOperationApprovalStore(connection, transactions=transactions)
+
+    def apply_command(self, command, *, scope):
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            apply_invocation_command,
+        )
+
+        return apply_invocation_command(self, command, scope=scope, dialect="sqlserver")
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
@@ -191,22 +207,30 @@ class SQLServerToolInvocationStore:
         self, invocation_id: str, *, check_move_state: bool = True
     ) -> ToolInvocationRecord | None:
         require_correlation_id(invocation_id)
-        rows = native_rows(
-            self._connection,
-            (
-                "SELECT id, event_type, payload_json FROM events WHERE source = "
-                "'kernel.agent_tools' AND event_type IN ( "
-                "'kernel.agent_tool.invocation.reserved', "
-                "'kernel.agent_tool.invocation.dispatch_started', "
-                "'kernel.agent_tool.invocation.settled' ) AND (CASE WHEN "
-                "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'invocation_id',N'1') "
-                "COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                "([__core__].core_json_scalar(payload_json,N'$',N'invocation_id',N'1') COLLATE "
-                "Latin1_General_100_BIN2_UTF8) END) = %(1)s ORDER BY sequence OFFSET 0 ROWS "
-                "FETCH NEXT 4 ROWS ONLY"
-            ),
-            (invocation_id,),
+        lineage_sql = (
+            "SELECT id, event_type, payload_json FROM events WHERE source = "
+            "'kernel.agent_tools' AND event_type IN ( "
+            "'kernel.agent_tool.invocation.reserved', "
+            "'kernel.agent_tool.invocation.dispatch_started', "
+            "'kernel.agent_tool.invocation.settled' ) AND (CASE WHEN "
+            "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'invocation_id',N'1') "
+            "COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+            "([__core__].core_json_scalar(payload_json,N'$',N'invocation_id',N'1') COLLATE "
+            "Latin1_General_100_BIN2_UTF8) END) = %(1)s ORDER BY sequence OFFSET 0 ROWS "
+            "FETCH NEXT 4 ROWS ONLY"
         )
+        acquired = read_invocation_rows(
+            self, invocation_id, dialect="sqlserver", implementations=_READBACK_READERS,
+            lineage_sql=lineage_sql,
+        )
+        if acquired is None:
+            rows = native_rows(
+                self._connection,
+                lineage_sql,
+                (invocation_id,),
+            )
+        else:
+            rows = acquired["invocation"]
         if not rows:
             return None
         if len(rows) > 3 or rows[0]["event_type"] != TOOL_INVOCATION_RESERVED_EVENT:
@@ -238,8 +262,14 @@ class SQLServerToolInvocationStore:
                 settlement_id = row["id"]
             else:
                 raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
-        brane = self._branes.get_brane(invocation_id)
-        relation = self._relations.get_relation(invocation_id)
+        dependencies = read_invocation_dependencies(
+            self, reservation, dialect="sqlserver", implementations=_READBACK_READERS, groups=acquired,
+        )
+        if dependencies is None:
+            brane = self._branes.get_brane(invocation_id)
+            relation = self._relations.get_relation(invocation_id)
+        else:
+            brane, relation, consumed_approval, move = dependencies
         if (
             brane is None
             or brane.brane_type != TOOL_INVOCATION_RESERVATION_SCHEMA_ID
@@ -254,9 +284,12 @@ class SQLServerToolInvocationStore:
         consumed = approval.transition(
             "consumed", expected_revision=2, now=reservation.payload["issued_at"]
         )
-        if self._approvals.get_by_id(approval.payload["approval_id"]) != consumed:
+        if dependencies is None:
+            consumed_approval = self._approvals.get_by_id(approval.payload["approval_id"])
+        if consumed_approval != consumed:
             raise ToolInvocationPersistenceError("tool_invocation_approval_missing")
-        move = self._runtime.get_move(reservation.payload["move_id"])
+        if dependencies is None:
+            move = self._runtime.get_move(reservation.payload["move_id"])
         if (
             move is None
             or move.run_id != approval.payload["run_id"]
@@ -720,6 +753,16 @@ class SQLServerToolInvocationStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary(), self._transactions.savepoint():
             yield
 
@@ -748,3 +791,11 @@ def _participants(
             )
         )
     )
+
+
+_READBACK_READERS = graph_reader_implementations(
+    SQLServerToolInvocationStore, SQLServerToolOperationApprovalStore, SQLServerBraneStore,
+    SQLServerBraneStore, SQLServerRelationStore, SQLServerRuntimeStore,
+    SQLServerToolDelegationStore, SQLServerRememberedToolApprovalStore,
+    SQLServerEventStore, SQLServerBraneStore, SQLServerEventStore, SQLServerBraneStore,
+)

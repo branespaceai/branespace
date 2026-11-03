@@ -46,6 +46,7 @@ from tests.integration.agents.function_tools.storage.test_launch import Selected
 
 class SelectedPublicationContract(SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
+    setup_worker = SelectedLaunchContract.setup_worker
     terminal = cli_review.FunctionToolCliReviewTests.terminal
 
     def completed_run(self):
@@ -251,12 +252,38 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         self.assertEqual(self.completed_events(), ())
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_changed_evidence_between_preflight_and_writer_blocks_publication(self):
+    def test_publication_proves_completion_once_inside_its_only_writer(self):
         values = self.completed_run()
-        proof = completion._require_proven_sequential_completion
+        opened, proven = [], []
+        enter, proof = completion.sequential_turn_session, completion._require_proven_sequential_completion
 
-        def tamper(**arguments):
-            proof(**arguments)
+        @contextmanager
+        def writer(provider, **arguments):
+            self.assertFalse(arguments.get("readonly", False))
+            opened.append(True)
+            with enter(provider, **arguments) as context:
+                yield context
+
+        def validate(**arguments):
+            storage, scope = arguments["storage"], arguments["scope"]
+            self.assertIsNotNone(scope)
+            storage.transactions.require_active(scope)
+            proven.append(True)
+            return proof(**arguments)
+
+        with (patch.object(completion, "sequential_turn_session", writer),
+              patch.object(completion, "_require_proven_sequential_completion", validate)):
+            terminal = self.sessions.complete_sequential_turn(**values)
+        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual((opened, proven), ([True], [True]))
+        self.assertEqual(len(self.completed_events()), 1)
+
+    def test_changed_evidence_before_publication_writer_blocks_publication(self):
+        values = self.completed_run()
+        enter = completion.sequential_turn_session
+
+        @contextmanager
+        def tamper(provider, **arguments):
             with self.reopen().session() as storage, storage.transaction():
                 event = storage.events.list_events_by_type(
                     event_types=(MOVE_STATE_CHANGED_EVENT_TYPE,),
@@ -269,8 +296,10 @@ class SelectedPublicationContract(SelectedWorkerFixture):
                     actor_id=event.actor_id,
                     payload=event.payload,
                 )
+            with enter(provider, **arguments) as context:
+                yield context
 
-        with patch.object(completion, "_require_proven_sequential_completion", tamper):
+        with patch.object(completion, "sequential_turn_session", tamper):
             self.assert_refused(values)
 
 

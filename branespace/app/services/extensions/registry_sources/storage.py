@@ -3,16 +3,14 @@
 from pathlib import Path
 
 from branespace.app.services.extensions.management.persistence.storage import (
-    plugin_configuration_storage,
+    plugin_configuration_storage_scope,
 )
 from branespace.kernel.domain.extensions.registry_sources import PluginRegistrySourceRecord
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 
 
-def source_storage(
-    home: Path | None, provider: PluginConfigurationProvider | None
-) -> PluginConfigurationProvider:
-    return plugin_configuration_storage(home, provider)
+def source_storage_scope(home: Path | None, provider: PluginConfigurationProvider | None):
+    return plugin_configuration_storage_scope(home, provider)
 
 
 def read_source(

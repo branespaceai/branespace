@@ -2,15 +2,61 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
+)
+from branespace.app.services.extensions.runtime import (
+    ActivatedPluginManifestDigest,
+    PluginRuntimeLoadResult,
+    ProviderContractSidecarResult,
+)
+from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
+    AgentRunSequentialWorkerHandlerRegistration,
+    AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryObservePrebindingSelection,
     _MemoryRecallPrebindingSelection,
 )
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AgentRunSequentialRuntimeRequirementDescriptor,
+)
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 
 __all__: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialAgentRoleEvidence:
+    facet: AgentRunSequentialWorkerRuntimeFacet = field(repr=False, compare=False)
+    provider_snapshot: ActiveCapabilityProviderDescriptor
+    activation: ActivatedPluginManifestDigest = field(repr=False, compare=False)
+    activation_snapshot: ActivatedPluginManifestDigest
+    load_result: PluginRuntimeLoadResult = field(repr=False, compare=False)
+    load_result_snapshot: PluginRuntimeLoadResult
+    runtime_requirement: AgentRunSequentialRuntimeRequirementDescriptor = field(
+        repr=False,
+        compare=False,
+    )
+    runtime_requirement_snapshot: AgentRunSequentialRuntimeRequirementDescriptor
+    worker_recipe: AgentRunSequentialWorkerLaunchRecipe = field(
+        repr=False,
+        compare=False,
+    )
+    worker_recipe_snapshot: AgentRunSequentialWorkerLaunchRecipe = field(
+        repr=False,
+        compare=False,
+    )
+    contract_sidecar: ProviderContractSidecarResult = field(repr=False, compare=False)
+    contract_sidecar_snapshot: ProviderContractSidecarResult
+    handler_registration: AgentRunSequentialWorkerHandlerRegistration = field(
+        repr=False,
+        compare=False,
+    )
+    handler_registration_snapshot: AgentRunSequentialWorkerHandlerRegistration
+    plugin_version: str
 
 
 def _validate_sequential_selection_pair(

@@ -6,6 +6,23 @@ Date: 2026-07-04
 
 Accepted
 
+Owner-requested in-place amendment, 2026-10-26, coordinated with ADR-133/146:
+admit the vLLM local provider described below. Its protocol stays plugin-local;
+existing context, image-input, embedding and account-catalog contracts apply.
+
+Owner-requested in-place clarification, 2026-10-25: the admitted cloud adapters
+may implement ADR-136 contextual image input and ADR-148 image generation using
+the same exact contracts as existing providers. Provider-specific encodings,
+native image protocols, bounded output conversion and token estimates stay
+plugin-local. A provider without native raster generation does not declare it.
+Image input estimates may be explicitly configured per exact model when native
+counting is unavailable; they are not context-capacity facts. No old text
+contract, grant, automatic retry or model substitution is widened.
+
+Owner-approved in-place amendment, 2026-10-25: cloud provider onboarding and
+separate Ollama setup; see the dated amendment below, coordinated with
+ADR-133/146. Ordinary inference and catalogue operations remain non-management.
+
 Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
 see the dated amendment below and coordinated ADR-071/095 ownership.
 
@@ -308,8 +325,81 @@ not accepted under the `local_process` identity. Remote Ollama, Ollama Cloud,
 and OpenAI-compatible endpoints require distinct provider classification and
 authority rather than a permissive connection setting.
 
-Ollama model availability and daemon management remain external to
-branespace. The adapter does not pull, list, or start models.
+Ordinary inference does not manage Ollama or acquire models. Catalogue reads
+are admitted below; explicit setup is admitted only by the separate amendment.
+
+### vLLM Local Runtime (2026-10-26)
+
+The exact `ai.branespace.provider.vllm` plugin contributes inference provider
+`ai.branespace.provider.vllm.local` and independent embedding provider
+`ai.branespace.provider.vllm.embedding`. Both use `local_runtime` /
+`local_process` authority and `ai.branespace.provider.vllm.connection.runtime`.
+Validated loopback destinations, proxy bypass and redirect rejection preserve
+that locality. LAN, remote and cloud endpoints require distinct authority and
+cannot be enabled by loosening this connection setting.
+
+An optional API key remains a secret reference. Selecting key authentication
+requires the scoped credential and never falls back to anonymous access on a
+credential failure. ADR-131 permits the same authenticated, content-free model
+catalog operation for local providers; secretless options cannot resolve keys.
+Inference and pooling may use separate explicit loopback endpoints within that
+connection, with separately declared credentials and no implicit key forwarding.
+
+The adapter owns Chat Completions, schema output, admitted inline image inputs,
+native token counting and embeddings. A served model's effective capacity is
+evidence, not a model-name heuristic. Missing capacity and immutable model
+revision remain unknown; existing exact-model/fallback context policy applies.
+Measured counts require matching complete native input; exposed estimates must
+remain labelled estimates. Neither counting nor inference silently truncates.
+Embedding dimensions and deployment revision require exact explicit evidence
+when the server does not expose them; catalog presence alone proves no vector
+identity, image support or function-tool compatibility.
+
+Registration, discovery and inference do not install a server, start a daemon,
+download models or grant model effects. vLLM-Omni image generation is a separate
+API and is not implied by this adapter's contextual image-input contract.
+
+## 2026-10-25 Provider Onboarding And Ollama Setup Amendment
+
+The closed onboarding set additionally admits `ai.branespace.provider.bedrock`,
+`ai.branespace.provider.azure`, `ai.branespace.provider.vertex`, and
+`ai.branespace.provider.cloudflare`. All remain `cloud_api` /
+`external_provider` under exact ordinary model authority. Provider-local
+adapters own endpoints, authentication, model compatibility, capacity facts and
+request measurement. No account listing establishes endpoint compatibility or
+an invented context limit. Undiscoverable capacity uses the already admitted
+explicit model-budget configuration. Connection forms project the selected
+plugin's inert declarations; they do not store credentials in settings.
+
+The Ollama plugin may additionally register a distinct setup capability for
+the Core host. Its ordinary inference/catalogue transport remains closed to
+management paths. Setup never runs during import, registration, discovery,
+activation, inference, a failed probe, or a checkbox change. The kernel policy
+broker admits the registered setup risk and exact human-reviewed plan, without
+requiring an Agent or an existing inference model.
+An ordinary plugin capability grant cannot substitute for this direct operator
+review. Generic capability invocation excludes both setup and inspection; the
+dedicated consumer binds invocation to the current durable operation and plan.
+
+Review names the host, runtime source and destination, selected inference and
+embedding models, download sizes when known, disk requirements and any native
+approval. Unknown size is shown as unknown, never zero. Installation uses a
+verified official artifact through a narrow plugin-local platform adapter;
+no arbitrary URL, command, path, shell script or ambient cloud credential is
+accepted. Existing package-manager ownership is respected. OS elevation, when
+required, remains an explicit native interaction.
+
+A durable operation records the exact plan before effects and projects bounded
+progress, cancellation and terminal state. Refresh reads that operation; it
+does not repeat installation or a potentially completed effect. Lost replies
+remain uncertain until inspection can prove state. Cancellation stops owned
+work without claiming rollback of installed software or downloaded model data.
+Recovery preserves completed work and never deletes an existing installation
+or model. Success requires a reachable local daemon and verified selected
+model capabilities; it does not grant inference, embedding or data egress.
+Only the newest unexpired review in canonical event order may be approved. An
+interrupted predecessor remains visible through repeated reviews until an explicitly acknowledged
+recovery operation completes; a stale review cannot bypass that acknowledgement.
 
 ## ADR-121 Embedding Providers And Options Amendment
 

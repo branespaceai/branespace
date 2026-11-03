@@ -5,12 +5,34 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import Any
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.agent_custody.routing_profiles.current import (
+    project_event as project_routing_event,
+)
+from branespace.data_layer.authorization_journal.resource.current_facts import (
+    resource_event_candidate,
+)
+from branespace.data_layer.authorization_journal.resource.current_projection import (
+    project_event as project_resource_event,
+)
+from branespace.data_layer.authorization_journal.resource.current_projection import (
+    require_direct_projection_witness,
+)
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
+    recipient_rejection_binding,
+    recipient_rejection_candidate,
+    recipient_rejection_parent,
+)
+from branespace.data_layer.oracle.database.statements import execute, execute_returning, row, rows
+from branespace.data_layer.oracle.extensions.plugins import project_activation_event
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.event_commands import ObservedEventCommands
+from branespace.data_layer.transactions.fact_retention import retain_event_read
+from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_EVENT_SOURCE
 from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
@@ -28,9 +50,10 @@ from branespace.kernel.ports.substrate.events import (
     EventReadError,
     EventReadResult,
 )
+from branespace.kernel.services.extensions.plugins.activation_current import ACTIVATION_EVENT_TYPES
 
 
-class OracleEventStore:
+class OracleEventStore(ObservedEventCommands):
     def __init__(self, connection: Connection, transactions: OracleUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
@@ -41,7 +64,8 @@ class OracleEventStore:
         )
 
     def append(
-        self, *, event_type: str, actor_id: str | None, source: str, payload: Mapping[str, Any]
+        self, *, event_type: str, actor_id: str | None, source: str, payload: Mapping[str, Any],
+        _resource_projection=None,
     ) -> Event:
         self._transactions.require_writable(self._connection)
         event_type = require_non_empty("event_type", event_type)
@@ -49,30 +73,88 @@ class OracleEventStore:
         actor_id = validate_optional_actor_id(actor_id)
         validate_event_payload(event_type, source, payload)
         event_id = str(uuid.uuid4())
+        payload = to_json_compatible(payload)
         payload_json = json.dumps(
-            to_json_compatible(payload),
+            payload,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
             allow_nan=False,
         )
-        execute(
-            self._connection,
-            "INSERT INTO events (id, event_type, actor_id, source, payload_json) "
-            "VALUES (:id, :event_type, :actor_id, :source, :payload_json)",
-            {
+        if _resource_projection is not None:
+            require_direct_projection_witness(_resource_projection, self._connection,
+                event_type=event_type, actor_id=actor_id, source=source,
+                payload=payload, dialect="oracle")
+        rejected = recipient_rejection_candidate(event_type, payload)
+        resource = resource_event_candidate(event_type, payload)
+        routing = source == ROUTING_PROFILE_EVENT_SOURCE
+        projected = rejected or resource or routing or event_type in ACTIVATION_EVENT_TYPES
+        with (self._projection_boundary(_resource_projection, self._transactions.savepoint)
+              if projected else nullcontext()):
+            binding = self._rejection_binding(event_type, source, payload) if rejected else None
+            parameters = {
                 "id": event_id,
                 "event_type": event_type,
                 "actor_id": actor_id,
                 "source": source,
                 "payload_json": payload_json,
-            },
-        )
-        result = self.get_event(event_id)
-        if result is None:
-            raise EventValidationError("event was not persisted.")
-        return result
+            }
+            returned = execute_returning(
+                self._connection,
+                "INSERT INTO events (id, event_type, actor_id, source, payload_json) "
+                "VALUES (:id, :event_type, :actor_id, :source, :payload_json) "
+                "RETURNING sequence, created_at INTO :returned_sequence, :returned_created_at",
+                parameters,
+                outputs=(("returned_sequence", int), ("returned_created_at", str)),
+            )
+            result = _event(
+                dict(
+                    parameters,
+                    sequence=returned["returned_sequence"],
+                    created_at=returned["returned_created_at"],
+                )
+            )
+            if binding is not None:
+                execute(
+                    self._connection,
+                    "INSERT INTO oauth_recipient_rejections (binding_digest, source_event_id) "
+                    "VALUES (:binding, :event_id)",
+                    {"binding": binding, "event_id": result.id},
+                )
+            if event_type in ACTIVATION_EVENT_TYPES:
+                project_activation_event(self._connection, result)
+            if resource:
+                project_resource_event(self._connection, result, dialect="oracle",
+                    _witness=_resource_projection)
+            if routing:
+                project_routing_event(self._connection, result, dialect="oracle")
+            return result
 
+    def _rejection_binding(self, event_type, source, payload):
+        parent = recipient_rejection_parent(event_type, payload)
+        reservations = ()
+        if parent is not None:
+            records = rows(
+                self._connection,
+                "SELECT * FROM events WHERE event_type = :event_type "
+                "AND oauth_resource_identity = :identity FETCH FIRST 2 ROWS ONLY",
+                {"event_type": parent[0], "identity": parent[2]},
+            )
+            reservations = tuple(_event(record) for record in records)
+        return recipient_rejection_binding(
+            event_type, source, payload, reservation_payloads=reservations
+        )
+
+    @retain_event_read
+    def get_events(self, event_ids):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
+
+        self._transactions.require_readable(self._connection)
+        return read_exact_events(
+            self._connection, event_ids, dialect='oracle', decode=_event
+        )
+
+    @retain_event_read
     def get_event(self, event_id: str) -> Event | None:
         record = row(
             self._connection,
@@ -81,6 +163,7 @@ class OracleEventStore:
         )
         return None if record is None else _event(record)
 
+    @retain_event_read
     def get_event_at_sequence(self, sequence: int) -> Event | None:
         if type(sequence) is not int or not 0 < sequence < 2**63:
             raise EventValidationError("event sequence is invalid.")

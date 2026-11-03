@@ -95,6 +95,7 @@ def _prepared_outer_source(
     source_plugin_ids: tuple[str, ...],
     prepared: _PreparedMemoryOuterSource | None,
     mounted_runtime: MountedPluginRuntime | None = None,
+    runtime_observation=None,
 ) -> tuple[_AgentRunMemoryAwareSourceEvidence, _PreparedMemoryOuterSource | None]:
     """Retain only one outer owner's loaded declarations, never its authority."""
     if prepared is not None:
@@ -108,9 +109,15 @@ def _prepared_outer_source(
             or prepared.source_plugin_ids != source_plugin_ids
         ):
             raise _unavailable()
-        prepared.publication._require_current(
-            runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
-        )
+        if runtime_observation is None:
+            prepared.publication._require_current(
+                runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
+            )
+        else:
+            runtime_observation.require_current(
+                prepared.publication, runtime_snapshot=runtime,
+                home=app_home, plugin_source_roots=source_roots,
+            )
         return prepared.source, prepared
     publication = _capture_published_runtime_participant(
         mounted_runtime=mounted_runtime,

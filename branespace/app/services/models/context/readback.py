@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from contextlib import contextmanager
 
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import ContextSourceSpan, ContextUnit
@@ -18,28 +19,41 @@ from branespace.kernel.domain.model_context.persistence import (
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.substrate.relations import RelationMatch
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 from .journal import _require_owned
 
 
 def _require_link(session, kind, participants):
-    relation = session.relations.find_relation_by_type_and_participants(
-        relation_type=kind,
-        participants=tuple(
-            RelationParticipant(role, target, identity, index)
-            for index, (role, target, identity) in enumerate(participants, 1)
-        ),
-    )
-    if relation is None:
+    return _require_links(session, ((kind, participants),))[0]
+
+
+def _link_rows(session, selectors):
+    return session.relations.read_matches(selectors)
+
+
+def _event_rows(session, identities):
+    return session.events.get_events(identities)
+
+
+def _require_links(session, requests):
+    """Consume raw link/creation facts before any source-body callback or write."""
+    selectors = tuple(RelationMatch(kind, tuple(
+        RelationParticipant(role, target, identity, index)
+        for index, (role, target, identity) in enumerate(participants, 1)
+    )) for kind, participants in requests)
+    rows = _link_rows(session, selectors)
+    if len(rows) != len(selectors) or any(len(row) != 1 for row in rows):
         raise ContextBudgetError("published context relation unavailable")
-    require_relation_fact(
-        relation,
-        session.events.get_event(relation.source_event_id),
-        relation_type=kind,
-        participants=relation.participants,
-    )
-    return relation
+    relations = tuple(row[0] for row in rows)
+    events = _event_rows(session, tuple(relation.source_event_id for relation in relations))
+    if len(events) != len(relations):
+        raise ContextBudgetError("published context creation evidence incomplete")
+    for selector, relation, event in zip(selectors, relations, events, strict=True):
+        require_relation_fact(relation, event,
+            relation_type=selector.relation_type, participants=selector.participants)
+    return relations
 
 
 def _summary_text(session, principal, summary_id):
@@ -94,6 +108,11 @@ def require_summary_unit(session, journal, summary_id, unit):
     Caller-owned snapshots/writers keep the evidence coherent while paging.
     """
     text = _summary_text(session, journal.principal, summary_id)
+    _require_summary_coverage(session, journal, summary_id, unit, text)
+
+
+def _require_summary_coverage(session, journal, summary_id, unit, text):
+    """Validate coverage against text already read in this exact caller snapshot."""
     spans, after, operation_id = [], 0, None
     while True:
         page = session.relations.read_adjacency_window(
@@ -105,10 +124,13 @@ def require_summary_unit(session, journal, summary_id, unit):
         )
         if not page:
             break
-        for entry in page:
-            if entry.peer_role != "coverage" or entry.peer_target_type != "event":
-                continue
-            event = session.events.get_event(entry.peer_target_id)
+        coverage = tuple(entry for entry in page
+            if entry.peer_role == "coverage" and entry.peer_target_type == "event")
+        events = _event_rows(session, tuple(entry.peer_target_id for entry in coverage))
+        if len(events) != len(coverage):
+            raise ContextBudgetError("summary coverage evidence unavailable")
+        links = []
+        for event in events:
             if event is None or event.event_type != CONTEXT_COVERAGE_RECORDED:
                 raise ContextBudgetError("summary coverage evidence unavailable")
             row = event.payload
@@ -121,16 +143,16 @@ def require_summary_unit(session, journal, summary_id, unit):
             source = ContextSourceSpan(
                 *(row[key] for key in ("source_id", "source_revision", "start", "end"))
             )
-            _require_link(
-                session,
+            links.append((
                 SUMMARY_COVERAGE,
                 (
                     ("summary", "brane", summary_id),
                     ("source", "brane", source.source_id),
                     ("coverage", "event", event.id),
                 ),
-            )
+            ))
             spans.append(source)
+        _require_links(session, tuple(links))
         cursor = max(entry.source_event_sequence for entry in page)
         if cursor <= after:
             raise ContextBudgetError("summary coverage cursor did not advance")
@@ -149,104 +171,125 @@ def require_summary_unit(session, journal, summary_id, unit):
     )._require_owned(session)
 
 
-def read_generation(journal, *, read_source, summaries_only=False):
-    """read_source authorizes each original revision and returns its exact span."""
-    with journal.provider.session(readonly=True) as session, session.read_snapshot():
-        journal._require_owned(session)
-        publications = session.events.list_events_by_type(
-            event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=journal.operation_id
-        )
-        if not publications:
-            return None
-        if len(publications) != 1:
-            raise ContextBudgetError("context operation has competing generations")
-        publication = publications[0]
-        generation_id = publication.payload["generation_id"]
-        _require_owned(session, generation_id, journal.principal, CONTEXT_GENERATION_BRANE)
-        _require_link(
-            session,
-            OPERATION_CONTEXT_GENERATION,
-            (("operation", "brane", journal.operation_id), ("generation", "brane", generation_id)),
-        )
-        records = session.events.list_events_by_type(
-            event_types=(CONTEXT_UNIT_RECORDED,), operation_id=journal.operation_id
-        )
-        grouped = defaultdict(list)
-        for event in records:
-            row = event.payload
-            if row["generation_id"] != generation_id or event.sequence >= publication.sequence:
-                raise ContextBudgetError("context generation membership invalid")
-            grouped[row["position"]].append((row, event.id))
-        count = publication.payload["unit_count"]
-        if sorted(grouped) != list(range(count)):
-            raise ContextBudgetError("context generation positions incomplete")
-        # Cache lookup needs only generations containing reusable summaries.
-        # summary_count counts new derivations, not inherited summary membership.
-        # Inspect metadata before materializing any original body.
-        if summaries_only and not any(event.payload["summary_id"] for event in records):
-            return None
-        units, summaries = [], {}
-        for position in range(count):
-            entries = grouped[position]
-            first = entries[0][0]
-            identity_fields = (
-                "handle",
-                "role",
-                "compactable",
-                "splittable",
-                "content_digest",
-                "summary_id",
-            )
-            spans = []
-            for source_position, (row, event_id) in enumerate(entries):
-                if row["source_position"] != source_position or any(
-                    row[key] != first[key] for key in identity_fields
-                ):
-                    raise ContextBudgetError("context generation source positions invalid")
-                span = ContextSourceSpan(
-                    *(row[key] for key in ("source_id", "source_revision", "start", "end"))
-                )
-                spans.append(span)
-                from branespace.kernel.domain.model_context.persistence import GENERATION_UNIT
+@contextmanager
+def _context_read_session(provider):
+    """Reuse raw facts only inside the exact selected, freshly confirmed read."""
+    with (
+        provider.phase_session(readonly=True) as phase,
+        phase.admitted_read() as (session, _),
+    ):
+        yield session
+    receipt = getattr(session, "_fact_cleanup_receipt", None)
+    if receipt is not None and not receipt.confirmed:
+        raise ContextBudgetError("context read cleanup is unconfirmed")
 
-                _require_link(
-                    session,
-                    GENERATION_UNIT,
-                    (
-                        ("generation", "brane", generation_id),
-                        ("unit", "brane", row["summary_id"] or span.source_id),
-                        ("position", "event", event_id),
-                    ),
-                )
-            # Read/authorize original coverage even when a summary supplies text;
-            # deletion or changed source evidence invalidates cached derivation.
-            if first["summary_id"] is not None:
-                if first["role"] != "summary":
-                    raise ContextBudgetError("context unit role invalid")
-                # Validate source bodies one at a time. Retaining them together
-                # here would duplicate the entire coverage behind one summary.
-                for span in spans:
-                    read_source(session, span)
-                text = _summary_text(session, journal.principal, first["summary_id"])
-                summaries[first["handle"]] = first["summary_id"]
-            else:
-                if first["role"] == "summary":
-                    raise ContextBudgetError("summary content missing")
-                text = "".join(read_source(session, span) for span in spans)
-            unit = ContextUnit(
-                first["handle"],
-                text,
-                first["role"],
-                tuple(spans),
-                first["compactable"],
-                first["splittable"],
+
+def read_generation(journal, *, read_source, summaries_only=False):
+    """Read one generation under its own selected coherent snapshot."""
+    with _context_read_session(journal.provider) as session:
+        return _read_generation_in_session(
+            journal, session, read_source=read_source, summaries_only=summaries_only
+        )
+
+
+def _read_generation_in_session(journal, session, *, read_source, summaries_only=False):
+    """Use the caller's exact snapshot; source authorization stays in that scope."""
+    session.require_coherent_read()
+    journal._require_owned(session)
+    publications = session.events.list_events_by_type(
+        event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=journal.operation_id
+    )
+    if not publications:
+        return None
+    if len(publications) != 1:
+        raise ContextBudgetError("context operation has competing generations")
+    publication = publications[0]
+    generation_id = publication.payload["generation_id"]
+    _require_owned(session, generation_id, journal.principal, CONTEXT_GENERATION_BRANE)
+    _require_link(
+        session,
+        OPERATION_CONTEXT_GENERATION,
+        (("operation", "brane", journal.operation_id), ("generation", "brane", generation_id)),
+    )
+    records = session.events.list_events_by_type(
+        event_types=(CONTEXT_UNIT_RECORDED,), operation_id=journal.operation_id
+    )
+    grouped = defaultdict(list)
+    for event in records:
+        row = event.payload
+        if row["generation_id"] != generation_id or event.sequence >= publication.sequence:
+            raise ContextBudgetError("context generation membership invalid")
+        grouped[row["position"]].append((row, event.id))
+    count = publication.payload["unit_count"]
+    if sorted(grouped) != list(range(count)):
+        raise ContextBudgetError("context generation positions incomplete")
+    # Cache lookup needs only generations containing reusable summaries.
+    # summary_count counts new derivations, not inherited summary membership.
+    # Inspect metadata before materializing any original body.
+    if summaries_only and not any(event.payload["summary_id"] for event in records):
+        return None
+    units, summaries = [], {}
+    for position in range(count):
+        entries = grouped[position]
+        first = entries[0][0]
+        identity_fields = (
+            "handle",
+            "role",
+            "compactable",
+            "splittable",
+            "content_digest",
+            "summary_id",
+        )
+        spans, links = [], []
+        for source_position, (row, event_id) in enumerate(entries):
+            if row["source_position"] != source_position or any(
+                row[key] != first[key] for key in identity_fields
+            ):
+                raise ContextBudgetError("context generation source positions invalid")
+            span = ContextSourceSpan(
+                *(row[key] for key in ("source_id", "source_revision", "start", "end"))
             )
-            if unit.content_digest != first["content_digest"]:
-                raise ContextBudgetError("context unit content does not match its publication")
-            if first["summary_id"] is not None:
-                require_summary_unit(session, journal, first["summary_id"], unit)
-            units.append(unit)
-        return generation_id, tuple(units), summaries
+            spans.append(span)
+            from branespace.kernel.domain.model_context.persistence import GENERATION_UNIT
+
+            links.append((
+                GENERATION_UNIT,
+                (
+                    ("generation", "brane", generation_id),
+                    ("unit", "brane", row["summary_id"] or span.source_id),
+                    ("position", "event", event_id),
+                ),
+            ))
+        _require_links(session, tuple(links))
+        # Read/authorize original coverage even when a summary supplies text;
+        # deletion or changed source evidence invalidates cached derivation.
+        if first["summary_id"] is not None:
+            if first["role"] != "summary":
+                raise ContextBudgetError("context unit role invalid")
+            # Validate source bodies one at a time. Retaining them together
+            # here would duplicate the entire coverage behind one summary.
+            for span in spans:
+                read_source(session, span)
+            text = _summary_text(session, journal.principal, first["summary_id"])
+            summaries[first["handle"]] = first["summary_id"]
+        else:
+            if first["role"] == "summary":
+                raise ContextBudgetError("summary content missing")
+            text = "".join(read_source(session, span) for span in spans)
+        unit = ContextUnit(
+            first["handle"],
+            text,
+            first["role"],
+            tuple(spans),
+            first["compactable"],
+            first["splittable"],
+        )
+        if unit.content_digest != first["content_digest"]:
+            raise ContextBudgetError("context unit content does not match its publication")
+        if first["summary_id"] is not None:
+            _require_summary_coverage(session, journal, first["summary_id"], unit, text)
+        units.append(unit)
+    return generation_id, tuple(units), summaries
 
 
 def require_recorded_generation_use(

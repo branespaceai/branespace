@@ -1,0 +1,153 @@
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { CHOICES, DRAFT, OPTIONS, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS } from "../../../../../test-support/functionTools";
+import type { ConnectionOperations } from "../../../../contracts/connections/connections";
+import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
+import { FunctionToolOptionsReadError, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
+import { AgentToolsFields, type AgentToolsDraft } from "./AgentToolsFields";
+import { profileButton } from "./profileTestControls";
+
+let dispose: (() => void) | undefined;
+afterEach(() => {
+  dispose?.(); dispose = undefined;
+  document.body.replaceChildren();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function delayedResponse<T>(value: T, milliseconds: number, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); reject(signal?.reason); };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve(value);
+    }, milliseconds);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function fixture() {
+  const profiles = {
+    listFunctionToolLeafDependents: vi.fn(), listFunctionToolProfiles: vi.fn(),
+    inspectFunctionToolProfile: vi.fn(), deleteFunctionToolProfile: vi.fn(),
+    createFunctionToolProfile: vi.fn(), replaceFunctionToolProfile: vi.fn(),
+    listFunctionToolCompositionOptions: vi.fn<FunctionToolProfileOperations["listFunctionToolCompositionOptions"]>()
+      .mockResolvedValue(CHOICES),
+    listFunctionToolOptions: vi.fn<FunctionToolProfileOperations["listFunctionToolOptions"]>()
+      .mockResolvedValue({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] }),
+  } satisfies FunctionToolProfileOperations;
+  const remote = {
+    listRemoteSources: vi.fn<RemoteToolOperations["listRemoteSources"]>().mockResolvedValue({
+      sources: [{ sourceId: SOURCE, publicName: "Installed MCP integration", state: "declared",
+        originClass: "plugin_facet", revision: 1, connectionId: null, connectionTypeId: "fixture.mcp.public",
+        endpointSettingField: "endpoint", authenticationClass: "none", ownerPluginId: "fixture.mcp" }],
+      limit: 50, returnedCount: 1, nextAfterSourceId: null,
+    }),
+    inspectLatestRemoteCatalog: vi.fn(), discoverRemoteCatalog: vi.fn(), authorizeRemoteCatalog: vi.fn(),
+  };
+  const connections = { listConnections: vi.fn<ConnectionOperations["listConnections"]>()
+    .mockResolvedValue({ schemaVersion: 1, connections: [], returnedCount: 0, defaults: [], defaultCount: 0 }) };
+  const services: FunctionToolProfileServices = { profiles,
+    remoteTools: remote as unknown as RemoteToolOperations,
+    connections: connections as unknown as ConnectionOperations };
+  const changed = vi.fn<(draft: AgentToolsDraft) => void>(), busy = vi.fn();
+  return {
+    profiles, remote, connections, changed, busy,
+    mount() {
+      dispose = render(() => <AgentToolsFields services={services}
+        agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={DRAFT.modelId}
+        presetId={PRESET_ID} presetRevision={REVISION} disabled={false}
+        onChange={changed} onBusyChange={busy} />, document.body);
+    },
+  };
+}
+
+describe("Agent tool options with installed MCP integration and no connections", () => {
+  test("both successful reads can take their own time without reporting a connection error", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.profiles.listFunctionToolCompositionOptions.mockImplementation(query => delayedResponse(CHOICES, 3_000, query.signal));
+    f.profiles.listFunctionToolOptions.mockImplementation(query =>
+      delayedResponse({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] }, 6_000, query.signal));
+    f.mount();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.profiles.listFunctionToolCompositionOptions).toHaveBeenCalledOnce();
+    expect(f.profiles.listFunctionToolOptions).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledOnce();
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledWith(expect.objectContaining({
+      remoteCatalogOperationIds: [], presetId: PRESET_ID, presetRevision: REVISION,
+    }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.profiles.listFunctionToolOptions.mock.calls[0]![0].signal?.aborted).toBe(false);
+    expect(f.busy).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(document.body.textContent).toContain("0 selected · 1 available");
+    expect(document.body.textContent).toContain("No active MCP connections");
+    expect(document.body.textContent).not.toContain("could not be loaded");
+    expect(document.body.textContent).not.toContain("timed out");
+    expect(f.busy).toHaveBeenLastCalledWith(false);
+    expect(f.remote.inspectLatestRemoteCatalog).not.toHaveBeenCalled();
+    expect(f.remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(f.remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(f.profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test("a tool options timeout is reported as a timeout and remains retryable", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.profiles.listFunctionToolCompositionOptions.mockImplementation(query => delayedResponse(CHOICES, 3_000, query.signal));
+    f.profiles.listFunctionToolOptions.mockImplementation(query => delayedResponse(OPTIONS, 9_000, query.signal));
+    f.mount();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(document.body.textContent).not.toContain("timed out");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(document.body.textContent).toContain("Loading tool options timed out. Try again.");
+    expect(document.body.textContent).not.toContain("Check the selected model and connections");
+    expect(f.busy).toHaveBeenLastCalledWith(false);
+    expect(profileButton(document, "Browse installed tools").disabled).toBe(false);
+  });
+
+  test("empty options are valid and allow saving an Agent without tools", async () => {
+    const f = fixture();
+    f.profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, options: [] });
+    f.mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("0 selected · 0 available"));
+    expect(document.body.textContent).toContain("You can continue without tools.");
+    expect(document.body.textContent).not.toContain("could not be loaded");
+    const draft = f.changed.mock.calls.at(-1)![0];
+    expect(draft).toMatchObject({ names: [], selection: undefined, issue: undefined });
+    await expect(draft.prepare!()).resolves.toBe(true);
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledOnce();
+  });
+
+  test("an expired connection list explains the recovery without starting discovery", async () => {
+    const f = fixture();
+    f.profiles.listFunctionToolOptions.mockRejectedValue(new FunctionToolOptionsReadError("connections_changed"));
+    f.mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(
+      "A selected connection’s tool list has expired or changed. Load that connection’s tools below, then review your selections."));
+    expect(f.busy).toHaveBeenLastCalledWith(false);
+    expect(profileButton(document, "Browse installed tools").disabled).toBe(false);
+    expect(f.remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(f.remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(f.profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test.each(["composition", "options"] as const)("a genuine %s failure remains visible", async stage => {
+    const f = fixture();
+    const failingRead = stage === "composition" ? f.profiles.listFunctionToolCompositionOptions : f.profiles.listFunctionToolOptions;
+    failingRead.mockRejectedValue(new Error("fixture unavailable"));
+    f.mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(
+      "Tool options could not be loaded. Check the selected model and connections, then try again."));
+    expect(document.body.textContent).not.toContain("timed out");
+    expect(f.busy).toHaveBeenLastCalledWith(false);
+    expect(profileButton(document, "Browse installed tools").disabled).toBe(false);
+  });
+});

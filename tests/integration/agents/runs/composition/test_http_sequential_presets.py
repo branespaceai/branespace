@@ -97,10 +97,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(
                 route_app(
-                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        mounted_runtime=mounted_runtime,
+                    endpoint=self.enterContext(
+                        AppSequentialAgentRunCompositionPresetEndpoint(
+                            app_home=app_home,
+                            plugin_source_roots=(),
+                            mounted_runtime=mounted_runtime,
+                        )
                     )
                 )
             )
@@ -123,10 +125,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                 loading_result=PluginRuntimeLoadingResult.empty(),
                 source_roots=(),
             )
-            endpoint = AppSequentialAgentRunCompositionPresetEndpoint(
-                app_home=app_home,
-                plugin_source_roots=(),
-                mounted_runtime=mounted_runtime,
+            endpoint = self.enterContext(
+                AppSequentialAgentRunCompositionPresetEndpoint(
+                    app_home=app_home,
+                    plugin_source_roots=(),
+                    mounted_runtime=mounted_runtime,
+                )
             )
             client = TestClient(route_app(endpoint=endpoint))
 
@@ -288,10 +292,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(
                 route_app(
-                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        mounted_runtime=mounted_runtime,
+                    endpoint=self.enterContext(
+                        AppSequentialAgentRunCompositionPresetEndpoint(
+                            app_home=app_home,
+                            plugin_source_roots=(),
+                            mounted_runtime=mounted_runtime,
+                        )
                     )
                 )
             )
@@ -361,10 +367,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(
                 route_app(
-                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        mounted_runtime=mounted_runtime,
+                    endpoint=self.enterContext(
+                        AppSequentialAgentRunCompositionPresetEndpoint(
+                            app_home=app_home,
+                            plugin_source_roots=(),
+                            mounted_runtime=mounted_runtime,
+                        )
                     )
                 )
             )
@@ -434,10 +442,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(
                 route_app(
-                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        mounted_runtime=mounted_runtime,
+                    endpoint=self.enterContext(
+                        AppSequentialAgentRunCompositionPresetEndpoint(
+                            app_home=app_home,
+                            plugin_source_roots=(),
+                            mounted_runtime=mounted_runtime,
+                        )
                     )
                 )
             )
@@ -502,10 +512,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(
                 route_app(
-                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        mounted_runtime=mounted_runtime,
+                    endpoint=self.enterContext(
+                        AppSequentialAgentRunCompositionPresetEndpoint(
+                            app_home=app_home,
+                            plugin_source_roots=(),
+                            mounted_runtime=mounted_runtime,
+                        )
                     )
                 )
             )
@@ -556,10 +568,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(
                 route_app(
-                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        mounted_runtime=mounted_runtime,
+                    endpoint=self.enterContext(
+                        AppSequentialAgentRunCompositionPresetEndpoint(
+                            app_home=app_home,
+                            plugin_source_roots=(),
+                            mounted_runtime=mounted_runtime,
+                        )
                     )
                 )
             )
@@ -618,10 +632,12 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             client = TestClient(
                 route_app(
-                    endpoint=AppSequentialAgentRunCompositionPresetEndpoint(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        mounted_runtime=mounted_runtime,
+                    endpoint=self.enterContext(
+                        AppSequentialAgentRunCompositionPresetEndpoint(
+                            app_home=app_home,
+                            plugin_source_roots=(),
+                            mounted_runtime=mounted_runtime,
+                        )
                     )
                 )
             )

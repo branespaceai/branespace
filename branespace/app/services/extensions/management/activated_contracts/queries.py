@@ -9,13 +9,9 @@ from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
 from branespace.app.services.extensions.management.persistence.storage import (
-    plugin_configuration_storage,
+    plugin_configuration_storage_scope,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
@@ -153,20 +149,21 @@ def _activation_facts(home, *, database, storage_provider, storage_session):
     try:
         if storage_session is not None:
             return _session_activation_facts(storage_session)
-        provider = plugin_configuration_storage(home, storage_provider)
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            facts = _session_activation_facts(session)
-        return facts
+        with plugin_configuration_storage_scope(home, storage_provider) as provider:
+            facts = provider.runtime_catalog_facts()
+        return _activation_values(facts.activations)
     except Exception:
         # Neither a partial list nor adapter diagnostics are a usable catalog.
         return (), "selected storage unavailable", {}, "selected storage unavailable"
 
 
 def _session_activation_facts(session):
-    records = session.lifecycle.list_records()
-    events = session.events.list_events_by_type(
-        event_types=(PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
-    )
+    return _activation_values(session.lifecycle.current_activation_facts())
+
+
+def _activation_values(facts):
+    records = tuple(item.lifecycle for item in facts)
+    events = tuple(item.activation_event for item in facts if item.activation_event is not None)
     return records, None, activation_statuses_from_events(events), None
 
 

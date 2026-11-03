@@ -96,10 +96,11 @@ def register_model_embedding_target_preset_parsers(
     clear_default_parser.set_defaults(func=run_model_embedding_presets_clear_default)
 
 
-def run_model_embedding_presets_list(args: argparse.Namespace) -> int:
+def run_model_embedding_presets_list(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = list_model_embedding_target_presets(
             home=args.home,
+            storage_provider=storage_provider,
             limit=parse_positive_cli_int("limit", args.limit, max_value=100),
             after_preset_id=args.after_preset_id,
         )
@@ -110,10 +111,11 @@ def run_model_embedding_presets_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_model_embedding_presets_show(args: argparse.Namespace) -> int:
+def run_model_embedding_presets_show(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = get_model_embedding_target_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
         )
     except (ModelEmbeddingTargetPresetQueryError, ValueError) as exc:
@@ -123,10 +125,11 @@ def run_model_embedding_presets_show(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_model_embedding_presets_create(args: argparse.Namespace) -> int:
+def run_model_embedding_presets_create(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = create_model_embedding_target_preset(
             home=args.home,
+            storage_provider=storage_provider,
             **_document_from_args(args),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
@@ -138,10 +141,11 @@ def run_model_embedding_presets_create(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_model_embedding_presets_replace(args: argparse.Namespace) -> int:
+def run_model_embedding_presets_replace(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = replace_model_embedding_target_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             **_document_from_args(args),
@@ -155,10 +159,11 @@ def run_model_embedding_presets_replace(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_model_embedding_presets_delete(args: argparse.Namespace) -> int:
+def run_model_embedding_presets_delete(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = delete_model_embedding_target_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -171,10 +176,13 @@ def run_model_embedding_presets_delete(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_model_embedding_presets_set_default(args: argparse.Namespace) -> int:
+def run_model_embedding_presets_set_default(
+    args: argparse.Namespace, *, storage_provider=None
+) -> int:
     try:
         result = set_default_model_embedding_target_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -187,13 +195,16 @@ def run_model_embedding_presets_set_default(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_model_embedding_presets_clear_default(args: argparse.Namespace) -> int:
+def run_model_embedding_presets_clear_default(
+    args: argparse.Namespace, *, storage_provider=None
+) -> int:
     if (args.expected_preset_id is None) != (args.expected_preset_revision is None):
         print("default embedding preset identity must be supplied together.", file=sys.stderr)
         return 1
     try:
         result = clear_default_model_embedding_target_preset(
             home=args.home,
+            storage_provider=storage_provider,
             expected_preset_id=args.expected_preset_id,
             expected_preset_revision=args.expected_preset_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,

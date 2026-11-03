@@ -5,12 +5,32 @@ from psycopg import sql
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 CORE_PROTECTED_TABLES = (
+    "postgresql_storage_changes",
+    "conversation_intake_heads",
+    "notification_projection_state",
+    "relevance_vector_members",
+    "relevance_message_vectors",
+    "relevance_record_vectors",
+    "relevance_message_lexical_terms",
+    "relevance_record_lexical_terms",
+    "scheduled_current_events",
+    "settings_fact_state",
+    "local_identity_fact_state",
+    "scoped_grant_fact_state",
+    "scoped_grant_invalid_state",
+    "conversation_relevance_state",
+    "oauth_ceremony_projection_state",
+    "oauth_resource_use_projection_state",
+    "routing_profile_projection_state",
+    "core_schema_current",
     "core_storage_identity",
     "core_schema_migrations",
     "core_storage_history_receipts",
     "core_history_deletion_exclusions",
     "relevance_native_vector_layouts",
     "relevance_native_vector_steps",
+    "relevance_native_vector_slots",
+    "relevance_native_binding_retirements",
     "memory_native_vector_layouts",
     "memory_native_vector_steps",
     "memory_initial_vector_origins",
@@ -45,8 +65,58 @@ def require_maintenance_privileges(connection, runtime):
 
 
 def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
+    """Provision under caller-owned exclusion; publish only verified committed grants.
+
+    PostgreSQL grants are transactional, but the independent runtime principal
+    can inspect them only after commit. Keep the profile non-ready through that
+    interval and after any failed or uncertain dispatch. Never commit a caller's
+    active application or history writer.
+    """
+    from psycopg.pq import TransactionStatus
+
+    from branespace.data_layer.postgresql.database.connection import open_connection
+    from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+    from branespace.data_layer.transactions.schema_maintenance import (
+        begin_profile_change,
+        complete_profile_change,
+    )
+
+    if connection.info.transaction_status != TransactionStatus.IDLE:
+        raise CoreStorageUnavailable("PostgreSQL grants require an idle maintenance connection.")
+    require_maintenance_privileges(connection, runtime)
+    change = begin_profile_change(connection, "postgresql")
+    with connection.transaction():
+        _grant_runtime_access(connection, runtime, protected_tables=protected_tables)
+    with open_connection(runtime, readonly=True) as check:
+        require_runtime_privileges(check, runtime, protected_tables=protected_tables)
+    transactions = PostgreSQLUnitOfWork(connection)
+    with transactions.transaction() as scope:
+        complete_profile_change(
+            connection, "postgresql", change, transactions=transactions, scope=scope
+        )
+
+
+def _grant_runtime_access(connection, runtime, *, protected_tables):
     role, namespace = sql.Identifier(runtime.user), sql.Identifier(runtime.namespace)
     connection.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(namespace, role))
+    for table, routine in (
+        ("postgresql_storage_changes", "maintain_storage_change_revision"),
+        ("conversation_intake_heads", "maintain_current_intake_head"),
+        ("notification_projection_state", "maintain_notification_projection_state"),
+        ("conversation_relevance_state", "maintain_message_source_state"),
+        ("settings_fact_state", "maintain_settings_fact_revision"),
+        ("scheduled_current_events", "maintain_scheduled_current_event"),
+        ("local_identity_fact_state", "maintain_identity_fact_revision"),
+        ("scoped_grant_fact_state", "maintain_scoped_grant_fact_revision"),
+    ):
+        if table in protected_tables:
+            # Native restore omits ACLs. Re-establish trigger-only invocation
+            # instead of admitting a restored PUBLIC EXECUTE default.
+            connection.execute(
+                sql.SQL("REVOKE ALL ON FUNCTION {}() FROM PUBLIC, {}").format(
+                    sql.Identifier(runtime.namespace, routine), role
+                )
+            )
     # Online native layouts own narrower, journaled grants. Routine schema
     # maintenance must neither widen them nor grant an unfinished layout early.
     tables = connection.execute(
@@ -79,6 +149,12 @@ def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED
                 sql.Identifier(table), role
             )
         )
+    for table in ("oauth_resource_use_global", "routing_profile_global"):
+        connection.execute(
+            sql.SQL("REVOKE INSERT, DELETE, TRUNCATE ON {} FROM {}").format(
+                sql.Identifier(table), role
+            )
+        )
 
 
 def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
@@ -87,18 +163,35 @@ def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PRO
         "OR has_schema_privilege(current_user, %s, 'CREATE') "
         "OR EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname = %s "
         "AND pg_has_role(current_user, n.nspowner, 'MEMBER')) "
+        "OR 8<>(SELECT COUNT(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
+        "WHERE n.nspname=%s AND p.proname IN ('maintain_message_source_state',"
+        "'maintain_identity_fact_revision','maintain_scoped_grant_fact_revision',"
+        "'maintain_settings_fact_revision','maintain_scheduled_current_event',"
+        "'maintain_notification_projection_state','maintain_current_intake_head',"
+        "'maintain_storage_change_revision') AND p.pronargs=0 "
+        "AND p.prokind='f' AND p.prorettype='pg_catalog.trigger'::regtype AND p.prosecdef "
+        "AND p.proconfig=ARRAY['search_path=pg_catalog'] "
+        "AND NOT has_function_privilege(current_user,p.oid,'EXECUTE')) "
         "OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname = %s AND (pg_has_role(current_user, c.relowner, 'MEMBER') "
         "OR CASE WHEN c.relkind IN ('r', 'p') THEN "
         "has_table_privilege(current_user, c.oid, 'TRIGGER, MAINTAIN, TRUNCATE') ELSE false END)) AS unsafe "
         "FROM pg_roles r WHERE r.rolname = current_user",
-        (runtime.namespace, runtime.namespace, runtime.namespace),
+        (runtime.namespace,) * 4,
     ).fetchone()
     if row is None or row["unsafe"]:
         raise CoreStorageUnavailable("PostgreSQL runtime role has maintenance authority.")
     for table in protected_tables:
         if connection.execute(
-            "SELECT has_table_privilege(current_user, %s, 'INSERT, UPDATE, DELETE, TRUNCATE') AS unsafe",
-            (table,),
+            "SELECT has_table_privilege(current_user, %s, 'INSERT, UPDATE, DELETE, TRUNCATE') "
+            "OR has_any_column_privilege(current_user, %s, 'INSERT, UPDATE') AS unsafe",
+            (table, table),
+        ).fetchone()["unsafe"]:
+            raise CoreStorageUnavailable("PostgreSQL runtime role has maintenance authority.")
+    for table in ("oauth_resource_use_global", "routing_profile_global"):
+        if connection.execute(
+            "SELECT has_table_privilege(current_user, %s, 'INSERT, DELETE, TRUNCATE') "
+            "OR has_any_column_privilege(current_user, %s, 'INSERT') AS unsafe",
+            (table, table),
         ).fetchone()["unsafe"]:
             raise CoreStorageUnavailable("PostgreSQL runtime role has maintenance authority.")

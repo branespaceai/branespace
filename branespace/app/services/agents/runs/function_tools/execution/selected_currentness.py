@@ -5,6 +5,9 @@ Lifecycle publication and cross-thread cancellation have separate owners.
 """
 
 from contextlib import contextmanager
+from dataclasses import replace
+from threading import get_ident
+from uuid import uuid4
 
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
@@ -13,7 +16,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.contra
     SequentialExecutionLifecycleCurrentnessPhase,
 )
 from branespace.app.services.agents.runs.sequential.execution.currentness.durable import (
-    _lineage_matches,
     _phase_states_match,
 )
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
@@ -24,8 +26,48 @@ from branespace.app.services.agents.sessions.personal.artifacts import (
     require_private_attachments,
 )
 from branespace.app.services.agents.sessions.personal.storage import SELECTED_FUNCTION_TOOL_PROFILES
+from branespace.app.services.artifacts.publication import (
+    CORE_ARTIFACT_BRANE_TYPE,
+    CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+    CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
+    CORE_ARTIFACT_VERSION_BRANE_TYPE,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    ACTIVE_INPUT_STATES,
+    MAX_PENDING_INPUTS,
+    PendingInput,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.runtime import Move, MoveState
+from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.tools.currentness import (
+    FunctionToolAttachmentFacts,
+    FunctionToolCurrentnessFacts,
+    FunctionToolCurrentnessRequest,
+    FunctionToolInvocationCurrentnessFacts,
+    FunctionToolInvocationCurrentnessRequest,
+    FunctionToolNativeCurrentnessRequest,
+)
+from branespace.kernel.services.branes.identity_facts import (
+    require_brane_fact,
+    require_relation_fact,
+)
+
+from .persistence import RunStorage
+
+
+class _ClosedCurrentnessNeedsGeneric(ValueError):
+    """An unchanged-namespace proof is unavailable; retain ordinary reinspection."""
 
 
 class SelectedFunctionToolCurrentness:
@@ -47,7 +89,8 @@ class SelectedFunctionToolCurrentness:
         elif origin not in {"local.cli", "local.http"} or remote is not None:
             raise ValueError("function_tool_selected_currentness_unavailable")
         if (
-            storage is None
+            type(storage) is not RunStorage
+            or storage.history != history
             or type(history) is not CoreHistoryAdmission
             or profile.record.document.execution_profile not in SELECTED_FUNCTION_TOOL_PROFILES
             or any(
@@ -66,111 +109,52 @@ class SelectedFunctionToolCurrentness:
         self._remote_context = remote
         self._home = profile.home
         self._execution_profile = profile.record.document.execution_profile
-        self._participants = self._current_participants()
-        self._scope = None
-        self._snapshot_depth = 0
-        with self.snapshot():
-            pass
 
-    def _current_participants(self):
-        session = self.storage
-        return tuple(
-            getattr(session, name)
-            for name in (
-                "transactions",
-                "history",
-                "runtime",
-                "sequential_delegations",
-                "scoped_permissions",
-                "function_tool_turns",
-                "personal_turns",
-                "local_identity",
-                "events",
-                "branes",
-                "relations",
-                "ownership",
-                "channel_records",
-                "sequential_computer_operations",
-                "sequential_computer_approvals",
-            )
-        )
+    def require(self, phase, scope=None):
+        if self.history != self.storage.history:
+            raise ValueError("function_tool_selected_history_changed")
+        self.storage.require_phase(phase, scope=scope)
 
-    def _require_identity(self):
-        if any(
-            a is not b
-            for a, b in zip(self._current_participants(), self._participants, strict=True)
-        ):
-            raise ValueError("function_tool_selected_participants_changed")
-        self.storage.history.require_current(self.history)
+    def require_start_lifetime(self, live, identity):
+        """The host's local cancellation/worker gate; no new database read."""
+        live._affinity(identity.run_id, identity.binding_digest, identity.worker_generation_id)
+        live._require_live_worker(allow_ready=False)
 
-    def require(self, scope=None):
-        # Callback methods without a scope argument join only the writer that
-        # their immediately preceding admission checkpoint authenticated.
-        current = self._scope if scope is None else scope
-        self.storage.require_participants(current)
-        self._require_identity()
-        self._scope = current
-
-    @contextmanager
-    def snapshot(self):
-        with self.storage.read_snapshot():
-            self._require_identity()
-            self._snapshot_depth += 1
-            try:
-                yield
-                self._require_identity()
-            finally:
-                self._snapshot_depth -= 1
-
-    @contextmanager
-    def candidate_read(self):
-        # Model T1 already owns a writer; native callbacks ask before T1.
-        # A failed participant/history check must never become a new snapshot.
-        try:
-            self.storage.transactions.require_active(self._scope)
-        except TransactionScopeError:
-            with self.snapshot():
-                yield
-        else:
-            self.require()
-            yield
-            self.require()
-
-    def turn(self, *, job_id, run_id):
-        if self._snapshot_depth:
-            self._require_identity()
-        else:
-            self.require()
-        rows = self.storage.function_tool_turns.for_run(job_id=job_id, run_id=run_id)
+    def turn(self, *, job_id, run_id, phase):
+        self.storage.require_phase(phase)
+        session = phase.session
+        rows = session.function_tool_turns.for_run(job_id=job_id, run_id=run_id)
         if rows is None:
             raise ValueError("function_tool_selected_turn_missing")
-        principal = require_personal_scope(self.storage)
-        owned = require_private_turn_in_session(self.storage, rows.turn)
+        principal = require_personal_scope(session)
+        owned = require_private_turn_in_session(session, rows.turn)
         if owned.execution_profile != self._execution_profile:
             raise ValueError("function_tool_selected_turn_changed")
-        require_private_attachments(
-            self._home, self.storage, principal, owned.attachments, record=owned
-        )
+        require_private_attachments(self._home, session, principal, owned.attachments, record=owned)
         return rows
 
-    def lifecycle(self, live, *, phase, scope, job, run, delegation):
-        if phase is SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK:
-            if scope is None:
-                if not self._snapshot_depth:
-                    return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-                self._require_identity()
-            else:
-                self.require(scope)
-        elif phase in {
+    def lifecycle(self, live, *, phase, scope, job, run, delegation, storage_phase):
+        """Acquire the terminal parents and private turn together, then validate.
+
+        The returned rows belong only to this lifecycle inspection. Commit and
+        post-commit readback each acquire their own current facts.
+        """
+        if phase not in {
+            SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK,
             SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
             SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
         }:
-            self.require(scope)
-        else:
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE, None
+        if (
+            phase is not SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK
+            and scope is None
+        ):
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE, None
+        self.require(storage_phase, scope)
+        session = storage_phase.session
         if not _phase_states_match(
             phase=phase, job=job, run=run, delegation=delegation
-        ) or not _lineage_matches(
+        ) or not live._lineage.matches(
             captured_job=live._job,
             captured_run=live._run,
             captured_delegation=live._delegation,
@@ -180,11 +164,537 @@ class SelectedFunctionToolCurrentness:
             run=run,
             delegation=delegation,
         ):
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED, None
+        turn = live._turn
+        request = FunctionToolInvocationCurrentnessRequest(
+            self.history, job.id, run.id, delegation.delegation_id,
+            turn.turn_id, turn.conversation_id, turn.accepted_event_sequence,
+            turn.execution_profile,
+        )
+        facts = session.read_function_tool_invocation_currentness(request, scope=scope)
+        _require_private_invocation_facts(facts, request, self._execution_profile)
+        if (facts.job, facts.run, facts.delegation) != (job, run, delegation):
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED, None
+        principal = PrincipalScope(facts.identity.principal_id, facts.identity.private_space_id)
+        require_private_attachments(
+            self._home, session, principal, facts.turn.turn.attachments, record=facts.turn.turn,
+        )
+        self.require(storage_phase, scope)
+        return SEQUENTIAL_EXECUTION_CURRENT, facts.turn
+
+    def require_closed_facts(self, facts, *, request):
+        """Validate detached scope and private facts after acquisition cleanup."""
         if (
-            self.storage.runtime.get_job(job.id) != job
-            or self.storage.runtime.get_run(run.id) != run
-            or self.storage.sequential_delegations.get(delegation.delegation_id) != delegation
+            type(request) not in (FunctionToolCurrentnessRequest, FunctionToolNativeCurrentnessRequest)
+            or type(facts) is not FunctionToolCurrentnessFacts
+            or type(facts.request) is not type(request)
+            or facts.request != request
+            or request.history != self.history
+            or self.storage.history != self.history
+            or facts.history != self.history
+            or facts.job is None or facts.job.id != request.job_id
+            or facts.run is None or facts.run.id != request.run_id
+            or facts.run.job_id != facts.job.id
+            or facts.delegation is None or facts.delegation.delegation_id != request.delegation_id
+            or facts.turn is None or facts.turn.turn != request.expected_turn
+            or facts.private_turn != facts.turn.turn
+            or facts.profile != request.expected_profile
+            or type(facts.moves) is not tuple
+            or any(type(move) is not Move for move in facts.moves)
+            or facts.identity is None
+            or (facts.identity.principal_id, facts.identity.private_space_id)
+            != (request.expected_principal.principal_id, request.expected_principal.private_space_id)
+            or facts.conversation_ownership is None
+            or (
+                facts.conversation_ownership.resource_id,
+                facts.conversation_ownership.principal_id,
+                facts.conversation_ownership.private_space_id,
+            ) != (
+                request.expected_turn.conversation_id,
+                request.expected_principal.principal_id,
+                request.expected_principal.private_space_id,
+            )
+            or tuple(item.selector for item in facts.grants) != request.grants
+            or tuple(item.attachment for item in facts.attachments) != request.expected_turn.attachments
+            or (
+                not request.read_steering_inputs and facts.steering_inputs is not None
+            )
+            or (
+                request.read_steering_inputs
+                and (
+                    type(facts.steering_inputs) is not tuple
+                    or len(facts.steering_inputs) > MAX_PENDING_INPUTS
+                    or any(
+                        type(item) is not PendingInput
+                        or item.session_id != request.expected_turn.conversation_id
+                        or item.state not in ACTIVE_INPUT_STATES
+                        for item in facts.steering_inputs
+                    )
+                    or len({item.input_id for item in facts.steering_inputs})
+                    != len(facts.steering_inputs)
+                )
+            )
         ):
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        return SEQUENTIAL_EXECUTION_CURRENT
+            raise ValueError("function_tool_currentness_facts_invalid")
+        if type(request) is FunctionToolCurrentnessRequest:
+            if facts.moves != request.expected_moves:
+                raise ValueError("function_tool_currentness_prefix_invalid")
+        elif (
+            len(facts.moves) != request.callback_ordinal
+            or any(move.run_id != request.run_id or move.sequence != ordinal
+                   for ordinal, move in enumerate(facts.moves, 1))
+            or (facts.moves[-1].id, facts.moves[-1].move_type, facts.moves[-1].state)
+            != (request.move_id, request.move_type, request.move_state)
+        ):
+            raise ValueError("function_tool_native_currentness_prefix_invalid")
+        prefix = facts.move_prefix
+        tail = facts.moves[-1]
+        if prefix is None or (
+            prefix.delegation_id, prefix.run_id, prefix.move_count,
+            prefix.last_move_id, prefix.last_move_state,
+        ) != (request.delegation_id, request.run_id, len(facts.moves), tail.id, tail.state):
+            raise ValueError("function_tool_currentness_prefix_invalid")
+        objects = LocalObjectStore(root=self._home / "objects")
+        for attachment in facts.attachments:
+            _require_attachment_facts(attachment, request)
+            metadata = objects.inspect_metadata(ObjectId(attachment.attachment.content_object_id))
+            if metadata.size_bytes != attachment.attachment.size_bytes:
+                raise ValueError("function_tool_currentness_attachment_invalid")
+        return facts.turn
+
+    def observe_model_currentness(
+        self, live, *, admission, moves, parents, model_policy, model_round_ordinal,
+        sources, selectors, read_steering_inputs=False, context_request=None,
+    ):
+        """Explicit acquisition/callback/acquisition; no session facade over facts."""
+        from branespace.app.services.agents.tools.authority.admission import (
+            FunctionToolRuntimeEvidence,
+        )
+        from branespace.app.services.agents.tools.authority.admission_facts import (
+            require_grant_facts,
+            require_model_release_facts,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _borrow_observed_runtime_sources,
+        )
+
+        profile = live._profile
+        native = tuple((name, capability, getattr(profile, name)) for name, capability in (
+            ("image_generation", "image.generate"), ("web_search", "web.search"),
+        ) if getattr(profile, name) is not None)
+        caller = live._execution_facts.caller_plugin_id
+        selectors = tuple(dict.fromkeys((*selectors, *(
+            ScopedPermissionGrant(caller, capability, RiskClass.HIGH,
+                                  prepared.authority_scope.schema_id,
+                                  prepared.authority_scope.digest)
+            for _, capability, prepared in native
+        ))))
+        active_plugins = {caller, live._binding.payload["model_provider_plugin_id"]}
+        for binding in profile.record.document.function_tool_bindings.bindings:
+            if binding.digest in sources:
+                active_plugins.add(binding.payload["provider_plugin_id"])
+                if binding.payload["source_class"] == "typed_capability":
+                    active_plugins.add(binding.payload["contract_steward_plugin_id"])
+        manifests = tuple(item for item in profile._manifests if item.plugin_id in active_plugins)
+        if {item.plugin_id for item in manifests} != active_plugins:
+            raise ValueError("function_tool_session_source_changed")
+        evidence = FunctionToolRuntimeEvidence(profile.agent.generation, manifests)
+        with _borrow_observed_runtime_sources(
+            home=profile.home, plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime, runtime=profile.agent.generation,
+            include_source_inputs=False,
+        ) as runtime:
+            for boundary in range(2):
+                runtime.require_current()
+                live._require_live_worker(allow_ready=False)
+                observation = profile._capture_configuration_observation()
+                try:
+                    request = FunctionToolCurrentnessRequest(
+                        acquisition_id=str(uuid4()), history=self.history,
+                        job_id=live._job.id, run_id=live._run.id,
+                        delegation_id=live._delegation.delegation_id,
+                        expected_profile=profile.record, expected_turn=live._turn,
+                        expected_principal=live._principal, expected_moves=moves,
+                        model_policy=model_policy, model_round_ordinal=model_round_ordinal,
+                        grants=selectors, profile_cursor=observation.cursor,
+                        profile_dependencies=observation.dependency_keys,
+                        runtime_cursor=runtime.cursor,
+                        read_steering_inputs=read_steering_inputs and boundary == 1,
+                        context=context_request if boundary == 1 else None,
+                    )
+                except BaseException:
+                    profile._configuration.lease.fail_observation(observation)
+                    raise
+                facts = self._acquire_configuration_facts(profile, runtime, observation, request)
+                rows = self.require_closed_facts(facts, request=request)
+                live._require_parent_facts(facts.job, facts.run, facts.delegation)
+                if (facts.job, facts.run) != parents or live._require_turn_claim_rows(rows) != live._turn:
+                    raise ValueError("function_tool_session_lineage_changed")
+                move = moves[-1]
+                live._require_model_move_facts(
+                    move, facts.move_prefix, move.id, move.sequence, MoveState.RUNNING,
+                )
+                require_model_release_facts(admission, facts, evidence, sources)
+                for _, capability, prepared in native:
+                    authority = prepared.authority_scope
+                    require_grant_facts(
+                        facts, caller, capability, RiskClass.HIGH, authority.schema_id,
+                        authority.digest, canonical_json_bytes(authority.payload),
+                    )
+                live._require_live_worker(allow_ready=False)
+                if boundary == 0:
+                    self._require_callbacks_with_runtime(live, facts, sources, runtime=runtime)
+            return facts
+
+    def _acquire_configuration_facts(self, profile, runtime, observation, request):
+        try:
+            facts = self.storage.currentness_facts(request)
+        except BaseException:
+            profile._configuration.lease.fail_observation(observation)
+            raise
+        profile._reconcile_configuration_observation(observation, facts.profile_changes)
+        runtime.require_current()
+        if (
+            facts.runtime_changes.cursor != facts.profile_changes.cursor
+            or facts.runtime_changes.cursor.sequence < runtime.cursor.sequence
+        ):
+            raise ValueError("function_tool_runtime_observation_changed")
+        if facts.runtime_changes.invalidate_all or any(
+            kind == "plugin_runtime" for kind, _ in facts.runtime_changes.changed_keys
+        ):
+            raise _ClosedCurrentnessNeedsGeneric("function_tool_runtime_observation_changed")
+        return facts
+
+    def observe_native_currentness(self, live, *, role, move_id, callback_ordinal):
+        """The same raw owner, bounded by the native callback's original tail."""
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolSessionUnavailable,
+        )
+        from branespace.app.services.agents.tools.authority.admission import (
+            FunctionToolAdmissionError,
+        )
+        from branespace.app.services.agents.tools.authority.admission_facts import (
+            require_grant_facts,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _borrow_observed_runtime_sources,
+        )
+
+        profile, caller = live._profile, live._execution_facts.caller_plugin_id
+        active_plugins = {caller, live._binding.payload["model_provider_plugin_id"]}
+        if {item.plugin_id for item in profile._manifests if item.plugin_id in active_plugins} != active_plugins:
+            raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
+        authorities = tuple(("model.infer", scope.schema_id, scope.digest, scope.payload_bytes)
+                            for scope in (live._execution_facts.model_scope,
+                                          live._execution_facts.context_scope)) + tuple(
+            (capability, prepared.authority_scope.schema_id, prepared.authority_scope.digest,
+             canonical_json_bytes(prepared.authority_scope.payload))
+            for name, capability in (("image_generation", "image.generate"),
+                                     ("web_search", "web.search"))
+            if (prepared := getattr(profile, name)) is not None
+        )
+        selectors = tuple(dict.fromkeys(
+            ScopedPermissionGrant(caller, capability, RiskClass.HIGH, schema, digest)
+            for capability, schema, digest, _ in authorities
+        ))
+        with _borrow_observed_runtime_sources(
+            home=profile.home, plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime, runtime=profile.agent.generation,
+            include_source_inputs=False,
+        ) as runtime:
+            for boundary in range(2):
+                runtime.require_current()
+                live._require_live_worker(allow_ready=False)
+                observation = profile._capture_configuration_observation()
+                try:
+                    request = FunctionToolNativeCurrentnessRequest(
+                        acquisition_id=str(uuid4()), history=self.history,
+                        job_id=live._job.id, run_id=live._run.id,
+                        delegation_id=live._delegation.delegation_id,
+                        expected_profile=profile.record, expected_turn=live._turn,
+                        expected_principal=live._principal, grants=selectors,
+                        profile_cursor=observation.cursor,
+                        profile_dependencies=observation.dependency_keys,
+                        runtime_cursor=runtime.cursor, move_id=move_id,
+                        callback_ordinal=callback_ordinal, move_type=role.move_type,
+                        move_state=MoveState.RUNNING,
+                    )
+                except BaseException:
+                    profile._configuration.lease.fail_observation(observation)
+                    raise
+                facts = self._acquire_configuration_facts(profile, runtime, observation, request)
+                try:
+                    rows = self.require_closed_facts(facts, request=request)
+                    live._require_parent_facts(facts.job, facts.run, facts.delegation)
+                    if live._require_turn_claim_rows(rows) != live._turn:
+                        raise ValueError("function_tool_session_turn_changed")
+                    live._require_model_move_facts(
+                        facts.moves[-1], facts.move_prefix, move_id, callback_ordinal,
+                        MoveState.RUNNING, role=role,
+                    )
+                    for capability, schema, digest, payload in authorities:
+                        require_grant_facts(
+                            facts, caller, capability, RiskClass.HIGH, schema, digest, payload,
+                        )
+                except (ValueError, FunctionToolAdmissionError):
+                    raise FunctionToolSessionUnavailable("function_tool_session_binding_changed") from None
+                live._require_live_worker(allow_ready=False)
+                if boundary == 0:
+                    self._require_callbacks_with_runtime(live, facts, (), runtime=runtime)
+            return facts
+
+    def _require_callbacks_with_runtime(self, live, facts, sources, *, runtime):
+        callback = self._require_participant_callbacks
+        # A preceding Memory/remote callback would end the observation's useful
+        # lifetime. Customized readers retain their original fresh dispatch.
+        if (self._remote_context is None and uses_original_invocation_currentness(live)
+                and getattr(callback, "__func__", None) is _ORIGINAL_PARTICIPANT_CALLBACKS):
+            with runtime.namespace_observation(facts.runtime_changes) as observed:
+                callback(live, facts.delegation, sources, runtime_observation=observed)
+        else:
+            callback(live, facts.delegation, sources)
+
+    def _require_participant_callbacks(self, live, delegation, sources, *, runtime_observation=None):
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolSessionUnavailable,
+            _FunctionToolCurrentnessReadUnavailable,
+        )
+        from branespace.app.services.agents.tools.preparation.profile import (
+            _require_typed_authorizations,
+        )
+        from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+            SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+        )
+
+        remote = self._remote_context
+        if remote is not None:
+            with self.storage.read("model_remote_authority_before") as phase:
+                remote.require_in_session(phase.session)
+        if live._memory is not None:
+            memory = live._memory.currentness.inspect_bound_memory_pair_currentness(
+                binding=live._binding, authority_scope=live._authority, run_id=live._run.id,
+                host_generation_id=live._binding.payload["host_generation_id"],
+            )
+            if memory is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
+                raise FunctionToolSessionUnavailable("function_tool_memory_changed")
+            if memory is not SEQUENTIAL_EXECUTION_CURRENT:
+                raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
+        computer = live._computer.inspect_fixture_computer_currentness(
+            binding=live._binding, authority_scope=live._authority, delegation=delegation,
+            run_id=live._run.id, host_generation_id=live._binding.payload["host_generation_id"],
+            output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+            **({} if runtime_observation is None else {"runtime_observation": runtime_observation}),
+        )
+        if computer is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
+            raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
+        if computer is not SEQUENTIAL_EXECUTION_CURRENT:
+            raise _FunctionToolCurrentnessReadUnavailable("function_tool_session_computer_unavailable")
+        _require_typed_authorizations(live._profile, selected=sources)
+        observations = {}
+        for tool in live._profile.remote_tools:
+            if tool.binding.digest in sources:
+                tool._require_result_release_with_observations(observations)
+        if remote is not None:
+            with self.storage.read("model_remote_authority_after") as phase:
+                remote.require_in_session(phase.session)
+
+
+def _require_attachment_facts(facts, request):
+    if type(facts) is not FunctionToolAttachmentFacts:
+        raise ValueError("function_tool_currentness_attachment_invalid")
+    item, principal = facts.attachment, request.expected_principal
+    if facts.ownership is None or (
+        facts.ownership.resource_id, facts.ownership.principal_id, facts.ownership.private_space_id
+    ) != (item.artifact_id, principal.principal_id, principal.private_space_id):
+        raise ValueError("function_tool_currentness_attachment_invalid")
+    creations = {event.id: event for event in facts.creation_events}
+    relations = {relation.relation_type: relation for relation in facts.relations}
+    events = {event.id: event for event in facts.relation_events}
+    if (
+        len(facts.creation_events) != 2 or len(creations) != 2
+        or len(facts.relations) != 3 or len(relations) != 3
+        or len(facts.relation_events) != 3 or len(events) != 3
+    ):
+        raise ValueError("function_tool_currentness_attachment_invalid")
+    sequences = []
+    for brane, identifier, kind in (
+        (facts.artifact, item.artifact_id, CORE_ARTIFACT_BRANE_TYPE),
+        (facts.version, item.artifact_version_id, CORE_ARTIFACT_VERSION_BRANE_TYPE),
+    ):
+        if brane is None or brane.id != identifier:
+            raise ValueError("function_tool_currentness_attachment_invalid")
+        event = creations.get(brane.source_event_id)
+        require_brane_fact(brane, event, brane_type=kind)
+        sequences.append(event.sequence)
+    selected = []
+    for kind, participants in (
+        (CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE, (
+            RelationParticipant("artifact", RelationTargetType.BRANE, item.artifact_id, 1),
+            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 2),
+        )),
+        (CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE, (
+            RelationParticipant("version", RelationTargetType.BRANE, item.artifact_version_id, 1),
+            RelationParticipant("content", RelationTargetType.OBJECT, item.content_object_id, 2),
+        )),
+        (CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE, (
+            RelationParticipant("turn", RelationTargetType.BRANE, request.expected_turn.turn_id, 1),
+            RelationParticipant("artifact_version", RelationTargetType.BRANE, item.artifact_version_id, 2),
+        )),
+    ):
+        relation = relations.get(kind)
+        event = None if relation is None else events.get(relation.source_event_id)
+        require_relation_fact(relation, event, relation_type=kind, participants=participants)
+        selected.append(event.sequence)
+    version, content, accepted = selected
+    if (
+        max(sequences) >= version or sequences[1] >= content
+        or max(version, content) >= accepted
+        or accepted >= request.expected_turn.accepted_event_sequence
+    ):
+        raise ValueError("function_tool_currentness_attachment_invalid")
+
+
+_ORIGINAL_TURN_READER = SelectedFunctionToolCurrentness.turn
+_ORIGINAL_PARTICIPANT_CALLBACKS = SelectedFunctionToolCurrentness._require_participant_callbacks
+
+
+def uses_original_invocation_currentness(live):
+    """Select the known inspection chain before either raw-fact owner acquires."""
+    from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
+        _CURRENTNESS_INSPECTION_IMPLEMENTATIONS,
+        SequentialComputerCurrentnessProof,
+    )
+
+    from .currentness import (
+        _INVOCATION_IMPLEMENTATIONS,
+        _REVALIDATION_IMPLEMENTATIONS,
+        FunctionToolRunCurrentness,
+    )
+
+    if type(live) is not FunctionToolRunCurrentness or live._memory is not None:
+        return False
+    computer, selected = live._computer, live._selected
+    methods = (*_REVALIDATION_IMPLEMENTATIONS, *_INVOCATION_IMPLEMENTATIONS)
+    return (
+        type(selected) is SelectedFunctionToolCurrentness
+        and getattr(selected.turn, "__func__", None) is _ORIGINAL_TURN_READER
+        and all(getattr(getattr(live, name), "__func__", None) is original
+                for name, original in methods)
+        and type(computer) is SequentialComputerCurrentnessProof
+        and all(getattr(getattr(computer, name), "__func__", None) is original
+                for name, original in _CURRENTNESS_INSPECTION_IMPLEMENTATIONS)
+    )
+
+
+@contextmanager
+def invocation_parent_rows(live, phase):
+    """Read fresh raw rows at each end of one built-in callback interval."""
+    turn = live._turn
+    if (turn is None or turn.attachments
+            or not uses_original_invocation_currentness(live)):
+        yield None
+        return
+    owner = _InvocationParentRows(live, phase)
+    try:
+        yield owner
+        owner.require_native()
+    finally:
+        owner.close()
+
+
+class _InvocationParentRows:
+    def __init__(self, live, phase):
+        self.live, self.phase = live, phase
+        self.storage, self.selected = live._storage, live._selected
+        self.session, self.scope = phase.session, phase.scope
+        self.transactions = self.session.transactions
+        self.history = self.storage.history
+        self.thread, self.closed, self.reading = get_ident(), False, False
+        self.revision = None
+        turn = live._turn
+        self.turn, self.binding, self.profile = turn, live._binding, live._profile
+        self.execution_profile = self.selected._execution_profile
+        self.request = FunctionToolInvocationCurrentnessRequest(
+            self.history, live._job.id, live._run.id, live._delegation.delegation_id,
+            turn.turn_id, turn.conversation_id, turn.accepted_event_sequence,
+            turn.execution_profile,
+        )
+        self.require_current()
+        self.checkpoint = self.transactions.phase_checkpoint(self.scope)
+
+    def require_current(self):
+        if (self.closed or get_ident() != self.thread
+                or self.live._storage is not self.storage or self.live._selected is not self.selected
+                or self.live._turn is not self.turn or self.live._binding is not self.binding
+                or self.live._profile is not self.profile or self.storage.history != self.history
+                or self.selected.history != self.history or self.selected.storage is not self.storage
+                or self.selected._execution_profile != self.execution_profile
+                or self.phase.session is not self.session or self.phase.scope is not self.scope
+                or self.session.transactions is not self.transactions):
+            raise TransactionScopeError("Invocation facts changed their original host owner.")
+        self.storage.require_phase(self.phase, scope=self.scope)
+        self.live._check()
+        if (self.live._job.id, self.live._run.id, self.live._delegation.delegation_id) != (
+                self.request.job_id, self.request.run_id, self.request.delegation_id):
+            raise TransactionScopeError("Invocation facts changed their original selectors.")
+
+    def require_native(self):
+        self.require_current()
+        self.transactions.require_phase_unchanged(self.scope, self.checkpoint)
+
+    def read(self):
+        self.require_current()
+        if self.reading:
+            raise TransactionScopeError("Invocation facts cannot reenter their acquisition.")
+        self.reading = True
+        try:
+            facts = self.session.read_function_tool_invocation_currentness(
+                self.request, scope=self.scope, checkpoint=self.checkpoint,
+            )
+            self.require_current()
+            self.require_facts(facts)
+            if self.revision is not None and facts.revision != self.revision:
+                raise TransactionScopeError("Invocation facts changed their storage revision.")
+            if self.revision is None:
+                self.revision = replace(facts.revision, identity=replace(facts.revision.identity))
+            return facts
+        finally:
+            self.reading = False
+
+    def require_facts(self, facts):
+        _require_private_invocation_facts(facts, self.request, self.execution_profile)
+        if facts.turn.turn.attachments:
+            raise ValueError("function_tool_invocation_facts_invalid")
+
+    def close(self):
+        self.closed, self.revision = True, None
+
+
+def _require_private_invocation_facts(facts, request, execution_profile):
+    if (type(facts) is not FunctionToolInvocationCurrentnessFacts
+            or facts.request != request or facts.history != request.history
+            or facts.identity is None or facts.turn is None
+            or facts.private_turn != facts.turn.turn or facts.conversation_ownership is None):
+        raise ValueError("function_tool_invocation_facts_invalid")
+    facts.__post_init__()
+    ownership, identity, turn = facts.conversation_ownership, facts.identity, facts.turn.turn
+    if turn.execution_profile != execution_profile:
+        raise ValueError("function_tool_invocation_profile_changed")
+    if (turn.turn_id, turn.conversation_id, turn.accepted_event_sequence,
+            turn.execution_profile) != (request.turn_id, request.conversation_id,
+            request.accepted_event_sequence, request.execution_profile):
+        raise ValueError("function_tool_invocation_turn_changed")
+    if (ownership.resource_id, ownership.principal_id, ownership.private_space_id) != (
+            turn.conversation_id, identity.principal_id, identity.private_space_id):
+        raise ValueError("function_tool_invocation_private_scope_changed")
+
+
+def _capture_invocation_implementations(currentness_type):
+    return tuple((name, getattr(currentness_type, name)) for name in (
+        '_rows',
+        '_require_parent_facts',
+        '_require_turn_current',
+        '_read_turn_claim',
+        '_require_turn_claim_rows',
+        '_check',
+    ))

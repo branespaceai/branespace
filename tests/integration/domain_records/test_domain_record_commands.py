@@ -20,6 +20,8 @@ from branespace.app.services.extensions.domain_records.queries import (
     DomainRecordQueryUnavailable,
     query_domain_records,
     read_domain_record,
+)
+from branespace.app.services.extensions.domain_records.semantic_snapshots import (
     read_domain_record_semantic_snapshot,
 )
 from branespace.data_layer.sqlite.database.manager import (

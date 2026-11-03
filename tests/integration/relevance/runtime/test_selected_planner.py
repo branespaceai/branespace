@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -32,7 +33,7 @@ from branespace.app.services.extensions.runtime.loading.runtime_loading import (
 )
 from branespace.app.services.extensions.runtime.mounted.mount import mount_plugin_runtime
 from branespace.app.services.relevance.maintenance.authorization import (
-    require_relevance_host_projection_maintenance_authorization,
+    observe_maintenance_authorization,
 )
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceEmbeddingPermissionNeeded,
@@ -50,17 +51,20 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_REQUIRED_RISK_CLASS,
 )
 from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorIndexCapability
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.custody.test_selected_sources import SelectedSourcesContract
 from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.support.models import embedding_provider as embedding
 
+from .planner_inputs import PlannerStageInputsContract
+
 VECTOR = "ai.branespace.relevance.local_vector"
 API = "/api/v1/relevance-federations"
 
 
-class SelectedPlannerContract:
+class SelectedPlannerContract(PlannerStageInputsContract):
     arrange = SelectedSourcesContract.arrange
     message = SelectedSourcesContract.message
 
@@ -189,11 +193,9 @@ class SelectedPlannerContract:
             source=source, records=records.get(source.source_plugin_id, ()), generation=None
         )
 
-    def require_maintenance(self, scope):
-        with self.resolver._storage.open(readonly=True) as storage, storage.snapshot():
-            require_relevance_host_projection_maintenance_authorization(
-                authority_scope=scope, storage=storage
-            )
+    def require_maintenance(self, scope, *, storage=None):
+        with self.resolver._storage.read() if storage is None else nullcontext(storage) as storage:
+            return observe_maintenance_authorization(authority_scope=scope, storage=storage)
 
     def complete(self, authorization):
         return self.planner.complete_authorization_route(
@@ -207,6 +209,419 @@ class SelectedPlannerContract:
             generation=authorization.generation,
             embedding_preplan=authorization.embedding_preplan,
         )
+
+    def select_preplan(self, authorization):
+        return self.resolver.resolve_embedding_preplan(
+            source=authorization.source,
+            sealed_route=authorization.sealed_route,
+            source_coordinate=authorization.source_coordinate,
+            generation=authorization.generation,
+        )
+
+    def test_selection_request_change_replans_and_scope_exit_forgets_result(self):
+        self.prepare()
+        authorization = self.authorize()
+        with patch.object(
+            self.resolver, "_invoke_planner", wraps=self.resolver._invoke_planner
+        ) as invoke:
+            with self.resolver._embedding_bindings.scope():
+                original = self.select_preplan(authorization)
+                self.assertEqual(self.select_preplan(authorization), original)
+                self.assertEqual(invoke.call_count, 1)
+                changed = replace(authorization, generation=authorization.generation + 1)
+                next_generation = self.select_preplan(changed)
+                self.assertNotEqual(next_generation.selection_digest, original.selection_digest)
+                self.assertEqual(self.select_preplan(changed), next_generation)
+                self.assertEqual(invoke.call_count, 2)
+            with self.resolver._embedding_bindings.scope():
+                self.assertEqual(self.select_preplan(changed), next_generation)
+                self.assertEqual(invoke.call_count, 3)
+        self.assertFalse(self.call_log.exists())
+
+    def test_reused_selection_observes_revoked_model_grant(self):
+        self.prepare()
+        authorization = self.authorize()
+        with self.resolver._embedding_bindings.scope():
+            selected = self.select_preplan(authorization)
+            authority = selected.document_embedding_child.authority_scope
+            with self.storage.session() as session, session.transaction() as transaction:
+                ScopedPermissionGrantService(
+                    grants=session.scoped_permissions, events=session.events, transactions=session
+                ).revoke_in_current_transaction(
+                    scope=transaction,
+                    caller_plugin_id=VECTOR,
+                    capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                    risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope_digest=authority.digest,
+                    actor_id=None,
+                )
+            with self.assertRaises(RelevanceEmbeddingPermissionNeeded):
+                self.select_preplan(authorization)
+        self.assertFalse(self.call_log.exists())
+
+    def test_reused_selection_observes_changed_settings(self):
+        self.prepare()
+        authorization = self.authorize()
+        with self.resolver._embedding_bindings.scope():
+            self.select_preplan(authorization)
+            replace_plugin_settings(
+                home=self.home,
+                plugin_source_roots=(self.catalog,),
+                plugin_id=VECTOR,
+                settings=self.settings.settings,
+                expected_revision=self.settings.revision,
+                command_origin="local.cli",
+                storage_provider=self.storage,
+            )
+            with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
+                self.select_preplan(authorization)
+        self.assertFalse(self.call_log.exists())
+
+    def test_reused_selection_observes_disabled_embedding_provider(self):
+        self.prepare()
+        authorization = self.authorize()
+        with self.resolver._embedding_bindings.scope():
+            self.select_preplan(authorization)
+            disable_plugin(
+                home=self.home,
+                plugin_id=embedding.FIXTURE_PROVIDER_PLUGIN_ID,
+                command_origin="local.cli",
+                storage_provider=self.storage,
+            )
+            with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
+                self.select_preplan(authorization)
+        self.assertFalse(self.call_log.exists())
+
+    def test_retained_preplan_and_recovery_checks_each_acquire_one_snapshot(self):
+        from branespace.app.services.relevance.runtime import planner_facts
+
+        self.prepare()
+        authorization = self.authorize()
+        with self.resolver._embedding_bindings.scope():
+            selected = self.revalidate(authorization)
+            guard = prepare_query_recovery_revalidation(
+                resolver=self.resolver,
+                sealed_route=authorization.sealed_route,
+                selected=selected,
+                maintenance_scope=authorization.maintenance_authority_scope,
+            )
+            self.assertIsNotNone(guard)
+            with (
+                patch.object(
+                    self.resolver._storage, "read", wraps=self.resolver._storage.read
+                ) as reads,
+                patch.object(
+                    planner_facts,
+                    "configuration_facts_for_session",
+                    wraps=planner_facts.configuration_facts_for_session,
+                ) as acquisitions,
+                patch(
+                    "branespace.app.services.relevance.runtime.embedding_plans."
+                    "resolve_projection_embedding_binding",
+                    side_effect=AssertionError("retained check invoked model metadata"),
+                ),
+                patch.object(
+                    self.resolver,
+                    "_invoke_planner",
+                    side_effect=AssertionError("retained check invoked a planner"),
+                ),
+            ):
+                self.assertEqual(self.revalidate(authorization), selected)
+                self.assertEqual(reads.call_count, 1)
+                self.assertEqual(acquisitions.call_count, 0, "Unchanged configuration is shared.")
+                guard()
+                self.assertEqual(reads.call_count, 2)
+                self.assertEqual(
+                    acquisitions.call_count, 0, "Authority checks retain a fresh read."
+                )
+        self.assertFalse(self.call_log.exists())
+
+    def test_cold_preplan_metadata_runs_after_host_snapshot_closes(self):
+        from branespace.app.services.relevance.runtime import embedding_plans
+
+        self.prepare()
+        authorization = self.authorize()
+        read = self.resolver._storage.read
+        metadata = embedding_plans.resolve_projection_embedding_binding
+        active = reads = 0
+
+        @contextmanager
+        def tracked_read():
+            nonlocal active, reads
+            reads += 1
+            with read() as storage:
+                active += 1
+                try:
+                    yield storage
+                finally:
+                    active -= 1
+
+        def outside_snapshot(**values):
+            self.assertEqual(active, 0, "provider metadata ran inside the host snapshot")
+            return metadata(**values)
+
+        with (
+            self.resolver._embedding_bindings.scope(),
+            patch.object(self.resolver._storage, "read", tracked_read),
+            patch.object(embedding_plans, "resolve_projection_embedding_binding", outside_snapshot),
+        ):
+            first = self.revalidate(authorization)
+            self.assertEqual(reads, 2, "provider dependencies and grant need one owner")
+            self.assertEqual(self.revalidate(authorization), first)
+            self.assertEqual(reads, 3)
+        self.assertEqual(active, 0)
+        self.assertFalse(self.call_log.exists())
+
+    def test_plan_completion_shares_grant_size_and_capability_snapshot(self):
+        self.prepare()
+        authorization = self.authorize()
+        # Exercise ownership of inert capability facts. Managed fixtures need
+        # not admit native indexes; their eligibility is a separate contract.
+        self.resolver._native_vector_layouts = object()
+        with self.resolver._storage.read() as storage:
+            vector_store_type = type(storage.source.session.message_vectors)
+        read = self.resolver._storage.read
+        cardinality = self.resolver._source_item_upper_bound
+        invoke = self.resolver._invoke_planner
+        active, reads = [], []
+        checked, capability_reads, ranked = [], [], []
+
+        @contextmanager
+        def observed_read():
+            with read() as storage:
+                self.assertFalse(active, "completion nested another host snapshot")
+                active.append(storage)
+                reads.append(storage)
+                try:
+                    yield storage
+                finally:
+                    active.pop()
+
+        def authorize(scope, *, storage=None):
+            if storage is None:
+                self.assertFalse(active)
+            else:
+                self.assertIs(storage, active[-1])
+            checked.append(storage)
+            self.require_maintenance(scope, storage=storage)
+
+        def count(**values):
+            self.assertIs(values["storage"], checked[-1])
+            self.assertIs(values["storage"], active[-1])
+            return cardinality(**values)
+
+        def outside_snapshot(facet, request):
+            self.assertFalse(active, "provider planner ran inside a host snapshot")
+            ranked.append(request)
+            return invoke(facet, request)
+
+        def capability_snapshot(store):
+            self.assertIs(store, active[-1].source.session.message_vectors)
+            capability_reads.append(store)
+            return ()
+
+        with self.resolver._embedding_bindings.scope():
+            self.revalidate(authorization)
+            with (
+                patch.object(self.resolver._storage, "read", observed_read),
+                patch.object(self.resolver, "_source_item_upper_bound", count),
+                patch.object(self.resolver, "_invoke_planner", outside_snapshot),
+                patch.object(vector_store_type, "native_index_capabilities", capability_snapshot),
+            ):
+                for iteration in range(2):
+                    result = self.planner.complete_authorization_route(
+                        authorization=authorization,
+                        require_maintenance_authorization=authorize,
+                    )
+                    self.assertEqual(result.provider_plan.activated_provider.plugin_id, VECTOR)
+                    self.assertEqual(len(reads), 2 * (iteration + 1))
+                    self.assertEqual(len(checked), 2 * (iteration + 1))
+                    self.assertEqual(len(capability_reads), iteration + 1)
+                    self.assertEqual(len(ranked), 1, "identical pure ranking was rebuilt")
+        self.assertIsNot(checked[0], checked[2], "a later completion reused prior facts")
+        self.assertFalse(self.call_log.exists())
+
+    def _revoke_maintenance(self, authorization):
+        grant = authorization.maintenance_authority_scope.grant
+        with self.storage.session() as session:
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).revoke(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+                actor_id="synthetic.operator",
+            )
+
+    def test_completion_denies_revoked_maintenance_before_source_count(self):
+        self.prepare()
+        authorization = self.authorize()
+        with self.resolver._embedding_bindings.scope():
+            self.complete(authorization)
+            self._revoke_maintenance(authorization)
+            with (
+                patch.object(self.resolver, "_source_item_upper_bound") as count,
+                patch.object(self.resolver, "_invoke_planner") as invoke,
+                self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
+            ):
+                self.complete(authorization)
+            count.assert_not_called()
+            invoke.assert_not_called()
+        self.assertFalse(self.call_log.exists())
+
+    def test_completion_withholds_ranking_when_grant_changes_after_source_count(self):
+        self.prepare()
+        authorization = self.authorize()
+        provider = self.resolver._storage.provider
+        reader_factory = type(provider).preparation_reader
+        cardinality = self.resolver._source_item_upper_bound
+        counted, revoked = False, False
+        owner = self
+
+        def count(**values):
+            nonlocal counted
+            result = cardinality(**values)
+            counted = True
+            return result
+
+        def confirmation_reader(instance):
+            reader = reader_factory(instance)
+            if instance is not provider:
+                return reader
+
+            class Confirm:
+                def observe_current(self, *, cursor):
+                    nonlocal revoked
+                    if counted and not revoked:
+                        owner._revoke_maintenance(authorization)
+                        revoked = True
+                    return reader.observe_current(cursor=cursor)
+
+                def close(self):
+                    reader.close()
+
+            return Confirm()
+
+        with self.resolver._embedding_bindings.scope():
+            self.complete(authorization)
+            with (
+                patch.object(type(provider), "preparation_reader", confirmation_reader),
+                patch.object(self.resolver, "_source_item_upper_bound", count),
+                patch.object(self.resolver, "_invoke_planner") as invoke,
+                self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
+            ):
+                self.complete(authorization)
+            self.assertTrue(counted and revoked)
+            invoke.assert_not_called()
+        self.assertFalse(self.call_log.exists())
+
+    def test_ranking_recounts_changed_corpus_and_forgets_result_on_scope_exit(self):
+        self.prepare(text_only_source=True)
+        authorization = self.authorize()
+        with self.resolver._embedding_bindings.scope():
+            self.select_preplan(authorization)
+            with patch.object(
+                self.resolver, "_invoke_planner", wraps=self.resolver._invoke_planner
+            ) as invoke:
+                first = self.complete(authorization)
+                self.assertEqual(self.complete(authorization), first)
+                self.assertEqual(invoke.call_count, 1)
+                self.message(self.focus, text="Synthetic second record")
+                current = self.planner.prepare_authorization_route(
+                    source=authorization.source,
+                    records=authorization.activated_records,
+                    generation=authorization.generation,
+                )
+                next_plan = self.complete(current)
+                self.assertEqual(self.complete(current), next_plan)
+                self.assertEqual(invoke.call_count, 2)
+                self.assertEqual(
+                    [call.args[1].source_item_upper_bound for call in invoke.call_args_list], [1, 2]
+                )
+        with patch.object(
+            self.resolver, "_invoke_planner", wraps=self.resolver._invoke_planner
+        ) as invoke:
+            with self.resolver._embedding_bindings.scope():
+                self.assertEqual(self.complete(current), next_plan)
+                self.assertEqual(self.complete(current), next_plan)
+            self.assertEqual(invoke.call_count, 1, "attempt exit retained a pure result")
+        self.assertFalse(self.call_log.exists())
+
+    def test_retained_ranking_rejects_changed_native_capabilities(self):
+        self.prepare(text_only_source=True)
+        authorization = self.authorize()
+        self.resolver._native_vector_layouts = object()
+        with self.resolver._storage.read() as storage:
+            vector_store_type = type(storage.source.session.message_vectors)
+        incompatible = NativeVectorIndexCapability(
+            index_kind_id="test.hnsw",
+            index_kind_digest="sha256:" + "a" * 64,
+            algorithm="hnsw",
+            representation="float32",
+            metric="cosine",
+            normalization="unit_l2",
+            minimum_dimensions=8,
+            maximum_dimensions=16,
+        )
+        with (
+            self.resolver._embedding_bindings.scope(),
+            patch.object(vector_store_type, "native_index_capabilities", return_value=()) as caps,
+        ):
+            self.complete(authorization)
+            caps.return_value = (incompatible,)
+            with (
+                patch.object(self.resolver, "_invoke_planner") as invoke,
+                self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
+            ):
+                self.complete(authorization)
+            self.assertEqual(caps.call_count, 2)
+            invoke.assert_not_called()
+        self.assertFalse(self.call_log.exists())
+
+    def test_retained_ranking_cannot_return_after_runtime_stop(self):
+        self.prepare()
+        authorization = self.authorize()
+
+        def stop_before_description(scope, *, storage=None):
+            self.require_maintenance(scope, storage=storage)
+            if storage is None:
+                asyncio.run(self.mounted.stop())
+
+        with self.resolver._embedding_bindings.scope():
+            self.complete(authorization)
+            with (
+                patch.object(self.resolver, "_invoke_planner") as invoke,
+                self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
+            ):
+                self.planner.complete_authorization_route(
+                    authorization=authorization,
+                    require_maintenance_authorization=stop_before_description,
+                )
+            invoke.assert_not_called()
+        self.assertFalse(self.call_log.exists())
+
+    def test_retained_preplan_observes_settings_changed_after_previous_snapshot(self):
+        self.prepare()
+        authorization = self.authorize()
+        with self.resolver._embedding_bindings.scope():
+            self.revalidate(authorization)
+            replace_plugin_settings(
+                home=self.home,
+                plugin_source_roots=(self.catalog,),
+                plugin_id=VECTOR,
+                settings=self.settings.settings,
+                expected_revision=self.settings.revision,
+                command_origin="local.cli",
+                storage_provider=self.storage,
+            )
+            with self.assertRaises(ValueError):
+                self.revalidate(authorization)
+        self.assertFalse(self.call_log.exists())
 
     def test_actual_planner_inspection_reaches_exact_model_permission_on_selected_storage(self):
         self.prepare()
@@ -280,6 +695,52 @@ class SelectedPlannerContract:
         )
         with self.assertRaises(ValueError):
             self.revalidate(authorization)
+        self.assertFalse(self.call_log.exists())
+
+    def test_source_update_keeps_loaded_release_for_planning_and_indexing(self):
+        self.prepare()
+        authorization = self.authorize()
+        original = self.complete(authorization)
+        manifest = self.catalog / "relevance.local_vector" / "plugin.json"
+        updated = json.loads(manifest.read_text())
+        updated["version"] = "999.0.0"
+        updated["settings_schema"] = {}
+        manifest.write_text(json.dumps(updated, indent=2) + "\n")
+
+        current = self.complete(authorization)
+        self.revalidate(authorization)
+
+        self.assertEqual(
+            current.provider_plan.activated_provider, original.provider_plan.activated_provider
+        )
+        self.assertEqual(
+            current.provider_plan.document_embedding_child.binding,
+            original.provider_plan.document_embedding_child.binding,
+        )
+        self.assertFalse(self.call_log.exists(), "source inspection performed an embedding")
+        service = self.composition.maintenance_runtime.service
+        result = service.reconcile()
+        self.assertEqual((result.created, result.unavailable), (1, 0), result)
+        for _ in range(6):
+            attempt = service.run_once()
+            if attempt.state.value == "promoted":
+                break
+        self.assertEqual(attempt.state.value, "promoted", attempt)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_provider_disable_rejects_retained_planner_manifest(self):
+        self.prepare()
+        authorization = self.authorize()
+        self.complete(authorization)
+        disable_plugin(
+            home=self.home,
+            plugin_id=VECTOR,
+            command_origin="local.cli",
+            storage_provider=self.storage,
+        )
+
+        with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
+            self.complete(authorization)
         self.assertFalse(self.call_log.exists())
 
     def test_selected_settings_reject_unknown_model_without_replacing_saved_selection(self):
@@ -360,7 +821,8 @@ class SelectedPlannerContract:
             history_id=history_id,
             identity=replace(history.identity, history_id=history_id),
         )
-        self.assertEqual(self.route()["reason_code"], "relevance.maintenance.route_unavailable")
+        response = self.client.get(API + "/maintenance-authorizations", headers=AUTHORIZATION)
+        self.assertEqual(response.status_code, 503, response.text)
         self.assertFalse(self.call_log.exists())
 
 
@@ -368,7 +830,88 @@ class SQLiteSelectedPlannerTests(SelectedPlannerContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
+
+    def test_scoped_http_review_plans_only_its_source_from_a_real_multi_source_catalog(self):
+        from tests.integration.relevance.runtime.test_selected_record_retrieval import (
+            SQLiteSelectedRecordRetrievalTests,
+        )
+
+        fixture = SQLiteSelectedRecordRetrievalTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        fixture.prepare()
+        asyncio.run(fixture.mounted.stop())
+        core = Path(__file__).resolve().parents[4] / "plugins"
+        shutil.copytree(core / "core.conversations", fixture.catalog / "core.conversations")
+        values = dict(
+            home=fixture.home,
+            plugin_source_roots=(fixture.catalog,),
+            plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+            command_origin="local.cli",
+            storage_provider=fixture.storage,
+        )
+        install_plugin(**values)
+        enable_plugin(**values)
+        result = activate_plugin(**values)
+        self.assertTrue(result.activated, result.failure_code)
+        loading = load_plugin_runtime_providers(
+            home=fixture.home,
+            plugin_source_roots=(fixture.catalog,),
+            storage_provider=fixture.storage,
+        )
+        fixture.mounted = mount_plugin_runtime(
+            home=fixture.home, source_roots=(fixture.catalog,), loading_result=loading
+        )
+        fixture.composition = create_production_relevance_composition(
+            app_home=fixture.home,
+            plugin_source_roots=(fixture.catalog,),
+            mounted_runtime=fixture.mounted,
+        )
+        self.addCleanup(fixture.composition.query_service._settlement_recovery.stop)
+        fixture.bind_client()
+        planner = fixture.composition.maintenance_authorization_ceremony._planner
+        source = fixture.declaration.declaring_plugin_id
+        expected_sources = sorted((MESSAGE_SOURCE_PLUGIN_ID, source))
+        planned = []
+        prepare = planner.prepare_authorization_route
+
+        def track_planning(**arguments):
+            planned.append(arguments["source"].source_plugin_id)
+            return prepare(**arguments)
+
+        with fixture.storage.session(readonly=True) as session, session.read_snapshot():
+            before = tuple(session.events.list_events())
+        with patch.object(planner, "prepare_authorization_route", side_effect=track_planning):
+            selected = fixture.client.get(
+                API + "/maintenance-authorizations",
+                headers=AUTHORIZATION,
+                params={"source_plugin_id": source},
+            )
+            self.assertEqual(selected.status_code, 200, selected.text)
+            self.assertEqual(
+                [row["source_plugin_id"] for row in selected.json()["routes"]], [source]
+            )
+            self.assertEqual(planned, [source])
+            missing = fixture.client.get(
+                API + "/maintenance-authorizations",
+                headers=AUTHORIZATION,
+                params={"source_plugin_id": "example.not_installed"},
+            )
+            self.assertEqual(missing.status_code, 200, missing.text)
+            self.assertEqual(missing.json(), {"routes": []})
+            self.assertEqual(planned, [source])
+            full = fixture.client.get(API + "/maintenance-authorizations", headers=AUTHORIZATION)
+            self.assertEqual(full.status_code, 200, full.text)
+            self.assertEqual(
+                [row["source_plugin_id"] for row in full.json()["routes"]], expected_sources
+            )
+            self.assertEqual(planned, [source, *expected_sources])
+        with fixture.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(tuple(session.events.list_events()), before)
+        self.assertFalse(fixture.call_log.exists(), "permission inspection dispatched embedding")
 
 
 class PostgreSQLSelectedPlannerTests(SelectedPlannerContract, PostgreSQLRestoreFixture):

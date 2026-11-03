@@ -20,6 +20,7 @@ from branespace.app.services.models.provider_options.embedding_metadata import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.domain_records.changes import (
+    MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,
     DomainRecordRelevanceChange,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import (
@@ -37,7 +38,7 @@ from branespace.kernel.domain.substrate.message_content import message_content_p
 from branespace.kernel.domain.substrate.objects import ObjectId
 
 from ..persistence.projections import projection_storage_snapshot
-from ..sources.canonical import is_message_source
+from ..sources.canonical import canonical_source_corpus_revision, is_message_source
 from ..sources.materialization import (
     RelevanceMaterializationState,
     materialize_domain_record_text_facet,
@@ -53,6 +54,7 @@ from .contracts import (
     RelevanceHostProjectionBatch,
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionRouteDrifted,
+    RelevanceHostProjectionSourceAdvanced,
     _canonical_digest,
     _is_digest,
 )
@@ -74,6 +76,249 @@ _EVENT_FIELDS = frozenset(
 )
 
 
+def prepare_with_relevance_host_projection_batch(owner, *, record):
+    """Consume a warm text plan in its existing host-only observation.
+
+    A ranking miss or native preparation keeps the ordinary later capture.
+    The captured batch is returned only after fresh source/grant confirmation.
+    """
+    batch = captured_revision = None
+
+    def capture(storage, prepared):
+        nonlocal batch, captured_revision
+        if (
+            prepared.source_coordinate.corpus_revision != record.checkpoint.target_corpus_revision
+            or not is_message_source(prepared.source)
+            or supports_image_documents(
+                prepared.provider_plan.document_embedding_child.binding.vector_space
+            )
+        ):
+            return
+        owner._planner.require_supported_facets(prepared)
+        changes = _read_batch_changes(owner, record, prepared, storage)
+        batch = materialize_relevance_host_projection_batch(
+            **_batch_arguments(owner, record, prepared),
+            changes=changes,
+            require_current=storage.source._require_current,
+            selected_storage=storage,
+        )
+        captured_revision = prepared.source_coordinate.corpus_revision
+
+    def confirm(authority, *, storage=None):
+        if storage is not None or captured_revision is None:
+            return owner._require_authorization(authority, storage=storage)
+        with owner._read_storage() as selected:
+            observed = owner._require_authorization(authority, storage=selected)
+            if (
+                canonical_source_corpus_revision(record, storage=selected.source)
+                != captured_revision
+            ):
+                raise RelevanceHostProjectionSourceAdvanced(
+                    "source corpus advanced before batch release"
+                )
+            return observed
+
+    prepared = owner._planner.prepare_for_record(
+        record,
+        require_maintenance_authorization=confirm,
+        consume_prepared=capture,
+    )
+    return prepared, batch
+
+
+def build_relevance_host_projection_batch(owner, *, record, prepared):
+    """Own the batch's host inputs, then recheck authority before releasing them.
+
+    A text batch shares one immutable observation for its grant, change feed,
+    ownership and content. No provider or file decoder runs in that observation.
+    Images and plugin records keep their independent materialization boundaries.
+    """
+
+    def require_current():
+        owner._require_authorization(prepared.maintenance_authority_scope)
+
+    message_source = is_message_source(prepared.source)
+    share_text = message_source and not supports_image_documents(
+        prepared.provider_plan.document_embedding_child.binding.vector_space
+    )
+    arguments = _batch_arguments(owner, record, prepared)
+    with owner._read_storage() as storage:
+        changes = _read_batch_changes(owner, record, prepared, storage)
+        if share_text:
+            batch = materialize_relevance_host_projection_batch(
+                **arguments,
+                changes=changes,
+                require_current=storage.source._require_current,
+                selected_storage=storage,
+            )
+    # Read phases freeze permissions too; their storage confirmation does not
+    # establish that a concurrent revocation has not committed meanwhile.
+    require_current()
+    if not message_source:
+        return _materialize_core_record_batch(owner, record=record, prepared=prepared, changes=changes)
+    if share_text:
+        return batch
+    return materialize_relevance_host_projection_batch(
+        **arguments, changes=changes, require_current=require_current
+    )
+
+
+def build_revalidated_relevance_host_projection_batch(owner, *, record, prepared):
+    """Capture text inputs in the existing final host-plan observation.
+
+    The planner still closes that observation and independently confirms its
+    authority before invoking a provider. Other materializers keep their own
+    callback and file-decoder boundaries.
+    """
+    text_only = is_message_source(prepared.source) and not supports_image_documents(
+        prepared.provider_plan.document_embedding_child.binding.vector_space
+    )
+    batch = None if text_only else owner._build_batch(record=record, prepared=prepared)
+    captured_revision, capture_number, confirmed_capture = None, 0, 0
+
+    def capture(storage, authorization):
+        nonlocal batch, captured_revision, capture_number
+        captured_revision = authorization.source_coordinate.corpus_revision
+        capture_number += 1
+        changes = _read_batch_changes(owner, record, prepared, storage)
+        batch = materialize_relevance_host_projection_batch(
+            **_batch_arguments(owner, record, prepared),
+            changes=changes,
+            require_current=storage.source._require_current,
+            selected_storage=storage,
+        )
+
+    def confirm_inputs(authority, *, storage=None):
+        nonlocal confirmed_capture
+        if storage is not None:
+            return owner._require_authorization(authority, storage=storage)
+        with owner._read_storage() as selected:
+            observed = owner._require_authorization(authority, storage=selected)
+            if (
+                captured_revision is not None
+                and canonical_source_corpus_revision(record, storage=selected.source)
+                != captured_revision
+            ):
+                raise RelevanceHostProjectionSourceAdvanced(
+                    "source corpus advanced before batch release"
+                )
+        confirmed_capture = capture_number
+        return observed
+
+    current = owner._planner.revalidate_prepared(
+        record=record,
+        prepared=prepared,
+        require_maintenance_authorization=(
+            confirm_inputs if text_only else owner._require_authorization
+        ),
+        **({"require_current_facts": capture} if text_only else {}),
+    )
+    # Cold provider planning can require a second host capture after its
+    # callback. That final capture needs its own fresh release check too.
+    if text_only and confirmed_capture != capture_number:
+        confirm_inputs(prepared.maintenance_authority_scope)
+    if batch is None:
+        raise RelevanceHostProjectionMaintenanceUnavailable(
+            "Projection batch observation is missing"
+        )
+    return current, batch
+
+
+def _materialize_core_record_batch(owner, *, record, prepared, changes):
+    """One original Core snapshot for all DB-only record material, then fresh release proof."""
+    from branespace.app.services.extensions.domain_records.authority import (
+        core_local_record_storage_scope,
+    )
+    from branespace.app.services.extensions.domain_records.semantic_snapshots import (
+        _read_relevance_sources_in_snapshot,
+    )
+
+    with core_local_record_storage_scope(owner._app_home, owner._record_storage) as retained:
+        provider, history, principal = retained.provider, retained.history, retained.principal
+        if provider is not owner._storage.provider or history != owner._storage.history:
+            raise RelevanceHostProjectionMaintenanceUnavailable("Record material owner differs.")
+        with retained.snapshot() as session:
+            # This actual session is yielded here by the retained record owner.
+            # Only fixed host DB participants join it; no provider/file callback runs.
+            selected = owner._storage.bind_session(session)
+            owner._require_authorization(prepared.maintenance_authority_scope, storage=selected)
+            coordinates = []
+            for change in changes:
+                payload = _event_payload(change)
+                if payload["declaring_plugin_id"] == prepared.source.source_plugin_id:
+                    coordinates.append(
+                        (
+                            payload["declaring_plugin_id"],
+                            payload["record_type_id"],
+                            payload["record_id"],
+                        )
+                    )
+            sources, captured_revision = _read_relevance_sources_in_snapshot(
+                session,
+                app_home=owner._app_home,
+                source_roots=owner._plugin_source_roots,
+                records=prepared.activated_records,
+                selectors=tuple(dict.fromkeys(coordinates)),
+                principal=principal,
+            )
+            batch = materialize_relevance_host_projection_batch(
+                **_batch_arguments(owner, record, prepared),
+                changes=changes,
+                require_current=selected.source._require_current,
+                record_sources=sources,
+            )
+        if (
+            retained is not owner._record_storage
+            or retained.provider is not provider
+            or retained.history != history
+            or retained.principal != principal
+            or owner._storage.provider is not provider
+            or owner._storage.history != history
+        ):
+            raise RelevanceHostProjectionMaintenanceUnavailable("Record material owner changed.")
+    with owner._read_storage() as selected:
+        owner._require_authorization(prepared.maintenance_authority_scope, storage=selected)
+        if canonical_source_corpus_revision(record, storage=selected.source) != captured_revision:
+            raise RelevanceHostProjectionSourceAdvanced(
+                "Record corpus advanced before batch release."
+            )
+    return batch
+
+
+def _batch_arguments(owner, record, prepared):
+    return dict(
+        app_home=owner._app_home,
+        plugin_source_roots=owner._plugin_source_roots,
+        prepared=prepared,
+        target_generation_digest=record.target_generation_digest,
+        record_storage=owner._record_storage,
+        source_storage=owner._storage,
+    )
+
+
+def _read_batch_changes(owner, record, prepared, storage):
+    owner._require_authorization(prepared.maintenance_authority_scope, storage=storage)
+    message_source = is_message_source(prepared.source)
+    source = storage.source.messages if message_source else storage.source.record_changes
+    changes = source.list_changes(
+        after_revision=record.checkpoint.indexed_through_revision,
+        through_revision=record.checkpoint.target_corpus_revision,
+        limit=MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,
+    )
+    if message_source:
+        storage.source.require_messages_material_authority(
+            tuple(change.source for change in changes),
+            cleanup_only=frozenset(
+                change.source.message_id for change in changes if not change.source.eligible
+            ),
+        )
+    else:
+        identities = tuple(dict.fromkeys(change.event.payload.get("record_id") for change in changes
+            if change.event.payload.get("declaring_plugin_id") == prepared.source.source_plugin_id))
+        storage.source.require_owned_records(identities)
+    return changes
+
+
 def materialize_relevance_host_projection_batch(
     *,
     app_home: Path,
@@ -84,6 +329,8 @@ def materialize_relevance_host_projection_batch(
     require_current: Callable[[], None],
     record_storage=None,
     source_storage=None,
+    selected_storage=None,
+    record_sources=None,
 ) -> RelevanceHostProjectionBatch:
     """Materialize complete mutation/facet units without splitting a record event."""
 
@@ -110,6 +357,10 @@ def materialize_relevance_host_projection_batch(
     multimodal = supports_image_documents(
         prepared.provider_plan.document_embedding_child.binding.vector_space
     )
+    if selected_storage is not None and (not is_message_source(prepared.source) or multimodal):
+        raise RelevanceHostProjectionMaintenanceUnavailable(
+            "Only text message materialization can share the source observation"
+        )
     max_items = (
         MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT
         if multimodal
@@ -125,7 +376,11 @@ def materialize_relevance_host_projection_batch(
     # Text-only batches keep one coherent database snapshot. Image decoding
     # retains the separate before/after file-custody checks outside that snapshot.
     message_snapshot = (
-        projection_storage_snapshot(storage=source_storage)
+        (
+            nullcontext(selected_storage)
+            if selected_storage is not None
+            else projection_storage_snapshot(storage=source_storage)
+        )
         if is_message_source(prepared.source) and not multimodal
         else nullcontext()
     )
@@ -144,6 +399,7 @@ def materialize_relevance_host_projection_batch(
                 change=change,
                 require_current=require_current,
                 record_storage=record_storage,
+                record_sources=record_sources,
                 source_storage=source_storage,
                 message_storage=None if snapshot is None else snapshot.source,
             )
@@ -205,6 +461,7 @@ def _materialize_change(
     record_storage=None,
     source_storage=None,
     message_storage=None,
+    record_sources=None,
 ) -> tuple[
     tuple[Mapping[str, Any], ...],
     tuple[Mapping[str, Any], ...],
@@ -242,14 +499,24 @@ def _materialize_change(
         )
     require_current()
     try:
-        current = read_domain_record_relevance_source(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            declaring_plugin_id=activated.declaring_plugin_id,
-            record_type_id=activated.declaration.record_type_id,
-            declaration_digest=activated.declaration_digest,
-            record_id=payload["record_id"],
-            storage=record_storage,
+        current = (
+            record_sources.get(
+                (
+                    activated.declaring_plugin_id,
+                    activated.declaration.record_type_id,
+                    payload["record_id"],
+                )
+            )
+            if record_sources is not None
+            else read_domain_record_relevance_source(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                declaring_plugin_id=activated.declaring_plugin_id,
+                record_type_id=activated.declaration.record_type_id,
+                declaration_digest=activated.declaration_digest,
+                record_id=payload["record_id"],
+                storage=record_storage,
+            )
         )
     except DomainRecordQueryUnavailable as exc:
         raise RelevanceHostProjectionMaintenanceUnavailable(

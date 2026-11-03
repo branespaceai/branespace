@@ -165,6 +165,8 @@ class SequentialADR121MemoryPairCurrentness:
         authority_scope: SequentialAgentRunAuthorityScope,
         run_id: str,
         host_generation_id: str,
+        storage_session=None,
+        transaction_scope=None,
     ) -> SequentialExecutionCurrentnessResult:
         if (
             binding is not self._sequential_binding
@@ -214,6 +216,8 @@ class SequentialADR121MemoryPairCurrentness:
                     mounted_runtime=self._mounted_runtime,
                     recall_phase=recall_phase,
                     observe_phase=observe_phase,
+                    storage_session=storage_session,
+                    transaction_scope=transaction_scope,
                 )
             except Exception:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE

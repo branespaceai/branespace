@@ -8,7 +8,7 @@ from threading import get_ident
 from typing import Any
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
@@ -170,6 +170,10 @@ class InitializedSequentialAgentSessionClaim:
             raise RuntimeError("initialized sequential agent session predicate was already bound.")
         if connection is not None or transactions is not None:
             raise TypeError("sequential agent session predicate participants are invalid.")
+        if type(storage) is RunStorage and (
+            storage.provider is not self._storage_provider or storage.history != self._history
+        ):
+            raise TypeError("sequential agent session predicate storage owner is invalid.")
         if not callable(getattr(currentness, "session_is_current_in_current_transaction", None)):
             raise TypeError("sequential agent session currentness predicate is invalid.")
         predicate = InitializedSequentialAgentSessionPredicate(
@@ -466,16 +470,17 @@ def _initialize_sequential_agent_session(
             if storage_provider is not None and storage_provider is not provider:
                 raise ValueError("Initialization provider differs from sealed authority.")
         else:
-            provider = (
-                select_core_storage(app_home).conversation_storage()
-                if storage_provider is None
-                else storage_provider
-            )
-            expected_history = None  # Only the explicit fixture seam lacks production authority.
+            if storage_provider is None:
+                raise ValueError("Fixture initialization requires its owning selected storage.")
+            provider = storage_provider
+            expected_history = None
         with provider.session() as session:
             challenge_store = session.sequential_challenges
             with runtime_currentness_transaction(session) as transaction_scope:
-                if expected_history is not None:
+                if expected_history is None:
+                    # Fixture consent is synthetic; storage history remains exact.
+                    expected_history = session.history.current(scope=transaction_scope)
+                else:
                     session.history.require_current(expected_history, scope=transaction_scope)
                 effective_seed = delegation_scope_seed
                 durable_challenge = None

@@ -16,6 +16,7 @@ import {
   UNIFIED_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
+  FunctionToolOptionsReadError,
   type FunctionToolCompositionOptions,
   type FunctionToolExecutionProfile,
   type FunctionToolOptions,
@@ -68,6 +69,7 @@ export function FunctionToolProfileEditor(props: {
   const [name, setName] = createSignal(
     props.preset?.displayName ?? props.draftName ?? "",
   );
+  const [toolReadError, setToolReadError] = createSignal<string>();
   const [step, setStep] = createSignal<string>(props.initialStep ?? "basics");
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
@@ -319,10 +321,10 @@ export function FunctionToolProfileEditor(props: {
       });
       if (
         expected !== generation ||
-        toolsRead !== active ||
-        active.signal.aborted
+        toolsRead !== active
       )
         return;
+      if (active.signal.aborted) throw new Error("Tool check timed out.");
       if (
         result.options.some(
           (item) =>
@@ -341,11 +343,16 @@ export function FunctionToolProfileEditor(props: {
       setExpires(Date.now() + result.expiresInSeconds * 1_000);
       setNow(Date.now());
       return true;
-    } catch {
-      if (expected === generation && toolsRead === active)
-        setError(
-          "Tool options are unavailable. Check the selected model and catalogs, then load current options.",
-        );
+    } catch (failure) {
+      if (expected === generation && toolsRead === active) {
+        const message = active.signal.aborted
+          ? "Branespace took too long to check your selected tools. Try the check again."
+          : failure instanceof FunctionToolOptionsReadError
+            ? "A selected connection’s tool list has expired or changed. Open Tools & connections, load that connection’s tools, then review your selections."
+            : "Branespace couldn’t check your selected tools. Try again, or open Tools & connections to check each connection’s tool list.";
+        setToolReadError(message);
+        setError(message);
+      }
     } finally {
       window.clearTimeout(timer);
       if (toolsRead === active) {
@@ -493,14 +500,27 @@ export function FunctionToolProfileEditor(props: {
       finishLabel={props.reviewPermissionsAfterSave ? "Save and review permissions" : undefined}
       onFinish={() => void save()}
       onCancel={props.onCancel}
-      finishIssue="Load and review your selected tools, or remove tools you no longer need."
+      finishIssue={error() ? null : "Load and review your selected tools, or remove tools you no longer need."}
       notices={
         <>
           {" "}
           <Show when={error()}>
-            {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
+            {(message) => <UiAlert severity="warning">
+              <p>{message()}</p>
+              <Show when={message() === toolReadError()}>
+                <div class="function-tool-toolbar">
+                  <Button variant="secondary" type="button" disabled={disabled() || catalogBusy() || toolsLoading()}
+                    onClick={() => void loadTools(true)}>Retry tool check</Button>
+                  <Show when={step() !== "tools"}>
+                    <Button variant="secondary" type="button" disabled={disabled() || catalogBusy() || toolsLoading()}
+                      onClick={() => setStep("tools")}>Review tools and connections</Button>
+                  </Show>
+                </div>
+              </Show>
+            </UiAlert>}
           </Show>
 
+          <Show when={toolsLoading()}><p role="status">Checking your selected tools…</p></Show>
           <Show when={!props.services?.profiles}>
             <UiAlert severity="warning">
               Profile management is unavailable. Reconnect to Core before
@@ -613,7 +633,8 @@ export function FunctionToolProfileEditor(props: {
           onChange={setNativeTools} onBusy={setNativeBusy} />
         <FunctionToolCatalogPicker
           services={props.services}
-          savedSourceIds={[...new Set(props.preset?.functionToolBindings.filter((item) => item.sourceClass === "remote_mcp").map((item) => item.sourceId) ?? [])]}
+          savedConnections={props.preset?.functionToolBindings.filter(item => item.sourceClass === "remote_mcp")}
+          selectedTools={selected().filter(item => item.option.sourceClass === "remote_mcp").map(item => item.option)}
           selected={catalogs()}
           disabled={disabled()}
           onChange={setCatalogs}

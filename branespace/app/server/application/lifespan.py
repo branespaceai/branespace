@@ -120,6 +120,7 @@ class AppServerLifespan:
         agent_session_worker: _AgentSessionLifecycle | None = None,
         channel_host_supervisor: _ChannelHostLifecycle | None = None,
         scheduler: _ChannelHostLifecycle | None = None,
+        agent_work_polling=None,
         trusted_shell_launch_issuer: _WebShellPresenterRegistryShutdown | None = None,
         browser_binding_coordinator: _WebShellPresenterRegistryShutdown | None = None,
         web_shell_reattachment_registry: _WebShellPresenterRegistryShutdown | None = None,
@@ -134,6 +135,7 @@ class AppServerLifespan:
         agent_debugger_prune: Callable[[], None] | None = None,
         oauth_setup_close: Callable[[], None] | None = None,
         managed_context_close: Callable[[], Awaitable[None]] | None = None,
+        storage_close: Callable[[], None] | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -160,6 +162,8 @@ class AppServerLifespan:
         self._agent_session_worker = agent_session_worker
         self._channel_hosts = channel_host_supervisor
         self._scheduler = scheduler
+        self._agent_work_polling = agent_work_polling
+        self._agent_work_polling_stopped = agent_work_polling is None
         self._scheduler_stopped = scheduler is None
         self._trusted_shell_launch_issuer = trusted_shell_launch_issuer
         self._browser_binding_coordinator = browser_binding_coordinator
@@ -178,6 +182,8 @@ class AppServerLifespan:
         self._oauth_setup_close = oauth_setup_close
         self._managed_context_close = managed_context_close
         self._managed_context_closed = managed_context_close is None
+        self._storage_close = storage_close
+        self._storage_closed = storage_close is None
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
         self.update_preparation = None
@@ -210,8 +216,8 @@ class AppServerLifespan:
     async def start(self) -> None:
         if self._shutdown_started:
             raise RuntimeError("mounted server generation is already stopped.")
-        await self._mounted_runtime.start()
         try:
+            await self._mounted_runtime.start()
             if self._runtime_ready_reconciliation is not None:
                 await asyncio.to_thread(self._runtime_ready_reconciliation)
             if self._relevance_maintenance_worker is not None:
@@ -224,6 +230,8 @@ class AppServerLifespan:
                 await asyncio.to_thread(self._channel_hosts.start)
             if self._scheduler is not None:
                 await asyncio.to_thread(self._scheduler.start)
+            if self._agent_work_polling is not None:
+                await asyncio.to_thread(self._agent_work_polling.start)
             if self._memory_wake_worker is not None:
                 await self._memory_wake_worker.start()
             if self._agent_debugger_prune is not None:
@@ -347,6 +355,13 @@ class AppServerLifespan:
     async def _stop_to_settlement(self, *, task_context: str) -> None:
         cancellation: asyncio.CancelledError | None = None
         self._fence_admission(request_custody_shutdown=True)
+
+        if not self._agent_work_polling_stopped:
+            _, step_cancellation = await _run_sync_to_settlement(
+                self._agent_work_polling.stop, task_name=f"agent-polling-{task_context}",
+            )
+            cancellation = _first_cancellation(cancellation, step_cancellation)
+            self._agent_work_polling_stopped = True
 
         if self.update_preparation is not None and not self._update_preparation_closed:
             _, step_cancellation = await _run_async_to_settlement(
@@ -557,6 +572,16 @@ class AppServerLifespan:
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
             self._mounted_runtime_stopped = True
+
+        if not self._storage_closed:
+            try:
+                _, step_cancellation = await _run_sync_to_settlement(
+                    self._storage_close, task_name=f"selected-storage-{task_context}"
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._storage_closed = True
 
         self._shutdown_completed = True
         if cancellation is not None:

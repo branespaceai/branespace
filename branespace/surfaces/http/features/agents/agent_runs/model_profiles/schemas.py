@@ -197,7 +197,9 @@ class AgentRunModelAuthorityGrantResponse(BaseModel):
 
 class AgentRunModelAuthorityToolGrantResponse(AgentRunModelAuthorityGrantResponse):
     caller_plugin_id: str
-    capability_name: Literal["model.infer", "model.embed", "image.generate", "web.search"]
+    capability_name: Literal[
+        "model.infer", "model.embed", "image.generate", "web.search", "context.compact"
+    ]
     risk_class: Literal["high"]
     provider_id: str
     provider_plugin_id: str

@@ -7,7 +7,7 @@ selected-store lifecycle around the already-bound plugin/model resources.
 
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import closing, suppress
 from datetime import UTC, datetime
 
 from branespace.app.runtime.agent_worker.session import (
@@ -18,6 +18,7 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerProtocolInvalidError,
     AgentRunSequentialWorkerUnavailableError,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.native.custody import (
     SequentialImageDraftCustody,
 )
@@ -83,6 +84,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.extensions.management.skills.catalog import installed_skills
 from branespace.app.services.extensions.management.skills.provenance import (
     skill_provenance_recorder,
 )
@@ -94,11 +96,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.ports.agents.sequential_run_delegations import (
-    SequentialRunDelegationStore,
-)
-from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .memory import (
     _memory_callback,
@@ -215,23 +212,8 @@ class SequentialAgentRunCoordinator:
             else self._live_control_slot._wait_for_interrupt_resolution_from_owner
         )
 
-        with claim._storage_provider.session() as storage:
-            with storage.read_snapshot():
-                history = storage.history.require_current(claim._history)
-            runtime_store, events, relations = storage.runtime, storage.events, storage.relations
-            transactions = storage.transactions
-            delegations = storage.sequential_delegations
-            runtime = RuntimeService(
-                runtime=runtime_store,
-                events=events,
-                transactions=transactions,
-            )
-            branes = BraneRegistryService(
-                branes=storage.branes,
-                relations=relations,
-                events=events,
-                transactions=transactions,
-            )
+        with closing(RunStorage(claim._storage_provider, claim._history)) as storage:
+            history = storage.history
             predicate = claim.bind_move_session_predicate(
                 storage=storage,
                 currentness=prepared.currentness,
@@ -240,18 +222,12 @@ class SequentialAgentRunCoordinator:
                 job=job,
                 run=run,
                 actor_id=metadata["agent_provider_plugin_id"],
-                runtime_store=runtime_store,
-                runtime=runtime,
-                transactions=transactions,
+                storage=storage,
                 session=predicate,
             )
             model_callback = _compose_sequential_model_callback(
                 prepared=prepared,
                 metadata=metadata,
-                transactions=transactions,
-                events=events,
-                relations=relations,
-                branes=branes,
                 lifecycle=lifecycle,
                 model_input_capture=self._model_input_capture,
                 activity_sink=activity_sink,
@@ -260,33 +236,22 @@ class SequentialAgentRunCoordinator:
             native_tools = _compose_sequential_native_tool_callbacks(
                 prepared=prepared,
                 metadata=metadata,
-                transactions=transactions,
-                events=events,
-                relations=relations,
-                branes=branes,
                 lifecycle=lifecycle,
+                storage=storage,
                 output_workspace=self._output_workspace,
             )
             memory_callback = _memory_callback(
                 prepared=prepared,
                 metadata=metadata,
                 lifecycle=lifecycle,
-                transactions=transactions,
-                events=events,
-                relations=relations,
-                branes=branes,
+                storage=storage,
             )
             computer = _compose_sequential_computer_callback(
                 storage=storage,
                 expected_history=history,
                 prepared=prepared,
                 metadata=metadata,
-                transactions=transactions,
-                delegations=delegations,
                 lifecycle=lifecycle,
-                events=events,
-                relations=relations,
-                branes=branes,
                 operator_interrupt_event=operator_interrupt_event,
                 operator_interrupt_resolution=operator_interrupt_resolution,
                 approval_presenter_factory=_http.presenter_factory(self._http_hooks),
@@ -312,8 +277,10 @@ class SequentialAgentRunCoordinator:
                 skill_resources=(
                     RunSkillResources(
                         home=prepared.app_home,
-                        storage_provider=claim._storage_provider,
-                        roots=prepared.plugin_source_roots,
+                        skills=installed_skills(
+                            prepared.app_home, prepared.plugin_source_roots,
+                            storage_provider=claim._storage_provider,
+                        ),
                         goal=prepared.original_input,
                         workspace=self._output_workspace,
                         record=skill_provenance_recorder(
@@ -330,26 +297,20 @@ class SequentialAgentRunCoordinator:
             observation = _observation(
                 prepared=prepared,
                 metadata=metadata,
-                transactions=transactions,
-                runtime_store=runtime_store,
-                events=events,
                 clock=_now,
                 storage=storage,
                 expected_history=history,
             )
             terminalizer = SequentialAgentRunTerminalizer(
-                runtime_store=runtime_store,
-                runtime=runtime,
-                events=events,
-                delegations=delegations,
-                transactions=transactions,
-                fence=SequentialAgentRunTerminalIntegrityFence(
-                    transactions=transactions,
-                    events=events,
-                    relations=relations,
-                    computer_operations=computer.operations,
-                    computer_approvals=computer.approvals,
+                storage=storage,
+                fence_for_phase=lambda phase: SequentialAgentRunTerminalIntegrityFence(
+                    transactions=phase.session.transactions,
+                    events=phase.session.events,
+                    relations=phase.session.relations,
+                    computer_operations=phase.session.sequential_computer_operations,
+                    computer_approvals=phase.session.sequential_computer_approvals,
                     currentness=prepared.currentness,
+                    storage_phase=phase,
                 ),
             )
 
@@ -382,6 +343,7 @@ class SequentialAgentRunCoordinator:
                     storage=storage,
                     prepared=prepared,
                     host=host,
+                    terminalizer=terminalizer,
                     observation=observation,
                     image_drafts=native_tools.image_drafts,
                     destination=result_destination,
@@ -401,7 +363,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
-                    delegations=delegations,
+                    storage=storage,
                     observation=observation,
                     reason_code="callback_invalid",
                     image_drafts=native_tools.image_drafts,
@@ -421,7 +383,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
-                    delegations=delegations,
+                    storage=storage,
                     observation=observation,
                     reason_code=callback_reason,
                     image_drafts=native_tools.image_drafts,
@@ -432,7 +394,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
-                    delegations=delegations,
+                    storage=storage,
                     observation=observation,
                     reason_code="worker_protocol_invalid",
                     image_drafts=native_tools.image_drafts,
@@ -443,7 +405,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
-                    delegations=delegations,
+                    storage=storage,
                     observation=observation,
                     reason_code="worker_failed",
                     image_drafts=native_tools.image_drafts,
@@ -454,7 +416,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
-                    delegations=delegations,
+                    storage=storage,
                     observation=observation,
                     reason_code="agent_result_invalid",
                     image_drafts=native_tools.image_drafts,
@@ -463,7 +425,7 @@ class SequentialAgentRunCoordinator:
             except AgentRunSequentialWorkerUnavailableError:
                 currentness_reason = _currentness_precedence(
                     prepared,
-                    delegations=delegations,
+                    storage=storage,
                 )
                 if currentness_reason == "outcome_unknown":
                     return _unknown(
@@ -485,7 +447,7 @@ class SequentialAgentRunCoordinator:
                         prepared=prepared,
                         host=host,
                         terminalizer=terminalizer,
-                        delegations=delegations,
+                        storage=storage,
                         observation=observation,
                         reason_code=currentness_reason or callback_reason,
                         image_drafts=native_tools.image_drafts,
@@ -501,7 +463,7 @@ class SequentialAgentRunCoordinator:
                         prepared=prepared,
                         host=host,
                         terminalizer=terminalizer,
-                        delegations=delegations,
+                        storage=storage,
                         observation=observation,
                         reason_code=currentness_reason,
                         image_drafts=native_tools.image_drafts,
@@ -517,7 +479,7 @@ class SequentialAgentRunCoordinator:
                         prepared=prepared,
                         host=host,
                         terminalizer=terminalizer,
-                        delegations=delegations,
+                        storage=storage,
                         observation=observation,
                         reason_code="worker_failed",
                         image_drafts=native_tools.image_drafts,
@@ -551,7 +513,7 @@ class SequentialAgentRunCoordinator:
                     prepared=prepared,
                     host=host,
                     terminalizer=terminalizer,
-                    delegations=delegations,
+                    storage=storage,
                     observation=observation,
                     reason_code=close_reason,
                     image_drafts=native_tools.image_drafts,
@@ -566,7 +528,7 @@ class SequentialAgentRunCoordinator:
                     destination=result_destination,
                 )
             latest_delegation = _latest_delegation(
-                delegations,
+                storage,
                 initialized=delegation,
             )
             if latest_delegation is None:
@@ -601,6 +563,7 @@ def _finish_requested_cancellation(
     storage,
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
+    terminalizer: SequentialAgentRunTerminalizer,
     observation: SequentialMemoryObservation,
     image_drafts: SequentialImageDraftCustody | None,
     destination: object,
@@ -646,6 +609,7 @@ def _finish_requested_cancellation(
             cancellation = _compose_sequential_agent_run_cancellation(
                 storage=storage,
                 currentness=prepared.currentness,
+                terminalizer=terminalizer,
             )
             finished = cancellation.finish_cancellation(continuation.custody)
         except Exception:
@@ -796,7 +760,7 @@ def _finish_known_failure(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     terminalizer: SequentialAgentRunTerminalizer,
-    delegations: SequentialRunDelegationStore,
+    storage: RunStorage,
     observation: SequentialMemoryObservation,
     reason_code: str,
     image_drafts: SequentialImageDraftCustody | None,
@@ -813,7 +777,7 @@ def _finish_known_failure(
         )
     claim = prepared.session
     latest_delegation = _latest_delegation(
-        delegations,
+        storage,
         initialized=claim.delegation,
     )
     if latest_delegation is None:
@@ -848,7 +812,7 @@ def _finish_failure_with_currentness_precedence(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     terminalizer: SequentialAgentRunTerminalizer,
-    delegations: SequentialRunDelegationStore,
+    storage: RunStorage,
     observation: SequentialMemoryObservation,
     reason_code: str,
     image_drafts: SequentialImageDraftCustody | None,
@@ -856,7 +820,7 @@ def _finish_failure_with_currentness_precedence(
 ) -> SequentialAgentRunExecutionResult:
     currentness_reason = _currentness_precedence(
         prepared,
-        delegations=delegations,
+        storage=storage,
     )
     if currentness_reason == "outcome_unknown":
         return _unknown(
@@ -870,7 +834,7 @@ def _finish_failure_with_currentness_precedence(
         prepared=prepared,
         host=host,
         terminalizer=terminalizer,
-        delegations=delegations,
+        storage=storage,
         observation=observation,
         reason_code=currentness_reason or reason_code,
         image_drafts=image_drafts,
@@ -881,22 +845,23 @@ def _finish_failure_with_currentness_precedence(
 def _currentness_precedence(
     prepared: _SequentialPreparedExecution,
     *,
-    delegations: SequentialRunDelegationStore,
+    storage: RunStorage,
 ) -> str | None:
     claim = prepared.session
-    latest_delegation = _latest_delegation(
-        delegations,
-        initialized=claim.delegation,
-    )
-    if latest_delegation is None:
-        return "outcome_unknown"
     try:
-        result = prepared.currentness.inspect_lifecycle_currentness(
-            phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
-            job=claim.job,
-            run=claim.run,
-            delegation=latest_delegation,
-        )
+        with storage.read("terminal.currentness") as phase:
+            latest_delegation = _latest_delegation(
+                storage, initialized=claim.delegation, phase=phase
+            )
+            if latest_delegation is None:
+                return "outcome_unknown"
+            result = prepared.currentness.inspect_lifecycle_currentness(
+                phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
+                job=claim.job,
+                run=claim.run,
+                delegation=latest_delegation,
+                storage_phase=phase,
+            )
     except Exception:
         return "outcome_unknown"
     if type(result) is not SequentialExecutionCurrentnessResult:
@@ -909,14 +874,19 @@ def _currentness_precedence(
 
 
 def _latest_delegation(
-    delegations: SequentialRunDelegationStore,
+    storage: RunStorage,
     *,
     initialized: SequentialRunDelegation,
+    phase=None,
 ) -> SequentialRunDelegation | None:
     """Strictly read the current mutable state while preserving immutable scope."""
 
     try:
-        latest = delegations.get(initialized.delegation_id)
+        if phase is None:
+            with storage.read("terminal.delegation") as current:
+                return _latest_delegation(storage, initialized=initialized, phase=current)
+        storage.require_phase(phase)
+        latest = phase.session.sequential_delegations.get(initialized.delegation_id)
     except Exception:
         return None
     if (

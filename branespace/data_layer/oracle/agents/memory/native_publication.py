@@ -9,7 +9,7 @@ from branespace.data_layer.oracle.agents.memory.native_layout import layout_name
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.native_vector_values import from_native
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
-from branespace.data_layer.relevance_vectors.records import space_from_row
+from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.memory.corpus import MemoryCorpusStorageError
 
 
@@ -33,21 +33,31 @@ def publish_layout(connection, transactions, *, key, pin, vectors):
     if prepared is None:
         return
     table = prepared.table
-    for memory_id, revision, raw in vectors:
-        bindings = {"key": key, "pin": pin, "memory": memory_id, "revision": revision}
-        predicate = (
-            "scope_key=:key AND generation_pin=:pin AND memory_id=:memory AND revision=:revision"
-        )
-        execute(
-            connection,
-            f'INSERT INTO "{table}" (scope_key,generation_pin,memory_id,revision,vector_data) '
-            "SELECT scope_key,generation_pin,memory_id,revision,vector_data FROM memory_corpus_vectors "
-            "WHERE " + predicate,
-            bindings,
-        )
-        copied = rows(connection, f'SELECT vector_data FROM "{table}" WHERE ' + predicate, bindings)
-        if len(copied) != 1 or from_native(copied[0]["vector_data"]) != raw:
-            raise MemoryCorpusStorageError("Native Memory vector copy differs.")
+    bindings = {"key": key, "pin": pin}
+    predicates = []
+    for index, (memory_id, revision, _) in enumerate(vectors):
+        bindings.update({f"memory{index}": memory_id, f"revision{index}": revision})
+        predicates.append(f"(memory_id=:memory{index} AND revision=:revision{index})")
+    predicate = "scope_key=:key AND generation_pin=:pin AND (" + " OR ".join(predicates) + ")"
+    execute(
+        connection,
+        f'INSERT INTO "{table}" (scope_key,generation_pin,memory_id,revision,vector_data) '
+        "SELECT scope_key,generation_pin,memory_id,revision,vector_data FROM memory_corpus_vectors "
+        "WHERE " + predicate,
+        bindings,
+    )
+    copied = rows(
+        connection,
+        f'SELECT memory_id,revision,vector_data FROM "{table}" WHERE ' + predicate,
+        bindings,
+    )
+    wanted = {(memory_id, revision): raw for memory_id, revision, raw in vectors}
+    if (
+        len(copied) != len(wanted)
+        or {(row["memory_id"], row["revision"]): from_native(row["vector_data"]) for row in copied}
+        != wanted
+    ):
+        raise MemoryCorpusStorageError("Native Memory vector copy differs.")
 
 
 def require_promotable_index(connection, transactions, *, key, pin):

@@ -59,6 +59,7 @@ class SequentialAgentSessionCurrentness(Protocol):
         role: SequentialMoveRole,
         callback_ordinal: int,
         move_id: str | None,
+        storage_phase=None,
     ) -> bool: ...
 
 

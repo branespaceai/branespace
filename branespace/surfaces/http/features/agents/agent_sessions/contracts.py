@@ -204,6 +204,14 @@ class AgentSessionArtifactContentProjection:
     content: bytes
 
 
+class AgentSessionCorpusRevisionWait(Protocol):
+    """Advisory committed-change wait, with no retained connection or authority."""
+
+    def changed(self) -> bool: ...
+
+    def close(self) -> None: ...
+
+
 class AgentSessionEndpoint(Protocol):
     def submission_turn_id(
         self,
@@ -215,6 +223,8 @@ class AgentSessionEndpoint(Protocol):
     ) -> str | None: ...
 
     def corpus_revision(self) -> AgentSessionCorpusRevisionProjection: ...
+
+    def open_corpus_revision_wait(self) -> AgentSessionCorpusRevisionWait: ...
 
     def create(
         self,

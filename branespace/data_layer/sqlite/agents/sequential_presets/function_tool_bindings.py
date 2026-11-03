@@ -67,13 +67,15 @@ def write_function_tool_bindings(
     )
 
 
-def read_function_tool_bindings(connection: sqlite3.Connection, row: sqlite3.Row):
-    rows = connection.execute(
-        """SELECT preset_revision, ordinal, binding_id, source_class, binding_digest, binding_json
-           FROM agent_run_function_tool_preset_bindings WHERE preset_id = ? ORDER BY ordinal
-           LIMIT 33""",
-        (row["preset_id"],),
-    ).fetchall()
+def read_function_tool_bindings(connection: sqlite3.Connection, row: sqlite3.Row, *, binding_rows=None):
+    rows = binding_rows
+    if rows is None:
+        rows = connection.execute(
+            """SELECT preset_revision, ordinal, binding_id, source_class, binding_digest, binding_json
+               FROM agent_run_function_tool_preset_bindings WHERE preset_id = ? ORDER BY ordinal
+               LIMIT 33""",
+            (row["preset_id"],),
+        ).fetchall()
     bindings = []
     for child in rows:
         binding = SavedToolBinding(

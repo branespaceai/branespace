@@ -37,7 +37,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.diagnost
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .lifecycle import read_function_tool_lifecycle_records
 
@@ -74,9 +73,10 @@ class FunctionToolNativeRoles:
             job=currentness._job,
             run=currentness._run,
             actor_id=currentness._binding.payload["agent_provider_plugin_id"],
-            runtime_store=model._store,
-            runtime=model._runtime,
-            transactions=model._transactions,
+            storage=model._storage,
+            runtime_store=None,
+            runtime=None,
+            transactions=None,
             session=currentness,
             read_acknowledged_prefix=self._read_prefix,
         )
@@ -121,7 +121,8 @@ class FunctionToolNativeRoles:
                     role=role,
                 ),
                 session=currentness,
-                ledger=model._ledger,
+                storage=model._storage,
+                ledger_for_phase=model._ledger,
                 lifecycle=self._lifecycle,
                 custody=SequentialNativeToolEffectCustody(
                     app_home=profile.home,
@@ -159,25 +160,12 @@ class FunctionToolNativeRoles:
         values = dict(
             prepared=inputs,
             metadata={"invocation_id": model._bound.identity.invocation_id},
-            transactions=model._transactions,
-            events=model._events,
+            storage=model._storage,
         )
-        self.memory_callback = _memory_callback(
-            **values,
-            lifecycle=self._lifecycle,
-            relations=model._relations,
-            branes=BraneRegistryService(
-                branes=(live._selected.storage.branes),
-                relations=model._relations,
-                events=model._events,
-                transactions=model._transactions,
-            ),
-        )
+        self.memory_callback = _memory_callback(**values, lifecycle=self._lifecycle)
         self.observation = _observation(
             **values,
-            runtime_store=model._store,
             clock=_now,
-            storage=live._selected.storage,
             expected_history=live._selected.history,
         )
 
@@ -220,17 +208,7 @@ class FunctionToolNativeRoles:
                 live._claim, live, live._worker, computer_plan, process_gates
             ),
             metadata={"invocation_id": model._bound.identity.invocation_id},
-            transactions=model._transactions,
-            delegations=(storage.sequential_delegations),
             lifecycle=self._lifecycle,
-            events=model._events,
-            relations=model._relations,
-            branes=BraneRegistryService(
-                branes=(storage.branes),
-                relations=model._relations,
-                events=model._events,
-                transactions=model._transactions,
-            ),
             storage=storage,
             expected_history=live._selected.history,
             approval_presenter_factory=presenter_factory,
@@ -274,11 +252,12 @@ class FunctionToolNativeRoles:
         finally:
             self._callbacks._busy = False
 
-    def _read_prefix(self):
+    def _read_prefix(self, *, storage_phase=None):
         return read_function_tool_lifecycle_records(
             model=self._callbacks._model,
             journal=self._callbacks._executor._journal,
             retained=tuple(self._lifecycle._records),
+            storage_phase=storage_phase,
         )
 
     def invoke(self, *, role, operation_ordinal, payload):

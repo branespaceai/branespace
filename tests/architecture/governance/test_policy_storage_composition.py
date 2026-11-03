@@ -79,6 +79,20 @@ class PendingContentStorageCompositionTests(unittest.TestCase):
                     "managed",
                     managed,
                     PendingInputStore,
+                    "inspect",
+                    {"session_id": None, "input_id": None, "scope": None},
+                ),
+                (
+                    "managed",
+                    managed,
+                    PendingInputStore,
+                    "list_active_inspections",
+                    {"session_id": None, "scope": None},
+                ),
+                (
+                    "managed",
+                    managed,
+                    PendingInputStore,
                     "create",
                     {"record": None, "capture": None, "command": None, "scope": None},
                 ),
@@ -206,6 +220,7 @@ class ProjectionJournalStorageCompositionTests(unittest.TestCase):
 
 class ProjectionGenerationStorageCompositionTests(unittest.TestCase):
     def test_native_publication_adapters_share_a_finite_port(self):
+        from annotationlib import Format
         from importlib import import_module
 
         from branespace.kernel.ports.relevance.projection_generations import (
@@ -213,8 +228,18 @@ class ProjectionGenerationStorageCompositionTests(unittest.TestCase):
         )
 
         calls = {
+            "complete_batch": {
+                "job_id": None, "operation": None, "message_sources": (),
+                "record_sources": (), "tombstones": (), "scope": None,
+            },
+            "inherit_base": {
+                "job_id": None, "base": None, "operation": None,
+                "vector_space": None, "scope": None,
+            },
             "save": {"record": None, "previous": None, "scope": None},
             "get": {"job_id": None},
+            "retire": {"record": None, "scope": None},
+            "get_retirement": {"job_id": None},
         }
         self.assertEqual(
             {
@@ -246,10 +271,15 @@ class ProjectionGenerationStorageCompositionTests(unittest.TestCase):
             )
             for operation, arguments in calls.items():
                 with self.subTest(engine=engine, operation=operation):
-                    signature(getattr(RelevanceProjectionGenerationStore, operation)).bind(
+                    signature(
+                        getattr(RelevanceProjectionGenerationStore, operation),
+                        annotation_format=Format.STRING,
+                    ).bind(
                         None, **arguments
                     )
-                    signature(getattr(implementation, operation)).bind(None, **arguments)
+                    signature(
+                        getattr(implementation, operation), annotation_format=Format.STRING
+                    ).bind(None, **arguments)
 
 
 class StartupStorageFactoryTests(unittest.TestCase):
@@ -478,6 +508,74 @@ class ProviderFailureStorageCompositionTests(unittest.TestCase):
 
 
 class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
+    def test_logical_vector_inheritance_amendment_keeps_scope_custody_and_direct_v1(self):
+        relevance = " ".join(self.records["161"].split())
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        for number, reciprocal in (("161", "175"), ("175", "161")):
+            self.assertEqual(adr_status(self.records[number]), "Accepted")
+            status = " ".join(markdown_section(self.records[number], "Status").split())
+            self.assertIn("Owner-approved 2026-10-31", status)
+            self.assertIn("coordinated with ADR-" + reciprocal, status)
+            self.assertNotIn("Normative companion:", status)
+        for clause in (
+            "inherits exact immutable logical membership",
+            "does not require reading or copying the base payload corpus",
+            "unreleased v1 `inherit_base` operation replaces the physical-copy seed contract directly",
+            "no v2 protocol negotiation or legacy compatibility layer",
+            "at most two serving slots",
+            "custody before its coherent snapshot",
+            "retains custody through native cleanup",
+            "A timeout is not proof that native work stopped",
+            "without blocking canonical source mutation",
+            "does not restrict their historical-query features",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, relevance)
+        for clause in (
+            "every supported adapter implements the same logical persistence contract",
+            "Ordinary publication applies bounded DML only to the private successor representation",
+            "retirement retain separate operator authority",
+            "Native VECTOR/ANN engines own their internal algorithms",
+            "optional internal diagnostics are not an application-admission prerequisite",
+            "admits no native recipe, resource envelope or deployment",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, self.storage)
+        self.assertIn("2026-10-31 vector-reuse amendment", register)
+        self.assertIn("no new ADR number, retired identity or normative companion", register)
+
+    def test_nonready_record_preparation_reads_are_maintenance_only(self):
+        for clause in (
+            "Under explicit maintenance custody, full canonical operator admission",
+            "typed record-preparation input facts while the ordinary profile is nonready",
+            "One coherent snapshot binds exact selected revision/history",
+            "one plugin's lifecycle and pending activity",
+            "No ordinary fallback, effects or generic callbacks are admitted",
+            "the result is not DDL authority",
+            "preparation rechecks its exact inputs under maintenance custody",
+        ):
+            self.assertIn(clause, self.storage)
+
+    def test_selected_runtime_lifecycle_uses_explicit_exact_api_admission(self):
+        from branespace.plugin_api.infrastructure.core_storage_v1 import (
+            CORE_STORAGE_CONTRACT,
+            CoreStorageServices,
+        )
+        from branespace.plugin_api.infrastructure.managed_storage_v1 import (
+            ManagedCoreStorageServices,
+        )
+
+        storage = self.storage
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("Owner-approved 2026-10-30", storage)
+        self.assertIn("mandatory host-owned closure", storage)
+        self.assertIn("stale packaged adapters fail before import", storage)
+        self.assertIn("Contract IDs participate in immutable initial-binding identity", storage)
+        self.assertIn("2026-10-30 lifecycle amendment", register)
+        self.assertEqual(CORE_STORAGE_CONTRACT, "branespace.core-storage.v1")
+        for contract in (CoreStorageServices, ManagedCoreStorageServices):
+            self.assertIs(signature(contract).parameters["close"].default, Parameter.empty)
+
     def setUp(self):
         self.records = {number: text for number, _, text in adr_records()}
         self.storage = " ".join(self.records["175"].split())

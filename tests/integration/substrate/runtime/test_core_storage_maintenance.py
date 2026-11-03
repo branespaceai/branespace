@@ -24,7 +24,7 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_maintenance,
     personal_storage_runtime,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
@@ -368,10 +368,13 @@ def copy_storage_package(source: Path, engine="sqlite") -> Path:
     components = (
         engine,
         "authorization_journal",
-        "turn_custody",
+        "agent_custody",
         "domain_record_fields",
-        "relevance_vectors",
+        "relevance",
         "memory_corpus",
+        "transactions",
+        "native_files",
+        "tool_results",
     )
     if engine != "sqlite":
         components += ("transport",)
@@ -385,8 +388,7 @@ def copy_storage_package(source: Path, engine="sqlite") -> Path:
         (folder / "__init__.py").touch(exist_ok=True)
     for path in package.rglob("*.py"):
         content = path.read_text()
-        for name in components:
-            content = content.replace(f"branespace.data_layer.{name}", f"packaged_storage.{name}")
+        content = content.replace("branespace.data_layer.", "packaged_storage.")
         path.write_text(content)
     return package
 
@@ -540,18 +542,43 @@ class NativeStoragePackageFixture:
 
 
 class NativeStoragePackageTests(NativeStoragePackageFixture, unittest.TestCase):
+    def test_admitted_packaged_provider_composes_batched_conversation_titles(self):
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from tests.support.agents.runs.session_service import verify_native_session_title_page
+
+        before = self.initialize()
+        self.assertEqual(before.provider_id, "fixture.storage.sqlite")
+        with personal_storage_runtime(self.home), select_core_storage(self.home) as selected:
+            provider = selected.conversation_storage()
+            with provider.session(readonly=True) as session:
+                self.assertNotEqual(
+                    type(session.conversations).__module__.split(".")[:2],
+                    ["branespace", "data_layer"],
+                )
+            verify_native_session_title_page(self, provider, self.home)
+            # The service borrows its selected owner; service close cannot close
+            # the packaged runtime or silently create the bundled SQLite home.
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertGreater(session.events.head_sequence(), 0)
+            self.assertFalse(database_path(self.home).exists())
+        with self.assertRaises(ConversationStorageError), provider.session(readonly=True):
+            self.fail("A retained provider reopened after its selected owner closed.")
+
     def test_actual_cli_initializes_reopens_and_maintains_an_external_adapter(self):
         from branespace.app.runtime.storage.selection import select_core_storage
 
         before = self.initialize()
         self.cli("init")
         self.assertEqual(read_bindings(self.home)[1], before)
-        with personal_storage_runtime(self.home):
-            original = select_core_storage(self.home)
-            with original.conversation_storage().session() as session, session.transaction():
-                fact = session.events.append(
-                    event_type="test.external.storage", actor_id=None, source="fixture", payload={}
-                )
+        with (
+            personal_storage_runtime(self.home),
+            select_core_storage(self.home) as original,
+            original.conversation_storage().session() as session,
+            session.transaction(),
+        ):
+            fact = session.events.append(
+                event_type="test.external.storage", actor_id=None, source="fixture", payload={}
+            )
         migration = self.package / "sqlite/migrations/substrate/9999_admission_probe.sql"
         migration.write_text("CREATE TABLE admission_probe (value TEXT NOT NULL);\n")
         artifact = self.inspect()
@@ -572,13 +599,13 @@ class NativeStoragePackageTests(NativeStoragePackageFixture, unittest.TestCase):
         self.assertEqual(after.identity, before.identity)
         self.assertEqual(after.selection_revision, 2)
         self.cli("init")
-        with personal_storage_runtime(self.home):
-            selected = select_core_storage(self.home)
-            with (
-                selected.conversation_storage().session(readonly=True) as session,
-                session.read_snapshot(),
-            ):
-                self.assertEqual(session.events.get_event(fact.id), fact)
+        with (
+            personal_storage_runtime(self.home),
+            select_core_storage(self.home) as selected,
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertEqual(session.events.get_event(fact.id), fact)
         self.cli("init", "--storage-provider", "fixture.different", expected=1)
         self.assertEqual(read_bindings(self.home)[1], after)
 
@@ -775,11 +802,12 @@ class NativePostgreSQLPackageTests(tls.PostgreSQLTLSFixture, unittest.TestCase):
 import json,sys
 from pathlib import Path
 from branespace.app.runtime.storage.selection import select_core_storage
-home=Path(sys.argv[1]); selected=select_core_storage(home)
-with selected.conversation_storage().session() as storage, storage.transaction():
-    principal=storage.local_identity.read().principal_id
-    fact=storage.events.append(event_type='test.packaged.postgresql', actor_id=None,
-                               source='fixture', payload={})
+home=Path(sys.argv[1])
+with select_core_storage(home) as selected:
+    with selected.conversation_storage().session() as storage, storage.transaction():
+        principal=storage.local_identity.read().principal_id
+        fact=storage.events.append(event_type='test.packaged.postgresql', actor_id=None,
+                                   source='fixture', payload={})
 (home/'proof.json').write_text(json.dumps({'principal':principal, 'event':fact.id}))
 """)
         operator = self.env.pop("BRANESPACE_BOOT_OPERATOR")
@@ -792,8 +820,9 @@ from unittest.mock import patch
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.application.main import create_server_app
 home=Path(sys.argv[1]); proof=json.loads((home/'proof.json').read_text())
-with select_core_storage(home).conversation_storage().session(readonly=True) as storage, storage.read_snapshot():
-    assert storage.events.get_event(proof['event']).event_type=='test.packaged.postgresql'
+with select_core_storage(home) as selected:
+    with selected.conversation_storage().session(readonly=True) as storage, storage.read_snapshot():
+        assert storage.events.get_event(proof['event']).event_type=='test.packaged.postgresql'
 with patch('branespace.app.server.application.main._generate_http_command_authority_secret',
            return_value='disposable-package-proof'), TestClient(create_server_app(app_home=home)) as client:
     response=client.get('/api/v1/identity/local', headers={'Authorization':'Bearer disposable-package-proof'})

@@ -114,7 +114,15 @@ def _require_plain_forward_script(source: str) -> None:
             raise ConversationStorageError("PostgreSQL migrations cannot control transactions.")
 
 
-_MIGRATION_GROUPS = ("baseline", "context")
+_MIGRATION_GROUPS = (
+    "baseline",
+    "context",
+    "oauth",
+    "substrate",
+    "lifecycle",
+    "agents",
+    "relevance",
+)
 
 
 def _migration_resources(directory):
@@ -195,7 +203,12 @@ def require_migration_history(
 def run_forward_migrations(connection, *, migrations=None) -> int:
     from psycopg.pq import TransactionStatus
 
+    migrations = load_migrations() if migrations is None else tuple(migrations)
     pending = require_migration_history(connection, complete=False, migrations=migrations)
+    if pending:
+        from branespace.data_layer.transactions.schema_maintenance import invalidate
+
+        invalidate(connection, "postgresql")
     for item in pending:
         with connection.transaction():
             connection.execute(item.source)
@@ -206,6 +219,30 @@ def run_forward_migrations(connection, *, migrations=None) -> int:
                 (item.version, item.name, item.checksum),
             )
     require_migration_history(connection, complete=True, migrations=migrations)
+    if any(item.name.endswith("plugin_activation_current") for item in migrations):
+        from branespace.data_layer.postgresql.extensions.plugins import (
+            complete_activation_projection,
+        )
+
+        complete_activation_projection(connection)
+    if any(item.name.endswith("oauth_ceremony_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+            complete_projection,
+        )
+
+        complete_projection(connection, dialect="postgresql")
+    if any(item.name.endswith("oauth_resource_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.resource.current_projection import (
+            complete_projection as complete_resource_projection,
+        )
+
+        complete_resource_projection(connection, dialect="postgresql")
+    if any(item.name.endswith("routing_profile_current") for item in migrations):
+        from branespace.data_layer.agent_custody.routing_profiles.maintenance import (
+            complete_projection as complete_routing_projection,
+        )
+
+        complete_routing_projection(connection, dialect="postgresql")
     return len(pending)
 
 

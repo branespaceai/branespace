@@ -16,6 +16,12 @@ from branespace.kernel.domain.relevance.query_operations import (
 from branespace.kernel.domain.relevance.query_v1 import RelevanceQueryAuthorityScope
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.relevance.query_commands import (
+    QueryAuthorityBinding,
+    QueryCommandIdentityUnavailable,
+    QueryNonceConsumption,
+    QueryOperationCreation,
+)
 from branespace.kernel.ports.relevance.relevance_queries import (
     RelevanceQueryOperationConflict,
     RelevanceQueryRouteBusy,
@@ -33,7 +39,7 @@ from .coordinator import (
     RelevanceCoordinationResult,
     RelevanceLanePreparationState,
 )
-from .preparation_values import _canonical_digest, _timestamp
+from .preparation_values import _canonical_digest, _timestamp, _wall_clock_unix_ms
 from .settlement_recovery import QuerySettlementRecoveryUnavailable
 
 RELEVANCE_QUERY_ROUTE_KEY_DIGEST_PROTOCOL = "branespace.relevance_query.route_key_digest.v1"
@@ -89,13 +95,21 @@ class _ProductionRelevanceQueryAdmissionMixin:
         try:
             with self._settlement_recovery.reserve(operation_id):
                 try:
-                    with query_storage(self) as storage, storage.transaction():
-                        if (
-                            storage.session is not None
-                            and kind is RelevanceQueryOperationKind.QUERY
-                        ):
-                            storage.source.require_owned_conversation(focus_session_id)
-                        operation = storage.queries.create(**coordinates, now=now)
+                    if _fixed_query_command_eligible(self):
+                        candidate = RelevanceQueryOperationRecord(**coordinates,
+                            authority_scope_digest=None, state=RelevanceQueryOperationState.PREPARED,
+                            failure_code=None, created_at=now, updated_at=now,
+                            nonce_consumed_at=None, terminal_at=None)
+                        operation = _execute_fixed_query_command(self, QueryOperationCreation(
+                            self._storage_history, self._storage_principal, candidate, now))
+                    else:
+                        with query_storage(self) as storage, storage.transaction():
+                            if (
+                                storage.session is not None
+                                and kind is RelevanceQueryOperationKind.QUERY
+                            ):
+                                storage.source.require_owned_conversation(focus_session_id)
+                            operation = storage.queries.create(**coordinates, now=now)
                 except TransactionOutcomeUnknownError as error:
                     creation_error = error
                     if operation is None:
@@ -133,6 +147,10 @@ class _ProductionRelevanceQueryAdmissionMixin:
         *,
         authority_scope: RelevanceQueryAuthorityScope,
     ) -> RelevanceQueryOperationRecord:
+        if _fixed_query_command_eligible(self):
+            return _execute_fixed_query_command(self, QueryAuthorityBinding(
+                self._storage_history, self._storage_principal, operation,
+                authority_scope.digest, _timestamp(self._clock())))
         with query_storage(self) as storage, storage.transaction():
             storage.retained_operation(operation)
             return storage.queries.bind_authority_scope(
@@ -152,6 +170,11 @@ class _ProductionRelevanceQueryAdmissionMixin:
         if nonce != operation.operation_nonce:
             return False
         try:
+            if _fixed_query_command_eligible(self):
+                _execute_fixed_query_command(self, QueryNonceConsumption(
+                    self._storage_history, self._storage_principal, operation,
+                    authority_scope.digest, _timestamp(self._clock())))
+                return True
             with query_storage(self) as storage, storage.transaction():
                 storage.retained_operation(operation)
                 storage.queries.consume_nonce(
@@ -364,3 +387,15 @@ def relevance_lane_is_proved_busy(
         == expected
         for route in result.federation.failed_routes
     )
+
+
+def _execute_fixed_query_command(owner, command):
+    try:
+        return owner._storage_provider.execute_relevance_query_command(command)
+    except QueryCommandIdentityUnavailable as error:
+        raise ReceiptIdentityUnavailable("Query receipt identity is unavailable.") from error
+
+def _fixed_query_command_eligible(owner):
+    from .preparation import ProductionRelevanceQueryService
+
+    return type(owner) is ProductionRelevanceQueryService and owner._clock is _wall_clock_unix_ms

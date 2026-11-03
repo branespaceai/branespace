@@ -5,7 +5,6 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
     _PreparedMemoryParticipantSnapshot,
 )
@@ -396,23 +395,19 @@ def _record_memory_operation_outcome(
         return None
 
     def require_intent(events: ConversationEventStore) -> Event:
-        try:
-            readback = events.get_event(claimed._intent_event.id)
-        except Exception as exc:
-            raise _MemoryOperationFactInvariantError from exc
-        _require_exact_event(
-            readback,
-            expected=claimed._intent_event,
-            event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-            actor_id=actor_id,
-            payload=claimed._intent_event.payload,
-        )
         matching_intents, matching_outcomes = _facts_for_operation_id(
             events,
             operation_id=claimed._operation_id,
         )
         if matching_intents != (claimed._intent_event,) or matching_outcomes:
             raise _MemoryOperationFactInvariantError
+        _require_exact_event(
+            matching_intents[0],
+            expected=claimed._intent_event,
+            event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+            actor_id=actor_id,
+            payload=claimed._intent_event.payload,
+        )
         _require_matching_identity(
             intent_payload=claimed._intent_event.payload,
             outcome_payload=payload,
@@ -476,21 +471,17 @@ def _record_memory_observe_persistence_denied_outcome(
 
 
 def _capture_event_storage(app_home, runtime_snapshot):
+    from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+
     publication = None if runtime_snapshot is None else runtime_snapshot._publication_metadata
-    if publication is not None and (publication.home != app_home or publication.history is None):
+    if (publication is None or publication.home != app_home
+            or publication.storage_provider is None
+            or type(publication.history) is not CoreHistoryAdmission):
         raise _unavailable()
-    provider = (
-        select_core_storage(app_home).conversation_storage()
-        if publication is None
-        else publication.storage_provider
-    )
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        if publication is not None:
-            # Runtime/authority checks belong to the exact operation lane.
-            # A different plugin's lifecycle must not prevent its audit write.
-            session.require_coherent_read()
-            session.history.require_current(publication.history)
-        return provider, session.history.current()
+    # These values are expectations, not a fresh authority result. Both callers
+    # immediately enter the admitted audit writer, which proves this exact pin
+    # before any append and retains independent committed acknowledgement.
+    return publication.storage_provider, publication.history
 
 
 def _append_and_confirm(
@@ -507,13 +498,14 @@ def _append_and_confirm(
     try:
         if storage_provider is None or expected_history is None:
             raise _unavailable()
-        with storage_provider.session() as transactions:
-            events = transactions.events
-            with transactions.transaction() as scope:
-                transactions.require_participants(scope)
-                transactions.history.require_current(expected_history, scope=scope)
+        with storage_provider.phase_session(expected_history=expected_history) as owner:
+            with owner.admitted_transaction() as (session, scope, history):
+                if history != expected_history:
+                    raise _MemoryOperationFactInvariantError
+                events = session.events
                 preceding = before_append(events)
-                written = events.append(
+                written = events.append_in_current_transaction(
+                    scope=scope,
                     event_type=event_type,
                     actor_id=actor_id,
                     source=MEMORY_OPERATION_EVENT_SOURCE,
@@ -528,21 +520,35 @@ def _append_and_confirm(
                 )
                 if type(preceding) is Event and written.sequence <= preceding.sequence:
                     raise _MemoryOperationFactInvariantError
+            # A failed physical release after acknowledged commit cannot turn
+            # the durable intent/outcome into an aborted or retryable command.
             commit_confirmed = True
-            try:
-                with transactions.read_snapshot():
-                    transactions.history.require_current(expected_history)
-                    readback = events.get_event(written.id)
-            except Exception as exc:
-                raise _outcome_unknown() from exc
-            _require_exact_event(
-                readback,
-                expected=written,
-                event_type=event_type,
-                actor_id=actor_id,
-                payload=payload,
-            )
-            return readback
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise _outcome_unknown()
+        try:
+            with (
+                storage_provider.phase_session(
+                    readonly=True, expected_history=expected_history,
+                ) as owner,
+                owner.admitted_read() as (session, history),
+            ):
+                if history != expected_history:
+                    raise _MemoryOperationFactInvariantError
+                readback = session.events.get_event(written.id)
+            cleanup = getattr(session, "_fact_cleanup_receipt", None)
+            if cleanup is not None and cleanup.confirmed is not True:
+                raise _outcome_unknown()
+        except Exception as exc:
+            raise _outcome_unknown() from exc
+        _require_exact_event(
+            readback,
+            expected=written,
+            event_type=event_type,
+            actor_id=actor_id,
+            payload=payload,
+        )
+        return readback
     except TransactionOutcomeUnknownError:
         raise _outcome_unknown() from None
     except Exception:

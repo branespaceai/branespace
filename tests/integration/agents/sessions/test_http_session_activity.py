@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,7 +96,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             async def exercise() -> tuple[str, str, dict[str, object]]:
                 await worker.start()
                 try:
-                    with TestClient(app) as first_client:
+                    with closing(TestClient(app)) as first_client:
                         created = first_client.post(
                             PATH,
                             headers={
@@ -141,7 +142,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                             f"Core did not finish after the first client disconnected: {current!r}"
                         )
 
-                    with TestClient(app) as reopened_client:
+                    with closing(TestClient(app)) as reopened_client:
                         reopened = reopened_client.get(
                             f"{PATH}/{session_id}",
                             headers=AUTHORIZATION,
@@ -151,7 +152,9 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                     command.release.set()
                     await worker.stop()
 
-            session_id, turn_id, reopened = asyncio.run(exercise())
+            # Browser lifetimes do not stop the server's admission owner.
+            with TestClient(app):
+                session_id, turn_id, reopened = asyncio.run(exercise())
 
         self.assertEqual(reopened["session"]["session_id"], session_id)
         self.assertEqual(reopened["session"]["active_turn_id"], None)
@@ -660,7 +663,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {"revision": 0, "changed": False, "feedback_only": False})
         self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(calls, 1)
+        self.assertEqual(calls, 2)  # Fresh authority/watermark before the drained response.
 
     def test_corpus_revision_http_task_cancellation_propagates(self) -> None:
         async def exercise() -> None:

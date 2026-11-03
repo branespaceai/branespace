@@ -1,4 +1,4 @@
-"""Operator-only physical retirement preserves canonical uncertainty and source data."""
+"""Atomic binding retirement preserves shared native objects and original uncertainty."""
 
 import importlib
 import unittest
@@ -15,6 +15,7 @@ from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_S
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 from branespace.kernel.ports.relevance.projection_generations import ProjectionRetirementRecord
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.native_vectors.postgresql_fixture import (
     NativePostgreSQLVectorFixture,
@@ -29,8 +30,19 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 
 class NativeCleanupContract:
-    def retired_native(self, *, canonical=True, unresolved_index=False):
-        request, vectors = self.populated(count=16)
+    def retired_native(self, *, canonical=True, unresolved_index=False, populated=None):
+        if populated is None:
+            first, vectors = self.populated(count=16)
+            self.promote_native_fixture(first)
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                base = session.relevance_projections.get(first.job_id)
+            request = self.successor(base, first.vector_space)
+            self.provisioner.prepare_message_layout(request)
+            self.seed(request, base)
+            self.publish(request, vectors[:1])
+            self.complete_apply(request)
+        else:
+            request, vectors = populated
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             coordination_type = type(session.relevance_projections)
         advance = coordination_type.advance_checkpoint
@@ -88,18 +100,89 @@ class NativeCleanupContract:
             )
         return request, retirement, frozen, event, vectors
 
-    def test_closed_operator_port_removes_only_retired_native_objects(self):
+    def binding_inventory(self, request):
+        module = importlib.import_module(self.engine_module + ".models.native_vector_provisioning")
+        with module.open_connection(self.owner) as connection:
+            selected = module.binding(connection, request.job_id)
+            name = module.layout_name(selected["origin_job_id"])
+            statement = f'SELECT message_id,artifact_digest FROM "{name}" ORDER BY message_id'
+            if self.engine_module.endswith("postgresql"):
+                records = connection.execute(statement).fetchall()
+            else:
+                records = module.read_rows(connection, statement)
+            return selected, tuple((r["message_id"], r["artifact_digest"]) for r in records)
+
+    @contextmanager
+    def retirement_fault(self, *, after=False, refuse=False):
+        """Fail inside the writer, or lose an actually committed native reply."""
+        module = importlib.import_module(self.engine_module + ".models.native_vector_provisioning")
+        events = getattr(module, "PostgreSQLEventStore", None) or module.OracleEventStore
+        append = events.append
+        calls = []
+
+        def append_event(store, **values):
+            if values["event_type"] == "kernel.storage.native_vector_binding.retired.v1":
+                calls.append("binding_retired")
+                if refuse:
+                    raise AssertionError("Cleanup must not repeat its binding mutation")
+                raise RuntimeError("Synthetic binding retirement failure")
+            return append(store, **values)
+
+        custody = self.provisioner._retirement_custody
+
+        @contextmanager
+        def lost_commit_custody(request):
+            with custody(request) as owner:
+                if owner is None:
+                    yield None
+                    return
+                connection, _, _ = owner
+                method = "execute" if self.engine_module.endswith("postgresql") else "commit"
+                native = getattr(type(connection), method)
+
+                def dispatch(selected, *args, **kwargs):
+                    result = native(selected, *args, **kwargs)
+                    committed = method == "commit" or (args and args[0] == "COMMIT")
+                    if selected is connection and committed:
+                        calls.append("native_commit")
+                        raise RuntimeError("Synthetic lost binding commit acknowledgement")
+                    return result
+
+                # Keep exact native/UOW identity unchanged. Preliminary custody
+                # lookup has completed; only this connection's COMMIT loses its reply.
+                with patch.object(type(connection), method, dispatch):
+                    yield owner
+
+        if after:
+            with patch.object(self.provisioner, "_retirement_custody", lost_commit_custody):
+                yield calls
+        else:
+            with patch.object(events, "append", append_event):
+                yield calls
+
+    def test_closed_operator_port_retires_binding_and_preserves_shared_objects(self):
         request, retirement, frozen, abandonment, vectors = self.retired_native()
         previous = self.steps(request)
+        manifest = self.native_manifest()
+        selected, rows = self.binding_inventory(request)
+        original_rows = rows
+        self.assertEqual(len(rows), len(vectors))
         self.assertEqual(len(previous), 3)
-        receipt = self.provisioner.retire_message_layout(retirement)
+        receipt = self.provisioner.retire_message_binding(retirement)
         self.assertEqual(receipt.job_id, request.job_id)
         self.assertEqual(receipt.request_digest, retirement.request_digest)
-        self.assertEqual(self.provisioner.retire_message_layout(retirement), receipt)
-        retained = self.steps(request)
+        with self.retirement_fault(refuse=True) as calls:
+            self.assertEqual(self.provisioner.retire_message_binding(retirement), receipt)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.steps(request), previous)
+        self.assertEqual(self.native_manifest(), manifest)
+        current, rows = self.binding_inventory(request)
+        self.assertEqual(current["current_revision"], selected["current_revision"])
+        self.assertFalse(current["ready"])
         self.assertEqual(
-            tuple(item for item in retained if item["step"] != "retire"), tuple(previous)
+            rows, tuple(row for row in original_rows if row[0] != vectors[0].message_id)
         )
+        self.assertFalse(self.provisioner.inspect_message_retirement(retirement).binding_present)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.relevance_projections.get(request.job_id), frozen)
             self.assertEqual(session.relevance_projections.read_abandonment(frozen), abandonment)
@@ -111,63 +194,58 @@ class NativeCleanupContract:
                     max_bytes=4096,
                 )
             )
-        self.assertFalse(self.native_manifest()[0]["present"])
 
-    @contextmanager
-    def drop_fault(self, *, after=False, refuse=False):
-        module = importlib.import_module(self.engine_module + ".models.native_vector_provisioning")
-        name = "execute_ddl" if self.engine_module.endswith("postgresql") else "execute"
-        execute = getattr(module, name)
-        calls = []
-
-        def dispatch(connection, statement, *args, **kwargs):
-            text = statement.as_string(connection) if hasattr(statement, "as_string") else statement
-            if text.startswith("DROP TABLE "):
-                calls.append(text)
-                if refuse:
-                    raise AssertionError("Cleanup must not replay DROP")
-                if after:
-                    execute(connection, statement, *args, **kwargs)
-                raise RuntimeError("Synthetic lost DROP acknowledgement")
-            return execute(connection, statement, *args, **kwargs)
-
-        with patch.object(module, name, dispatch):
-            yield calls
-
-    def test_lost_drop_reply_reconciles_without_repeating_ddl(self):
-        request, retirement, *_ = self.retired_native()
+    def test_lost_commit_reply_reconciles_without_repeating_binding_mutation(self):
+        request, retirement, frozen, _, vectors = self.retired_native()
+        original_rows = self.binding_inventory(request)[1]
+        previous = self.steps(request)
+        manifest = self.native_manifest()
         with (
-            self.drop_fault(after=True) as calls,
-            self.assertRaisesRegex(RuntimeError, "Synthetic lost DROP"),
+            self.retirement_fault(after=True) as calls,
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
         ):
-            self.provisioner.retire_message_layout(retirement)
-        self.assertEqual(len(calls), 1)
-        self.assertIsNone(
-            next(item for item in self.steps(request) if item["step"] == "retire")[
-                "completion_event_id"
-            ]
+            self.provisioner.retire_message_binding(retirement)
+        self.assertEqual(calls, ["native_commit"])
+        state = self.provisioner.inspect_message_retirement(retirement)
+        self.assertFalse(state.binding_present)
+        self.assertTrue(state.completion_event_id)
+        self.assertEqual(
+            self.binding_inventory(request)[1],
+            tuple(row for row in original_rows if row[0] != vectors[0].message_id),
         )
-        self.assertFalse(self.native_manifest()[0]["present"])
-        with self.drop_fault(refuse=True) as calls:
-            receipt = self.provisioner.retire_message_layout(retirement)
+        with self.retirement_fault(refuse=True) as calls:
+            receipt = self.provisioner.retire_message_binding(retirement, reconcile_only=True)
         self.assertEqual(calls, [])
-        self.assertTrue(receipt.completion_event_id)
+        self.assertEqual(receipt.completion_event_id, state.completion_event_id)
+        self.assertEqual(self.steps(request), previous)
+        self.assertEqual(self.native_manifest(), manifest)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(request.job_id), frozen)
 
-    def test_unexecuted_drop_intent_is_not_replayed(self):
+    def test_failed_binding_writer_rolls_back_rows_state_and_receipt(self):
         request, retirement, *_ = self.retired_native()
-        with self.drop_fault(), self.assertRaisesRegex(RuntimeError, "Synthetic lost DROP"):
-            self.provisioner.retire_message_layout(retirement)
+        previous = self.binding_inventory(request)
+        self.assertGreater(len(previous[1]), 0)
+        steps = self.steps(request)
         with (
-            self.drop_fault(refuse=True),
-            self.assertRaisesRegex(NativeVectorLayoutUnavailable, "unresolved"),
+            self.retirement_fault() as calls,
+            self.assertRaisesRegex(RuntimeError, "Synthetic binding retirement failure"),
         ):
-            self.provisioner.retire_message_layout(retirement)
-        self.assertTrue(self.native_manifest()[0]["present"])
-        self.assertIsNone(
-            next(item for item in self.steps(request) if item["step"] == "retire")[
-                "completion_event_id"
-            ]
-        )
+            self.provisioner.retire_message_binding(retirement)
+        self.assertEqual(calls, ["binding_retired"])
+        self.assertEqual(self.binding_inventory(request), previous)
+        state = self.provisioner.inspect_message_retirement(retirement)
+        self.assertTrue(state.binding_present)
+        self.assertIsNone(state.completion_event_id)
+        with (
+            self.retirement_fault(refuse=True) as calls,
+            self.assertRaises(NativeVectorLayoutUnavailable),
+        ):
+            self.provisioner.retire_message_binding(retirement, reconcile_only=True)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.steps(request), steps)
+        # Explicitly requested cleanup may start again after proved rollback.
+        self.assertIsNotNone(self.provisioner.retire_message_binding(retirement))
 
     def test_active_and_promoted_generations_cannot_be_cleaned(self):
         request, _vectors = self.populated(count=16)
@@ -177,23 +255,28 @@ class NativeCleanupContract:
                 if promoted:
                     self.promote_native_fixture(request)
                 previous = self.steps(request)
-                with self.drop_fault(refuse=True), self.assertRaises(NativeVectorLayoutUnavailable):
-                    self.provisioner.retire_message_layout(retirement)
+                inventory = self.binding_inventory(request)
+                with (
+                    self.retirement_fault(refuse=True),
+                    self.assertRaises(NativeVectorLayoutUnavailable),
+                ):
+                    self.provisioner.retire_message_binding(retirement)
                 self.assertEqual(self.steps(request), previous)
-                self.assertTrue(self.native_manifest()[0]["present"])
+                self.assertEqual(self.binding_inventory(request), inventory)
 
-    def test_logical_provider_receipt_alone_cannot_authorize_ddl(self):
+    def test_logical_provider_receipt_alone_cannot_authorize_binding_cleanup(self):
         request, retirement, *_ = self.retired_native(canonical=False)
         previous = self.steps(request)
-        with self.drop_fault(refuse=True), self.assertRaises(NativeVectorLayoutUnavailable):
-            self.provisioner.retire_message_layout(retirement)
+        with self.retirement_fault(refuse=True), self.assertRaises(NativeVectorLayoutUnavailable):
+            self.provisioner.retire_message_binding(retirement)
         self.assertEqual(self.steps(request), previous)
 
-    def test_foreign_request_or_history_cannot_retire_native_objects(self):
+    def test_foreign_request_or_history_cannot_retire_binding(self):
         request, retirement, *_ = self.retired_native()
         previous = self.steps(request)
-        with self.drop_fault(refuse=True), self.assertRaises(NativeVectorLayoutUnavailable):
-            self.provisioner.retire_message_layout(
+        inventory = self.binding_inventory(request)
+        with self.retirement_fault(refuse=True), self.assertRaises(NativeVectorLayoutUnavailable):
+            self.provisioner.retire_message_binding(
                 replace(retirement, request_digest="sha256:" + "a" * 64)
             )
         foreign = replace(
@@ -201,37 +284,75 @@ class NativeCleanupContract:
         )
         with (
             patch.object(self.provisioner, "_revision", foreign),
-            self.drop_fault(refuse=True),
+            self.retirement_fault(refuse=True),
             self.assertRaises(CoreStorageUnavailable),
         ):
-            self.provisioner.retire_message_layout(retirement)
+            self.provisioner.retire_message_binding(retirement)
         self.assertEqual(self.steps(request), previous)
+        self.assertEqual(self.binding_inventory(request), inventory)
 
-    def test_dependent_view_prevents_retirement_without_changing_other_objects(self):
+    def test_dependent_view_survives_binding_retirement(self):
         request, retirement, *_ = self.retired_native()
         previous = self.steps(request)
         self.create_dependent_view(request)
-        with (
-            self.drop_fault(refuse=True),
-            self.assertRaisesRegex(NativeVectorLayoutUnavailable, "depend"),
-        ):
-            self.provisioner.retire_message_layout(retirement)
+        self.assertIsNotNone(self.provisioner.retire_message_binding(retirement))
         self.assertEqual(self.steps(request), previous)
         self.assertEqual(self.read_dependent_view(), ())
 
-    def test_unconfirmed_preparation_is_preserved_and_not_retired(self):
-        request, retirement, *_ = self.retired_native(unresolved_index=True)
+    def test_unconfirmed_preparation_remains_unknown_after_binding_retirement(self):
+        request, retirement, frozen, *_ = self.retired_native(unresolved_index=True)
         previous = self.steps(request)
         self.assertIsNone(
             next(item for item in previous if item["step"] == "index")["completion_event_id"]
         )
-        with (
-            self.drop_fault(refuse=True),
-            self.assertRaisesRegex(NativeVectorLayoutUnavailable, "Uncertain native preparation"),
-        ):
-            self.provisioner.retire_message_layout(retirement)
+        self.assertIsNotNone(self.provisioner.retire_message_binding(retirement))
         self.assertEqual(self.steps(request), previous)
         self.assertTrue(self.native_manifest()[0]["indexed"])
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(request.job_id), frozen)
+
+    def test_retirement_of_old_binding_preserves_reassigned_successor(self):
+        first, vectors = self.populated(count=2)
+        self.promote_native_fixture(first)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            base = session.relevance_projections.get(first.job_id)
+        abandoned = self.successor(base, first.vector_space)
+        self.provisioner.prepare_message_layout(abandoned)
+        self.seed(abandoned, base)
+        self.publish(abandoned, vectors[:1])
+        self.complete_apply(abandoned)
+        _, retirement, frozen, _, _ = self.retired_native(populated=(abandoned, vectors[:1]))
+        receipt = self.provisioner.retire_message_binding(retirement)
+        old, _ = self.binding_inventory(abandoned)
+        successor = self.successor(
+            base, first.vector_space, generation=base.authorization.target_generation.generation + 2
+        )
+        self.provisioner.prepare_message_layout(successor)
+        self.seed(successor, base)
+        self.publish(successor, vectors[1:])
+        self.complete_apply(successor)
+        self.promote_native_fixture(successor)
+        current = self.binding_inventory(successor)
+        self.assertEqual(old["slot"], current[0]["slot"])
+        self.assertGreater(current[0]["current_revision"], old["serving_revision"])
+        self.assertTrue(current[0]["ready"])
+        self.assertEqual(len(current[1]), 2)
+        previous = self.steps(first), self.steps(abandoned), self.steps(successor)
+        for reconcile_only in (False, True):
+            with self.retirement_fault(refuse=True) as calls:
+                self.assertEqual(
+                    self.provisioner.retire_message_binding(
+                        retirement, reconcile_only=reconcile_only
+                    ),
+                    receipt,
+                )
+            self.assertEqual(calls, [])
+            self.assertEqual(self.binding_inventory(successor), current)
+        self.assertEqual(
+            (self.steps(first), self.steps(abandoned), self.steps(successor)), previous
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(abandoned.job_id), frozen)
 
 
 class PostgreSQLNativeCleanupTests(

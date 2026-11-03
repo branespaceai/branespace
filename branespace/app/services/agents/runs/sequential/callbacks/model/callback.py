@@ -8,6 +8,7 @@ single presealed model effect to cohesive private modules.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import replace
 from threading import RLock, get_ident
 from typing import Any
@@ -16,6 +17,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveCallbackResult,
     SequentialMoveOutcomeUnknown,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.kernel.domain.extensions.runtime import Move
 
 from .contracts import (
@@ -52,6 +54,8 @@ class SequentialAgentModelCallback:
         "_identity",
         "_in_flight",
         "_ledger",
+        "_storage",
+        "_ledger_for_phase",
         "_lifecycle",
         "_lock",
         "_owner_thread_id",
@@ -69,10 +73,12 @@ class SequentialAgentModelCallback:
         identity: SequentialAgentModelCallbackIdentity,
         custody: SequentialBoundModelEffectCustody,
         session: SequentialBoundModelSessionCustody,
-        ledger: SequentialAgentModelFactsLedger,
+        ledger: SequentialAgentModelFactsLedger | None = None,
         lifecycle: SequentialAgentModelMoveLifecycle,
         model_input_capture=None,
         capture_profile=None,
+        storage=None,
+        ledger_for_phase=None,
     ) -> None:
         if type(identity) is not SequentialAgentModelCallbackIdentity:
             raise TypeError("identity must be exact sequential model callback identity.")
@@ -92,6 +98,20 @@ class SequentialAgentModelCallback:
         )
         self._session = session
         self._ledger = ledger
+        self._storage, self._ledger_for_phase = storage, ledger_for_phase
+        if storage is not None:
+            from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+                RunStorage,
+            )
+
+            if (
+                type(storage) is not RunStorage
+                or ledger is not None
+                or not callable(ledger_for_phase)
+            ):
+                raise TypeError("model callback requires exact phase storage composition.")
+        elif ledger_for_phase is not None or ledger is None:
+            raise TypeError("model callback ledger is unavailable.")
         self._lifecycle = lifecycle
         self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         self._owner_thread_id = get_ident()
@@ -128,52 +148,70 @@ class SequentialAgentModelCallback:
 
         self._begin_callback()
         try:
-            revision = self._session.require_callback_delegation_revision(
-                run_id=self._identity.run_id,
-                delegation_id=self._identity.delegation_id,
-                delegation_scope_digest=self._identity.delegation_scope_digest,
-                binding_digest=self._identity.binding_digest,
-                worker_generation_id=self._identity.worker_generation_id,
-            )
-            if type(revision) is not int or revision < 1:
-                raise SequentialAgentModelCallbackUnavailable("unavailable")
-            identity = replace(
-                self._identity,
-                delegation_revision_at_admission=revision,
-            )
-            facts = SequentialModelMoveFacts(
-                identity=identity,
-                custody=self._custody,
-                session=self._session,
-                ledger=self._ledger,
-                layout=validate_layout_for_identity(layout, identity),
-                generation=validate_generation(generation),
-                model_input_capture=self._model_input_capture,
-                capture_profile=self._capture_profile,
-                retained_context=self._retained_context,
-            )
-            result = self._lifecycle.invoke_model_move(
-                move_metadata=model_move_metadata(identity),
-                facts=facts,
-                execute_effect=facts.execute_effect,
-            )
-            if (
-                type(result) is not SequentialMoveCallbackResult
-                or type(result.value) is not KnownModelEffect
-                or result.value.move_id != result.move.id
-                or result.value.callback_ordinal != result.callback_ordinal
-            ):
-                raise SequentialAgentModelCallbackUnavailable("unavailable")
-            self._terminal_move = result.move
-            facts.record_context_use()
-            effect = result.value
-            if result.fatal:
-                raise SequentialAgentModelCallbackUnavailable(
-                    effect.callback_error_reason or "unavailable"
+            result = None
+            with ExitStack() as owners:
+
+                def own_runtime(runtime):
+                    owners.enter_context(
+                        runtime_result_scope(
+                            runtime,
+                            owned=True,
+                            preserve_result=lambda: (
+                                type(result) is SequentialMoveCallbackResult
+                                and type(result.value) is KnownModelEffect
+                            ),
+                        )
+                    )
+
+                revision = self._require_revision(
+                    run_id=self._identity.run_id,
+                    delegation_id=self._identity.delegation_id,
+                    delegation_scope_digest=self._identity.delegation_scope_digest,
+                    binding_digest=self._identity.binding_digest,
+                    worker_generation_id=self._identity.worker_generation_id,
                 )
-            if effect.callback_result is None:
-                raise SequentialAgentModelCallbackUnavailable("response_invalid")
-            return effect.callback_result.payload
+                if type(revision) is not int or revision < 1:
+                    raise SequentialAgentModelCallbackUnavailable("unavailable")
+                identity = replace(
+                    self._identity,
+                    delegation_revision_at_admission=revision,
+                )
+                facts = SequentialModelMoveFacts(
+                    identity=identity,
+                    custody=self._custody,
+                    session=self._session,
+                    ledger=self._ledger,
+                    storage=self._storage,
+                    ledger_for_phase=self._ledger_for_phase,
+                    layout=validate_layout_for_identity(layout, identity),
+                    generation=validate_generation(generation),
+                    model_input_capture=self._model_input_capture,
+                    capture_profile=self._capture_profile,
+                    retained_context=self._retained_context,
+                    _own_runtime=own_runtime,
+                )
+                result = self._lifecycle.invoke_model_move(
+                    move_metadata=model_move_metadata(identity),
+                    facts=facts,
+                    execute_effect=facts.execute_effect,
+                )
+                if (
+                    type(result) is not SequentialMoveCallbackResult
+                    or type(result.value) is not KnownModelEffect
+                    or result.value.move_id != result.move.id
+                    or result.value.callback_ordinal != result.callback_ordinal
+                ):
+                    raise SequentialAgentModelCallbackUnavailable("unavailable")
+                self._terminal_move = result.move
+                facts.record_context_use()
+                effect = result.value
+                if result.fatal:
+                    raise SequentialAgentModelCallbackUnavailable(
+                        effect.callback_error_reason or "unavailable"
+                    )
+                if effect.callback_result is None:
+                    raise SequentialAgentModelCallbackUnavailable("response_invalid")
+                return effect.callback_result.payload
         except SequentialMoveOutcomeUnknown:
             self._poisoned = True
             raise
@@ -185,6 +223,14 @@ class SequentialAgentModelCallback:
             raise SequentialAgentModelCallbackUnavailable("unavailable") from None
         finally:
             self._in_flight = False
+
+    def _require_revision(self, **values):
+        if self._storage is None:
+            return self._session.require_callback_delegation_revision(**values)
+        with self._storage.read("sequential_model_delegation") as storage_phase:
+            return self._session.require_callback_delegation_revision(
+                **values, storage_phase=storage_phase
+            )
 
     def freeze(self) -> None:
         with self._lock:

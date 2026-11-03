@@ -62,6 +62,54 @@ class CatalogParentReadTests(unittest.TestCase):
             self.assertEqual((reserved.state, reserved.revision), ("reserved", 1))
             self.assertEqual((dispatched.state, dispatched.revision), ("dispatch_started", 2))
 
+    def test_saved_currentness_reuses_only_its_same_snapshot_operation(self):
+        observed = self.mutate(
+            "observe",
+            expected=self.dispatch(self.reserve()),
+            response=McpCatalogReadResponse.from_definitions([]),
+            observed_at_epoch_ms=1_000_002,
+            response_admission_digest=None,
+        )
+        revision = last_event_sequence(self.home)
+        with closing(connect_existing_database(database_path(self.home))) as database:
+            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
+            actions = (
+                lambda: store.observation_at(revision),
+                lambda: store.saved_observation_with_readiness_and_authorization(revision),
+                lambda: store.saved_observation_with_readiness_and_authorization(
+                    revision, readiness_revision=revision
+                ),
+            )
+            for position, read in enumerate(actions):
+                with (
+                    self.subTest(read=position),
+                    patch.object(store, "get", wraps=store.get) as get,
+                ):
+                    statements = []
+                    database.set_trace_callback(statements.append)
+                    try:
+                        result = read()
+                    finally:
+                        database.set_trace_callback(None)
+                    self.assertEqual(result if position == 0 else result[0], observed)
+                    reads = sum(
+                        s.lstrip().upper().startswith(("SELECT", "WITH")) for s in statements
+                    )
+                    self.assertEqual(get.call_count, 1, f"actual SELECT/WITH executions: {reads}")
+                self.assertFalse(database.in_transaction)
+
+            # The public currentness API receives detached facts. It must load
+            # their canonical graph again in its own later observation.
+            with patch.object(store, "get", wraps=store.get) as get:
+                self.assertEqual(store.require_observation_current(observed), revision)
+                self.assertEqual(get.call_count, 1)
+            database.execute(
+                "DELETE FROM relations WHERE id = ?", (self.record.payload["operation_id"],)
+            )
+            database.commit()
+            with self.assertRaises(CatalogPersistenceUnavailable):
+                store.require_observation_current(observed)
+
     def test_rebuild_checks_parents_before_repair_and_again_in_readback(self):
         reserved = self.reserve()
         identity = self.record.payload["operation_id"]

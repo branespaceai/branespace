@@ -120,6 +120,37 @@
       "reason": "Owner-approved bounded compaction addition: 17 existing entries plus model_context; no unrelated reorganization or other exception.",
       "approved_by": "Ivan Sivak (explicit approval in compaction implementation conversation, 2026-10-25)",
       "review_on": "2026-11-01"
+    },
+    {
+      "path": "branespace/app/runtime/custody",
+      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization.",
+      "approved_by": "Ivan Sivak (explicit Homebrew exception approval, 2026-10-26)",
+      "review_on": "2026-11-01",
+      "rule": "max-entries",
+      "limit": 16
+    },
+    {
+      "path": "branespace/app/runtime/custody",
+      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization.",
+      "approved_by": "Ivan Sivak (explicit Homebrew exception approval, 2026-10-26)",
+      "review_on": "2026-11-01",
+      "rule": "mixed-content",
+      "allowed_files": [
+        "adoption.py",
+        "application.py",
+        "application_guard.py",
+        "direct_repair.py",
+        "direct_update.py",
+        "handoff.py",
+        "native_resume.py",
+        "personal_backup.py",
+        "receiver.py",
+        "record_activation.py",
+        "registration_update.py",
+        "registrations.py",
+        "storage.py",
+        "updates.py"
+      ]
     }
   ]
 }

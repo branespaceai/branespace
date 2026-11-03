@@ -27,11 +27,10 @@ from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialTarget,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
 )
@@ -62,7 +61,7 @@ class ManagedTurnAdmissionContract:
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.home = ensure_home(Path(temporary.name))
+        self.home = ensure_home(Path(temporary.name) / "home")
         self.prepare_storage()
         self.handle = self.namespace.start_service()
         self.addCleanup(self.handle.close)
@@ -323,6 +322,8 @@ class ManagedTurnAdmissionContract:
 
 class SQLiteManagedTurnAdmissionTests(ManagedTurnAdmissionContract, unittest.TestCase):
     def prepare_storage(self):
+        from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
+
         initialize_selected_core(self.home)
         path = database_path(self.home)
         self.provider = SQLiteConversationStorageProvider(path)

@@ -1,11 +1,10 @@
-"""Immutable client choices replayed from events, with no independent pointer truth."""
+"""Immutable client choices with atomic current projections and explicit historical audits."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from uuid import UUID, uuid5
 
-from psycopg import Error
 from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
@@ -14,6 +13,7 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
+from branespace.data_layer.postgresql.tools.authorization_graph import read_registration_graph
 from branespace.data_layer.postgresql.tools.registrations import (
     PostgreSQLAuthorizationRegistrationStore,
 )
@@ -65,6 +65,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     SELECTION_PUBLISHED_EVENT,
     replay_selection_event,
     selection_event,
+    selection_head,
+    selection_source_at_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     identity,
@@ -118,7 +120,11 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                 if self._branes.get_brane(selection_id) is not None:
                     raise RegistrationSelectionUnavailable
                 return None
-            return self._checked_slot(event.payload["slot_digest"])[1][selection_id][0]
+            _, record = selection_head(event.event_type, event.payload)
+            self._require_historical_parents(record, event)
+            graph = read_registration_graph(self, {selection_id: (record, event)}, "selection_id")
+            self._require_graph(record, event, graph=graph)
+            return record
 
     def publish(self, *, scope, expected, selection):
         with self._mutation(scope):
@@ -142,6 +148,8 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                 payload=payload,
             )
             self._ensure_graph(selection, event, rebuild=False)
+            replacement, _ = selection_head(event.event_type, event.payload)
+            self._write_pointer(replacement, event.id)
             if self.get_selection(selection.payload["selection_id"]) != selection:
                 raise RegistrationSelectionUnavailable
             return selection
@@ -151,13 +159,14 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
             kind, payload = selection_event(expected)
             if self.get_slot(expected.slot_digest) != expected:
                 raise RegistrationSelectionConflict
-            self._events.append(
+            event = self._events.append(
                 event_type=kind,
                 source=SELECTION_EVENT_SOURCE,
                 actor_id="local.node.operator",
                 payload=payload,
             )
             cleared, _ = replay_selection_event(expected, kind, payload)
+            self._write_pointer(cleared, event.id)
             if self.get_slot(expected.slot_digest) != cleared:
                 raise RegistrationSelectionUnavailable
             return cleared
@@ -169,17 +178,133 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                 raise RegistrationSelectionConflict
             for selection, event in records.values():
                 self._ensure_graph(selection, event, rebuild=True)
+            self._write_pointer(slot, self._head(slot_digest)[0].id)
             if self.get_slot(slot_digest) != slot:
                 raise RegistrationSelectionUnavailable
             return slot
 
     def _checked_slot(self, slot_digest):
+        observations = getattr(self._transactions, "observations", None)
+        if (
+            observations is not None
+            and self._transactions._connection is self._connection
+            and type(self._registrations) is PostgreSQLAuthorizationRegistrationStore
+            and self._registrations._connection is self._connection
+            and self._registrations._transactions is self._transactions
+            and set(vars(self._registrations))
+            == {
+                "_connection",
+                "_transactions",
+                "_require_origin_current",
+                "_events",
+                "_branes",
+                "_relations",
+            }
+            and type(self) is PostgreSQLAuthorizationRegistrationSelectionStore
+            and not any(
+                name in vars(self)
+                for name in (
+                    "_lineage",
+                    "_require_graph",
+                    "_publication",
+                    "_head",
+                    "_read_checked_slot",
+                )
+            )
+            and all(
+                type(participant) is expected_type
+                and vars(participant)
+                == {"_connection": self._connection, "_transactions": self._transactions}
+                for participant, expected_type in (
+                    (self._branes, PostgreSQLBraneStore),
+                    (self._relations, PostgreSQLRelationStore),
+                    (self._events, PostgreSQLEventStore),
+                )
+            )
+        ):
+            return observations.read(
+                (PostgreSQLAuthorizationRegistrationSelectionStore, slot_digest),
+                lambda: self._read_checked_slot(slot_digest),
+            )
+        return self._read_checked_slot(slot_digest)
+
+    def audit(self, slot_digest):
+        """Explicit full historical integrity check, separate from current-state reads."""
+        with self._snapshot():
+            return self._audit_slot(slot_digest)[0]
+
+    def _head(self, slot_digest):
+        rows = self._connection.execute(
+            "SELECT * FROM events WHERE oauth_slot_digest = %s "
+            "AND event_type IN (%s, %s) ORDER BY sequence DESC LIMIT 2",
+            (slot_digest, *SELECTION_EVENTS),
+        ).fetchall()
+        return tuple(_event(row) for row in rows)
+
+    def _read_checked_slot(self, slot_digest):
+        heads = self._head(slot_digest)
+        row = self._connection.execute(
+            "SELECT slot_digest, revision, selection_id, record_digest, last_event_id "
+            "FROM external_authorization_registration_selection_slots WHERE slot_digest = %s",
+            (slot_digest,),
+        ).fetchone()
+        if not heads:
+            if row is not None:
+                raise RegistrationSelectionUnavailable
+            return ExternalRegistrationSlot(slot_digest), {}
+        head = heads[0]
+        if head.source != SELECTION_EVENT_SOURCE:
+            raise RegistrationSelectionUnavailable
+        slot, record = selection_head(head.event_type, head.payload)
+        previous = ExternalRegistrationSlot(slot_digest)
+        if len(heads) > 1:
+            prior = heads[1]
+            if (prior.source, prior.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
+                raise RegistrationSelectionUnavailable
+            previous, _ = selection_head(prior.event_type, prior.payload)
+        try:
+            observed = replay_selection_event(previous, head.event_type, head.payload)
+        except ExternalRegistrationConflict:
+            raise RegistrationSelectionUnavailable from None
+        if observed != (slot, record):
+            raise RegistrationSelectionUnavailable
+        if row is None or tuple(row.values()) != self._pointer(slot, head.id):
+            raise RegistrationSelectionUnavailable
+        records = {}
+        if record is not None:
+            if self._publication(record.payload["selection_id"]) != head:
+                raise RegistrationSelectionUnavailable
+            if head.actor_id != "local.node.operator":
+                raise RegistrationSelectionUnavailable
+            self._require_historical_parents(record, head)
+            records[record.payload["selection_id"]] = (record, head)
+            graph = read_registration_graph(self, records, "selection_id")
+            self._require_graph(record, head, graph=graph)
+        elif head.actor_id != "local.node.operator":
+            raise RegistrationSelectionUnavailable
+        return slot, records
+
+    def _audit_slot(self, slot_digest):
         slot, records = self._lineage(slot_digest)
+        graph = read_registration_graph(self, records, "selection_id") if records else None
         for selection, event in records.values():
-            self._require_graph(selection, event)
+            self._require_graph(selection, event, graph=graph)
+        row = self._connection.execute(
+            "SELECT slot_digest, revision, selection_id, record_digest, last_event_id "
+            "FROM external_authorization_registration_selection_slots WHERE slot_digest = %s",
+            (slot_digest,),
+        ).fetchone()
+        heads = self._head(slot_digest)
+        if heads and (row is None or tuple(row.values()) != self._pointer(slot, heads[0].id)):
+            raise RegistrationSelectionUnavailable
+        if not heads and row is not None:
+            raise RegistrationSelectionUnavailable
         return slot, records
 
     def _lineage(self, slot_digest):
+        # All selections in this coherent replay share each registration slot.
+        # Read and validate that history once, rather than once per selection.
+        registrations = {}
         current, records = ExternalRegistrationSlot(slot_digest), {}
         rows = self._connection.execute(
             "SELECT * FROM events WHERE event_type IN (%s, %s) "
@@ -196,23 +321,39 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                 selected_id = selection.payload["selection_id"]
                 if selected_id in records or self._publication(selected_id) != event:
                     raise RegistrationSelectionUnavailable
-                self._require_historical_parents(selection, event)
+                self._require_historical_parents(selection, event, registrations=registrations)
                 records[selected_id] = (selection, event)
         return current, records
 
     def _publication(self, selection_id):
         rows = self._connection.execute(
-            "SELECT * FROM events WHERE event_type = %s "
-            "AND (payload_json::jsonb ->> 'selection_id') COLLATE \"C\" = %s ORDER BY sequence LIMIT 2",
-            (SELECTION_PUBLISHED_EVENT, selection_id),
+            "SELECT * FROM events WHERE oauth_selection_id = %s ORDER BY sequence LIMIT 2",
+            (selection_id,),
         ).fetchall()
         if len(rows) > 1:
             raise RegistrationSelectionUnavailable
-        return None if not rows else _event(rows[0])
+        if not rows:
+            return None
+        event = _event(rows[0])
+        if (event.source, event.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
+            raise RegistrationSelectionUnavailable
+        if event.event_type != SELECTION_PUBLISHED_EVENT:
+            raise RegistrationSelectionUnavailable
+        return event
 
-    def _registration(self, selection):
+    def _registration(self, selection, *, registrations=None):
         value = selection.payload
-        registration = self._registrations.get_registration(value["registration_id"])
+        if registrations is None:
+            registration = self._registrations.get_registration(value["registration_id"])
+        else:
+            publication = self._registrations._publication(value["registration_id"])
+            if publication is None:
+                raise RegistrationSelectionUnavailable
+            slot = publication.payload["slot_digest"]
+            if slot not in registrations:
+                registrations[slot] = self._registrations._audit_slot(slot)[1]
+            saved = registrations[slot].get(value["registration_id"])
+            registration = None if saved is None else saved[0]
         if (
             registration is None
             or registration.digest != value["registration_record_digest"]
@@ -250,19 +391,22 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
         ):
             raise RegistrationSelectionConflict
 
-    def _require_historical_parents(self, selection, event):
-        registration = self._registration(selection)
+    def _require_historical_parents(self, selection, event, *, registrations=None):
+        registration = self._registration(selection, registrations=registrations)
         value = selection.payload
         row = self._connection.execute(
-            "SELECT sequence FROM events WHERE event_type = %s "
-            "AND (payload_json::jsonb ->> 'registration_id') COLLATE \"C\" = %s",
-            (REGISTRATION_PUBLISHED_EVENT, value["registration_id"]),
+            "SELECT sequence, event_type FROM events WHERE oauth_registration_id = %s",
+            (value["registration_id"],),
         ).fetchone()
-        if row is None or row["sequence"] >= event.sequence:
+        if (
+            row is None
+            or row["event_type"] != REGISTRATION_PUBLISHED_EVENT
+            or row["sequence"] >= event.sequence
+        ):
             raise RegistrationSelectionUnavailable
         row = self._connection.execute(
             "SELECT event_type, payload_json FROM events WHERE event_type IN (%s, %s) AND sequence < %s "
-            "AND (payload_json::jsonb ->> 'slot_digest') COLLATE \"C\" = %s ORDER BY sequence DESC LIMIT 1",
+            "AND oauth_slot_digest = %s ORDER BY sequence DESC LIMIT 1",
             (*REGISTRATION_EVENTS, event.sequence, registration.payload["slot_digest"]),
         ).fetchone()
         if (
@@ -282,7 +426,7 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
         parent = _event(row)
         last_connection = self._connection.execute(
             "SELECT sequence FROM events WHERE source = %s AND event_type IN (%s, %s, %s, %s) "
-            "AND sequence < %s AND (payload_json::jsonb ->> 'connection_id') COLLATE \"C\" = %s "
+            "AND sequence < %s AND oauth_connection_id = %s "
             "ORDER BY sequence DESC LIMIT 1",
             (
                 CONNECTION_EVENT_SOURCE,
@@ -319,12 +463,16 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
         if value["consumer_class"] == "remote_mcp":
             binding = value["consumer_binding"]["remote_source_binding"]
             if binding["origin_class"] == "custom_brane":
-                source = None
-                rows = self._connection.execute(
+                statement = (
                     "SELECT * FROM events WHERE event_type IN (%s, %s, %s, %s) AND sequence < %s "
-                    "AND (payload_json::jsonb ->> 'source_brane_id') COLLATE \"C\" = %s ORDER BY sequence",
-                    (*REMOTE_SOURCE_EVENTS, event.sequence, binding["source_brane_id"]),
+                    "AND remote_source_id = %s ORDER BY sequence"
                 )
+                if registrations is None:
+                    statement += " DESC LIMIT 1"
+                rows = self._connection.execute(
+                    statement, (*REMOTE_SOURCE_EVENTS, event.sequence, binding["source_brane_id"])
+                ).fetchall()
+                source = None
                 for row in rows:
                     fact = _event(row)
                     if (fact.source, fact.actor_id) != (
@@ -332,12 +480,10 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                         "local.node.operator",
                     ):
                         raise RegistrationSelectionUnavailable
-                    source = replay_remote_source_event(
-                        source,
-                        fact.event_type,
-                        parse_protocol_json(
-                            row["payload_json"].encode("utf-8"), maximum_bytes=16384
-                        ),
+                    source = (
+                        selection_source_at_event(fact.event_type, fact.payload)
+                        if registrations is None
+                        else replay_remote_source_event(source, fact.event_type, fact.payload)
                     )
                 origin = registration.payload["origin"]
                 if (
@@ -402,19 +548,20 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
         )
         self._require_graph(selection, event)
 
-    def _require_graph(self, selection, event):
+    def _require_graph(self, selection, event, *, graph=None):
+        branes, relations = (self._branes, self._relations) if graph is None else (graph, graph)
         selected_id = selection.payload["selection_id"]
-        brane = self._branes.get_brane(selected_id)
+        brane = branes.get_brane(selected_id)
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
             event.id,
         ):
             raise RegistrationSelectionUnavailable
         relation_id, participants = self._relation(selection)
-        relation = self._relations.get_relation(relation_id)
+        relation = relations.get_relation(relation_id)
         related = tuple(
             item
-            for item in self._relations.list_relations_for_brane(selected_id)
+            for item in relations.list_relations_for_brane(selected_id)
             if item.relation_type == OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION
         )
         if (
@@ -430,6 +577,27 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
             != (OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION, participants, event.id, 1, 1.0)
         ):
             raise RegistrationSelectionUnavailable
+
+    @staticmethod
+    def _pointer(slot, event_id):
+        return (
+            slot.slot_digest,
+            slot.revision,
+            None if slot.current is None else slot.current.registration_id,
+            None if slot.current is None else slot.current.record_digest,
+            event_id,
+        )
+
+    def _write_pointer(self, slot, event_id):
+        self._connection.execute(
+            "INSERT INTO external_authorization_registration_selection_slots "
+            "(slot_digest, revision, selection_id, record_digest, last_event_id) "
+            "VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT(slot_digest) DO UPDATE SET revision=excluded.revision, "
+            "selection_id=excluded.selection_id, record_digest=excluded.record_digest, "
+            "last_event_id=excluded.last_event_id",
+            self._pointer(slot, event_id),
+        )
 
     @contextmanager
     def _boundary(self):
@@ -477,7 +645,12 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                     self._connection.execute(
                         "RELEASE SAVEPOINT authorization_registration_selection_mutation"
                     )
-                except Error:
+                except BaseException:
+                    from branespace.data_layer.postgresql.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
                     raise TransactionRollbackOutcomeUnknownError(
                         "registration_selection_rollback_unknown"
                     ) from None

@@ -4,7 +4,7 @@ import type {
 
 export class ProviderPreparationNeedsRestart extends Error {
   constructor() {
-    super("An additional provider is saved, but Core could not expand its runtime. Restart branespace serve, then review setup before finishing.");
+    super("An additional provider is saved, but could not be loaded. Restart Branespace, then review setup before finishing.");
   }
 }
 

@@ -1,17 +1,23 @@
 """Startup MySQL composition, initialization and readiness; ordinary reads never do DDL."""
 
-from branespace.data_layer.mysql.database.connection import open_connection
 from branespace.data_layer.mysql.database.migrations import require_migration_history
 from branespace.data_layer.mysql.database.schema import initialize_mysql_core
 from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
-from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.mysql.transactions.connections import (
+    MySQLRuntimeConnections,
+    runtime_session,
+)
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 
 class MySQLCoreStorageBootstrap:
-    def __init__(self, destination):
+    def __init__(
+        self, destination, *, resources=None, expected_revision=None, expected_history=None
+    ):
         self._destination = destination
+        self._revision, self._history = expected_revision, expected_history
+        self._resources = resources
 
     def initialize(self, identity):
         try:
@@ -23,17 +29,27 @@ class MySQLCoreStorageBootstrap:
 
     def require_ready(self, identity):
         try:
-            with open_connection(self._destination) as connection:
-                transactions = MySQLUnitOfWork(connection, readonly=True)
-                with transactions.read_snapshot():
-                    require_migration_history(connection, complete=True)
-                    actual = inspect_core_identity(
-                        connection, transactions, expected_store_id=identity.store_id
+            with (
+                runtime_session(
+                    self._destination,
+                    resources=self._resources,
+                    readonly=True,
+                    expected_revision=self._revision,
+                    expected_history=self._history,
+                ) as (
+                    connection,
+                    transactions,
+                ),
+                transactions.read_snapshot(),
+            ):
+                require_migration_history(connection, complete=True)
+                actual = inspect_core_identity(
+                    connection, transactions, expected_store_id=identity.store_id
+                )
+                if actual != identity:
+                    raise CoreStorageUnavailable(
+                        "MySQL namespace differs from its admitted identity."
                     )
-                    if actual != identity:
-                        raise CoreStorageUnavailable(
-                            "MySQL namespace differs from its admitted identity."
-                        )
         except ConversationStorageError:
             raise CoreStorageUnavailable("Selected Core storage requires recovery.") from None
 
@@ -41,7 +57,7 @@ class MySQLCoreStorageBootstrap:
 def compose_core_storage(context):
     from functools import partial
 
-    from branespace.data_layer.mysql.agents.composition.session import (
+    from branespace.data_layer.mysql.agents.composition.provider import (
         MySQLConversationProofProvider,
     )
     from branespace.data_layer.mysql.database.destination import MySQLCoreDestination
@@ -73,14 +89,22 @@ def compose_core_storage(context):
     target = MySQLCoreDestination.from_bytes(context.destination)
     vault, revision = (context.credentials, context.revision)
     runtime, operator = (target.runtime(vault), target.operator(vault))
+    resources = MySQLRuntimeConnections(
+        runtime, expected_revision=revision, expected_history=context.history
+    )
     bootstrap = MySQLPersonalCoreStorageBootstrap(
-        operator, runtime, expected_history=context.history
+        operator,
+        runtime,
+        expected_history=context.history,
+        expected_revision=revision,
+        resources=resources,
     )
     provider = MySQLConversationProofProvider(
         runtime,
         revision.identity.store_id,
         expected_revision=revision,
         expected_history=context.history,
+        resources=resources,
     )
     return CoreStorageServices(
         bootstrap=bootstrap,
@@ -90,18 +114,21 @@ def compose_core_storage(context):
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            resources=resources,
         ),
         statistics=MySQLNativeStatsRepository(
             runtime,
             expected_identity=revision.identity,
             expected_revision=revision,
             expected_history=context.history,
+            resources=resources,
         ),
         browser_bindings=MySQLLocalShellBrowserBindingStore(
             runtime,
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            resources=resources,
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         require_revision=partial(bootstrap.require_revision, revision),
@@ -118,13 +145,14 @@ def compose_core_storage(context):
             operator, runtime, revision, expected_history=context.history
         ),
         location=f"{target.host}:{target.port}/{target.database}",
+        close=resources.close,
     )
 
 
 def compose_managed_core_storage(context):
     from functools import partial
 
-    from branespace.data_layer.mysql.agents.composition.session import (
+    from branespace.data_layer.mysql.agents.composition.provider import (
         MySQLConversationProofProvider,
     )
     from branespace.data_layer.mysql.database.destination import MySQLCoreDestination
@@ -144,6 +172,9 @@ def compose_managed_core_storage(context):
         raise CoreStorageUnavailable("Managed database connections require verified TLS.")
     revision, history = (context.revision, context.history)
     runtime, operator = (target.runtime(context.credentials), target.operator(context.credentials))
+    resources = MySQLRuntimeConnections(
+        runtime, expected_revision=revision, expected_history=context.history
+    )
     return ManagedCoreStorageServices(
         bootstrap=MySQLCoreStorageBootstrap(operator),
         runtime=MySQLConversationProofProvider(
@@ -151,6 +182,7 @@ def compose_managed_core_storage(context):
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=history,
+            resources=resources,
         ),
         operator=MySQLConversationProofProvider(
             operator,
@@ -174,4 +206,5 @@ def compose_managed_core_storage(context):
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         location=f"{target.host}:{target.port}/{target.database}",
+        close=resources.close,
     )

@@ -3,7 +3,9 @@
 import json
 import os
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -29,9 +31,236 @@ from tests.integration.agents.function_tool_approval.inspection import (
 )
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+    _NativeFactsFixture,
+)
 from tests.integration.agents.function_tools.storage.test_host import SelectedHostFixture
 from tests.integration.agents.function_tools.storage.test_inspection import selected_cli
+from tests.integration.agents.function_tools.storage.test_launch import (
+    MySQLLaunchTests,
+    SelectedLaunchContract,
+)
 from tests.integration.agents.function_tools.storage.test_terminal import SelectedTerminalContract
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+
+
+class ModelMoveReceiptContract:
+    """The same complete receipt and failure contract on every native adapter."""
+
+    def launch_receipts(self, before=None, compare=False):
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        original, captured = RunStorage.model_move_receipt, []
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+
+        def observed(owner, request):
+            if before is not None:
+                before(owner, request)
+            with meter.enabled(), meter.measure("settled" if request.settled else "started"):
+                facts = original(owner, request)
+            captured.append((request, facts))
+            if compare:
+                self.compare_receipt(owner.provider, request, facts)
+            return facts
+
+        with patch.object(RunStorage, "model_move_receipt", observed):
+            result = SelectedLaunchContract.launch(self)
+        self.assertTrue(meter.report()["valid"])
+        return result, captured, meter.report()
+
+    def compare_receipt(self, provider, request, facts):
+        from branespace.data_layer.agent_custody.currentness.receipt_parts import EVENT_GROUPS
+        from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+            AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+        )
+
+        with provider.session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(facts.job, reader.runtime.get_job(request.job_id))
+            self.assertEqual(facts.run, reader.runtime.get_run(request.run_id))
+            self.assertEqual(facts.moves, tuple(reader.runtime.list_moves_for_run(request.run_id)))
+            for role, kinds in EVENT_GROUPS.items():
+                if (not request.settled and role in ("terminal", "trace")) or (request.settled and role == "selection"):
+                    continue
+                values = {"move_id" if role == "selection" else "invocation_id":
+                          request.move_id if role == "selection" else request.invocation_id}
+                self.assertEqual(getattr(facts, role), reader.events.list_events_by_type(
+                    event_types=kinds, limit=3 if role == "selection" else 2, **values,
+                ))
+            self.assertEqual(tuple((kind, target) for kind, target, _ in facts.relations), request.targets)
+            for kind, target, relations in facts.relations:
+                self.assertEqual(relations, reader.relations.list_relations_for_target_by_types(
+                    target_type=kind, target_id=target,
+                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,), limit=2,
+                ))
+                for relation in relations:
+                    self.assertEqual(reader.relations.get_relation(relation.id), relation)
+
+    def test_model_receipts_match_complete_repository_evidence(self):
+        result, captured, report = self.launch_receipts(compare=True)
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual([request.settled for request, _ in captured], [True])
+        if self.dialect == "sqlite":
+            for window in report["windows"].values():
+                self.assertLessEqual(window["product"]["execute"], 4)
+        request, facts = captured[-1]
+        self.assertEqual(len(facts.relations), 5)
+        self.assertTrue(all(relations == (request.relation,) for _, _, relations in facts.relations))
+
+    def test_later_duplicate_start_prevents_successful_settlement(self):
+        from branespace.kernel.domain.models.model_invocations import (
+            MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        )
+
+        def duplicate(owner, request):
+            with owner.provider.session() as writer, writer.transaction():
+                event, = writer.events.list_events_by_type(
+                    event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
+                    invocation_id=request.invocation_id, limit=2,
+                )
+                writer.events.append(event_type=event.event_type, actor_id=event.actor_id,
+                                     source=event.source, payload=event.payload)
+
+        result, captured, _ = self.launch_receipts(before=duplicate)
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(len(captured[0][1].started), 2)
+
+    def test_receipt_rejects_foreign_history_and_unconfirmed_cleanup(self):
+        from branespace.data_layer.agent_custody.currentness import model_receipt
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        result, captured, _ = self.launch_receipts()
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        provider, request = self.reopen(), captured[-1][0]
+        foreign = replace(request, history=replace(request.history,
+            identity=replace(request.history.identity, store_id=str(uuid4()))))
+        with self.assertRaises((ValueError, TransactionScopeError, CoreStorageUnavailable)):
+            provider.model_move_receipt(foreign)
+        original = model_receipt.fixed_storage_acquisition
+
+        @contextmanager
+        def failed_cleanup(*args, **kwargs):
+            with original(*args, **kwargs) as session:
+                yield session
+            raise TransactionScopeError("Synthetic unconfirmed receipt cleanup")
+
+        with (patch.object(model_receipt, "fixed_storage_acquisition", failed_cleanup),
+              self.assertRaises(TransactionScopeError)):
+            provider.model_move_receipt(request)
+
+    def test_unexpected_move_tail_prevents_successful_settlement(self):
+        from branespace.kernel.services.extensions.runtime.service import RuntimeService
+
+        def add_tail(owner, request):
+            if not request.settled:
+                return
+            with owner.provider.session() as writer, writer.transaction() as scope:
+                service = RuntimeService(runtime=writer.runtime, events=writer.events,
+                                         transactions=writer.transactions)
+                current = request.expected_moves[-1]
+                service.create_move_in_current_transaction(
+                    scope=scope, run_id=request.run_id, move_type=current.move_type,
+                    payload=current.payload, actor_id="fixture.receipt",
+                )
+
+        result, captured, _ = self.launch_receipts(before=add_tail)
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(len(captured[-1][1].moves), len(captured[-1][0].expected_moves) + 1)
+
+    def test_reverse_relation_conflict_prevents_successful_settlement(self):
+        from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+            SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+        )
+        from branespace.kernel.services.branes.service import BraneRegistryService
+
+        def conflict(owner, request):
+            if not request.settled:
+                return
+            with owner.provider.session() as writer, writer.transaction() as scope:
+                relation = request.relation
+                selection, = writer.events.list_events_by_type(
+                    event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,), move_id=request.move_id, limit=2,
+                )
+                registry = BraneRegistryService(branes=writer.branes, relations=writer.relations,
+                    events=writer.events, transactions=writer.transactions)
+                registry.create_relation_in_current_transaction(
+                    scope=scope, relation_type=relation.relation_type,
+                    participants=(*relation.participants[:-1],
+                        replace(relation.participants[-1], target_id=selection.id)),
+                    actor_id="fixture.receipt",
+                )
+
+        result, captured, _ = self.launch_receipts(before=conflict)
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertTrue(any(len(values) == 2 for _, _, values in captured[-1][1].relations))
+
+    def test_missing_reverse_inventory_cannot_be_a_successful_receipt(self):
+        from branespace.data_layer.agent_custody.currentness import model_receipt
+
+        original = model_receipt.read_model_receipt
+
+        def incomplete(provider, request, **values):
+            facts = original(provider, request, **values)
+            return replace(facts, relations=()) if request.settled else facts
+
+        with patch.object(model_receipt, "read_model_receipt", incomplete):
+            result, captured, _ = self.launch_receipts()
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(captured, [])
+
+
+class ModelReceiptFixture(SelectedWorkerFixture):
+    setup_worker = SelectedLaunchContract.setup_worker
+    consume = SelectedLaunchContract.consume
+
+
+class SQLiteModelReceiptTests(ModelMoveReceiptContract, ModelReceiptFixture, unittest.TestCase):
+    dialect = "sqlite"
+    reopen = test_profile.SQLiteProfileTests.reopen
+
+    def setUp(self):
+        self.setup_worker(test_profile.SQLiteProfileTests.setUp)
+
+
+@unittest.skipUnless(os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required")
+class PostgreSQLModelReceiptTests(ModelMoveReceiptContract, ModelReceiptFixture, unittest.TestCase):
+    dialect = "postgresql"
+    reopen = test_profile.PostgreSQLProfileTests.reopen
+
+    def setUp(self):
+        self.setup_worker(test_profile.PostgreSQLProfileTests.setUp)
+
+
+class MySQLModelReceiptTests(_NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, MySQLRestoreFixture):
+    dialect = "mysql"
+    fixture_type = MySQLRestoreFixture
+    reopen = MySQLLaunchTests.reopen
+
+
+class OracleModelReceiptTests(_NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, OracleRestoreFixture):
+    dialect = "oracle"
+    fixture_type = OracleRestoreFixture
+
+
+class SQLServerModelReceiptTests(
+    _NativeFactsFixture, ModelMoveReceiptContract, ModelReceiptFixture, SQLServerRestoreFixture,
+):
+    dialect = "sqlserver"
+    fixture_type = SQLServerRestoreFixture
 
 
 class SelectedReceiptPageContract(SelectedHostFixture):

@@ -1,0 +1,108 @@
+"""Acquire one context owner's complete raw facts, with no host callback."""
+
+
+from branespace.data_layer.agent_custody.context_currentness.retention import (
+    current_facts,
+    discard,
+    known_facts,
+    remember,
+)
+from branespace.data_layer.transactions.fact_readers import acquire_runtime_authority
+from branespace.data_layer.transactions.observations import (
+    detached,
+    retained_currentness_acquisition,
+)
+from branespace.data_layer.transactions.phase import read_history_pin
+from branespace.kernel.ports.models.currentness import (
+    ContextCurrentnessFacts,
+    ContextCurrentnessRequest,
+    ConversationContextFacts,
+    ConversationContextSelector,
+    RoutingContextFacts,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+def _owner_facts(session, request, *, graph=None):
+    selected = request.owner
+    if type(selected) is ConversationContextSelector:
+        claimed, function_turn = selected.claimed, None
+        if graph is not None:
+            turn, function_turn = graph.turn, graph.function_turn
+        elif claimed.command_origin == "remote.channel":
+            function_turn = session.function_tool_turns.by_id(claimed.turn_id)
+            turn = None
+            if function_turn is not None:
+                record = function_turn.turn
+                records = session.personal_turns.list_for_conversation(
+                    conversation_id=record.conversation_id,
+                    after_sequence=record.accepted_event_sequence - 1,
+                    limit=1, principal_scope=request.principal,
+                    allowed_profiles=(record.execution_profile,),
+                )
+                if len(records) != 1 or records[0] != record:
+                    raise TransactionScopeError("Context turn contradicts private canonical facts.")
+                turn = records[0]
+        else:
+            turn = session.personal_turns.get(
+                claimed.turn_id, principal_scope=request.principal,
+                allowed_profiles=(claimed.execution_profile,),
+            )
+        profile = session.presets.get(claimed.selection.preset_id)
+        if profile is None:
+            profile = session.agent_profile_presets.get(claimed.selection.preset_id)
+        return ConversationContextFacts(turn, profile, function_turn)
+    return RoutingContextFacts(
+        session.routing_attempts.get(selected.attempt_id),
+        session.routing_profiles.get(selected.profile.profile_id),
+    )
+
+
+def read_context_currentness(session, request, *, dialect, graph_adapter):
+    """Read the complete context set inside its caller's fixed acquisition."""
+    authority = acquire_runtime_authority(session, request.authority, dialect=dialect)
+    graph = graph_adapter.acquire(session, request, identity=authority.identity)
+    if graph is NotImplemented:
+        graph = None
+        ownership = session.ownership.get_owned(request.conversation_id, request.principal)
+        conversation = session.branes.get_brane(request.conversation_id)
+        creation = None if conversation is None else session.events.get_event(conversation.source_event_id)
+    else:
+        ownership, conversation, creation = graph.ownership, graph.conversation, graph.creation
+    return ContextCurrentnessFacts(
+        request, authority, ownership, conversation, creation, _owner_facts(session, request, graph=graph),
+    )
+
+
+def acquire_context_currentness(provider, request, *, dialect, graph_adapter):
+    if type(request) is not ContextCurrentnessRequest:
+        raise ValueError("Context currentness requires exact typed selectors.")
+    request = detached(request)
+    request.__post_init__()
+    expected = read_history_pin(provider.expected_history, request.history)
+    known = known_facts(provider, request, dialect=dialect)
+    def reuse(observation, namespace, clock):
+        if clock is None:
+            discard(known)
+            return None
+        return current_facts(known, request, observation, namespace, clock)
+
+    try:
+        with retained_currentness_acquisition(
+            provider, history=expected, dialect=dialect, reuse=None if known is None else reuse,
+        ) as (session, history, clock, retained):
+            if history != request.history:
+                raise TransactionScopeError("Context facts belong to another selected history.")
+            if retained is not None:
+                result = retained
+            else:
+                result = read_context_currentness(session, request, dialect=dialect, graph_adapter=graph_adapter)
+                remember(session, request, result, clock)
+    except BaseException:
+        if known is not None:
+            discard(known)
+        raise
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is not None and cleanup.confirmed is not True:
+        raise TransactionScopeError("Context facts cleanup is unconfirmed.")
+    return result

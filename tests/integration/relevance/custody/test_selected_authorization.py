@@ -14,13 +14,25 @@ from branespace.app.server.features.relevance_federation.composition import (
     AppRelevanceFederationEndpoint,
 )
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.management.update_setup.contracts import item
+from branespace.app.services.extensions.management.update_setup.permission_relevance import (
+    RelevancePermissions,
+)
 from branespace.app.services.relevance.persistence import authorization as persistence
+from branespace.app.services.relevance.query.authorization import (
+    RelevanceAuthorizationCeremonyConflict,
+)
 from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+    ScopedPermissionGrant,
+)
+from branespace.kernel.domain.relevance.query_v1 import (
+    RELEVANCE_QUERY_CAPABILITY_NAME,
+    RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.relevance.custody import test_selected_catalog as catalog
@@ -94,6 +106,135 @@ class SelectedAuthorizationContract:
 
     def count(self, event_type):
         return sum(kind == event_type for _, kind in self.events())
+
+    def test_combined_review_adapter_grants_real_query_scope_without_query_dispatch(self):
+        self.prepare_authorization()
+        adapter = RelevancePermissions(None, self.ceremony)
+        target = item(
+            "conversation_relevance",
+            self.arguments["source_plugin_id"],
+            "Related conversation items",
+            "permissions",
+            (self.arguments["source_plugin_id"],),
+            source_plugin_id=self.arguments["source_plugin_id"],
+            focus_session_id=self.focus,
+        )
+        observed = adapter.observe(target, {}, {}, actionable=True)
+        grant = next(iter(observed.states))
+        self.assertEqual(observed.states[grant], (None, None))
+        self.assertEqual(
+            observed.requirements[0]["capability_name"], RELEVANCE_QUERY_CAPABILITY_NAME
+        )
+        before = self.events()
+        proof = adapter.authorize(
+            observed, "query-adapter-test", {}, require_review_current=lambda: None
+        )
+        record, revision = self.ceremony.read_grant_state(grant)
+        self.assertEqual(proof, {grant: ("active", revision)})
+        self.assertEqual(record.to_grant(), grant)
+        # The production fixture's provider handler raises on any dispatch.
+        self.assertEqual(
+            tuple(kind for _, kind in self.events()[len(before) :]),
+            (SCOPED_PERMISSION_GRANTED_EVENT_TYPE,),
+        )
+
+    def test_review_custody_rejection_rolls_back_before_and_after_grant_write(self):
+        self.prepare_authorization()
+        before = self.events()
+        for fail_at in (1, 2):
+            with self.subTest(check=fail_at):
+                checks = []
+
+                def require_current(fail_at=fail_at, checks=checks):
+                    checks.append(True)
+                    if len(checks) == fail_at:
+                        raise RelevanceAuthorizationCeremonyConflict("Review expired.")
+
+                with self.assertRaises(RelevanceAuthorizationCeremonyConflict):
+                    self.ceremony.grant(
+                        **self.arguments,
+                        focus_turn_id=None,
+                        caller_coordinate="local-node:test",
+                        authorize_exact_scope=True,
+                        expected_grant_state=(None, None),
+                        return_grant_state=True,
+                        require_review_current=require_current,
+                    )
+                self.assertEqual(len(checks), fail_at)
+                self.assertEqual(self.events(), before)
+
+    def test_returned_writer_proof_does_not_adopt_a_postcommit_regrant(self):
+        self.prepare_authorization()
+        context = dict(
+            focus_session_id=self.focus,
+            focus_turn_id=None,
+            caller_coordinate="local-node:test",
+        )
+        scope = self.ceremony.inspect(**context).routes[0].authority_scope
+        original = self.ceremony._require_postcondition
+
+        def regrant_after_writer(**values):
+            persistence.change_query_authority(self.owner, scope, False)
+            persistence.change_query_authority(self.owner, scope, True)
+            return original(**values)
+
+        with patch.object(self.ceremony, "_require_postcondition", regrant_after_writer):
+            after, applied_state = self.ceremony.grant(
+                **context,
+                source_plugin_id=self.arguments["source_plugin_id"],
+                authority_scope_digest=scope.digest,
+                authorize_exact_scope=True,
+                expected_grant_state=(None, None),
+                return_grant_state=True,
+            )
+        current = self.ceremony.read_grant_state(applied_state[0].to_grant())
+        self.assertEqual(after.routes[0].state.value, "authorized")
+        self.assertLess(applied_state[1], current[1])
+        self.assertNotEqual(applied_state, current)
+
+    def test_reviewed_occurrence_is_checked_under_writer_after_inspection(self):
+        self.prepare_authorization()
+        context = dict(
+            focus_session_id=self.focus,
+            focus_turn_id=None,
+            caller_coordinate="local-node:test",
+        )
+        scope = self.ceremony.inspect(**context).routes[0].authority_scope
+        grant = ScopedPermissionGrant(
+            caller_plugin_id=scope.payload["caller"]["plugin_id"],
+            capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
+            risk_class=RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
+            authority_scope_schema_id=scope.schema_id,
+            authority_scope_digest=scope.digest,
+        )
+        reviewed = self.ceremony.read_grant_state(grant)
+        self.assertEqual(reviewed, (None, None))
+        original = self.ceremony._apply_change
+
+        def revoke_before_writer(selected_scope, active, **guards):
+            original(selected_scope, True)
+            original(selected_scope, False)
+            original(selected_scope, active, **guards)
+
+        arguments = dict(
+            **context,
+            source_plugin_id=self.arguments["source_plugin_id"],
+            authority_scope_digest=scope.digest,
+            authorize_exact_scope=True,
+        )
+        with (
+            patch.object(self.ceremony, "_apply_change", revoke_before_writer),
+            self.assertRaises(RelevanceAuthorizationCeremonyConflict),
+        ):
+            self.ceremony.grant(**arguments, expected_grant_state=reviewed)
+        self.assertEqual(self.count(SCOPED_PERMISSION_GRANTED_EVENT_TYPE), 1)
+        self.assertEqual(self.count(SCOPED_PERMISSION_REVOKED_EVENT_TYPE), 1)
+        revoked = self.ceremony.read_grant_state(grant)
+        self.ceremony.grant(**arguments, expected_grant_state=revoked)
+        active = self.ceremony.read_grant_state(grant)
+        before = self.events()
+        self.ceremony.grant(**arguments, expected_grant_state=active)
+        self.assertEqual(self.events(), before)
 
     def test_unconfirmed_unauthorized_or_changed_scope_cannot_mutate(self):
         self.prepare_authorization()

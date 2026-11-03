@@ -10,6 +10,7 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
+from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.operational_failures import (
@@ -33,17 +34,15 @@ class PostgreSQLOperationalFailureStore:
         self._transactions = transactions
 
     def require_ready(self) -> None:
-        """Use indexed watermark/existence probes, never scan history on status reads."""
+        self._read_ready_projection()
+
+    def _read_ready_projection(self):
+        """Revalidate raw facts on every use; reuse only inside an owned read phase."""
         try:
-            row = self._connection.execute(
-                """SELECT p.*,
-                    (SELECT COALESCE(MAX(sequence),0) FROM events
-                        WHERE source='kernel.operational_failures') AS canonical_sequence,
-                    EXISTS(SELECT 1 FROM operational_failures f
-                        WHERE f.event_sequence=p.event_sequence) AS latest_present,
-                    EXISTS(SELECT 1 FROM operational_failures WHERE active=1) AS active_present
-                   FROM operational_failure_projection p WHERE singleton=1"""
-            ).fetchone()
+            row = read_observed_record(
+                self, participant="operational_failures", key=("projection_readiness",),
+                read=self._read_projection_row,
+            )
             if (
                 row is None
                 or row["event_sequence"] != row["canonical_sequence"]
@@ -55,6 +54,20 @@ class PostgreSQLOperationalFailureStore:
             raise OperationalStatusUnavailable(
                 "operational status projection is unavailable"
             ) from None
+
+        return row
+
+    def _read_projection_row(self):
+        row = self._connection.execute(
+            """SELECT p.*,
+                (SELECT COALESCE(MAX(sequence),0) FROM events
+                    WHERE source='kernel.operational_failures') AS canonical_sequence,
+                EXISTS(SELECT 1 FROM operational_failures f
+                    WHERE f.event_sequence=p.event_sequence) AS latest_present,
+                EXISTS(SELECT 1 FROM operational_failures WHERE active=1) AS active_present
+               FROM operational_failure_projection p WHERE singleton=1"""
+        ).fetchone()
+        return None if row is None else dict(row)
 
     def audit(self) -> None:
         """Explicit startup/rebuild completeness check, excluded from status and prompt reads."""
@@ -123,10 +136,7 @@ class PostgreSQLOperationalFailureStore:
             ) from exc
 
     def active_count(self) -> int:
-        self.require_ready()
-        return self._connection.execute(
-            "SELECT active_count FROM operational_failure_projection WHERE singleton=1",
-        ).fetchone()["active_count"]
+        return self._read_ready_projection()["active_count"]
 
     def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
         self.require_ready()

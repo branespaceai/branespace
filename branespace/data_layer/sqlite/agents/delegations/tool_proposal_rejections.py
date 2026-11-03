@@ -11,7 +11,9 @@ from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals im
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.transactions.unit_of_work import (
+    is_sqlite_unit_of_work,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -42,7 +44,7 @@ from branespace.kernel.ports.tools.rejections import (
 
 class SQLiteToolProposalRejectionStore:
     def __init__(self, connection, *, transactions):
-        if type(transactions) is not SQLiteUnitOfWork or transactions._connection is not connection:
+        if not is_sqlite_unit_of_work(transactions) or transactions._connection is not connection:
             raise TypeError("tool_rejection_transaction_invalid")
         self._connection, self._transactions = connection, transactions
         self._events, self._runtime = SQLiteEventStore(connection), SQLiteRuntimeStore(connection)
@@ -56,7 +58,7 @@ class SQLiteToolProposalRejectionStore:
             (
                 nullcontext()
                 if self._connection.in_transaction
-                else sqlite_read_snapshot(self._connection)
+                else sqlite_read_snapshot(self._connection, transactions=self._transactions)
             ),
         ):
             return self._read(run_id)

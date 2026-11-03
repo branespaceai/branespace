@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -51,6 +52,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     SELECTION_EVENTS,
+    replay_selection_event,
     selection_event,
 )
 from tests.contract.authorization.registrations.test_client_registrations import (
@@ -175,6 +177,201 @@ class RegistrationSelectionJournalTests(unittest.TestCase):
         return self.database.execute(
             "SELECT count(*) FROM events WHERE event_type IN (?, ?)", SELECTION_EVENTS
         ).fetchone()[0]
+
+    def test_cold_current_reads_are_bounded_with_one_thousand_historical_versions(self):
+        first = None
+        observations = []
+        for version in range(1, 1001):
+            if version > 1:
+                self.registration = OAuthClientRegistration(
+                    dict(self.registration.payload) | {"registration_id": str(uuid4())}
+                )
+                with self.transactions.transaction() as scope:
+                    self.registrations.publish(
+                        scope=scope,
+                        expected=self.registrations.get_slot(
+                            self.registration.payload["slot_digest"]
+                        ),
+                        registration=self.registration,
+                        actor_id="local.node.operator",
+                    )
+            selected = self.record(revision=version)
+            self.publish(selected, self.store.get_slot(selected.payload["slot_digest"]))
+            first = first or selected
+            if version not in (1, 10, 100, 1000):
+                continue
+            # Every measurement uses a new connection and stores: no warm memo.
+            with closing(connect_existing_database(self.path)) as cold:
+                transactions = SQLiteUnitOfWork(cold)
+                store = self.make_store(cold, transactions)
+                reads, rows = [], []
+
+                def counted_row(cursor, values, rows=rows):
+                    rows.append(1)
+                    return sqlite3.Row(cursor, values)
+
+                cold.row_factory = counted_row
+                cold.set_trace_callback(
+                    lambda sql, reads=reads: (
+                        reads.append(sql)
+                        if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                        else None
+                    )
+                )
+                self.assertEqual(store.get_current(selected.payload["slot_digest"]), selected)
+                cold.set_trace_callback(None)
+                measured_selection = (len(reads), len(rows))
+                self.assertLessEqual(len(reads), 17)
+                self.assertLessEqual(len(rows), 32)
+                plan = cold.execute(
+                    "EXPLAIN QUERY PLAN SELECT * FROM events WHERE oauth_slot_digest=? "
+                    "AND event_type IN (?, ?) ORDER BY sequence DESC LIMIT 2",
+                    (selected.payload["slot_digest"], *SELECTION_EVENTS),
+                ).fetchall()
+                self.assertTrue(any("USING INDEX oauth_slot_head_idx" in r[3] for r in plan))
+                for statement in reads:
+                    if "FROM events" not in statement:
+                        continue
+                    exact_plan = cold.execute("EXPLAIN QUERY PLAN " + statement).fetchall()
+                    self.assertFalse(
+                        any(
+                            "events_event_type_idx" in row[3] or row[3] == "SCAN events"
+                            for row in exact_plan
+                        )
+                    )
+                registrations = SQLiteAuthorizationRegistrationStore(
+                    cold, transactions=transactions, require_origin_current=lambda *_: None
+                )
+                reads.clear()
+                rows.clear()
+                cold.set_trace_callback(
+                    lambda sql, reads=reads: (
+                        reads.append(sql)
+                        if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+                        else None
+                    )
+                )
+                self.assertEqual(
+                    registrations.get_current(self.registration.payload["slot_digest"]),
+                    self.registration,
+                )
+                cold.set_trace_callback(None)
+                self.assertLessEqual(len(reads), 7)
+                self.assertLessEqual(len(rows), 16)
+                observations.append((*measured_selection, len(reads), len(rows)))
+        self.assertEqual(len(set(observations[1:])), 1)
+        # Current reads inspect current evidence. Superseded damage remains
+        # visible in exact historical inspection and the explicit full audit.
+        self.database.execute(
+            "DELETE FROM relation_participants WHERE relation_id = ?",
+            (self.store._relation(first)[0],),
+        )
+        self.assertEqual(self.store.get_current(selected.payload["slot_digest"]), selected)
+        with self.assertRaises(RegistrationSelectionUnavailable):
+            self.store.get_selection(first.payload["selection_id"])
+        with self.assertRaises(RegistrationSelectionUnavailable):
+            self.store.audit(selected.payload["slot_digest"])
+
+    def test_current_selection_checks_current_registration_evidence(self):
+        selected = self.record()
+        self.publish(selected)
+        self.database.execute(
+            "DELETE FROM relation_participants WHERE relation_id = ?",
+            (self.registrations._relation(self.registration)[0],),
+        )
+        for read in (
+            lambda: self.store.get_current(selected.payload["slot_digest"]),
+            lambda: self.store.get_selection(selected.payload["selection_id"]),
+        ):
+            with self.assertRaises(RegistrationSelectionUnavailable):
+                read()
+
+    def test_exact_selection_rejects_noncanonical_publication_envelope(self):
+        selected = self.record()
+        kind, payload = selection_event(
+            ExternalRegistrationSlot(selected.payload["slot_digest"]), selected
+        )
+        with self.transactions.transaction():
+            event = self.events.append(
+                event_type=kind, source="fixture.wrong", actor_id="fixture.actor", payload=payload
+            )
+            self.store._ensure_graph(selected, event, rebuild=False)
+        with self.assertRaises(RegistrationSelectionUnavailable):
+            self.store.get_selection(selected.payload["selection_id"])
+
+    def test_current_head_rejects_skipped_revision_even_with_matching_projection(self):
+        first = self.record()
+        self.publish(first)
+        selected = self.record(revision=9)
+        expected = ExternalRegistrationSlot(selected.payload["slot_digest"], 8)
+        kind, payload = selection_event(expected, selected)
+        with self.transactions.transaction():
+            event = self.events.append(
+                event_type=kind,
+                source=SELECTION_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=payload,
+            )
+            self.store._ensure_graph(selected, event, rebuild=False)
+            current, _ = replay_selection_event(expected, kind, payload)
+            self.store._write_pointer(current, event.id)
+        with self.assertRaises((RegistrationSelectionConflict, RegistrationSelectionUnavailable)):
+            self.store.get_current(selected.payload["slot_digest"])
+
+    def test_generic_writer_reads_stay_fresh_and_detached_across_store_instances(self):
+        selected = self.record()
+        self.publish(selected)
+        slot = selected.payload["slot_digest"]
+        second = self.make_store(self.database, self.transactions)
+        with self.transactions.transaction():
+            first_result = self.store.get_current(slot)
+            reads = []
+            self.database.set_trace_callback(reads.append)
+            try:
+                second_result = second.get_current(slot)
+            finally:
+                self.database.set_trace_callback(None)
+            self.assertEqual(second_result, first_result)
+            self.assertIsNot(second_result, first_result)
+            self.assertTrue(
+                any(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in reads)
+            )
+        self.assertFalse(self.transactions.observations._values)
+
+    def test_observed_snapshot_does_not_reuse_proof_after_write_or_savepoint_rollback(self):
+        selected = self.record()
+        self.publish(selected)
+        slot = selected.payload["slot_digest"]
+        relation_id = self.store._relation(selected)[0]
+        self.database.execute("BEGIN")
+        try:
+            with self.transactions.observed_snapshot():
+                self.assertEqual(self.store.get_current(slot), selected)
+                self.database.execute("SAVEPOINT mutate_graph")
+                self.database.execute(
+                    "DELETE FROM relation_participants WHERE relation_id = ?", (relation_id,)
+                )
+                with self.assertRaises(RegistrationSelectionUnavailable):
+                    self.store.get_current(slot)
+                self.database.execute("ROLLBACK TO SAVEPOINT mutate_graph")
+                self.assertEqual(self.store.get_current(slot), selected)
+                self.database.execute("RELEASE SAVEPOINT mutate_graph")
+                self.assertFalse(self.transactions.observations._values)
+        finally:
+            self.database.execute("ROLLBACK")
+        # A later snapshot must see a committed change; no TTL or cross-snapshot reuse.
+        self.database.execute(
+            "DELETE FROM relation_participants WHERE relation_id = ?", (relation_id,)
+        )
+        self.database.execute("BEGIN")
+        try:
+            with (
+                self.transactions.observed_snapshot(),
+                self.assertRaises(RegistrationSelectionUnavailable),
+            ):
+                self.store.get_current(slot)
+        finally:
+            self.database.execute("ROLLBACK")
 
     def test_replacement_clear_restart_and_duplicate_preserve_history_without_revival(self):
         first = self.record()

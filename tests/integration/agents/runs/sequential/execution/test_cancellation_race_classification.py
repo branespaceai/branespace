@@ -3,14 +3,19 @@ from __future__ import annotations
 import unittest
 from contextlib import closing, contextmanager
 from dataclasses import replace as dataclass_replace
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle import (
     cancellation as cancellation_module,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON,
     SequentialAgentRunCancellationCoordinator,
+)
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation_integrity import (
+    SequentialAgentRunCancellationIntegrityFence,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -246,6 +251,125 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
             self.assertEqual(result.reason_code, SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON)
             self.assertEqual(runtime.job_reads, 2)
             self.assertEqual(owner.signal_count, 0)
+
+
+class LogicalCancellationStorageTests(unittest.TestCase):
+    @contextmanager
+    def arrange(self):
+        with _currentness_harness() as harness:
+            provider = harness.claim._storage_provider
+            observer = SimpleNamespace(active=0)
+            original = type(provider).session
+
+            @contextmanager
+            def observe(selected, *args, **kwargs):
+                observer.active += 1
+                try:
+                    with original(selected, *args, **kwargs) as session:
+                        yield session
+                finally:
+                    observer.active -= 1
+
+            with (
+                closing(RunStorage(provider, harness.claim._history)) as storage,
+                patch.object(type(provider), "session", observe),
+            ):
+                phases = []
+
+                def fence(storage_phase):
+                    storage.require_phase(storage_phase)
+                    phases.append(storage_phase)
+                    session = storage_phase.session
+                    return SequentialAgentRunCancellationIntegrityFence(
+                        transactions=session.transactions,
+                        currentness=harness.custody,
+                        approvals=session.sequential_computer_approvals,
+                        storage_phase=storage_phase,
+                    )
+
+                coordinator = SequentialAgentRunCancellationCoordinator(
+                    storage=storage, fence_for_phase=fence, terminalizer=None
+                )
+                test = self
+
+                class Owner(_CancellationOwner):
+                    def revoke_callbacks_for_cancellation(self, **values):
+                        test.assertEqual(observer.active, 0)
+                        test.assertIsNone(storage._phase)
+                        super().revoke_callbacks_for_cancellation(**values)
+
+                    def terminate_and_reap_worker(self, **values):
+                        test.assertEqual(observer.active, 0)
+                        test.assertIsNone(storage._phase)
+                        return super().terminate_and_reap_worker(**values)
+
+                owner = Owner(host_generation_id=harness.custody.host_generation_id)
+                with (
+                    patch.object(
+                        cancellation_module,
+                        "AgentRunSequentialWorkerBootstrapSession",
+                        _WorkerSession,
+                    ),
+                    patch.object(
+                        cancellation_module,
+                        "_require_agent_run_sequential_worker_termination_evidence",
+                    ),
+                ):
+                    yield harness, coordinator, owner, storage, observer, phases
+
+    def begin(self, harness, coordinator, owner, *, revision_delta=0):
+        return _begin(
+            coordinator,
+            job_id=harness.claim.job.id,
+            run_id=harness.claim.run.id,
+            delegation_id=harness.claim.delegation.delegation_id,
+            expected_revision=harness.claim.delegation.revision + revision_delta,
+            owner=owner,
+        )
+
+    def test_revocation_and_readback_release_before_worker_signals(self):
+        with self.arrange() as values:
+            harness, coordinator, owner, storage, provider, phases = values
+            result = self.begin(harness, coordinator, owner)
+            self.assertEqual(result.state, "revoked")
+            self.assertEqual(owner.signal_count, 2)
+            self.assertIsNotNone(result.revocation_custody)
+            self.assertEqual(provider.active, 0)
+            self.assertIsNone(storage._phase)
+            self.assertEqual(len(phases), 1)
+            self.assertFalse(phases[0]._active)
+
+    def test_revision_loser_classifies_in_fresh_read_without_worker_signal(self):
+        with self.arrange() as values:
+            harness, coordinator, owner, storage, provider, _ = values
+            result = self.begin(harness, coordinator, owner, revision_delta=1)
+            self.assertEqual(result.state, "revision_conflict")
+            self.assertEqual(owner.signal_count, 0)
+            self.assertEqual(provider.active, 0)
+            self.assertIsNone(storage._phase)
+
+    def test_committed_revocation_with_failed_readback_is_unknown_without_signal(self):
+        original = RunStorage.read
+
+        @contextmanager
+        def failed_read(owner, operation):
+            if operation == "cancellation.readback":
+                raise RuntimeError("synthetic readback failure")
+            with original(owner, operation) as phase:
+                yield phase
+
+        with self.arrange() as values:
+            harness, coordinator, owner, storage, provider, _ = values
+            with patch.object(RunStorage, "read", failed_read):
+                result = self.begin(harness, coordinator, owner)
+            self.assertEqual(result.state, "outcome_unknown")
+            self.assertEqual(owner.signal_count, 0)
+            self.assertEqual(provider.active, 0)
+            with storage.read("test.inspect") as phase:
+                current = phase.session.sequential_delegations.get(
+                    harness.claim.delegation.delegation_id
+                )
+            self.assertEqual(current.state.value, "revoked")
 
 
 @contextmanager

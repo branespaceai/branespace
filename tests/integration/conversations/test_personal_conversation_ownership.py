@@ -20,7 +20,7 @@ from branespace.app.services.agents.sessions.lifecycle.storage import create_con
 from branespace.app.services.agents.sessions.projections.queries import list_sessions
 from branespace.app.services.governance.identity.local import read_local_identity
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (

@@ -14,6 +14,12 @@ class SequentialAgentRunCompositionPresetEndpointConflict(
     pass
 
 
+class SequentialAgentRunCompositionPresetEndpointConnectionReviewRequired(
+    SequentialAgentRunCompositionPresetEndpointConflict
+):
+    """A selected connection no longer has a current tool list."""
+
+
 class SequentialAgentRunCompositionPresetEndpointToolsChanged(
     SequentialAgentRunCompositionPresetEndpointConflict
 ):

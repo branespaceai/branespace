@@ -1,10 +1,11 @@
-"""Immutable client choices replayed from events, with no independent pointer truth."""
+"""Event-backed immutable choices with atomic bounded current-state projections."""
 
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
 from uuid import UUID, uuid5
 
+from branespace.data_layer.oracle.database.records import project
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import iter_rows
@@ -14,7 +15,11 @@ from branespace.data_layer.oracle.governance.connections.store import OracleConn
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
-from branespace.data_layer.oracle.tools.registrations import OracleAuthorizationRegistrationStore
+from branespace.data_layer.oracle.tools.authorization_graph import read_registration_graph
+from branespace.data_layer.oracle.tools.registrations import (
+    REGISTRATION_ID_EXPRESSION,
+    OracleAuthorizationRegistrationStore,
+)
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
@@ -59,6 +64,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     SELECTION_PUBLISHED_EVENT,
     replay_selection_event,
     selection_event,
+    selection_head,
+    selection_source_at_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     identity,
@@ -109,7 +116,18 @@ class OracleAuthorizationRegistrationSelectionStore:
                 if self._branes.get_brane(selection_id) is not None:
                     raise RegistrationSelectionUnavailable
                 return None
-            return self._checked_slot(event.payload["slot_digest"])[1][selection_id][0]
+            _, selection = selection_head(event.event_type, event.payload)
+            self._require_historical_parents(selection, event)
+            graph = read_registration_graph(
+                self, {selection_id: (selection, event)}, "selection_id"
+            )
+            self._require_graph(selection, event, graph=graph)
+            return selection
+
+    def audit(self, slot_digest):
+        """Inspect complete canonical ancestry and graphs independently of bounded current reads."""
+        with self._snapshot():
+            return self._audit_slot(slot_digest)[0]
 
     def publish(self, *, scope, expected, selection):
         with self._mutation(scope):
@@ -133,6 +151,8 @@ class OracleAuthorizationRegistrationSelectionStore:
                 payload=payload,
             )
             self._ensure_graph(selection, event, rebuild=False)
+            replacement, _ = replay_selection_event(expected, kind, payload)
+            self._write_pointer(replacement, event.id)
             if self.get_selection(selection.payload["selection_id"]) != selection:
                 raise RegistrationSelectionUnavailable
             return selection
@@ -142,13 +162,14 @@ class OracleAuthorizationRegistrationSelectionStore:
             kind, payload = selection_event(expected)
             if self.get_slot(expected.slot_digest) != expected:
                 raise RegistrationSelectionConflict
-            self._events.append(
+            event = self._events.append(
                 event_type=kind,
                 source=SELECTION_EVENT_SOURCE,
                 actor_id="local.node.operator",
                 payload=payload,
             )
             cleared, _ = replay_selection_event(expected, kind, payload)
+            self._write_pointer(cleared, event.id)
             if self.get_slot(expected.slot_digest) != cleared:
                 raise RegistrationSelectionUnavailable
             return cleared
@@ -160,22 +181,140 @@ class OracleAuthorizationRegistrationSelectionStore:
                 raise RegistrationSelectionConflict
             for selection, event in records.values():
                 self._ensure_graph(selection, event, rebuild=True)
+            self._write_pointer(slot, self._head(slot_digest).id)
             if self.get_slot(slot_digest) != slot:
                 raise RegistrationSelectionUnavailable
             return slot
 
     def _checked_slot(self, slot_digest):
-        slot, records = self._lineage(slot_digest)
+        observations = getattr(self._transactions, "observations", None)
+        if (
+            observations is not None
+            and self._transactions._connection is self._connection
+            and type(self._registrations) is OracleAuthorizationRegistrationStore
+            and self._registrations._connection is self._connection
+            and self._registrations._transactions is self._transactions
+            and set(vars(self._registrations))
+            == {
+                "_connection",
+                "_transactions",
+                "_require_origin_current",
+                "_events",
+                "_branes",
+                "_relations",
+            }
+            and type(self) is OracleAuthorizationRegistrationSelectionStore
+            and not any(
+                name in vars(self)
+                for name in (
+                    "_lineage",
+                    "_require_graph",
+                    "_publication",
+                    "_head",
+                    "_heads",
+                    "_read_checked_slot",
+                    "_require_pointer",
+                    "_source_at_publication",
+                )
+            )
+            and all(
+                type(participant) is expected_type
+                and vars(participant)
+                == {"_connection": self._connection, "_transactions": self._transactions}
+                for participant, expected_type in (
+                    (self._branes, OracleBraneStore),
+                    (self._relations, OracleRelationStore),
+                    (self._events, OracleEventStore),
+                )
+            )
+        ):
+            return observations.read(
+                (OracleAuthorizationRegistrationSelectionStore, slot_digest),
+                lambda: self._read_checked_slot(slot_digest),
+            )
+        return self._read_checked_slot(slot_digest)
+
+    def _read_checked_slot(self, slot_digest):
+        heads = self._heads(slot_digest)
+        last = heads[0] if heads else None
+        records = {}
+        slot = ExternalRegistrationSlot(slot_digest)
+        if last is not None:
+            if (last.source, last.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
+                raise RegistrationSelectionUnavailable
+            slot, selection = selection_head(last.event_type, last.payload)
+            predecessor = ExternalRegistrationSlot(slot_digest)
+            if len(heads) > 1:
+                previous = heads[1]
+                if (previous.source, previous.actor_id) != (
+                    SELECTION_EVENT_SOURCE,
+                    "local.node.operator",
+                ):
+                    raise RegistrationSelectionUnavailable
+                predecessor, _ = selection_head(previous.event_type, previous.payload)
+            try:
+                observed = replay_selection_event(predecessor, last.event_type, last.payload)
+            except ExternalRegistrationConflict:
+                raise RegistrationSelectionUnavailable from None
+            if observed != (slot, selection):
+                raise RegistrationSelectionUnavailable
+            if selection is not None:
+                selected_id = selection.payload["selection_id"]
+                if self._publication(selected_id) != last:
+                    raise RegistrationSelectionUnavailable
+                self._require_historical_parents(selection, last)
+                records[selected_id] = (selection, last)
+        self._require_pointer(slot, last)
+        graph = read_registration_graph(self, records, "selection_id") if records else None
         for selection, event in records.values():
-            self._require_graph(selection, event)
-        return (slot, records)
+            self._require_graph(selection, event, graph=graph)
+        return slot, records
+
+    def _heads(self, slot_digest):
+        rows = native_rows(
+            self._connection,
+            "SELECT * FROM events WHERE oauth_slot_digest = :1 "
+            "AND event_type IN (:2, :3) ORDER BY sequence DESC FETCH FIRST 2 ROWS ONLY",
+            (slot_digest, *SELECTION_EVENTS),
+        )
+        return tuple(_event(row) for row in rows)
+
+    def _head(self, slot_digest):
+        heads = self._heads(slot_digest)
+        return heads[0] if heads else None
+
+    def _require_pointer(self, slot, event):
+        row = native_row(
+            self._connection,
+            "SELECT slot_digest, revision, selection_id, record_digest, last_event_id "
+            "FROM external_authorization_registration_selection_slots WHERE slot_digest = :1",
+            (slot.slot_digest,),
+        )
+        if (event is None and row is not None) or (
+            event is not None
+            and (row is None or tuple(row.values()) != self._pointer(slot, event.id))
+        ):
+            raise RegistrationSelectionUnavailable
+
+    def _audit_slot(self, slot_digest):
+        slot, records = self._lineage(slot_digest)
+        self._require_pointer(slot, self._head(slot_digest))
+        graph = read_registration_graph(self, records, "selection_id") if records else None
+        for selection, event in records.values():
+            self._require_graph(selection, event, graph=graph)
+        return slot, records
 
     def _lineage(self, slot_digest):
+        # All selections in this coherent replay share each registration slot.
+        # Read and validate that history once, rather than once per selection.
+        registrations = {}
         current, records = (ExternalRegistrationSlot(slot_digest), {})
         rows = iter_rows(
             self._connection,
-            "SELECT * FROM events WHERE event_type IN (:1, :2) AND (JSON_VALUE(payload_json, "
-            "'$.slot_digest.stringOnly()' RETURNING VARCHAR2(4000))) = :3 ORDER BY sequence",
+            (
+                "SELECT * FROM events WHERE event_type IN (:1, :2) "
+                "AND oauth_slot_digest = :3 ORDER BY sequence"
+            ),
             (*SELECTION_EVENTS, slot_digest),
         )
         with closing(rows):
@@ -194,25 +333,43 @@ class OracleAuthorizationRegistrationSelectionStore:
                     selected_id = selection.payload["selection_id"]
                     if selected_id in records or self._publication(selected_id) != event:
                         raise RegistrationSelectionUnavailable
-                    self._require_historical_parents(selection, event)
+                    self._require_historical_parents(selection, event, registrations=registrations)
                     records[selected_id] = (selection, event)
         return (current, records)
 
     def _publication(self, selection_id):
         rows = native_rows(
             self._connection,
-            "SELECT * FROM events WHERE event_type = :1 AND (JSON_VALUE(payload_json, "
-            "'$.selection_id.stringOnly()' RETURNING VARCHAR2(4000))) = :2 ORDER BY sequence FETCH FIRST 2 "
-            "ROWS ONLY",
-            (SELECTION_PUBLISHED_EVENT, selection_id),
+            "SELECT * FROM events WHERE oauth_selection_id = :1 "
+            "ORDER BY sequence FETCH FIRST 2 ROWS ONLY",
+            (selection_id,),
         )
         if len(rows) > 1:
             raise RegistrationSelectionUnavailable
-        return None if not rows else _event(rows[0])
+        if not rows:
+            return None
+        event = _event(rows[0])
+        if (event.event_type, event.source, event.actor_id) != (
+            SELECTION_PUBLISHED_EVENT,
+            SELECTION_EVENT_SOURCE,
+            "local.node.operator",
+        ):
+            raise RegistrationSelectionUnavailable
+        return event
 
-    def _registration(self, selection):
+    def _registration(self, selection, *, registrations=None):
         value = selection.payload
-        registration = self._registrations.get_registration(value["registration_id"])
+        if registrations is None:
+            registration = self._registrations.get_registration(value["registration_id"])
+        else:
+            publication = self._registrations._publication(value["registration_id"])
+            if publication is None:
+                raise RegistrationSelectionUnavailable
+            slot = publication.payload["slot_digest"]
+            if slot not in registrations:
+                registrations[slot] = self._registrations._audit_slot(slot)[1]
+            saved = registrations[slot].get(value["registration_id"])
+            registration = None if saved is None else saved[0]
         if (
             registration is None
             or registration.digest != value["registration_record_digest"]
@@ -250,22 +407,28 @@ class OracleAuthorizationRegistrationSelectionStore:
         ):
             raise RegistrationSelectionConflict
 
-    def _require_historical_parents(self, selection, event):
-        registration = self._registration(selection)
+    def _require_historical_parents(self, selection, event, *, registrations=None):
+        registration = self._registration(selection, registrations=registrations)
         value = selection.payload
         row = native_row(
             self._connection,
-            "SELECT sequence FROM events WHERE event_type = :1 AND (JSON_VALUE(payload_json, "
-            "'$.registration_id.stringOnly()' RETURNING VARCHAR2(4000))) = :2",
-            (REGISTRATION_PUBLISHED_EVENT, value["registration_id"]),
+            "SELECT sequence, event_type FROM events WHERE ("
+            + REGISTRATION_ID_EXPRESSION
+            + ") = :1",
+            (value["registration_id"],),
         )
-        if row is None or row["sequence"] >= event.sequence:
+        if (
+            row is None
+            or row["event_type"] != REGISTRATION_PUBLISHED_EVENT
+            or row["sequence"] >= event.sequence
+        ):
             raise RegistrationSelectionUnavailable
         row = native_row(
             self._connection,
-            "SELECT event_type, payload_json FROM events WHERE event_type IN (:1, :2) AND sequence < :3 AND"
-            " (JSON_VALUE(payload_json, '$.slot_digest.stringOnly()' RETURNING VARCHAR2(4000))) = :4 ORDER "
-            "BY sequence DESC FETCH FIRST 1 ROWS ONLY",
+            (
+                "SELECT event_type, payload_json FROM events WHERE event_type IN (:1, :2) AND sequence < "
+                ":3 AND oauth_slot_digest = :4 ORDER BY sequence DESC FETCH FIRST 1 ROWS ONLY"
+            ),
             (*REGISTRATION_EVENTS, event.sequence, registration.payload["slot_digest"]),
         )
         if (
@@ -287,9 +450,11 @@ class OracleAuthorizationRegistrationSelectionStore:
         parent = _event(row)
         last_connection = native_row(
             self._connection,
-            "SELECT sequence FROM events WHERE source = :1 AND event_type IN (:2, :3, :4, :5) AND sequence "
-            "< :6 AND (JSON_VALUE(payload_json, '$.connection_id.stringOnly()' RETURNING VARCHAR2(4000))) ="
-            " :7 ORDER BY sequence DESC FETCH FIRST 1 ROWS ONLY",
+            (
+                "SELECT sequence FROM events WHERE source = :1 AND event_type IN (:2, :3, :4, :5) AND "
+                "sequence < :6 AND oauth_connection_id = :7 ORDER BY sequence DESC FETCH FIRST 1 ROWS "
+                "ONLY"
+            ),
             (
                 CONNECTION_EVENT_SOURCE,
                 CONNECTION_CREATED_EVENT_TYPE,
@@ -327,29 +492,9 @@ class OracleAuthorizationRegistrationSelectionStore:
         if value["consumer_class"] == "remote_mcp":
             binding = value["consumer_binding"]["remote_source_binding"]
             if binding["origin_class"] == "custom_brane":
-                source = None
-                rows = iter_rows(
-                    self._connection,
-                    "SELECT * FROM events WHERE event_type IN (:1, :2, :3, :4) AND sequence < :5 AND "
-                    "(JSON_VALUE(payload_json, '$.source_brane_id.stringOnly()' RETURNING VARCHAR2(4000))) = :6 "
-                    "ORDER BY sequence",
-                    (*REMOTE_SOURCE_EVENTS, event.sequence, binding["source_brane_id"]),
+                source = self._source_at_publication(
+                    event, binding, audit=registrations is not None
                 )
-                with closing(rows):
-                    for row in rows:
-                        fact = _event(row)
-                        if (fact.source, fact.actor_id) != (
-                            REMOTE_SOURCE_EVENT_SOURCE,
-                            "local.node.operator",
-                        ):
-                            raise RegistrationSelectionUnavailable
-                        source = replay_remote_source_event(
-                            source,
-                            fact.event_type,
-                            parse_protocol_json(
-                                row["payload_json"].encode("utf-8"), maximum_bytes=16384
-                            ),
-                        )
                 origin = registration.payload["origin"]
                 if (
                     source is None
@@ -370,6 +515,34 @@ class OracleAuthorizationRegistrationSelectionStore:
                     or (origin["origin_class"] != "local_operator")
                 ):
                     raise RegistrationSelectionUnavailable
+
+    def _source_at_publication(self, event, binding, *, audit):
+        statement = (
+            "SELECT * FROM events WHERE event_type IN (:1, :2, :3, :4) "
+            "AND sequence < :5 AND remote_source_id = :6 ORDER BY sequence"
+        )
+        parameters = (*REMOTE_SOURCE_EVENTS, event.sequence, binding["source_brane_id"])
+        if not audit:
+            row = native_row(
+                self._connection, statement + " DESC FETCH FIRST 1 ROWS ONLY", parameters
+            )
+            if row is None:
+                raise RegistrationSelectionUnavailable
+            fact = _event(row)
+            if (fact.source, fact.actor_id) != (REMOTE_SOURCE_EVENT_SOURCE, "local.node.operator"):
+                raise RegistrationSelectionUnavailable
+            return selection_source_at_event(fact.event_type, fact.payload)
+        source = None
+        with closing(iter_rows(self._connection, statement, parameters)) as rows:
+            for row in rows:
+                fact = _event(row)
+                if (fact.source, fact.actor_id) != (
+                    REMOTE_SOURCE_EVENT_SOURCE,
+                    "local.node.operator",
+                ):
+                    raise RegistrationSelectionUnavailable
+                source = replay_remote_source_event(source, fact.event_type, fact.payload)
+        return source
 
     @staticmethod
     def _relation(selection):
@@ -420,19 +593,20 @@ class OracleAuthorizationRegistrationSelectionStore:
         )
         self._require_graph(selection, event)
 
-    def _require_graph(self, selection, event):
+    def _require_graph(self, selection, event, *, graph=None):
+        branes, relations = (self._branes, self._relations) if graph is None else (graph, graph)
         selected_id = selection.payload["selection_id"]
-        brane = self._branes.get_brane(selected_id)
+        brane = branes.get_brane(selected_id)
         if brane is None or (brane.brane_type, brane.source_event_id) != (
             OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
             event.id,
         ):
             raise RegistrationSelectionUnavailable
         relation_id, participants = self._relation(selection)
-        relation = self._relations.get_relation(relation_id)
+        relation = relations.get_relation(relation_id)
         related = tuple(
             item
-            for item in self._relations.list_relations_for_brane(selected_id)
+            for item in relations.list_relations_for_brane(selected_id)
             if item.relation_type == OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION
         )
         if (
@@ -448,6 +622,31 @@ class OracleAuthorizationRegistrationSelectionStore:
             != (OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION, participants, event.id, 1, 1.0)
         ):
             raise RegistrationSelectionUnavailable
+
+    @staticmethod
+    def _pointer(slot, event_id):
+        return (
+            slot.slot_digest,
+            slot.revision,
+            None if slot.current is None else slot.current.registration_id,
+            None if slot.current is None else slot.current.record_digest,
+            event_id,
+        )
+
+    def _write_pointer(self, slot, event_id):
+        project(
+            self._connection,
+            self._transactions,
+            "external_authorization_registration_selection_slots",
+            dict(
+                zip(
+                    ("slot_digest", "revision", "selection_id", "record_digest", "last_event_id"),
+                    self._pointer(slot, event_id),
+                    strict=True,
+                )
+            ),
+            keys=("slot_digest",),
+        )
 
     @contextmanager
     def _boundary(self):

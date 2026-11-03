@@ -34,6 +34,11 @@ class AppFunctionToolGrantReviews:
     def __init__(self, **configuration):
         self._service = FunctionToolGrantReviews(**configuration)
 
+    @property
+    def permission_owner(self):
+        """The transport-neutral owner used by other application composition."""
+        return self._service
+
     def inspect_status(self, **query):
         """Internal read-only composition, without retaining an actionable review."""
         return self._service.inspect_status(**query)
@@ -44,7 +49,9 @@ class AppFunctionToolGrantReviews:
             inspection = result.inspection
             return FunctionToolGrantReviewProjection(
                 **{
-                    key: value for key, value in asdict(inspection).items() if key != "requirements"
+                    key: value
+                    for key, value in asdict(inspection).items()
+                    if key not in {"requirements", "compaction_configuration_revision"}
                 },
                 requirements=tuple(
                     FunctionToolGrantRequirementProjection(
@@ -61,16 +68,23 @@ class AppFunctionToolGrantReviews:
 
     def authorize_grant_requirements(self, **command):
         with _errors():
-            return FunctionToolGrantMutationProjection(
-                **asdict(self._service.authorize_all(**command))
-            )
+            return _mutation_projection(self._service.authorize_all(**command))
 
     def revoke_grant_requirement(self, **command):
         with _errors():
-            return FunctionToolGrantMutationProjection(**asdict(self._service.revoke(**command)))
+            return _mutation_projection(self._service.revoke(**command))
 
     def close(self):
         self._service.close()
+
+
+def _mutation_projection(result):
+    return FunctionToolGrantMutationProjection(
+        preset_id=result.preset_id,
+        preset_revision=result.preset_revision,
+        operation=result.operation,
+        duplicate=result.duplicate,
+    )
 
 
 @contextmanager

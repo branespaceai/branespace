@@ -33,6 +33,7 @@ from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
@@ -96,6 +97,7 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
         construction=False,
         construction_fails=False,
         model_policy=None,
+        initialize_model_session=False,
     ):
         harness = fixture.FunctionToolModelMoveTests()
         self.addCleanup(harness.doCleanups)
@@ -116,7 +118,8 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
                 },
             )
         )
-        harness.setUp(profile=profile, artifacts=artifacts, model_policy=model_policy)
+        harness.setUp(profile=profile, artifacts=artifacts, model_policy=model_policy,
+                      session_initializer=initialize_session if initialize_model_session else None)
         shutil.copytree(
             REPOSITORY_ROOT / "plugins" / "core.computer_resources",
             harness.root / "core.computer_resources",
@@ -277,6 +280,7 @@ def register(context):
         )
         computer = prepare_sequential_run_computer_resource(
             app_home=harness.home,
+            storage_provider=runtime_storage_provider(harness.home, harness.mounted.loading_result),
             catalog=catalog,
             prepared_resource=raw,
             presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
@@ -330,7 +334,12 @@ def register(context):
         self.assertFalse(harness.computer_calls.exists())
 
         # Only this separate explicit fixture-consent call creates the session.
-        claim = initialize_session(home=harness.home, binding=binding, computer=computer)
+        claim = initialize_session(
+            home=harness.home,
+            binding=binding,
+            computer=computer,
+            storage_provider=computer._storage_provider,
+        )
         self.assertEqual(claim.binding, binding)
         self.assertEqual(claim.delegation.scope.payload["policy_digest"], computer.policy.digest)
         self.assertEqual(claim.delegation.scope.payload["allowance_total"], 1)

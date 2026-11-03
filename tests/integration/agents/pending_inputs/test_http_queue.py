@@ -1,6 +1,9 @@
+import sqlite3
 import tempfile
 import unittest
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
@@ -13,6 +16,7 @@ from branespace.app.server.features.agents.agent_sessions.composition import App
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
     AppPendingInputEndpoint,
 )
+from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.sessions import http_session_fixtures as http
 from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
@@ -65,6 +69,146 @@ class HttpQueueTests(unittest.TestCase):
                 goal=[dict(type="text", text="Work after this turn")],
             ),
         )
+
+    def test_empty_snapshot_and_idle_tick_keep_bounded_reads_without_writer_commit(self):
+        def observed(action):
+            counts = Counter()
+            original = sqlite3.connect
+
+            def connect(*args, **kwargs):
+                connection = original(*args, **kwargs)
+                connection.set_trace_callback(lambda sql: counts.update([sql.split(None, 1)[0]]))
+                return connection
+
+            with patch.object(sqlite3, "connect", connect):
+                result = action()
+            self.assertEqual(counts["COMMIT"], 0)
+            return result, counts["SELECT"] + counts["WITH"]
+
+        for _ in range(2):
+            result, reads = observed(lambda: self.endpoint.snapshot(session_id=self.session_id))
+            self.assertEqual(result["items"], [])
+            self.assertLessEqual(reads, 66)
+            _, reads = observed(self.endpoint._poll_once)
+            self.assertLessEqual(reads, 13)
+            self.assertFalse(self.endpoint._futures)
+
+    def test_canonical_input_without_projection_cannot_be_treated_as_empty(self):
+        result = self.client.post(self.path, json=self.command, headers=self.headers)
+        self.assertEqual(result.status_code, 202, result.text)
+        with self.endpoint.service.transaction() as store:
+            store._connection.execute("DELETE FROM conversation_pending_inputs")
+        with self.endpoint.service.transaction(readonly=True) as reader:
+            self.assertFalse(reader.ledger_is_empty())
+        with self.assertRaises(PendingInputConflict):
+            self.endpoint.service.sessions()
+
+    def test_enqueue_after_empty_observation_is_found_by_the_next_tick(self):
+        queues = self.endpoint.service
+        transaction = queues.content_transaction
+        inserted = []
+
+        @contextmanager
+        def intervene(*, readonly=False):
+            with transaction(readonly=readonly) as value:
+                yield value
+            if readonly and not inserted:
+                inserted.append(True)
+                queues.enqueue(
+                    session_id=self.session_id,
+                    input_id=str(uuid4()),
+                    mode="queue",
+                    command=dict(
+                        family="ordinary",
+                        surface={"authority_scope": AUTHORITY_SCOPE},
+                        submission=self.command["submission"],
+                    ),
+                )
+
+        with patch.object(queues, "content_transaction", side_effect=intervene):
+            self.assertEqual(queues.sessions(), ())
+        self.assertEqual(queues.sessions(), (self.session_id,))
+
+    def test_failed_fixed_read_does_not_leave_an_admission_for_later_getters(self):
+        with self.endpoint.service.transaction(readonly=True) as reader:
+            with (
+                patch.object(reader, "_route_candidates", side_effect=ValueError("synthetic")),
+                self.assertRaises(ValueError),
+            ):
+                reader.snapshot_facts(self.session_id)
+            self.assertIsNone(reader._operation_admission)
+            with patch.object(
+                reader._history, "require_current", wraps=reader._history.require_current
+            ) as current:
+                self.assertFalse(reader.control(self.session_id)["paused"])
+                current.assert_called()
+
+    def test_projection_input_without_canonical_fact_cannot_be_treated_as_empty(self):
+        from branespace.kernel.domain.agents.sessions.pending_inputs import (
+            INPUT_BRANE,
+            PendingInput,
+        )
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        with self.endpoint.service.transaction() as store:
+            event_id = store.latest_turn(self.session_id).source_event_id
+            raw = canonical_json_bytes(
+                dict(
+                    family="ordinary",
+                    surface={"authority_scope": AUTHORITY_SCOPE},
+                    submission=self.command["submission"],
+                )
+            )
+            record = PendingInput(
+                str(uuid4()),
+                self.session_id,
+                "queue",
+                1,
+                "pending",
+                1,
+                ObjectId.from_bytes(raw).value,
+                "b" * 64,
+            )
+            store._branes.create_brane(
+                brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event_id
+            )
+            store._commands.publish(brane_id=record.input_id, raw=raw, scope=store._scope)
+            values = record.payload()
+            columns = (*values, "latest_event_id")
+            store._connection.execute(
+                f"INSERT INTO conversation_pending_inputs ({','.join(columns)}) "
+                f"VALUES ({','.join('?' for _ in columns)})",
+                (*values.values(), event_id),
+            )
+        with self.endpoint.service.transaction(readonly=True) as reader:
+            self.assertFalse(reader.ledger_is_empty())
+        with self.assertRaises(PendingInputConflict):
+            self.endpoint.service.sessions()
+
+    def test_pause_only_reconciliation_returns_updated_control(self):
+        submission = self.command["submission"]
+        result = self.service.submit_turn(
+            session_id=self.session_id,
+            preset_id=submission["preset_id"],
+            preset_revision=submission["preset_revision"],
+            model_id=None,
+            text_blocks=("Synthetic pending turn",),
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="queue-pause-only",
+        )
+        self.service.cancel_turn(
+            session_id=self.session_id,
+            turn_id=result.turn.turn_id,
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="queue-pause-only-cancel",
+        )
+        snapshot = self.endpoint.snapshot(session_id=self.session_id)
+        self.assertEqual(snapshot["items"], [])
+        self.assertTrue(snapshot["control"]["paused"])
+        self.assertEqual(snapshot["control"]["revision"], 1)
 
     def test_update_hold_leaves_pending_prompt_unchanged_then_hands_off_once(self):
         response = self.client.post(self.path, json=self.command, headers=self.headers)
@@ -371,8 +515,12 @@ class HttpQueueTests(unittest.TestCase):
         )
 
     def test_capture_preserves_explicit_nullable_run_controls(self):
+        from tests.support.agents.runs.session_service import _create_qwen_sequential_preset
+
+        profile = _create_qwen_sequential_preset(self.service)
         self.command["submission"].update(
-            sequential_preset_id=str(uuid4()), sequential_preset_revision=str(uuid4())
+            sequential_preset_id=profile.preset_id,
+            sequential_preset_revision=profile.revision,
         )
         self.command["submission"]["run_defaults"] = dict(
             computer_allowance=1,

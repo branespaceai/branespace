@@ -1,6 +1,8 @@
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from branespace.app.services.extensions.runtime.loading.provider_registration_views import (
     rematerialize_provider_handler_reference,
@@ -9,9 +11,11 @@ from branespace.app.services.extensions.runtime.loading.registration import (
     RuntimeRegistrationContext,
 )
 from branespace.app.services.models.context.measurement import ModelMeasurementSession
+from branespace.app.services.models.context.provider import BoundCompactionProvider
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.plugin_api.model_context import (
     ContextBudgetError,
@@ -30,6 +34,41 @@ def prepare(request, context):
 
 
 class ProviderPreparationTests(unittest.TestCase):
+    def test_native_measurement_owns_entry_and_result_revocation_checks(self):
+        for denied_initially, revoke_inside in ((True, False), (False, True), (False, False)):
+            with self.subTest(denied_initially=denied_initially, revoke_inside=revoke_inside):
+                self.assert_measurement_checks(denied_initially, revoke_inside)
+
+    def assert_measurement_checks(self, denied_initially, revoke_inside):
+        state = {"allowed": not denied_initially}
+        calls = []
+
+        def current():
+            calls.append("authority")
+            if not state["allowed"]:
+                raise ContextBudgetError("authority changed")
+
+        def native(request, context):
+            calls.append("native")
+            if revoke_inside:
+                state["allowed"] = False
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload,
+                facts=ModelContextFacts("f1", context_window_tokens=1000),
+                input_tokens=10, kind="estimated", method="fixture",
+            )
+
+        session, payload = self.measurement_session(native, current)
+        if denied_initially or revoke_inside:
+            with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
+                session.prepare(payload)
+            self.assertIsNone(session._plan)
+        else:
+            prepared = session.prepare(payload)
+            session.require_prepared_identity(prepared)
+        self.assertEqual(calls, ["authority"] if denied_initially else
+                         ["authority", "native", "authority"])
+
     def test_preparation_is_explicitly_bound_to_inference_registration(self):
         registration = RuntimeRegistrationContext("ai.example.provider")
         registration.provide_capability(
@@ -83,19 +122,7 @@ class ProviderPreparationTests(unittest.TestCase):
             prepared.require_core_request({"input": "changed"})
         self.assertNotIn("private input", repr(prepared))
 
-    def test_model_revision_change_invalidates_measurement_but_pinned_allocation_does_not(self):
-        facts = ModelContextFacts("f1", context_window_tokens=1000, model_revision="weights-a")
-
-        def prepare_native(request, context):
-            return prepared_native_model_request(
-                core_request=request.payload,
-                native_request=request.payload,
-                facts=facts,
-                input_tokens=10,
-                kind="estimated",
-                method="fixture.accounting.v1",
-            )
-
+    def measurement_session(self, prepare_native, current=None):
         registration = RuntimeRegistrationContext("ai.example.provider")
         registration.provide_capability(
             provider_id="ai.example.provider.infer",
@@ -136,10 +163,26 @@ class ProviderPreparationTests(unittest.TestCase):
                 data_egress_class="none",
                 connection_type_id=None,
             ),
-            require_current=lambda: None,
+            require_current=(lambda: None) if current is None else current,
             release_revision="release-a",
             vault=object(),
         )
+        return session, payload
+
+    def test_model_revision_change_invalidates_measurement_but_pinned_allocation_does_not(self):
+        facts = ModelContextFacts("f1", context_window_tokens=1000, model_revision="weights-a")
+
+        def prepare_native(request, context):
+            return prepared_native_model_request(
+                core_request=request.payload,
+                native_request=request.payload,
+                facts=facts,
+                input_tokens=10,
+                kind="estimated",
+                method="fixture.accounting.v1",
+            )
+
+        session, payload = self.measurement_session(prepare_native)
         session.prepare(payload)
         target = session.target
         facts = ModelContextFacts(
@@ -155,3 +198,113 @@ class ProviderPreparationTests(unittest.TestCase):
             session.prepare(payload)
         with self.assertRaises(ContextBudgetError):
             session.require_dispatch(current)
+
+
+class CompactionCurrentnessTests(unittest.TestCase):
+    def setUp(self):
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+
+        self.settings = SimpleNamespace(manifest_digest="manifest", settings={})
+        self.state = dict(settings=self.settings, grant=True, profile=True, runtime=True)
+        self.acquisitions = 0
+        self.after_capture = lambda: None
+        self.model = Mock(return_value=None)
+        self.bound = object.__new__(BoundCompactionProvider)
+        self.bound.home = Path("/tmp")
+        self.bound.caller, self.bound.plugin_id = "engine", "compactor"
+        self.bound._model_current, self.bound._settings = self.model, self.settings
+        self.bound.authority = SimpleNamespace(schema_id="scope", digest="sha256:" + "0" * 64, payload={})
+        self.bound.storage = SimpleNamespace(context_currentness_facts=self.acquire)
+        self.bound._context_owner = SimpleNamespace(require_closed_facts=self.profile_current)
+        cursor = object()
+        self.publication = SimpleNamespace(
+            home=self.bound.home, storage_provider=self.bound.storage, cursor=cursor, history=object(),
+        )
+        self.bound.runtime = SimpleNamespace(
+            _publication_metadata=self.publication,
+            active_capabilities=SimpleNamespace(
+                has_plugin=lambda caller: True, plugin_requires=lambda caller, capability: True,
+            ),
+        )
+        selector = ScopedPermissionGrant("engine", "context.compact", RiskClass.HIGH, "scope", "sha256:" + "0" * 64)
+        self.request = SimpleNamespace(
+            acquisition_id="request", authority=SimpleNamespace(
+                runtime_cursors=(cursor,), settings_plugin_ids=("compactor",), scoped_grants=(selector,),
+            ),
+        )
+        self.bound._context_request = lambda owner, **options: (self.publication, self.request)
+        self.enterContext(patch(
+            "branespace.app.services.models.context.provider.runtime_admission_unavailable_reason",
+            return_value=None,
+        ))
+        self.enterContext(patch(
+            "branespace.app.services.models.context.provider.compaction_selection_from_settings",
+            return_value=SimpleNamespace(authority=self.bound.authority),
+        ))
+
+    def acquire(self, request):
+        from dataclasses import asdict
+
+        from branespace.kernel.ports.governance.authority_storage import (
+            RuntimeAuthorityFacts,
+            RuntimeScopedGrantFacts,
+        )
+        from branespace.kernel.ports.models.currentness import ContextCurrentnessFacts
+
+        self.acquisitions += 1
+        captured = dict(self.state)
+        self.after_capture()
+        selector = request.authority.scoped_grants[0]
+        grant = (SimpleNamespace(**asdict(selector), status=ScopedPermissionGrantStatus.ACTIVE,
+                                 authority_scope={}) if captured["grant"] else None)
+        authority = RuntimeAuthorityFacts(
+            request.authority,
+            (SimpleNamespace(cursor=self.publication.cursor,
+                             invalidate_all=not captured["runtime"], changed_keys=()),),
+            (("compactor", captured["settings"]),), (RuntimeScopedGrantFacts(selector, grant, 1),),
+            None, None,
+        )
+        return ContextCurrentnessFacts(request, authority, None, None, None, captured["profile"])
+
+    def profile_current(self, facts):
+        if not facts.owner:
+            raise ContextBudgetError("profile changed")
+        return "profile"
+
+    def test_settings_profile_and_grant_share_one_fresh_acquisition(self):
+        self.assertTrue(self.bound.require_current())
+        self.assertEqual(self.acquisitions, 1)
+        self.model.assert_called_once_with(self.request)
+
+    def test_joint_model_facts_use_the_same_policy_without_a_second_acquisition(self):
+        self.bound._model_current = self.acquire
+        self.assertTrue(self.bound.require_current())
+        self.assertEqual(self.acquisitions, 1)
+        self.state["grant"] = False
+        with self.assertRaisesRegex(ContextBudgetError, "compaction authority"):
+            self.bound.require_current()
+        self.assertEqual(self.acquisitions, 2)
+
+    def test_acquisition_is_coherent_and_later_call_observes_revocation(self):
+        self.after_capture = lambda: self.state.update(grant=False)
+        self.assertTrue(self.bound.require_current())
+        with self.assertRaisesRegex(ContextBudgetError, "compaction authority"):
+            self.bound.require_current()
+        self.assertEqual(self.acquisitions, 2)
+        self.assertEqual(self.model.call_count, 2)
+
+    def test_each_currentness_call_rejects_changed_settings_grant_profile_or_runtime(self):
+        for field, value in (
+            ("settings", SimpleNamespace(manifest_digest="manifest", settings={"changed": True})),
+            ("grant", False), ("profile", False), ("runtime", False),
+        ):
+            with self.subTest(field=field):
+                self.assertTrue(self.bound.require_current())
+                previous = self.state[field]
+                self.state[field] = value
+                try:
+                    with self.assertRaises(ContextBudgetError):
+                        self.bound.require_current()
+                finally:
+                    self.state[field] = previous

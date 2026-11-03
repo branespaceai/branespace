@@ -209,11 +209,11 @@ class PostgreSQLRelationStore:
         # A savepoint preserves statement-level graph atomicity if a caller
         # handles a rejected relation inside its larger command transaction.
         with self._connection.transaction():
-            self._connection.execute(
+            row = self._connection.execute(
                 "INSERT INTO relations (id, relation_type, source_event_id, weight, schema_version) "
-                "VALUES (%s, %s, %s, %s, %s)",
+                "VALUES (%s, %s, %s, %s, %s) RETURNING *",
                 (relation_id, relation_type, source_event_id, weight, schema_version),
-            )
+            ).fetchone()
             for participant in participants:
                 self._connection.execute(
                     "INSERT INTO relation_participants "
@@ -226,9 +226,60 @@ class PostgreSQLRelationStore:
                         participant.target_id,
                     ),
                 )
-        result = self.get_relation(relation_id)
-        if result is None:
-            raise BraneValidationError("relation was not persisted.")
+        return Relation(**row, participants=participants)
+
+    def read_matches(self, selectors):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+
+        return read_relation_matches(
+            self._connection, selectors, dialect='postgresql', decode=_relation
+        )
+
+    def get_relations(self, relation_ids) -> dict[str, Relation]:
+        """Read exact graph witnesses in bounded sets within the caller's snapshot."""
+        identities = tuple(
+            dict.fromkeys(require_non_empty("relation_id", value) for value in relation_ids)
+        )
+        result = {}
+        query = (
+            "SELECT r.id,r.relation_type,r.source_event_id,r.created_at,r.weight,r.schema_version,"
+            "p.role,p.target_type,p.target_id,p.position FROM relations r "
+            "LEFT JOIN relation_participants p ON p.relation_id=r.id "
+            "WHERE r.id IN ({}) ORDER BY r.id,p.position"
+        )
+        for offset in range(0, len(identities), 500):
+            batch = identities[offset : offset + 500]
+            placeholders = ",".join("%s" for _ in batch)
+            found = self._connection.execute(query.format(placeholders), batch).fetchall()
+            grouped = {}
+            for row in found:
+                record, participants = grouped.setdefault(
+                    row["id"],
+                    (
+                        {
+                            key: row[key]
+                            for key in (
+                                "id",
+                                "relation_type",
+                                "source_event_id",
+                                "created_at",
+                                "weight",
+                                "schema_version",
+                            )
+                        },
+                        [],
+                    ),
+                )
+                if row["position"] is not None:
+                    participants.append(
+                        {key: row[key] for key in ("role", "target_type", "target_id", "position")}
+                    )
+            result.update(
+                {
+                    identity: _relation(record, participants)
+                    for identity, (record, participants) in grouped.items()
+                }
+            )
         return result
 
     def get_relation(self, relation_id: str) -> Relation | None:

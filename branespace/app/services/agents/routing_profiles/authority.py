@@ -119,6 +119,11 @@ def compaction_grants(record, runtime, session):
     from branespace.app.services.models.context.provider import read_compaction_selection
 
     selected = read_compaction_selection(session=session, runtime=runtime, record=record)
+    return compaction_grants_for_selection(record, selected)
+
+
+def compaction_grants_for_selection(record, selected):
+    """Pure exact selectors for an already acquired compaction settings snapshot."""
     document = record.document
     rights = [
         (

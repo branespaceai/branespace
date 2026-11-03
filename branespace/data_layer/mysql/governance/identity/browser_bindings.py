@@ -9,7 +9,7 @@ from uuid import RFC_4122, UUID
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.mysql.database.connection import MySQLDestination, open_connection
+from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt, MySQLDestination
 from branespace.data_layer.mysql.database.event_queries import identity_key, identity_match
 from branespace.data_layer.mysql.database.statements import (
     execute as native_execute,
@@ -24,12 +24,13 @@ from branespace.data_layer.mysql.database.statements import (
     rows as native_rows,
 )
 from branespace.data_layer.mysql.runtime.provider_selection import (
+    require_current_session_admission,
     require_session_admission,
 )
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.substrate.events import _event as event_from_row
-from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.mysql.transactions.connections import runtime_session
 from branespace.kernel.domain.governance.http_command_authority import (
     BINDING_BRANE_TYPE,
     BINDING_EVENT_SOURCE,
@@ -52,6 +53,7 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingQuotaExceededError,
     BindingStoreError,
     LocalShellBrowserBindingMutation,
+    canonical_binding_is_active,
 )
 
 _COLUMNS = (
@@ -72,6 +74,7 @@ class MySQLLocalShellBrowserBindingStore:
         *,
         expected_revision=None,
         expected_history=None,
+        resources=None,
     ) -> None:
         try:
             identity = UUID(expected_store_id) if type(expected_store_id) is str else None
@@ -83,29 +86,40 @@ class MySQLLocalShellBrowserBindingStore:
         self._expected_store_id = expected_store_id
         self._expected_revision = expected_revision
         self._expected_history = expected_history
+        self._resources = resources
 
     @contextmanager
     def _session(self, *, readonly=False):
         try:
-            with open_connection(self._destination) as connection:
-                transactions = MySQLUnitOfWork(connection, readonly=readonly)
-                with (
-                    transactions.read_snapshot()
-                    if readonly
-                    else transactions.transaction() as scope
-                ):
-                    history = require_session_admission(
-                        connection,
-                        expected_store_id=self._expected_store_id,
-                        expected_revision=self._expected_revision,
-                        expected_history=self._expected_history,
-                        transactions=transactions,
-                    )
-                    if history.history_id != history.identity.history_id:
-                        raise BindingStoreError("Restored browser authority is not admitted.")
-                    yield (connection, transactions)
-                    if not readonly:
-                        transactions.require_active_for_connection(scope, connection=connection)
+            cleanup = MySQLCleanupReceipt()
+            with (
+                runtime_session(
+                    self._destination,
+                    resources=self._resources,
+                    readonly=readonly,
+                    expected_revision=self._expected_revision,
+                    expected_history=self._expected_history,
+                    cleanup_receipt=cleanup if readonly else None,
+                ) as (connection, transactions),
+                transactions.read_snapshot() if readonly else transactions.transaction() as scope,
+            ):
+                admit = (require_current_session_admission
+                         if readonly and self._expected_revision is not None
+                         else require_session_admission)
+                history = admit(
+                    connection,
+                    expected_store_id=self._expected_store_id,
+                    expected_revision=self._expected_revision,
+                    expected_history=self._expected_history,
+                    transactions=transactions,
+                )
+                if history.history_id != history.identity.history_id:
+                    raise BindingStoreError("Restored browser authority is not admitted.")
+                yield (connection, transactions)
+                if not readonly:
+                    transactions.require_active_for_connection(scope, connection=connection)
+            if readonly and cleanup.confirmed is not True:
+                raise BindingStoreError("Browser-binding read cleanup is unconfirmed.")
         except ValueError, CoreStorageUnavailable, ConversationStorageError:
             raise BindingStoreError("browser-binding persistence is unavailable.") from None
 
@@ -121,14 +135,7 @@ class MySQLLocalShellBrowserBindingStore:
                 connection, transactions, "registration_request_id", registration_request_id
             )
 
-    def is_active(self, binding_id: str, *, installation_id: str, shell_origin: str) -> bool:
-        binding = self.get(binding_id)
-        return (
-            binding is not None
-            and binding.active
-            and (binding.installation_id == installation_id)
-            and (binding.shell_origin == shell_origin)
-        )
+    is_active = canonical_binding_is_active
 
     def list_for_installation(
         self, installation_id: str, *, limit: int = 16
@@ -313,9 +320,8 @@ def _verified_binding_by_column(connection, transactions, column, value):
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
             raise BindingProjectionError("browser-binding registration identity is invalid.")
-        canonical = _registered_candidates(
-            connection, transactions, identity_column, identity_value
-        )
+        canonical = (facts if (identity_column, identity_value) == (column, value) else
+                     _registered_candidates(connection, transactions, identity_column, identity_value))
         if len(canonical) != 1 or canonical[0] != facts[0]:
             raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
     revoked = native_rows(
@@ -354,7 +360,8 @@ def _verified_binding_by_column(connection, transactions, column, value):
         )
     except ValueError, TypeError, KeyError:
         raise BindingProjectionError("browser-binding canonical history is invalid.") from None
-    binding = _binding_by_column(connection, "binding_id", binding_id)
+    binding = (projected if (column, value) == ("binding_id", binding_id) else
+               _binding_by_column(connection, "binding_id", binding_id))
     if (
         binding is None
         or projected != binding

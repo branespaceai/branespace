@@ -93,7 +93,7 @@ describe("Managed Hosts settings", () => {
     expect(guide).toContain("Control + C");
     expect(guide).toContain(`.venv/bin/python -m branespace storage-maintain --home ${quotedHome}`);
     expect(guide).toContain("Core storage maintenance settled");
-    expect(guide).toContain("same Core run configuration and click Run");
+    expect(guide).toContain("same launcher and complete command you used before");
     expect(guide).toContain("original serve or shell launch command");
     expect(guide).toContain("Check database");
     expect(guide).toContain("If maintenance is interrupted");
@@ -109,7 +109,7 @@ describe("Managed Hosts settings", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
     button("Database maintenance").click();
     document.querySelector<HTMLInputElement>(`input[value="${platform}"]`)!.click();
-    const developerLanguage = /\bIDE\b|source checkout|repository root|\bVite\b|\bnpm\b|\.venv|virtual environment|activate[^.]*Python environment/i;
+    const developerLanguage = /\bIDE\b|\bdevelopment\b|\bSDK\b|R&D|source checkout|repository root|\bVite\b|\bnpm\b|\.venv|virtual environment|activate[^.]*Python environment/i;
     expect(document.body.textContent).not.toMatch(developerLanguage);
     expect(button("Copy walkthrough").dataset.variant).toBe("primary");
     expect(button("Copy maintenance command").dataset.variant).toBe("secondary");
@@ -132,8 +132,9 @@ describe("Managed Hosts settings", () => {
     expect(button("Copy shutdown command").disabled).toBe(platform === "windows");
     expect(button("Copy open command").disabled).toBe(platform === "windows");
     document.querySelector<HTMLInputElement>('input[value="source"]')!.click();
-    expect(document.body.textContent).toContain("In your IDE");
-    expect(document.body.textContent).toContain("Vite");
+    expect(document.body.textContent).toContain("Python command");
+    expect(document.body.textContent).toContain("same Python executable as your usual launch command");
+    expect(document.body.textContent).not.toMatch(/\bIDE\b|\bVite\b|\bdevelopment\b|\bSDK\b|R&D/i);
     expect(document.body.textContent).not.toContain("Keep your launch instructions");
     document.querySelector<HTMLInputElement>('input[value="cli"]')!.click();
     expect(document.body.textContent).not.toMatch(developerLanguage);
@@ -209,6 +210,8 @@ describe("Managed Hosts settings", () => {
     expect(document.body.textContent).toContain("Personal Branespace works without a braneID account");
     expect(document.body.textContent).toContain("public self-registration is not enabled");
     expect(document.body.textContent).toContain("does not link this Personal Core");
+    expect(document.body.textContent).not.toContain("Local development");
+    expect(document.querySelector('a[href="http://127.0.0.1:5181/sign-in"]')).toBeNull();
     const link = document.querySelector<HTMLAnchorElement>('a[href="https://id.branespace.ai"]')!;
     expect(link.rel).toBe("noopener noreferrer"); expect(link.dataset.variant).toBe("secondary");
     button("Connect or sign in to a host").click(); expect(hosts).toHaveBeenCalledOnce();

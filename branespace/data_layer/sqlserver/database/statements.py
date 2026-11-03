@@ -3,7 +3,6 @@
 import heapq
 import re
 from collections.abc import Mapping
-from contextlib import closing
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
@@ -14,7 +13,7 @@ def identifier(value):
     return "[" + value + "]"
 
 
-def _bind(statement, parameters):
+def _bind(statement, parameters, *, literal_nulls=False):
     if parameters is None:
         return statement, ()
     if not isinstance(parameters, Mapping):
@@ -26,7 +25,14 @@ def _bind(statement, parameters):
     def substitute(match):
         if match[1] is None:
             return match[0]
-        values.append(parameters[match[1]])
+        value = parameters[match[1]]
+        if literal_nulls and value is None:
+            # NULL has no private content. Leaving it as an untyped ODBC
+            # parameter makes each new cursor describe the whole statement
+            # before execution. SQL supplies the same contextual target type.
+            # Every non-null value remains a driver binding, never SQL text.
+            return "NULL"
+        values.append(value)
         return "?"
 
     sql = re.sub(r"'(?:[^']|'')*'|%\(([A-Za-z0-9_]+)\)s", substitute, statement)
@@ -46,13 +52,19 @@ def _qualified(connection, statement):
 
 
 def _execute(connection, cursor, statement, parameters):
-    sql, values = _bind(_qualified(connection, statement), parameters)
+    sql, values = _bind(_qualified(connection, statement), parameters, literal_nulls=True)
     cursor.execute(sql, *values)
     return cursor
 
 
+def _cursor(connection):
+    from branespace.data_layer.sqlserver.database.connection import owned_cursor
+
+    return owned_cursor(connection)
+
+
 def execute(connection, statement, parameters=None):
-    with closing(connection.cursor()) as cursor:
+    with _cursor(connection) as cursor:
         _execute(connection, cursor, statement, parameters)
         if cursor.description is not None:
             raise ValueError("SQL Server row-producing statements require a reader.")
@@ -67,13 +79,13 @@ def execute_many(connection, statement, parameter_rows):
     sql = bound[0][0]
     if any(item[0] != sql for item in bound):
         raise ValueError("SQL Server batch statements must have identical bindings.")
-    with closing(connection.cursor()) as cursor:
+    with _cursor(connection) as cursor:
         cursor.executemany(sql, [values for _, values in bound])
         return cursor.rowcount
 
 
 def rows(connection, statement, parameters=None):
-    with closing(connection.cursor()) as cursor:
+    with _cursor(connection) as cursor:
         _execute(connection, cursor, statement, parameters)
         while cursor.description is None:
             if not cursor.nextset():
@@ -83,7 +95,7 @@ def rows(connection, statement, parameters=None):
 
 
 def row(connection, statement, parameters=None):
-    with closing(connection.cursor()) as cursor:
+    with _cursor(connection) as cursor:
         _execute(connection, cursor, statement, parameters)
         while cursor.description is None:
             if not cursor.nextset():

@@ -309,8 +309,11 @@ class OracleRelevanceHostProjectionCoordinationStore:
                     "coordination.job_id = jobs.id WHERE DBMS_LOB.COMPARE(jobs.job_type,:1)=0 AND "
                     "jobs.state IN (:2, :3) AND NOT EXISTS ( SELECT 1 FROM "
                     "relevance_host_projection_abandonments abandoned WHERE abandoned.job_id = jobs.id ) "
-                    "AND NOT EXISTS ( SELECT 1 FROM relevance_host_projection_coordination frozen WHERE "
-                    "frozen.lifecycle_state = 'outcome_unknown' AND NOT EXISTS ( SELECT 1 FROM "
+                    "AND NOT EXISTS ( SELECT /*+ INDEX(frozen relevance_projection_source_idx) */ 1 "
+                    "FROM relevance_host_projection_coordination frozen WHERE "
+                    "frozen.lifecycle_state = 'outcome_unknown' AND "
+                    "frozen.source_coordinate_key=coordination.source_coordinate_key "
+                    "AND NOT EXISTS ( SELECT 1 FROM "
                     "relevance_host_projection_abandonments abandoned WHERE abandoned.job_id = "
                     "frozen.job_id ) AND DBMS_LOB.COMPARE(frozen.source_authority_id,coordination.source_a"
                     "uthority_id)=0 AND DBMS_LOB.COMPARE(frozen.source_corpus_id,coordination.source_corpu"
@@ -383,8 +386,11 @@ class OracleRelevanceHostProjectionCoordinationStore:
                 ":6 AND EXISTS ( SELECT 1 FROM jobs WHERE jobs.id = "
                 "relevance_host_projection_coordination.job_id AND "
                 "DBMS_LOB.COMPARE(jobs.job_type,:7)=0 AND jobs.state IN ('queued', 'running') ) AND "
-                "NOT EXISTS ( SELECT 1 FROM relevance_host_projection_coordination frozen WHERE "
-                "frozen.lifecycle_state = 'outcome_unknown' AND NOT EXISTS ( SELECT 1 FROM "
+                "NOT EXISTS ( SELECT /*+ INDEX(frozen relevance_projection_source_idx) */ 1 "
+                "FROM relevance_host_projection_coordination frozen WHERE "
+                "frozen.lifecycle_state = 'outcome_unknown' AND "
+                "frozen.source_coordinate_key=relevance_host_projection_coordination.source_coordinate_key "
+                "AND NOT EXISTS ( SELECT 1 FROM "
                 "relevance_host_projection_abandonments abandoned WHERE abandoned.job_id = "
                 "frozen.job_id ) AND DBMS_LOB.COMPARE(frozen.source_authority_id,relevance_host_projec"
                 "tion_coordination.source_authority_id)=0 AND "
@@ -730,6 +736,15 @@ class OracleRelevanceHostProjectionCoordinationStore:
                 raise RelevanceHostProjectionValidationError(
                     "host relevance projection promotion lost its exact fence."
                 )
+            from branespace.data_layer.oracle.models.native_vector_publication import promote_slot
+            from branespace.data_layer.oracle.models.projection_generations import (
+                OracleVectorArtifacts,
+            )
+
+            artifacts = OracleVectorArtifacts(self._connection)
+            artifacts.promote(current.job_id)
+            if artifacts.generation(current.job_id) is not None:
+                promote_slot(self._connection, current)
             record = record_from_row(row)
             return record
 

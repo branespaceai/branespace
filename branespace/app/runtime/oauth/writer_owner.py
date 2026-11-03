@@ -24,15 +24,19 @@ class OAuthWriterOwner:
     """No PID, credential or durable state is kept in this empty, never-unlinked lock file."""
 
     def __init__(self, *, home, authorization_id, wait_seconds=0):
-        try:
-            import fcntl
-        except ImportError:
-            raise OAuthWriterUnavailable from None
         identity(authorization_id)
         if type(wait_seconds) not in (int, float) or not 0 <= wait_seconds <= 5:
             raise OAuthWriterUnavailable
         self._descriptor = None
+        self._windows_context = self._windows_directory = self._windows_identity = None
         self._path = ensure_home(home) / "config" / f"oauth-writer.{authorization_id}.lock"
+        if os.name == "nt":
+            self._acquire_windows(wait_seconds)
+            return
+        try:
+            import fcntl
+        except ImportError:
+            raise OAuthWriterUnavailable from None
         try:
             self._descriptor = os.open(
                 self._path,
@@ -56,6 +60,9 @@ class OAuthWriterOwner:
             raise
 
     def require_current(self):
+        if self._windows_context is not None:
+            self._require_windows_current()
+            return
         if self._descriptor is None:
             raise OAuthWriterUnavailable
         actual, named = os.fstat(self._descriptor), self._path.lstat()
@@ -69,7 +76,66 @@ class OAuthWriterOwner:
         ):
             raise OAuthWriterUnavailable
 
+    def _acquire_windows(self, wait_seconds):
+        from branespace.bootstrap.windows.custody import (
+            WindowsBootstrapBusyError,
+            locked_directory,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        deadline = time.monotonic() + wait_seconds
+        try:
+            while True:
+                context = locked_directory(
+                    self._path.parent, filename=self._path.name, exclusive=True, create=True
+                )
+                try:
+                    directory = context.__enter__()
+                    break
+                except WindowsBootstrapBusyError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise OAuthWriterBusy from None
+                    time.sleep(min(remaining, 0.01))
+            self._windows_context, self._windows_directory = context, directory
+            self._require_windows_current()
+        except (OSError, CoreStorageUnavailable):
+            self.close()
+            raise OAuthWriterUnavailable from None
+        except BaseException:
+            self.close()
+            raise
+
+    def _require_windows_current(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        try:
+            directory = self._windows_directory
+            directory.require()
+            api = directory.api
+            # Retained ancestors and the lock deny rename/delete sharing. The
+            # byte-range lock belongs to this process, not an expiring lease.
+            with api.opened(
+                directory.handle, self._path.name, directory=False, writable=True
+            ) as named:
+                facts = api.facts(named)
+                api.no_named_streams(named, facts)
+                if (
+                    facts.directory or facts.size != 0
+                    or api.security.inspect(named) != "mutable"
+                    or self._windows_identity is not None
+                    and facts.identity != self._windows_identity
+                ):
+                    raise OAuthWriterUnavailable
+                self._windows_identity = facts.identity
+        except (OSError, CoreStorageUnavailable):
+            raise OAuthWriterUnavailable from None
+
     def close(self):
+        context, self._windows_context = self._windows_context, None
+        self._windows_directory = self._windows_identity = None
+        if context is not None:
+            context.__exit__(None, None, None)
         descriptor, self._descriptor = self._descriptor, None
         if descriptor is not None:
             os.close(descriptor)

@@ -3,6 +3,8 @@
 Both inference and agent rounds use this service. The selected plugin owns its
 strategy; caller-supplied ports own authorized native measurement, model effects,
 and durable publication. There is no model/provider discovery or fallback here.
+Measurement callbacks enforce their own disclosure and result authority. This
+service owns local compaction custody, not a second model-admission wrapper.
 """
 
 from collections.abc import Callable, Mapping
@@ -46,7 +48,7 @@ class CompactionOperation:
         measure: Callable,
         summary_fits: Callable,
         summarize: Callable,
-        require_current: Callable[[], None],
+        require_current: Callable[[], bool],
         progress: Callable[[CompactionProgress], None],
         publish: Callable,
         target=None,
@@ -94,25 +96,35 @@ class CompactionOperation:
     def run(self, invoke_provider: Callable) -> tuple[ContextUnit, ...]:
         """invoke_provider must dispatch the exact admitted capability binding."""
         try:
-            self._guard()
             request = (
                 self._prepare_request() if self.budget is not None else {"units": list(self._live)}
             )
+            # Preparation can invoke measurement/progress callbacks. This owner
+            # checks the actual provider boundary after those callbacks, and
+            # checks its return before interpreting or publishing the result.
+            self._guard()
             result = invoke_provider(request, self)
             self._guard()
+            inert_result = type(result) is dict and all(type(key) is str for key in result)
             if not isinstance(result, Mapping) or set(result) != {"units"}:
                 raise ContextBudgetError("invalid_compaction_result")
             if self.budget is None or self._initial_measurement is None:
                 raise ContextBudgetError("context_budget_unavailable")
             initial = self._initial_measurement
-            final = self._resolve(result["units"])
+            handles = result["units"]
+            # A provider-supplied Mapping may execute code during extraction.
+            # Plain dictionary extraction and handle/coverage validation are
+            # local; a custom Mapping retains its post-extraction check.
+            if not inert_result:
+                self._guard()
+            final = self._resolved_units(handles)
             self._validate_final(final)
-            measured = self._count(tuple(unit.handle for unit in final))
+            measured = self._measure_units(final)
             if not measured.fits(self.budget):
                 raise ContextBudgetError("protected_context_exceeds_budget")
-            self._guard()
-            # Publication is one owner transaction: a partial summary is never
-            # the new current generation, even if its model call completed.
+            # Native measurement owns its disclosure/result checks. Publication
+            # independently checks authority in its owner transaction: a partial
+            # summary never becomes current merely because its model completed.
             self._publish(final, tuple(self._summaries), measured)
             # publish includes the durable terminal fact. A lost live observer
             # after commit cannot relabel a committed generation as failed.
@@ -164,7 +176,7 @@ class CompactionOperation:
             self._policy_configured = None
 
     def configure_policy(self, policy):
-        self._guard()
+        self._require_live()
         if self.budget is not None or type(policy) is not ContextBudgetPolicy:
             raise ContextBudgetError("compaction policy already configured or invalid")
         self.budget = resolve_context_budget(
@@ -203,15 +215,24 @@ class CompactionOperation:
             "recent_token_limit": self.recent_token_limit,
         }
 
-    def _guard(self):
+    def _require_live(self):
         if not self._active or get_ident() != self._thread or self._in_effect:
             raise ContextBudgetError("compaction callback unavailable")
         if self._effect_failure is not None:
             raise self._effect_failure
-        self._require_current()
+
+    def _guard(self):
+        self._require_live()
+        if self._require_current() is not True:
+            raise ContextBudgetError("authority_changed")
 
     def _resolve(self, handles):
         self._guard()
+        return self._resolved_units(handles)
+
+    def _resolved_units(self, handles):
+        """Pure handle validation within the caller's checked boundary."""
+        self._require_live()
         if (
             type(handles) not in (tuple, list)
             or any(type(handle) is not str or handle not in self._live for handle in handles)
@@ -225,13 +246,23 @@ class CompactionOperation:
         return tuple(self._units[handle] for handle in handles)
 
     def _count(self, handles):
-        units = self._resolve(handles)
+        units = self._resolved_units(handles)
+        return self._measure_units(units)
+
+    def _measure_units(self, units):
+        """The measurement port owns disclosure/result checks, including misses.
+
+        A retained measurement is already known data. Requiring model authority
+        here would reacquire it even when the port performs no provider call.
+        Private source access and eventual publication/dispatch keep their owners.
+        """
+        self._require_live()
         self._in_effect = True
         try:
             measured = self._measure(units)
         finally:
             self._in_effect = False
-        self._guard()
+        self._require_live()
         if type(measured) not in (ModelRequestMeasurement, DeferredContextMeasurement):
             raise ContextBudgetError("invalid model request measurement")
         return measured
@@ -279,6 +310,10 @@ class CompactionOperation:
 
     def summary_fits(self, handles, *, instructions, max_output_tokens):
         units = self._summary_units(handles, max_output_tokens)
+        return self._summary_fits_units(units, instructions, max_output_tokens)
+
+    def _summary_fits_units(self, units, instructions, max_output_tokens):
+        """Measure already-admitted units; keep the post-callback authority check."""
         if type(instructions) is not str or not instructions:
             raise ContextBudgetError("invalid summary instructions")
         self._in_effect = True
@@ -293,9 +328,7 @@ class CompactionOperation:
 
     def summarize(self, handles, *, instructions, max_output_tokens):
         units = self._summary_units(handles, max_output_tokens)
-        if not self._started or not self.summary_fits(
-            handles, instructions=instructions, max_output_tokens=max_output_tokens
-        ):
+        if not self._started or not self._summary_fits_units(units, instructions, max_output_tokens):
             raise ContextBudgetError("summary request exceeds its own model budget")
         self._in_effect = True
         try:

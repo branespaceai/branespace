@@ -81,8 +81,11 @@ class HistoryBoundBrowserBindings(_HistoryCalls):
 
 
 class HistoryBoundRecordPreparation(_HistoryCalls):
-    def prepare(self, request):
-        return self._call("prepare", request)
+    def inspect_preparation_inputs(self, plugin_id):
+        return self._call("inspect_preparation_inputs", plugin_id)
+
+    def prepare(self, request, *, expected_inputs=None):
+        return self._call("prepare", request, expected_inputs=expected_inputs)
 
 
 class HistoryBoundMessageVectors(_HistoryCalls):
@@ -92,8 +95,8 @@ class HistoryBoundMessageVectors(_HistoryCalls):
     def build_message_index(self, request):
         return self._call("build_message_index", request)
 
-    def retire_message_layout(self, request, *, reconcile_only=False):
-        return self._call("retire_message_layout", request, reconcile_only=reconcile_only)
+    def retire_message_binding(self, request, *, reconcile_only=False):
+        return self._call("retire_message_binding", request, reconcile_only=reconcile_only)
 
     def inspect_message_retirement(self, request):
         return self._call("inspect_message_retirement", request)

@@ -3,7 +3,7 @@ import io
 import json
 import unittest
 from dataclasses import replace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from branespace.app.cli.commands.desktop import application as command
 from branespace.app.cli.main import main
@@ -102,7 +102,12 @@ class DesktopStorageReviewTests(unittest.TestCase):
                 DesktopSelection, "verify_release", side_effect=lambda: phases.append("verify")
             ),
             patch.object(
-                application, "select_core_storage", side_effect=lambda _: phases.append("storage")
+                application,
+                "select_core_storage",
+                side_effect=lambda _: (
+                    phases.append("storage")
+                    or MagicMock(__exit__=Mock(side_effect=lambda *_: phases.append("close")))
+                ),
             ),
             patch.object(
                 application, "stop_foreground", side_effect=lambda _: phases.append("settle")
@@ -116,7 +121,21 @@ class DesktopStorageReviewTests(unittest.TestCase):
             self.assertEqual(
                 application.resume_background(paths, selected.spec), {"state": "running"}
             )
-        self.assertEqual(phases, ["verify", "storage", "settle", "start"])
+        self.assertEqual(phases, ["verify", "storage", "close", "settle", "start"])
+
+    def test_unconfirmed_readiness_close_prevents_foreground_stop_and_service_start(self):
+        paths, selected = prepared(self)
+        with (
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(application, "select_core_storage") as storage,
+            patch.object(application, "stop_foreground") as stop,
+            patch.object(application.management, "_start") as start,
+        ):
+            storage.return_value.__exit__.side_effect = RuntimeError("cleanup unconfirmed")
+            with self.assertRaisesRegex(RuntimeError, "cleanup unconfirmed"):
+                application.resume_background(paths, selected.spec)
+            stop.assert_not_called()
+            start.assert_not_called()
 
     def test_failed_maintenance_or_uncertain_foreground_stop_cannot_resume(self):
         paths, selected = prepared(self)

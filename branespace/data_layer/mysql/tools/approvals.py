@@ -7,6 +7,7 @@ from contextlib import contextmanager
 
 from pymysql import Connection, Error
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import read_approval_snapshot
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
 from branespace.data_layer.mysql.database.statements import row as native_row
@@ -15,6 +16,7 @@ from branespace.data_layer.mysql.sequential.challenges import MySQLSequentialRun
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.tools.agent.authority.approvals import (
@@ -123,6 +125,12 @@ class MySQLToolOperationApprovalStore:
     def get_by_id(self, approval_id: str) -> ToolOperationApproval | None:
         require_correlation_id(approval_id)
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
+            acquired = read_approval_snapshot(
+                self, approval_id, dialect="mysql", implementations=_APPROVAL_READERS,
+                lineage_sql=_APPROVAL_LINEAGE_SQL,
+            )
+            if acquired is not NotImplemented:
+                return acquired
             canonical, latest, first = self._lineage(approval_id)
             row = native_row(
                 self._connection,
@@ -356,16 +364,7 @@ class MySQLToolOperationApprovalStore:
         rows = native_rows(
             self._connection,
             (
-                "SELECT id, payload_json FROM events WHERE source = 'kernel.agent_tools' "
-                "AND event_type = 'kernel.agent_tool.operation_approval.transitioned' AND "
-                "((CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, "
-                "'$.approval_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.approval_id')) COLLATE "
-                "utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.approval_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.approval_id')) COLLATE utf8mb4_0900_bin) END END)) = %(1)s ORDER BY "
-                "sequence LIMIT 4"
+                _APPROVAL_LINEAGE_SQL
             ),
             (approval_id,),
         )
@@ -445,6 +444,16 @@ class MySQLToolOperationApprovalStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary(), self._transactions.savepoint():
             yield
 
@@ -956,3 +965,15 @@ class MySQLToolDelegationStore:
         self._tx.require_active_for_connection(scope, connection=self._db)
         with self._tx.savepoint():
             yield
+
+
+_APPROVAL_LINEAGE_SQL = (
+    "SELECT id, payload_json FROM events WHERE source = 'kernel.agent_tools' AND event_type = "
+    "'kernel.agent_tool.operation_approval.transitioned' AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.approval_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN"
+    " (JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.approval_id')) COLLATE utf8mb4_0900_bin) "
+    "END)<=4000 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.approval_id')) COLLATE "
+    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.approval_id')) "
+    'COLLATE utf8mb4_0900_bin) END END)) = %(1)s ORDER BY sequence LIMIT 4'
+)
+_APPROVAL_READERS = graph_reader_implementations(MySQLToolOperationApprovalStore, MySQLBraneStore)

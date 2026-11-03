@@ -24,6 +24,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
+  FunctionToolOptionsReadError,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "../../../../contracts/functionTools/functionTools";
@@ -33,7 +34,7 @@ import { SystemRunProfileEditor } from "../runs/SystemRunProfileEditor";
 import {
   button,
   change,
-  chooseComposition,
+  chooseComposition, connectionRows, chooseConnection,
   COMPACTION_CATALOG,
   COMPACTION_SELECTION,
   disposers,
@@ -103,9 +104,9 @@ describe("function-tool Profile editor", () => {
     const { host } = context;
     await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     profileStep(host, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
-    change(select(host, "MCP connection"), SOURCE);
-    button(host, "Load connection tools").click();
+    await vi.waitFor(() => expect(connectionRows(host).length).toBe(1));
+    chooseConnection(host);
+    button(host, "Load tools").click();
     await vi.waitFor(() => expect(input(host, "Select tool docs")).not.toBeNull());
     for (const name of ["docs", "execute", "search"]) input(host, `Select tool ${name}`).click();
     button(host, "Next").click();
@@ -136,8 +137,8 @@ describe("function-tool Profile editor", () => {
       agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={DRAFT.modelId}
       disabled={false} onChange={draft} onBusyChange={vi.fn()} />, context.host));
     const { host, profiles, remote } = context;
-    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
-    change(select(host, "MCP connection"), SOURCE);
+    await vi.waitFor(() => expect(connectionRows(host).length).toBe(1));
+    chooseConnection(host);
     expect(select(host, "Connection account")).toBeNull();
     await loadConnection(host);
     expect(host.textContent).toContain("0 selected · 2 available");
@@ -165,21 +166,19 @@ describe("function-tool Profile editor", () => {
     expect(host.querySelector('.function-tool-description')).toBeNull();
   });
 
-  test("opens tool discovery when OAuth status arrives after the saved gateway", async () => {
+  test("the separate setup dialog advances when the saved OAuth status arrives", async () => {
     const { host, remote, connections } = fixture(undefined, true);
+    await chooseComposition(host);
     const status = await connections.inspectOAuthAuthorization();
     let resolve!: (value: unknown) => void;
-    connections.inspectOAuthAuthorization.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    connections.inspectOAuthAuthorization.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     remote.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION, operation: null } as never);
-    await chooseComposition(host);
-    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
-    change(select(host, "MCP connection"), SOURCE);
-    button(host, "Load connection tools").click();
+    button(host, "Set up Fixture MCP · Fixture connection").click();
     await vi.waitFor(() => expect(remote.inspectRemoteClientSelection).toHaveBeenCalledOnce());
-    await Promise.resolve(); await Promise.resolve();
     resolve(status);
-    await vi.waitFor(() => expect(host.querySelector<HTMLElement>('[aria-label="Tools step"]')?.hidden).toBe(false));
-    await vi.waitFor(() => expect(button(host, "Discover tools").disabled).toBe(false));
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[aria-label="Tools step"]')?.hidden).toBe(false));
+    await vi.waitFor(() => expect(button(document.body, "Discover tools").disabled).toBe(false));
+    expect(host.querySelector(".remote-tool-setup")).toBeNull();
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
     expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
   });
@@ -216,16 +215,12 @@ describe("function-tool Profile editor", () => {
     });
     button(host, "Refresh connections").click();
     await vi.waitFor(() => expect(button(host, "Refresh connections").disabled).toBe(false));
-    expect(profileOptions(select(host, "MCP connection")).map(option => option.dataset.value)).toEqual([
+    expect(connectionRows(host).map(row => row.dataset.sourceId)).toEqual([
       SOURCE, "declared",
     ]);
-    change(select(host, "MCP connection"), "declared");
-    expect(profileOptions(select(host, "Connection account")).map(option => option.dataset.value)).toEqual([
-      CONNECTION,
-    ]);
-    expect(select(host, "Connection account").disabled).toBe(false);
-    change(select(host, "Connection account"), CONNECTION);
-    expect(button(host, "Load connection tools").disabled).toBe(false);
+    chooseConnection(host, "declared");
+    expect(connectionRows(host).filter(row => row.dataset.sourceId === "declared").map(row => row.dataset.connectionId)).toEqual([CONNECTION]);
+    expect(button(host, "Load tools").disabled).toBe(false);
   });
 
   test.each(["disabled connection", "deleted connection", "disabled source", "deleted source"])(
@@ -233,8 +228,8 @@ describe("function-tool Profile editor", () => {
     async (unavailable) => {
       const { host, remote, connections } = fixture();
       await chooseComposition(host);
-      await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
-      change(select(host, "MCP connection"), SOURCE);
+      await vi.waitFor(() => expect(connectionRows(host).length).toBe(1));
+      chooseConnection(host);
       await loadConnection(host);
       if (unavailable.endsWith("connection")) {
         const page = await connections.listConnections();
@@ -254,29 +249,29 @@ describe("function-tool Profile editor", () => {
       }
       button(host, "Refresh connections").click();
       await vi.waitFor(() => expect(button(host, "Refresh connections").disabled).toBe(false));
-      expect(profileOptions(select(host, "MCP connection")).length).toBe(0);
-      expect(profileValue(select(host, "MCP connection"))).toBe("");
+      expect(connectionRows(host).length).toBe(0);
+      expect(connectionRows(host).filter(row => row.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked)).toHaveLength(0);
       expect(select(host, "Connection account")).toBeNull();
-      expect(button(host, "Load connection tools").disabled).toBe(true);
+      expect(button(host, "Load tools").disabled).toBe(true);
     },
   );
 
-  test("uses the selected connection's OAuth status in embedded MCP setup", async () => {
+  test("uses the selected connection's OAuth status in its separate setup dialog", async () => {
     const { host, connections, remote } = fixture(undefined, true);
     remote.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION, operation: null } as never);
     await chooseComposition(host);
-    await vi.waitFor(() => expect(profileOptions(select(host, "MCP connection")).length).toBe(1));
-    change(select(host, "MCP connection"), SOURCE);
-    button(host, "Load connection tools").click();
+    await vi.waitFor(() => expect(connectionRows(host).length).toBe(1));
+    chooseConnection(host);
+    button(host, "Set up Fixture MCP · Fixture connection").click();
     await vi.waitFor(() => expect(connections.inspectOAuthAuthorization).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: CONNECTION }),
     ));
-    await vi.waitFor(() => expect(host.querySelector<HTMLElement>('[aria-label="Tools step"]')?.hidden).toBe(false));
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[aria-label="Tools step"]')?.hidden).toBe(false));
     expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
-  test("keeps inline discovery on the explicitly selected connection and discards a late response after authority loss", async () => {
+  test("keeps batch discovery on the explicitly selected connection and discards a late response after authority loss", async () => {
     const { host, remote, profiles, setServices, busy } = fixture();
     remote.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION, operation: null } as never);
     const page = await remote.listRemoteSources.mock.results[0]!.value;
@@ -291,25 +286,14 @@ describe("function-tool Profile editor", () => {
       })),
     });
     await vi.waitFor(() =>
-      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
+      expect(connectionRows(host).length).toBe(1),
     );
     button(host, "Refresh connections").click();
     await vi.waitFor(() => {
       expect(remote.listRemoteSources).toHaveBeenCalledTimes(2);
       expect(button(host, "Refresh connections").disabled).toBe(false);
     });
-    change(select(host, "MCP connection"), SOURCE);
-    expect(button(host, "Load connection tools").disabled).toBe(true);
-    change(select(host, "Connection account"), CONNECTION);
-    button(host, "Load connection tools").click();
-    await vi.waitFor(() =>
-      expect(button(host, "Discover tools").disabled).toBe(false),
-    );
-    expect(host.querySelectorAll('[aria-haspopup="listbox"][aria-label="MCP connection"]')).toHaveLength(1);
-    expect(select(host, "Connection account").textContent).toBe("Fixture connection");
-    await vi.waitFor(() =>
-      expect(button(host, "Discover tools").disabled).toBe(false),
-    );
+    chooseConnection(host);
     let resolve!: (value: unknown) => void;
     remote.discoverRemoteCatalog.mockImplementationOnce(
       () =>
@@ -317,7 +301,8 @@ describe("function-tool Profile editor", () => {
           resolve = done;
         }),
     );
-    button(host, "Discover tools").click();
+    button(host, "Load tools").click();
+    await vi.waitFor(() => expect(remote.discoverRemoteCatalog).toHaveBeenCalledOnce());
     const request = remote.discoverRemoteCatalog.mock.calls[0]![0];
     expect(request).toEqual(
       expect.objectContaining({ sourceId: SOURCE, connectionId: CONNECTION }),
@@ -337,7 +322,7 @@ describe("function-tool Profile editor", () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    expect(button(host, "Load connection tools").disabled).toBe(true);
+    expect(button(host, "Load tools").disabled).toBe(true);
     expect(host.querySelector(".remote-tool-setup")).toBeNull();
     expect(busy).toHaveBeenLastCalledWith(false);
     expect(remote.discoverRemoteCatalog).toHaveBeenCalledOnce();
@@ -350,9 +335,9 @@ describe("function-tool Profile editor", () => {
     const { host, profiles, remote, busy } = fixture();
     await chooseComposition(host);
     await vi.waitFor(() =>
-      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
+      expect(connectionRows(host).length).toBe(1),
     );
-    change(select(host, "MCP connection"), SOURCE);
+    chooseConnection(host);
     await loadConnection(host);
     input(host, "Select tool Remote lookup").click();
     await vi.advanceTimersByTimeAsync(61_000);
@@ -366,37 +351,12 @@ describe("function-tool Profile editor", () => {
           resolve = done;
         }),
     );
-    button(host, "Load connection tools").click();
-    await vi.waitFor(() =>
-      expect(button(host, "Discover tools").disabled).toBe(false),
-    );
+    button(host, "Load tools").click();
+    await vi.waitFor(() => expect(remote.discoverRemoteCatalog).toHaveBeenCalledOnce());
     expect(remote.reviewRemoteCatalogAccess).toHaveBeenCalledOnce();
-    await vi.waitFor(() =>
-      expect(button(host, "Discover tools").disabled).toBe(false),
-    );
-    expect(host.textContent).toContain("https://mcp.example/tools");
-    button(host, "Discover tools").click();
     expect(busy).toHaveBeenLastCalledWith(true);
     expect(button(host, "Cancel").disabled).toBe(true);
-    expect(select(host, "MCP connection").disabled).toBe(true);
-    expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(1);
-    resolve({
-      sourceId: SOURCE,
-      connectionId: CONNECTION,
-      operationId: UUID("d"),
-      status: "observed",
-      dispatchStatus: "started",
-      diagnosticCode: null,
-      expiresAtEpochMs: Date.now() + 300_000,
-      catalogAvailable: true,
-      duplicate: false,
-    });
-    await vi.waitFor(() =>
-      expect(button(host, "Use these tools").disabled).toBe(false),
-    );
-    expect(busy).toHaveBeenLastCalledWith(false);
-    expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
-    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(connectionRows(host).every(row => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled)).toBe(true);
     expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(1);
     profiles.listFunctionToolOptions.mockResolvedValueOnce({
       ...OPTIONS,
@@ -412,7 +372,18 @@ describe("function-tool Profile editor", () => {
         },
       ],
     });
-    button(host, "Use these tools").click();
+    resolve({
+      sourceId: SOURCE,
+      connectionId: CONNECTION,
+      operationId: UUID("d"),
+      status: "observed",
+      dispatchStatus: "started",
+      diagnosticCode: null,
+      expiresAtEpochMs: Date.now() + 300_000,
+      catalogAvailable: true,
+      duplicate: false,
+    });
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(input(host, "Select tool Remote lookup")).not.toBeNull());
     await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
@@ -441,11 +412,11 @@ describe("function-tool Profile editor", () => {
     expect(profiles.listFunctionToolCompositionOptions).not.toHaveBeenCalled();
     await chooseComposition(host);
     await vi.waitFor(() =>
-      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
+      expect(connectionRows(host).length).toBe(1),
     );
-    expect(profileValue(select(host, "MCP connection"))).toBe("");
-    expect(remote.inspectLatestRemoteCatalog).not.toHaveBeenCalled();
-    change(select(host, "MCP connection"), SOURCE);
+    expect(connectionRows(host).filter(row => row.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked)).toHaveLength(0);
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    chooseConnection(host);
     await loadConnection(host);
     expect(profiles.listFunctionToolOptions).toHaveBeenCalledWith(
       expect.objectContaining({ remoteCatalogOperationIds: [UUID("9")] }),
@@ -569,18 +540,18 @@ describe("function-tool Profile editor", () => {
     const { host, profiles, remote } = fixture();
     await chooseComposition(host);
     await vi.waitFor(() =>
-      expect(profileOptions(select(host, "MCP connection")).length).toBe(1),
+      expect(connectionRows(host).length).toBe(1),
     );
-    change(select(host, "MCP connection"), SOURCE);
+    chooseConnection(host);
     profiles.listFunctionToolOptions.mockResolvedValueOnce({
       ...OPTIONS,
       options: [
         { ...TOOL_OPTIONS[1]!, connectionId: `conn_${"c".repeat(32)}` },
       ],
     });
-    button(host, "Load connection tools").click();
+    button(host, "Load tools").click();
     await vi.waitFor(() =>
-      expect(host.textContent).toContain("Tool options are unavailable"),
+      expect(host.textContent).toContain("Branespace couldn’t check your selected tools"),
     );
     expect(input(host, "Select tool Remote lookup")).toBeNull();
     expect(finishButton(host).disabled).toBe(true);
@@ -648,7 +619,7 @@ describe("function-tool Profile editor", () => {
       } else {
         expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
         expect(host.textContent).toContain("1 selected");
-        expect(host.textContent).toContain(state === "read failure" ? "Tool options are unavailable" : "Some tools changed or are unavailable");
+        expect(host.textContent).toContain(state === "read failure" ? "Branespace couldn’t check your selected tools" : "Some tools changed or are unavailable");
       }
     },
   );
@@ -691,8 +662,8 @@ describe("function-tool Profile editor", () => {
       operation: { sourceId: SOURCE, connectionId: CONNECTION, operationId: UUID("9"), status: "observed",
         dispatchStatus: "started", diagnosticCode: null, expiresAtEpochMs: Date.now() + 60_000,
         catalogAvailable: true, duplicate: false } });
-    change(select(host, "MCP connection"), SOURCE);
-    button(host, "Load connection tools").click();
+    chooseConnection(host);
+    button(host, "Load tools").click();
     await vi.waitFor(() => expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ remoteCatalogOperationIds: [UUID("9")] })));
     await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
@@ -793,7 +764,7 @@ describe("function-tool Profile editor", () => {
       return { ...OPTIONS, snapshotId: UUID("e"), options: [TOOL_OPTIONS[0]] };
     });
     button(host, "Refresh tools").click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Tool options are unavailable"));
+    await vi.waitFor(() => expect(host.textContent).toContain("Branespace couldn’t check your selected tools"));
     await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     input(host, "Select all shown tools").click();
     expect(host.textContent).toContain("0 selected · 2 available");
@@ -803,7 +774,80 @@ describe("function-tool Profile editor", () => {
     await vi.waitFor(() => expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce());
     expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(expect.objectContaining({ remoteCatalogOperationIds: [] }));
     expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledWith(expect.objectContaining({ snapshotId: UUID("e"), bindingIds: [] }));
-    expect(host.textContent).not.toContain("Tool options are unavailable");
+    expect(host.textContent).not.toContain("Branespace couldn’t check your selected tools");
+  });
+
+  test("a timed-out connection read stays distinct from an empty connection list and can be retried", async () => {
+    vi.useFakeTimers();
+    const { host, remote, profiles, connections } = fixture();
+    await vi.waitFor(() => expect(button(host, "Refresh connections").disabled).toBe(false));
+    connections.listConnections.mockResolvedValueOnce({ connections: [] });
+    button(host, "Refresh connections").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("No active MCP connections"));
+    remote.listRemoteSources.mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
+      signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }));
+    button(host, "Refresh connections").click();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(host.textContent).toContain("took too long to load your connections");
+    expect(host.textContent).not.toContain("No active MCP connections");
+    expect(button(host, "Refresh connections").disabled).toBe(false);
+    button(host, "Refresh connections").click();
+    await vi.waitFor(() => expect(host.textContent).not.toContain("took too long"));
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test("a timed-out saved tool list does not open a new sign-in or remove selected tools", async () => {
+    vi.useFakeTimers();
+    const { host, remote, profiles } = fixture(fixtureProfile(), true);
+    await vi.waitFor(() => expect(host.textContent).toContain("2 selected · 2 available"));
+    await vi.waitFor(() => expect(button(host, "Load tools").disabled).toBe(false));
+    remote.inspectLatestRemoteCatalog.mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
+      signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }));
+    button(host, "Load tools").click();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(host.textContent).toContain("Tools could not be loaded");
+    expect(host.textContent).toContain("2 selected");
+    expect(host.textContent).not.toContain("Connect your account");
+    expect(button(host, "Load tools").disabled).toBe(false);
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test.each(["expired", "timeout", "late"] as const)("a failed %s tool check on Review preserves choices and offers direct recovery", async (failure) => {
+    vi.useFakeTimers();
+    const { host, profiles, remote } = fixture(fixtureProfile());
+    await vi.waitFor(() => expect(host.textContent).toContain("2 selected · 2 available"));
+    await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
+    await vi.advanceTimersByTimeAsync(61_000);
+    if (failure === "expired") profiles.listFunctionToolOptions.mockRejectedValueOnce(new FunctionToolOptionsReadError("connections_changed"));
+    else profiles.listFunctionToolOptions.mockImplementationOnce(({ signal }) => new Promise((resolve, reject) => {
+      signal!.addEventListener("abort", () => failure === "late" ? resolve(OPTIONS) : reject(new Error("aborted")), { once: true });
+    }));
+    finishButton(host).click();
+    if (failure !== "expired") await vi.advanceTimersByTimeAsync(8_000);
+    await vi.waitFor(() => expect(button(host, "Retry tool check").disabled).toBe(false));
+    expect(host.textContent).toContain(failure === "expired" ? "tool list has expired or changed" : "took too long");
+    expect(host.textContent).toContain("2 selected");
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(button(host, "Finish").disabled).toBe(true);
+    const reads = profiles.listFunctionToolOptions.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(reads);
+    button(host, "Review tools and connections").click();
+    expect(host.querySelector(".profile-wizard__intro h3")?.textContent).toBe("Tools & connections");
+    expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(reads);
+    button(host, "Retry tool check").click();
+    await vi.waitFor(() => expect(host.textContent).not.toContain("Retry tool check"));
+    expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(reads + 1);
+    expect(host.textContent).toContain("2 selected · 2 available");
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
   });
 
   test("an unknown save requires inspecting saved profiles and never repeats the create", async () => {

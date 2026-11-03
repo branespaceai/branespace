@@ -7,15 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.domain_records.authority import (
-    DomainRecordAuthorityUnavailable,
-    core_local_record_storage,
+    core_local_record_storage_scope,
     read_record_fields,
     require_expected_local_domain_record_authority,
-    resolve_domain_record_authority,
 )
 from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
-    DomainRecordCatalogUnavailable,
     list_activated_domain_record_types,
     resolve_activated_domain_record_type,
 )
@@ -24,14 +21,12 @@ from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordPageResult,
     DomainRecordReadResult,
     DomainRecordRelevanceSource,
-    DomainRecordSemanticRow,
-    DomainRecordSemanticSnapshot,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.domain_records.pages import RecordPageRequest
 from branespace.kernel.domain.domain_records.projections import (
     DomainRecordCurrentRow,
     DomainRecordLifecycleState,
-    DomainRecordProjectionConflict,
 )
 from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
 from branespace.kernel.domain.extensions.domain_records import (
@@ -75,8 +70,10 @@ def list_domain_record_types(
     plugin_source_roots: Iterable[Path],
     storage=None,
 ) -> tuple[ActivatedDomainRecordType, ...]:
-    storage = core_local_record_storage(app_home, storage)
-    with storage.snapshot() as session:
+    with (
+        core_local_record_storage_scope(app_home, storage) as storage,
+        storage.snapshot() as session,
+    ):
         return list_activated_domain_record_types(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -96,8 +93,10 @@ def read_domain_record(
     storage=None,
 ) -> DomainRecordReadResult | None:
     source_roots = tuple(plugin_source_roots)
-    storage = core_local_record_storage(app_home, storage)
-    with storage.snapshot() as session:
+    with (
+        core_local_record_storage_scope(app_home, storage) as storage,
+        storage.snapshot() as session,
+    ):
         activated = resolve_activated_domain_record_type(
             storage_session=session,
             app_home=app_home,
@@ -176,8 +175,10 @@ def read_domain_record_relevance_source(
     """
 
     source_roots = tuple(plugin_source_roots)
-    storage = core_local_record_storage(app_home, storage)
-    with storage.snapshot() as session:
+    with (
+        core_local_record_storage_scope(app_home, storage) as storage,
+        storage.snapshot() as session,
+    ):
         activated = resolve_activated_domain_record_type(
             storage_session=session,
             app_home=app_home,
@@ -259,8 +260,10 @@ def query_domain_records(
     if type(limit) is not int or not 1 <= limit <= MAX_DOMAIN_RECORD_PAGE_ITEMS:
         raise DomainRecordQueryRejected("limit must be between one and fifty.")
     source_roots = tuple(plugin_source_roots)
-    storage = core_local_record_storage(app_home, storage)
-    with storage.snapshot() as session:
+    with (
+        core_local_record_storage_scope(app_home, storage) as storage,
+        storage.snapshot() as session,
+    ):
         activated = resolve_activated_domain_record_type(
             storage_session=session,
             app_home=app_home,
@@ -289,26 +292,27 @@ def query_domain_records(
             declaration_digest=declaration_digest,
         )
         store = session.domain_records
-        rows = store.list_page(
-            declaring_plugin_id=declaring_plugin_id,
-            record_type_id=record_type_id,
-            declaration_digest=declaration_digest,
-            limit=limit + 1,
+        request = RecordPageRequest(
+            activated.schema_request,
+            record_type_id,
+            declaration_digest,
+            limit + 1,
             after_changed_event_sequence=after_sequence,
             after_record_id=after_record_id,
         )
-        corpus_revision, _ = store.corpus_revision()
-        for row in rows:
-            _require_row_matches_declaration(row, activated)
-            document = _read_exact_document(session, row=row, activated=activated)
-            _require_graph_matches_declaration(
-                session,
+        try:
+            evidence = store.read_page_evidence(request)
+            _validate_record_evidence(
+                evidence,
                 principal=storage.principal,
-                row=row,
                 activated=activated,
-                document=document,
                 reference_target_types=reference_target_types,
             )
+        except RecordFieldsIntegrityError as exc:
+            raise DomainRecordQueryUnavailable("The complete record page is unavailable.") from exc
+        if evidence.request != request:
+            raise DomainRecordQueryUnavailable("The record page acquisition selector differs.")
+        rows, corpus_revision = evidence.rows, evidence.corpus_revision
     visible = rows[:limit]
     next_cursor = None
     if len(rows) > limit:
@@ -327,96 +331,6 @@ def query_domain_records(
         corpus_revision=corpus_revision,
         records=tuple(_display_result(row) for row in visible),
         next_cursor=next_cursor,
-    )
-
-
-def read_domain_record_semantic_snapshot(
-    *,
-    app_home: Path,
-    plugin_source_roots: Iterable[Path],
-    limit: int = 257,
-    storage=None,
-) -> DomainRecordSemanticSnapshot:
-    try:
-        storage = core_local_record_storage(app_home, storage)
-        with storage.snapshot() as session:
-            activated = list_activated_domain_record_types(
-                storage_session=session,
-                app_home=app_home,
-                plugin_source_roots=plugin_source_roots,
-            )
-            active_by_key = {
-                (item.declaring_plugin_id, item.declaration.record_type_id): item
-                for item in activated
-                if resolve_domain_record_authority(
-                    app_home=app_home, activated=item, storage_session=session
-                ).is_core_local
-            }
-            store = session.domain_records
-            rows = store.list_semantic_snapshot(limit=limit)
-            corpus_revision, latest_event_sequence = store.corpus_revision()
-            verified_rows: list[tuple[DomainRecordCurrentRow, ActivatedDomainRecordType]] = []
-            for row in rows:
-                declaration = active_by_key.get((row.declaring_plugin_id, row.record_type_id))
-                if declaration is None or (
-                    row.declaration_digest != declaration.declaration_digest
-                ):
-                    continue
-                _require_row_matches_declaration(row, declaration)
-                document = _read_exact_document(
-                    session,
-                    row=row,
-                    activated=declaration,
-                )
-                _require_graph_matches_declaration(
-                    session,
-                    principal=storage.principal,
-                    row=row,
-                    activated=declaration,
-                    document=document,
-                    reference_target_types=_reference_target_brane_types_from_catalog(
-                        activated=declaration,
-                        active_by_key=active_by_key,
-                    ),
-                )
-                verified_rows.append((row, declaration))
-        projected: list[DomainRecordSemanticRow] = []
-        for row, _declaration in verified_rows:
-            projected.append(
-                DomainRecordSemanticRow(
-                    declaring_plugin_id=row.declaring_plugin_id,
-                    record_type_id=row.record_type_id,
-                    declaration_digest=row.declaration_digest,
-                    record_id=row.record_id,
-                    revision=row.revision,
-                    current_version_brane_id=row.current_version_brane_id,
-                    content_object_id=row.content_object_id,
-                    label=row.label,
-                    summary=row.summary,
-                    semantic_text=row.semantic_text,
-                    created_event_sequence=row.created_event_sequence,
-                    changed_event_sequence=row.changed_event_sequence,
-                    changed_at=row.changed_event_at,
-                )
-            )
-    except DomainRecordQueryUnavailable:
-        raise
-    except (
-        DomainRecordCatalogUnavailable,
-        DomainRecordAuthorityUnavailable,
-        DomainRecordValidationError,
-        DomainRecordProjectionConflict,
-        BraneReadError,
-        RelationReadError,
-        EventReadError,
-    ) as exc:
-        raise DomainRecordQueryUnavailable(
-            "The domain-record semantic snapshot is unavailable."
-        ) from exc
-    return DomainRecordSemanticSnapshot(
-        corpus_revision=corpus_revision,
-        latest_event_sequence=latest_event_sequence,
-        rows=tuple(projected),
     )
 
 
@@ -847,6 +761,120 @@ def _read_exact_document(
     if not isinstance(document, Mapping):
         raise DomainRecordQueryUnavailable("The domain-record document is invalid.")
     return document
+
+
+def _validate_record_evidence(evidence, *, activated, reference_target_types, principal):
+    """Pure page/set proof using the exact scalar document and graph validators."""
+    from branespace.kernel.domain.domain_records.pages import RecordPageEvidence, RecordSetEvidence
+    from branespace.kernel.services.extensions.records.page_facts import RecordPageFacts
+
+    if (
+        type(evidence) not in (RecordPageEvidence, RecordSetEvidence)
+        or evidence.principal != principal
+        or evidence.request.schema != activated.schema_request
+        or evidence.request.record_type_id != activated.declaration.record_type_id
+        or evidence.request.declaration_digest != activated.declaration_digest
+    ):
+        raise DomainRecordQueryUnavailable("The record page acquisition selector differs.")
+    try:
+        facts = RecordPageFacts(evidence)
+    except RecordFieldsIntegrityError as exc:
+        raise DomainRecordQueryUnavailable(
+            "The record page graph evidence is inconsistent."
+        ) from exc
+    page = type(evidence) is RecordPageEvidence
+    seen, previous = set(), None
+    for row in evidence.rows:
+        order = (-row.changed_event_sequence, row.record_id)
+        cursor = evidence.request.after_changed_event_sequence if page else None
+        if (
+            row.record_id in seen
+            or (page and previous is not None and order <= previous)
+            or (page and row.lifecycle_state is not DomainRecordLifecycleState.ACTIVE)
+            or (cursor is not None and order <= (-cursor, evidence.request.after_record_id))
+            or facts.get_owned(row.record_id, principal) is None
+        ):
+            raise DomainRecordQueryUnavailable("The record page selection is inconsistent.")
+        _require_row_matches_declaration(row=row, activated=activated)
+        document = _read_exact_document(facts, row=row, activated=activated)
+        _require_graph_matches_declaration(
+            facts,
+            row=row,
+            activated=activated,
+            document=document,
+            reference_target_types=reference_target_types,
+            principal=principal,
+        )
+        seen.add(row.record_id)
+        previous = order
+    return facts
+
+
+def _read_verified_record_set(session, rows, *, activated, reference_target_types, principal):
+    """One declared record set, split only for bounded acquisition, inside the same owner."""
+    from branespace.kernel.domain.domain_records.pages import (
+        MAX_RECORD_PAGE_ROWS,
+        RecordEvidenceBudgetExceeded,
+        RecordSetRequest,
+    )
+
+    result = []
+    for offset in range(0, len(rows), MAX_RECORD_PAGE_ROWS):
+        selected = rows[offset : offset + MAX_RECORD_PAGE_ROWS]
+        request = RecordSetRequest(
+            activated.schema_request,
+            activated.declaration.record_type_id,
+            activated.declaration_digest,
+            tuple(row.record_id for row in selected),
+        )
+        try:
+            evidence = session.domain_records.read_set_evidence(request)
+        except RecordEvidenceBudgetExceeded:
+            if len(selected) > 1:
+                middle = len(selected) // 2
+                for part in (selected[:middle], selected[middle:]):
+                    result.extend(
+                        _read_verified_record_set(
+                            session,
+                            part,
+                            activated=activated,
+                            reference_target_types=reference_target_types,
+                            principal=principal,
+                        )
+                    )
+            else:
+                # A valid single document/history can exceed a batch budget. Keep the
+                # original complete scalar validator in this exact native snapshot.
+                row = selected[0]
+                _require_row_matches_declaration(row, activated)
+                document = _read_exact_document(session, row=row, activated=activated)
+                _require_graph_matches_declaration(
+                    session,
+                    principal=principal,
+                    row=row,
+                    activated=activated,
+                    document=document,
+                    reference_target_types=reference_target_types,
+                )
+                result.append((row, document))
+            continue
+        except RecordFieldsIntegrityError as error:
+            raise DomainRecordQueryUnavailable(
+                "The record set evidence is inconsistent."
+            ) from error
+        if evidence.request != request or evidence.rows != selected:
+            raise DomainRecordQueryUnavailable("The record set changed its exact selected rows.")
+        _validate_record_evidence(
+            evidence,
+            activated=activated,
+            principal=principal,
+            reference_target_types=reference_target_types,
+        )
+        result.extend(
+            (row, document.document)
+            for row, document in zip(evidence.rows, evidence.documents, strict=True)
+        )
+    return tuple(result)
 
 
 def _encode_cursor(

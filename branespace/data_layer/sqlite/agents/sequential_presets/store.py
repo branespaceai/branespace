@@ -304,7 +304,10 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             _PRESET_SELECT + " WHERE preset_id = ?",
             (preset_id,),
         ).fetchone()
-        return None if row is None else _record_from_row(row, connection=self._connection)
+        return None if row is None else self._projection_from_row(row)
+
+    def _projection_from_row(self, row, *, binding_rows=None):
+        return _record_from_row(row, connection=self._connection, binding_rows=binding_rows)
 
     def set_default(
         self,
@@ -551,7 +554,7 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
 
 
 def _record_from_row(
-    row: sqlite3.Row, *, connection: sqlite3.Connection
+    row: sqlite3.Row, *, connection: sqlite3.Connection, binding_rows=None
 ) -> SequentialAgentRunCompositionPresetRecord:
     common = {
         "display_name": row["display_name"],
@@ -627,7 +630,9 @@ def _record_from_row(
             web_search_model_id=row["web_search_model_id"],
             **(
                 {
-                    "function_tool_bindings": read_function_tool_bindings(connection, row),
+                    "function_tool_bindings": read_function_tool_bindings(
+                        connection, row, binding_rows=binding_rows
+                    ),
                     "execution_profile": row["function_tool_execution_profile"],
                 }
                 if function_tools

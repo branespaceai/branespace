@@ -197,7 +197,10 @@ class _RelationCases:
     def test_explicit_falsey_native_provider_does_not_open_home_or_fallback(self):
         expected = self.create()
         observed = _ObservedProvider(self.storage)
-        with patch(QUERY_MODULE + ".select_core_storage", side_effect=AssertionError("fallback")):
+        with patch(
+            "branespace.app.runtime.storage.selection.select_core_storage",
+            side_effect=AssertionError("fallback"),
+        ):
             result = self.inspect(observed)
         self.assertIsNone(result.database_error)
         self.assertEqual([value.id for value in result.relations], [expected.id])
@@ -319,13 +322,16 @@ class SQLiteSelectedRelationInspectionTests(_RelationCases, unittest.TestCase):
         self.home = self.root / "home"
         self.absent_home = self.root / "absent"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
         self.writer = self.storage
 
     def foreign(self):
         other = self.root / "foreign"
         initialize_selected_core(other)
-        return replace(self.storage, path=select_core_storage(other).conversation_storage().path)
+        with select_core_storage(other) as selected:
+            return replace(self.storage, path=selected.conversation_storage().path)
 
     def test_absent_or_unselected_home_cannot_create_or_fall_back(self):
         for home in (self.absent_home, self.root / "bare"):

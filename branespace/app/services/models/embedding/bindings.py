@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field, replace
+from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
@@ -25,6 +25,9 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
+)
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
 )
 from branespace.app.services.models.embedding.binding_evidence import (
     _SHA256_DIGEST_PATTERN as _SHA256_DIGEST_PATTERN,
@@ -113,6 +116,13 @@ from branespace.app.services.models.embedding.binding_evidence import (
 from branespace.app.services.models.embedding.binding_evidence import (
     _static_route_identity as _static_route_identity,
 )
+from branespace.app.services.models.embedding.currentness import (
+    _capture_profile_scoped_model_embedding_route_currentness,
+    _ProfileScopedModelEmbeddingBindingCurrentness,
+    _ProfileScopedModelEmbeddingRouteCurrentness,
+    _PublishedEmbeddingCurrentness,
+    _seal_profile_scoped_model_embedding_operation_binding,
+)
 from branespace.app.services.models.embedding.provider_artifact_compatibility import (
     ModelEmbeddingProviderArtifactCompatibilityError,
     resolve_compatible_model_embedding_vector_space,
@@ -135,37 +145,6 @@ from branespace.kernel.services.extensions.plugins.activation import manifest_co
 from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 
-@dataclass(frozen=True, slots=True, repr=False, eq=False)
-class _ProfileScopedModelEmbeddingRouteCurrentness:
-    app_home: Path
-    caller_plugin_id: str
-    provider_id: str
-    model_id: str
-    _source_roots: tuple[Path, ...] = field(repr=False)
-    _runtime_route: _ExactProviderRuntimeRouteSeal = field(repr=False)
-    _static: _ModelEmbeddingStaticEvidence = field(repr=False)
-    options_resolver: ModelProviderOptionsResolverReference = field(repr=False)
-    options_resolver_callable: Any = field(repr=False, compare=False)
-    options_resolver_snapshot: ModelProviderOptionsResolverReference = field(repr=False)
-    artifact_identities: tuple[tuple[str, str, tuple[str, ...]], ...] = field(repr=False)
-    _publication: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
-    _publication_identity: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
-    _definition: _PreparedModelEmbeddingDefinition | None = field(default=None, repr=False)
-
-    def __repr__(self) -> str:
-        return "<profile-scoped model embedding route currentness>"
-
-
-@dataclass(frozen=True, slots=True, repr=False, eq=False)
-class _ProfileScopedModelEmbeddingBindingCurrentness:
-    binding: ModelEmbeddingOperationBindingContext = field(repr=False)
-    _route: _ProfileScopedModelEmbeddingRouteCurrentness = field(repr=False)
-    _verified_binding_digest: str = field(repr=False)
-
-    def __repr__(self) -> str:
-        return "<profile-scoped model embedding binding currentness>"
-
-
 def resolve_model_embedding_binding(
     *,
     home: Path | None,
@@ -175,6 +154,8 @@ def resolve_model_embedding_binding(
     provider_id: str,
     model_id: str,
     storage_provider=None,
+    _before_current_read=None,
+    _after_current_read=None,
 ) -> ModelEmbeddingBindingResolution:
     """Resolve exact runtime evidence without invoking the embedding handler."""
     try:
@@ -186,6 +167,8 @@ def resolve_model_embedding_binding(
             provider_id=_require_text("provider_id", provider_id),
             model_id=_require_text("model_id", model_id),
             storage_provider=storage_provider,
+            _before_current_read=_before_current_read,
+            _after_current_read=_after_current_read,
         )
         binding = _binding_from_evidence(
             caller_plugin_id=caller_plugin_id,
@@ -213,6 +196,8 @@ def resolve_model_embedding_operation_binding(
     provider_id: str,
     model_id: str,
     storage_provider=None,
+    _before_current_read=None,
+    _after_current_read=None,
 ) -> ModelEmbeddingOperationBindingContext:
     return resolve_model_embedding_binding(
         home=home,
@@ -222,6 +207,8 @@ def resolve_model_embedding_operation_binding(
         provider_id=provider_id,
         model_id=model_id,
         storage_provider=storage_provider,
+        _before_current_read=_before_current_read,
+        _after_current_read=_after_current_read,
     ).binding
 
 
@@ -407,70 +394,13 @@ def _resolve_compatible_profile_scoped_model_embedding_operation_binding(
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
 
 
-def _capture_profile_scoped_model_embedding_route_currentness(
-    *,
-    home: Path | None,
-    plugin_source_roots: Iterable[Path],
-    runtime_snapshot: PluginRuntimeLoadingResult,
-    caller_plugin_id: str,
-    provider_id: str,
-    model_id: str,
-    mounted_runtime=None,
-) -> _ProfileScopedModelEmbeddingRouteCurrentness:
-    """Capture the exact static route before any provider callback can run."""
-
-    try:
-        roots = _profile_scoped_source_roots(plugin_source_roots)
-        return _resolve_profile_scoped_model_embedding_route_currentness(
-            mounted_runtime=mounted_runtime,
-            app_home=resolve_home(home),
-            plugin_source_roots=roots,
-            runtime_snapshot=runtime_snapshot,
-            caller_plugin_id=_require_text("caller_plugin_id", caller_plugin_id),
-            provider_id=_require_text("provider_id", provider_id),
-            model_id=_require_text("model_id", model_id),
-        )
-    except ModelEmbeddingBindingError:
-        raise
-    except AttributeError, OSError, RuntimeError, TypeError, ValueError:
-        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
-
-
-def _seal_profile_scoped_model_embedding_operation_binding(
-    *,
-    plugin_source_roots: Iterable[Path],
-    runtime_snapshot: PluginRuntimeLoadingResult,
-    binding: ModelEmbeddingOperationBindingContext,
-    route: _ProfileScopedModelEmbeddingRouteCurrentness,
-) -> _ProfileScopedModelEmbeddingBindingCurrentness:
-    """Join one returned binding to its pre-callback route without callbacks."""
-
-    try:
-        _revalidate_profile_scoped_model_embedding_route_currentness(
-            plugin_source_roots=tuple(plugin_source_roots),
-            runtime_snapshot=runtime_snapshot,
-            route=route,
-        )
-        _require_profile_scoped_model_embedding_binding_matches_route(
-            binding=binding,
-            route=route,
-        )
-        return _ProfileScopedModelEmbeddingBindingCurrentness(
-            binding=binding,
-            _route=route,
-            _verified_binding_digest=binding.digest,
-        )
-    except ModelEmbeddingBindingError:
-        raise
-    except AttributeError, OSError, RuntimeError, TypeError, ValueError:
-        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
-
-
 def _revalidate_profile_scoped_model_embedding_operation_binding(
     *,
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     seal: _ProfileScopedModelEmbeddingBindingCurrentness,
+    storage_session=None,
+    runtime_observation=None,
 ) -> None:
     """Revalidate a sealed embedding route without invoking plugin callbacks."""
 
@@ -484,18 +414,25 @@ def _revalidate_profile_scoped_model_embedding_operation_binding(
             or type(seal._verified_binding_digest) is not str
         ):
             raise ValueError
-        _revalidate_profile_scoped_model_embedding_route_currentness(
-            plugin_source_roots=tuple(plugin_source_roots),
-            runtime_snapshot=runtime_snapshot,
-            route=route,
-        )
-        _require_profile_scoped_model_embedding_binding_matches_route(
-            binding=seal.binding,
-            route=route,
-            verified_binding_digest=(
-                seal._verified_binding_digest if route._publication is not None else None
-            ),
-        )
+        with (
+            observe_runtime_publications((route._publication,))
+            if storage_session is None and runtime_observation is None
+            else nullcontext(runtime_observation)
+        ) as observed:
+            _revalidate_profile_scoped_model_embedding_route_currentness(
+                plugin_source_roots=tuple(plugin_source_roots),
+                runtime_snapshot=runtime_snapshot,
+                route=route,
+                storage_session=storage_session,
+                runtime_observation=observed,
+            )
+            _require_profile_scoped_model_embedding_binding_matches_route(
+                binding=seal.binding,
+                route=route,
+                verified_binding_digest=(
+                    seal._verified_binding_digest if route._publication is not None else None
+                ),
+            )
     except ModelEmbeddingBindingError:
         raise
     except AttributeError, OSError, RuntimeError, TypeError, ValueError:
@@ -510,6 +447,8 @@ def _resolve_model_embedding_vector_space(
     model_id: str,
     static: _ModelEmbeddingStaticEvidence,
     storage_provider=None,
+    _before_current_read=None,
+    _after_current_read=None,
 ) -> ModelEmbeddingVectorSpace:
     provider_id = static.provider_descriptor.provider_id
     option = resolve_model_provider_option(
@@ -519,6 +458,8 @@ def _resolve_model_embedding_vector_space(
         provider_id=provider_id,
         model_id=model_id,
         storage_provider=storage_provider,
+        _before_current_read=_before_current_read,
+        _after_current_read=_after_current_read,
     )
     return _model_embedding_vector_space_from_option(
         option=option,
@@ -533,15 +474,6 @@ def _resolve_profile_scoped_model_embedding_vector_space(
     route: _ProfileScopedModelEmbeddingRouteCurrentness,
     host_revalidate: Callable[[], None],
 ) -> ModelEmbeddingVectorSpace:
-    def revalidate_callback_boundary() -> None:
-        _revalidate_profile_scoped_model_embedding_route_currentness(
-            plugin_source_roots=route._source_roots,
-            runtime_snapshot=runtime_snapshot,
-            route=route,
-        )
-        if host_revalidate() is not None:
-            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
-
     option = _resolve_model_provider_option_with_captured_resolver(
         app_home=route.app_home,
         runtime_snapshot=runtime_snapshot,
@@ -554,7 +486,7 @@ def _resolve_profile_scoped_model_embedding_vector_space(
         sidecar=route._static.sidecar,
         provider_artifact_digest=(route._static.provider_artifact_facet.provider_artifact_digest),
         model_id=route.model_id,
-        revalidate=revalidate_callback_boundary,
+        revalidate=_PublishedEmbeddingCurrentness(route, runtime_snapshot, host_revalidate),
     )
     return _model_embedding_vector_space_from_option(
         option=option,
@@ -572,6 +504,8 @@ def _resolve_model_embedding_binding_evidence(
     provider_id: str,
     model_id: str,
     storage_provider=None,
+    _before_current_read=None,
+    _after_current_read=None,
 ) -> _ModelEmbeddingBindingEvidence:
     static = _resolve_model_embedding_static_evidence(
         plugin_source_roots=plugin_source_roots,
@@ -587,6 +521,8 @@ def _resolve_model_embedding_binding_evidence(
         model_id=model_id,
         static=static,
         storage_provider=storage_provider,
+        _before_current_read=_before_current_read,
+        _after_current_read=_after_current_read,
     )
     return _ModelEmbeddingBindingEvidence(
         provider_descriptor=static.provider_descriptor,
@@ -610,6 +546,7 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
     provider_id: str,
     model_id: str,
     mounted_runtime=None,
+    storage_session=None,
 ) -> _ProfileScopedModelEmbeddingRouteCurrentness:
     plugin_source_roots = _profile_scoped_source_roots(plugin_source_roots)
     publication = None
@@ -626,6 +563,7 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
         )
         publication = _capture_published_runtime_participant(
             mounted_runtime=mounted_runtime,
+            storage_session=storage_session,
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             runtime_snapshot=runtime_snapshot,
@@ -682,6 +620,7 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
 
     source_records = {record.manifest.id: record for record in static.source_records}
+    source_identities = {value[0]: value for value in static.source_identities}
     activations_by_id = {
         caller_plugin_id: static.caller_activation,
         provider_plugin_id: static.provider_activation,
@@ -695,7 +634,8 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
             )
             if publication is None
             else _profile_scoped_declared_artifact_identity(
-                record=source_records[plugin_id], activation=activations_by_id[plugin_id]
+                record=source_records[plugin_id], activation=activations_by_id[plugin_id],
+                source_identity=source_identities[plugin_id],
             )
         )
         for plugin_id in dict.fromkeys((caller_plugin_id, provider_plugin_id))
@@ -730,6 +670,7 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
         runtime_snapshot=runtime_snapshot,
         plugin_source_roots=plugin_source_roots,
         expected_publication=publication,
+        storage_session=storage_session,
     )
     return route
 
@@ -761,14 +702,16 @@ def _profile_scoped_runtime_artifact_identity(
 
 
 def _profile_scoped_declared_artifact_identity(
-    *, record: SourcePluginRecord, activation: ActivatedPluginManifestDigest
+    *, record: SourcePluginRecord, activation: ActivatedPluginManifestDigest, source_identity
 ) -> tuple[str, str, tuple[str, ...]]:
-    """Validate retained declaration values; the caller owns publication custody."""
+    """Join the source identity already validated in this callback-free phase."""
     if (
         type(record) is not SourcePluginRecord
         or type(activation) is not ActivatedPluginManifestDigest
         or record.manifest.id != activation.plugin_id
-        or manifest_contract_digest(record.manifest) != activation.manifest_digest
+        or source_identity != (
+            record.manifest.id, record.source_root, record.manifest_path, activation.manifest_digest
+        )
         or activation.runtime_artifact_revision is None
         or not record.manifest.runtime_artifacts
     ):
@@ -785,6 +728,8 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
     plugin_source_roots: tuple[Path, ...],
     runtime_snapshot: PluginRuntimeLoadingResult,
     route: _ProfileScopedModelEmbeddingRouteCurrentness,
+    storage_session=None,
+    runtime_observation=None,
 ) -> None:
     plugin_source_roots = _profile_scoped_source_roots(plugin_source_roots)
     if (
@@ -800,6 +745,8 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         runtime_snapshot=runtime_snapshot,
         plugin_source_roots=plugin_source_roots,
         expected_publication=publication,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     sealed_static = route._static
     _require_exact_provider_runtime_route_identity(
@@ -849,6 +796,7 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         resolver=options_resolver_callable,
     )
     source_records = {record.manifest.id: record for record in static.source_records}
+    source_identities = {value[0]: value for value in static.source_identities}
     provider_plugin_id = static.provider_descriptor.provider_plugin_id
     activations_by_id = {
         route.caller_plugin_id: static.caller_activation,
@@ -863,7 +811,8 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
             )
             if publication is None
             else _profile_scoped_declared_artifact_identity(
-                record=source_records[plugin_id], activation=activations_by_id[plugin_id]
+                record=source_records[plugin_id], activation=activations_by_id[plugin_id],
+                source_identity=source_identities[plugin_id],
             )
         )
         for plugin_id in dict.fromkeys((route.caller_plugin_id, provider_plugin_id))
@@ -895,11 +844,19 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         runtime_snapshot=runtime_snapshot,
         plugin_source_roots=plugin_source_roots,
         expected_publication=publication,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
 
 
 def _require_profile_scoped_publication_current(
-    *, route, runtime_snapshot, plugin_source_roots, expected_publication
+    *,
+    route,
+    runtime_snapshot,
+    plugin_source_roots,
+    expected_publication,
+    storage_session=None,
+    runtime_observation=None,
 ):
     if (
         type(runtime_snapshot) is not PluginRuntimeLoadingResult
@@ -911,6 +868,8 @@ def _require_profile_scoped_publication_current(
         if runtime_snapshot._publication_metadata is not None:
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         return
+    if type(route._definition) is not _PreparedModelEmbeddingDefinition:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     if type(
         expected_publication
     ) is not _PublishedRuntimeParticipant or expected_publication._selected != tuple(
@@ -923,6 +882,8 @@ def _require_profile_scoped_publication_current(
         runtime_snapshot=runtime_snapshot,
         home=route.app_home,
         plugin_source_roots=plugin_source_roots,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
 
 

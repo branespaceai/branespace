@@ -249,6 +249,7 @@ def _pre_handler_gate(
     participant: PreparedMemoryObserveParticipant,
     operation_participant: PreparedMemoryObserveParticipant,
     revalidate_outer_flow: Callable[[], str | None],
+    input_owner=None,
 ) -> str | None:
     if type(operation_participant) is not PreparedMemoryObserveParticipant:
         return "unavailable"
@@ -259,6 +260,7 @@ def _pre_handler_gate(
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
         participant=operation_participant,
+        input_owner=input_owner,
     )
     if current.state is _CurrentMemoryObserveState.DENIED:
         return "authority_denied"
@@ -274,6 +276,7 @@ def _pre_handler_gate(
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
         participant=operation_participant,
+        input_owner=input_owner,
     )
     if current.state is _CurrentMemoryObserveState.DENIED:
         return "authority_denied"
@@ -284,6 +287,10 @@ def _pre_handler_gate(
         operation_participant,
     ) or not _same_prepared_observe_participant(current.participant, participant):
         return "authority_denied"
+    # The exact owner just consumed this same scoped grant after the outer
+    # callback. Only pure participant comparisons intervene here.
+    if input_owner is not None:
+        return None
     final_grant = _inspect_current_memory_observe_authority(
         app_home=app_home,
         participant=current.participant,
@@ -302,12 +309,14 @@ def _post_intent_current_failure_state(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryObserveParticipant,
+    input_owner=None,
 ) -> str:
     current = _inspect_current_participant(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
         participant=participant,
+        input_owner=input_owner,
     )
     return (
         "authority_denied" if current.state is _CurrentMemoryObserveState.DENIED else "unavailable"

@@ -4,7 +4,7 @@ import json
 from contextlib import closing, contextmanager
 from datetime import date, timedelta
 
-from branespace.data_layer.mysql.database.connection import MySQLDestination, open_connection
+from branespace.data_layer.mysql.database.connection import MySQLDestination
 from branespace.data_layer.mysql.database.migrations import require_migration_history
 from branespace.data_layer.mysql.database.statements import (
     execute as native_execute,
@@ -29,6 +29,7 @@ from branespace.data_layer.mysql.substrate.statistics_queries import (
     DAILY_REPORTED,
     DAILY_VALUES,
 )
+from branespace.data_layer.mysql.transactions.connections import runtime_session
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
@@ -57,6 +58,7 @@ class MySQLNativeStatsRepository:
         expected_identity: CoreStoreIdentity,
         expected_revision: CoreStorageRevision | None = None,
         expected_history: CoreHistoryAdmission | None = None,
+        resources=None,
     ) -> None:
         if (
             type(destination) is not MySQLDestination
@@ -74,6 +76,7 @@ class MySQLNativeStatsRepository:
         self._identity = expected_identity
         self._revision = expected_revision
         self._history = expected_history
+        self._resources = resources
 
     def _require_identity(self, connection, *, transactions=None, scope=None):
         owner = transactions if transactions is not None else MySQLUnitOfWork(connection)
@@ -96,19 +99,39 @@ class MySQLNativeStatsRepository:
 
     @contextmanager
     def _read(self):
-        with open_connection(self._destination) as connection:
-            transactions = MySQLUnitOfWork(connection, readonly=True)
-            with transactions.read_snapshot():
-                self._require_identity(connection, transactions=transactions)
-                yield connection
+        with (
+            runtime_session(
+                self._destination,
+                resources=self._resources,
+                readonly=True,
+                expected_revision=self._revision,
+                expected_history=self._history,
+            ) as (
+                connection,
+                transactions,
+            ),
+            transactions.read_snapshot(),
+        ):
+            self._require_identity(connection, transactions=transactions)
+            yield connection
 
     @contextmanager
     def _write(self):
-        with open_connection(self._destination) as connection:
-            transactions = MySQLUnitOfWork(connection)
-            with transactions.transaction(defer_unstarted=True) as scope:
-                self._require_identity(connection, transactions=transactions, scope=scope)
-                yield (connection, MySQLEventStore(connection, transactions))
+        with (
+            runtime_session(
+                self._destination,
+                resources=self._resources,
+                wait_for_locks=False,
+                expected_revision=self._revision,
+                expected_history=self._history,
+            ) as (
+                connection,
+                transactions,
+            ),
+            transactions.transaction(defer_unstarted=True) as scope,
+        ):
+            self._require_identity(connection, transactions=transactions, scope=scope)
+            yield (connection, MySQLEventStore(connection, transactions))
 
     def record(self, observation: NativeStatsObservation) -> None:
         with self._write() as (connection, events):

@@ -13,6 +13,7 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.function_tools.execution.cli_presenter import (
     FunctionToolCliOperationPresenter,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovalOutcomeUnknown,
@@ -23,6 +24,7 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
 from branespace.app.services.agents.tools.authority.operation_observation import (
     FunctionToolApprovalObservationUnavailable,
 )
+from branespace.app.services.agents.tools.execution.operations import ToolInvocationJournalError
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -31,7 +33,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tool_approval.review import test_cli_review as cli_review
 from tests.integration.agents.function_tool_approval.review import test_remote_review as web_review
@@ -110,7 +111,7 @@ class SelectedReviewFixture(typed.SelectedTypedFixture):
         return "fixture.private-document-collection", arguments
 
     def assert_no_tool_move(self):
-        self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 1)
+        self.assertEqual(len(self.move_rows()), 1)
         self.assertEqual(self.provider_calls, [])
 
     def retire_presenter(self):
@@ -123,10 +124,14 @@ class SelectedReviewContract(SelectedReviewFixture):
     def test_failed_observation_keeps_prepared_review_without_attempting_a_transition(self):
         self.arrange()
         review = self.owner.prepare(**self.command)
+        with self.run_storage.read("fixture_repository_type") as phase:
+            approval_type = type(phase.session.tool_approvals)
         with (
             patch.object(self.owner, "_read_approval", side_effect=OSError("read unavailable")),
             patch.object(
-                self.store, "compare_and_set", wraps=self.store.compare_and_set
+                approval_type,
+                "compare_and_set",
+                side_effect=AssertionError("unexpected transition"),
             ) as changes,
             self.assertRaises(FunctionToolApprovalObservationUnavailable),
         ):
@@ -151,9 +156,7 @@ class SelectedReviewContract(SelectedReviewFixture):
                 self.owner.refresh()
             with self.assertRaises(FunctionToolApprovalObservationUnavailable):
                 self.owner.decide(proof)
-        self.assertEqual(
-            self.store.get_by_id(review.approval.payload["approval_id"]), review.approval
-        )
+        self.assertEqual(self.approval_row(review.approval.payload["approval_id"]), review.approval)
         self.assertEqual(self.owner.refresh(), review)
         self.assert_no_tool_move()
         self.approved = self.owner.decide(proof)
@@ -286,7 +289,7 @@ class SelectedReviewContract(SelectedReviewFixture):
         self.assertEqual(len(self.provider_calls), 1)
         self.assertEqual(self.release()[-1]["kind"], "success")
         self.assertEqual(
-            self.store.get_by_id(self.approved.payload["approval_id"]).payload["state"], "consumed"
+            self.approval_row(self.approved.payload["approval_id"]).payload["state"], "consumed"
         )
 
     def test_signed_web_consent_drives_actual_selected_typed_execution(self):
@@ -304,10 +307,10 @@ class SelectedReviewContract(SelectedReviewFixture):
         self.assertEqual(len(self.provider_calls), 1)
         self.assertEqual(self.release()[-1]["kind"], "success")
         self.assertEqual(
-            self.store.get_by_id(self.approved.payload["approval_id"]).payload["state"], "consumed"
+            self.approval_row(self.approved.payload["approval_id"]).payload["state"], "consumed"
         )
         self.assertNotIn(
-            "private-request-marker", repr([event.payload for event in self.events.list_events()])
+            "private-request-marker", repr([event.payload for event in self.event_rows()])
         )
 
     def test_controlling_terminal_consent_uses_same_selected_owner_and_dispatch(self):
@@ -364,11 +367,11 @@ class SelectedReviewContract(SelectedReviewFixture):
 
     def test_missing_presenter_cannot_create_approval_or_move(self):
         self.arrange()
-        before = self.events.list_events()
+        before = self.event_rows()
         self.retire_presenter()
         result = self.owner.prepare(**self.command)
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
-        self.assertEqual(self.events.list_events(), before)
+        self.assertEqual(self.event_rows(), before)
         self.assert_no_tool_move()
 
     def test_presenter_loss_invalidates_pending_review_without_reattachment(self):
@@ -378,7 +381,7 @@ class SelectedReviewContract(SelectedReviewFixture):
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
         self.assertEqual(
-            self.store.get_by_id(review.approval.payload["approval_id"]).payload["state"],
+            self.approval_row(review.approval.payload["approval_id"]).payload["state"],
             "invalidated",
         )
         self.assert_no_tool_move()
@@ -390,7 +393,7 @@ class SelectedReviewContract(SelectedReviewFixture):
         self.retire_presenter()
         with self.assertRaises(FunctionToolAdmissionError):
             self.journal.reserve(approval=self.approved, arguments=self.command["arguments"])
-        self.assertEqual(self.store.get_by_id(self.approved.payload["approval_id"]), self.approved)
+        self.assertEqual(self.approval_row(self.approved.payload["approval_id"]), self.approved)
         self.assert_no_tool_move()
 
     def test_leaf_revocation_invalidates_pending_review(self):
@@ -400,7 +403,7 @@ class SelectedReviewContract(SelectedReviewFixture):
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["diagnostic_code"], "binding_drifted")
         self.assertEqual(
-            self.store.get_by_id(review.approval.payload["approval_id"]).payload["state"],
+            self.approval_row(review.approval.payload["approval_id"]).payload["state"],
             "invalidated",
         )
         self.assert_no_tool_move()
@@ -416,7 +419,7 @@ class SelectedReviewContract(SelectedReviewFixture):
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["effect_certainty"], "no_effect")
         self.assertEqual(
-            self.store.get_by_id(review.approval.payload["approval_id"]).payload["state"], "expired"
+            self.approval_row(review.approval.payload["approval_id"]).payload["state"], "expired"
         )
         self.assert_no_tool_move()
 
@@ -428,7 +431,7 @@ class SelectedReviewContract(SelectedReviewFixture):
         ):
             self.owner.prepare(**self.command)
         approval = self.owner._pending.review.approval
-        self.assertEqual(self.store.get_by_id(approval.payload["approval_id"]), approval)
+        self.assertEqual(self.approval_row(approval.payload["approval_id"]), approval)
         with self.assertRaises(FunctionToolOperationApprovalUnavailable):
             self.owner.prepare(**self.command)
         self.assert_no_tool_move()
@@ -449,7 +452,7 @@ class SelectedReviewContract(SelectedReviewFixture):
             self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown),
         ):
             self.owner.decide(self.proof(review))
-        approved = self.store.get_by_id(review.approval.payload["approval_id"])
+        approved = self.approval_row(review.approval.payload["approval_id"])
         self.assertEqual(approved.payload["state"], "approved")
         with self.assertRaises(FunctionToolAdmissionError):
             self.journal.reserve(approval=approved, arguments=self.command["arguments"])
@@ -458,17 +461,17 @@ class SelectedReviewContract(SelectedReviewFixture):
     def test_uncertain_approval_commit_is_durable_but_never_replayed(self):
         self.arrange()
         review = self.owner.prepare(**self.command)
-        transaction = self.storage.transaction
+        write = RunStorage.write
 
         @contextmanager
-        def lost_commit_ack():
-            with transaction() as scope:
-                yield scope
+        def lost_commit_ack(owner, operation):
+            with write(owner, operation) as phase:
+                yield phase
             raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
         with (
             patch.object(self.owner, "_refresh", return_value=review),
-            patch.object(self.storage, "transaction", lost_commit_ack),
+            patch.object(RunStorage, "write", lost_commit_ack),
             self.assertRaises(FunctionToolOperationApprovalOutcomeUnknown),
         ):
             self.owner.decide(self.proof(review))
@@ -482,16 +485,14 @@ class SelectedReviewContract(SelectedReviewFixture):
     def test_foreign_history_cannot_invalidate_pending_approval(self):
         self.arrange()
         review = self.owner.prepare(**self.command)
-        before = self.events.list_events()
+        before = self.event_rows()
         self.journal._history = replace(
             self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
         )
-        with self.assertRaises(CoreStorageUnavailable):
+        with self.assertRaises(ToolInvocationJournalError):
             self.owner._terminate("invalidated", "presenter_unavailable")
-        self.assertEqual(
-            self.store.get_by_id(review.approval.payload["approval_id"]), review.approval
-        )
-        self.assertEqual(self.events.list_events(), before)
+        self.assertEqual(self.approval_row(review.approval.payload["approval_id"]), review.approval)
+        self.assertEqual(self.event_rows(), before)
         self.assert_no_tool_move()
 
     def test_changed_history_before_readback_withholds_approved_custody(self):
@@ -500,7 +501,7 @@ class SelectedReviewContract(SelectedReviewFixture):
         read = self.owner._read_approval
 
         def changed_history(identity):
-            record = self.store.get_by_id(identity)
+            record = self.approval_row(identity)
             if record.payload["state"] == "approved":
                 self.journal._history = replace(
                     self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
@@ -520,7 +521,7 @@ class SelectedReviewContract(SelectedReviewFixture):
 
     def test_mismatched_session_history_and_unported_consent_cannot_construct_owner(self):
         self.arrange(create_owner=False)
-        before = self.events.list_events()
+        before = self.event_rows()
         with (
             self.reopen().session() as other,
             patch.object(self.gate, "_storage", other),
@@ -541,7 +542,7 @@ class SelectedReviewContract(SelectedReviewFixture):
                 self.assertRaises(FunctionToolOperationApprovalUnavailable),
             ):
                 self.new_owner(**changes)
-        self.assertEqual(self.events.list_events(), before)
+        self.assertEqual(self.event_rows(), before)
         self.assert_no_tool_move()
 
 

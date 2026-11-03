@@ -710,7 +710,7 @@ class BrowserBindingAuthorityCoordinator:
             not binding.active
             or binding.installation_id != self._installation_id
             or binding.shell_origin != self._shell_origin
-            or not self._gate.allows(binding_id)
+            or not self._gate._allows_observed(binding_id, binding, store=self._store)
         ):
             raise BrowserBindingProtocolError("binding_revoked")
         return binding

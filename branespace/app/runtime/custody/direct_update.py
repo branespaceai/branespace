@@ -43,7 +43,7 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.selection import ServicePaths
-from branespace.app.runtime.storage.selection import _binding_descriptor, select_core_storage
+from branespace.app.runtime.storage.selection import _binding_descriptor, selected_core_binding
 from branespace.app.runtime.web_shell.control import WebShellControlError
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
@@ -247,7 +247,7 @@ def _inspect_consumer_plans(spec, snapshot, *, target, update_id, replace_unchan
                     paths.home, before=before_storage, after=after_storage
                 )
                 scope.storage.require_compatible_forward()
-            elif select_core_storage(paths.home).binding != before_storage:
+            elif selected_core_binding(paths.home) != before_storage:
                 raise DesktopServiceError("storage_selection_changed")
         if scope is not None and scope.storage.database_backup_required:
             inspect_selected_core_update_backup(paths.home, expected=scope)

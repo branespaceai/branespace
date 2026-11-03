@@ -101,6 +101,9 @@ class MySQLSequentialAgentRunCompositionPresetStore:
         )
         if value is None:
             return None
+        return self._projection_from_row(value)
+
+    def _projection_from_row(self, value, *, binding_rows=None):
         constructor = _DOCUMENT_TYPES.get(value["family"])
         if constructor is None:
             raise SequentialAgentRunCompositionPresetValidationError(
@@ -118,7 +121,7 @@ class MySQLSequentialAgentRunCompositionPresetStore:
         }:
             values["computer_selection_id"] = ComputerSelectionId(value["computer_selection_id"])
         if constructor is SequentialAgentRunFunctionToolPresetDocument:
-            values["function_tool_bindings"] = self._bindings(value)
+            values["function_tool_bindings"] = self._bindings(value, binding_rows=binding_rows)
             values["execution_profile"] = value["function_tool_execution_profile"]
         return SequentialAgentRunCompositionPresetRecord(
             preset_id=value["preset_id"],
@@ -142,13 +145,15 @@ class MySQLSequentialAgentRunCompositionPresetStore:
             )
         return record
 
-    def _bindings(self, value):
+    def _bindings(self, value, *, binding_rows=None):
+        if binding_rows is None:
+            binding_rows = rows(
+                self._connection,
+                f"SELECT * FROM {_BINDINGS} WHERE preset_id=%(preset_id)s ORDER BY ordinal LIMIT 33",
+                {"preset_id": value["preset_id"]},
+            )
         bindings = []
-        for child in rows(
-            self._connection,
-            f"SELECT * FROM {_BINDINGS} WHERE preset_id=%(preset_id)s ORDER BY ordinal LIMIT 33",
-            {"preset_id": value["preset_id"]},
-        ):
+        for child in binding_rows:
             binding = SavedToolBinding(
                 parse_bounded_json(
                     child["binding_json"], maximum_bytes=65_536, require_canonical=True

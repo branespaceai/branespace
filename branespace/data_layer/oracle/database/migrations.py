@@ -31,6 +31,28 @@ _SOURCES = (
     "baseline/0009_vectors_records",
     "baseline/0010_mutation_clock",
     "context/0011_context_compaction",
+    "oauth/0012_oauth_registration_current",
+    "oauth/0013_oauth_recipient_index",
+    "oauth/0014_remote_source_current",
+    "oauth/0015_oauth_ceremony_current",
+    "substrate/0016_current_admission",
+    "lifecycle/0017_plugin_activation_current",
+    "oauth/0018_oauth_refresh_grant_current",
+    "oauth/0019_oauth_resource_current",
+    "agents/0020_routing_profile_current",
+    "substrate/0021_schema_current",
+    "substrate/0022_identity_space_index",
+    "relevance/0023_message_source_state",
+    "substrate/0024_retained_fact_heads",
+    "substrate/0025_settings_fact_state",
+    "relevance/0026_projection_source_coordinate",
+    "context/0027_context_operation_lookup",
+    "relevance/0028_source_guard_route",
+    "agents/0029_schedule_current_heads",
+    "relevance/0030_vector_artifacts",
+    "agents/0031_current_intake_heads",
+    "substrate/0032_notification_projection_state",
+    "relevance/0033_projection_plugin_latest",
 )
 
 
@@ -118,7 +140,12 @@ def run_forward_migrations(connection, *, require_custody, migrations=None) -> i
     require_custody()
     if connection.transaction_in_progress:
         raise CoreStorageUnavailable("Oracle DDL cannot run inside an application transaction.")
+    migrations = load_migrations() if migrations is None else tuple(migrations)
     pending = require_migration_history(connection, complete=False, migrations=migrations)
+    if pending:
+        from branespace.data_layer.transactions.schema_maintenance import invalidate
+
+        invalidate(connection, "oracle")
     for item in pending:
         require_custody()
         execute(
@@ -146,6 +173,28 @@ def run_forward_migrations(connection, *, require_custody, migrations=None) -> i
         connection.commit()
     require_migration_history(connection, complete=True, migrations=migrations)
     require_readable_schema_after_ddl(connection, require_custody=require_custody)
+    if any(item.name.endswith("plugin_activation_current") for item in migrations):
+        from branespace.data_layer.oracle.extensions.plugins import complete_activation_projection
+
+        complete_activation_projection(connection, require_custody=require_custody)
+    if any(item.name.endswith("oauth_ceremony_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+            complete_projection,
+        )
+
+        complete_projection(connection, dialect="oracle", require_custody=require_custody)
+    if any(item.name.endswith("oauth_resource_current") for item in migrations):
+        from branespace.data_layer.authorization_journal.resource.current_projection import (
+            complete_projection as complete_resource_projection,
+        )
+
+        complete_resource_projection(connection, dialect="oracle", require_custody=require_custody)
+    if any(item.name.endswith("routing_profile_current") for item in migrations):
+        from branespace.data_layer.agent_custody.routing_profiles.maintenance import (
+            complete_projection as complete_routing_projection,
+        )
+
+        complete_routing_projection(connection, dialect="oracle", require_custody=require_custody)
     return len(pending)
 
 

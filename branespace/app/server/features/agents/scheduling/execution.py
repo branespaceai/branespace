@@ -74,7 +74,7 @@ class ScheduledExecution:
                 or occurrence.state != "claimed"
             ):
                 raise ScheduleConflict("Scheduled occurrence is no longer claimed.")
-            task = store.get(store.definition(occurrence.definition_id)["schedule_id"])
+            task = store.schedule_for_definition(occurrence.definition_id)
             session_id = (
                 task.conversation_id if self.definition["conversation_mode"] == "reuse" else None
             )

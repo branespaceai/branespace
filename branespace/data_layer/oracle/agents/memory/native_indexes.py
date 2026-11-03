@@ -5,9 +5,13 @@ from branespace.data_layer.oracle.models.native_vector_indexes import (
     inspect_ivf_index,
 )
 from branespace.data_layer.oracle.models.native_vector_layout import (
-    INDEX_DIGEST,
-    INDEX_KIND,
-    INDEX_RECIPE,
+    IVF_INDEX_DIGEST as INDEX_DIGEST,
+)
+from branespace.data_layer.oracle.models.native_vector_layout import (
+    IVF_INDEX_KIND as INDEX_KIND,
+)
+from branespace.data_layer.oracle.models.native_vector_layout import (
+    IVF_INDEX_RECIPE as INDEX_RECIPE,
 )
 
 

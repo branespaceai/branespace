@@ -22,6 +22,8 @@ def expected_migration_versions() -> list[str]:
 
 def bind_preparation_test_store(test, home, connection):
     """Admit only an intentionally mutable event-reader fixture, never Core startup."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
     from unittest.mock import patch
     from uuid import uuid4
 
@@ -34,19 +36,25 @@ def bind_preparation_test_store(test, home, connection):
         _HEADER_SQL,
         read_core_storage_header,
     )
+    from branespace.kernel.domain.extensions.preparation_changes import (
+        ProfilePreparationChangeCursor,
+    )
     from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
-    class MutableEventFixtureHistory:
-        """Only isolate event parsing; this fixture cannot represent admitted recovery."""
-
-        def __init__(self, connection, transactions):
-            self.connection = connection
-
-        def require_current(self, expected_history):
-            if expected_history is not None:
-                raise AssertionError("Mutable event fixtures cannot admit a captured history.")
-            identity = read_core_storage_header(self.connection)
-            return CoreHistoryAdmission(identity, identity.history_id)
+    def mutable_event_observation(connection, **pins):
+        """Only isolate event parsing; this fixture cannot admit captured authority."""
+        if any(value is not None for value in pins.values()):
+            raise AssertionError("Mutable event fixtures cannot admit captured storage pins.")
+        identity = read_core_storage_header(connection)
+        head = connection.execute(
+            "SELECT sequence, id, event_type, source FROM events ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        return SimpleNamespace(
+            history=CoreHistoryAdmission(identity, identity.history_id),
+            cursor=ProfilePreparationChangeCursor(
+                identity.store_id, identity.history_id, *(head or (0, None, None, None))
+            ),
+        )
 
     for statement in _HEADER_SQL:
         connection.execute(statement)
@@ -55,16 +63,18 @@ def bind_preparation_test_store(test, home, connection):
         (str(uuid4()), str(uuid4()), str(uuid4()), "0" * 64, _HEADER_CHECKSUM),
     )
     factory = patch(
-        "branespace.app.services.agents.tools.preparation.changes.plugin_configuration_storage",
-        return_value=SQLitePluginConfigurationProvider(database_path(home)),
+        "branespace.app.services.agents.tools.preparation.changes.plugin_configuration_storage_scope",
+        side_effect=lambda *_args: nullcontext(
+            SQLitePluginConfigurationProvider(database_path(home))
+        ),
     )
     factory.start()
     test.addCleanup(factory.stop)
     # These malformed-event/cursor tests intentionally have no canonical Core
     # graph. Real history admission is exercised by the native history contracts.
     history = patch(
-        "branespace.data_layer.sqlite.substrate.events.profile_preparation_changes.SQLiteHistoryReader",
-        MutableEventFixtureHistory,
+        "branespace.data_layer.sqlite.substrate.events.profile_preparation_changes.read_current_admission",
+        mutable_event_observation,
     )
     history.start()
     test.addCleanup(history.stop)

@@ -8,10 +8,68 @@ from tests.architecture.capabilities.test_accepted_agent_tools_adrs import (
     companion,
     json_section,
 )
+from tests.support.architecture.adr_corpus import adr_records, markdown_section
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class AcceptedOAuthAdrTests(unittest.TestCase):
+    def test_operation_observations_preserve_storage_and_callback_custody(self) -> None:
+        records = {number: text for number, _, text in adr_records()}
+        storage = " ".join(records["175"].split())
+        for clause in (
+            "Only detached typed raw facts may outlive a lease",
+            "Every reuse requires fresh complete protected dependency evidence",
+            "projection-only mutations/deletions and other processes",
+            "cannot replace rollback-sensitive native mutation",
+            "Changed evidence cannot rebase an operation's sealed authority",
+            "Supported schema, privilege, trigger and dynamic-layout changes",
+            "an old MVCC snapshot is insufficient",
+            "unaffected promoted/Core availability",
+            "admitted database-only plugin callbacks retain witnesses",
+            "A proven commit followed by denial remains committed",
+        ):
+            self.assertIn(clause, storage)
+        self.assertIn("Amended by ADR-175 on 2026-10-31", markdown_section(records["160"], "Status"))
+
+    def test_direct_boundary_schedule_and_refresh_proof_remain_explicit(self) -> None:
+        rules = companion(160).split(
+            "### Operation-owned observations and fixed transitions (2026-10-31)", 1
+        )[1].split("\nFor typed OAuth invocations only,", 1)[0]
+        boundaries = {
+            line.split("|")[1].strip()
+            for line in rules.splitlines()
+            if line.startswith("| ") and not line.startswith(("| Boundary", "| ---"))
+        }
+        self.assertEqual(boundaries, {
+            "Reservation and provider-context entry",
+            "Public endpoint property",
+            "Public marker entry before preparation DNS",
+            "After preparation DNS and dispatch marker",
+            "Transport entry before DNS recheck",
+            "After DNS before TLS",
+            "After TLS before final DNS recheck",
+            "After final DNS before vault access",
+            "After vault access before token release",
+            "Immediately before authenticated send",
+            "After response before raw bytes return",
+            "Public raw-response admission",
+            "After provider parsing before successful disclosure",
+        })
+        normalized = " ".join(rules.split())
+        for clause in (
+            "at its actual statement/snapshot visibility cut",
+            "Ordinary grants retain ADR-010 current policy",
+            "maintenance-grant revision remains pinned",
+            "Agent/MCP owners retain their additional",
+            "Candidate eligibility remains independently durable before publication",
+            "If that proof does not hold, precommit confirmation remains",
+            "Committed receipt and current policy are separate",
+            "missing acknowledgement never permits automatic retry or proves abort",
+            "the result is not response admission",
+            "pure scanner cannot invoke the old invalidation callback inside another writer",
+        ):
+            self.assertIn(clause, normalized)
+
     def test_oauth_packages_are_metadata_only_fixed_effects(self) -> None:
         for row in json_section(160, "Frozen public package inventory"):
             self.assertEqual(row["steward_plugin_id"], "ai.branespace.core.connections")

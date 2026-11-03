@@ -59,16 +59,140 @@ _DDL = frozenset(
 )
 
 
+_FACT_WRITERS = {
+    "local_identity_fact_state": frozenset(
+        f"identity_fact_{source}_{operation}"
+        for source in ("binding", "brane", "relation", "participant")
+        for operation in ("insert", "update", "delete")
+    )
+    | {"identity_fact_event_insert"},
+    "scoped_grant_fact_state": frozenset(
+        {
+            "scoped_grant_fact_insert",
+            "scoped_grant_fact_update",
+            "scoped_grant_fact_delete",
+            "scoped_grant_fact_event_insert",
+        }
+    ),
+    "scoped_grant_invalid_state": frozenset({"scoped_grant_fact_invalid_insert"}),
+    "notification_projection_state": frozenset(
+        {
+            "notification_state_notice_insert",
+            "notification_state_notice_delete",
+            "notification_state_attention_insert",
+            "notification_state_attention_update",
+            "notification_state_attention_delete",
+        }
+    ),
+    "settings_fact_state": frozenset(
+        {
+            "settings_fact_insert",
+            "settings_fact_update",
+            "settings_fact_delete",
+        }
+    ),
+}
+
+
 def runtime_authorizer(action, first, second, database, source):
     """Trusted same-user connection restriction, not an OS security boundary."""
+    if first == "core_storage_changes" and action in (
+        sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+    ):
+        from branespace.data_layer.sqlite.transactions.change_tracking import authorized_trigger
+
+        return (
+            sqlite3.SQLITE_OK
+            if action == sqlite3.SQLITE_UPDATE and second == "revision"
+            and database == "main" and authorized_trigger(source)
+            else sqlite3.SQLITE_DENY
+        )
+    if first == "conversation_intake_heads" and action in (
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
+    ):
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main"
+            and source
+            in {
+                "intake_routing_event_insert",
+                "intake_pending_event_insert",
+                "intake_occurrence_event_insert",
+            }
+            and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE)
+            else sqlite3.SQLITE_DENY
+        )
+    if first == "scheduled_current_events" and action in (
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
+    ):
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main"
+            and source
+            in {"scheduled_current_schedule_insert", "scheduled_current_occurrence_insert"}
+            and action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE)
+            else sqlite3.SQLITE_DENY
+        )
+    if first in _FACT_WRITERS and action in (
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
+    ):
+        return (
+            sqlite3.SQLITE_OK
+            if database == "main"
+            and source in _FACT_WRITERS[first]
+            and (
+                action == sqlite3.SQLITE_UPDATE
+                or first in {"scoped_grant_fact_state", "settings_fact_state"}
+                and action == sqlite3.SQLITE_INSERT
+            )
+            else sqlite3.SQLITE_DENY
+        )
+    if first == "conversation_relevance_state" and action in (
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
+    ):
+        return (
+            sqlite3.SQLITE_OK
+            if action == sqlite3.SQLITE_UPDATE
+            and source
+            in {
+                "message_source_state_insert",
+                "message_source_state_update",
+                "message_source_state_delete",
+            }
+            and database == "main"
+            else sqlite3.SQLITE_DENY
+        )
     if action in _DDL:
         return sqlite3.SQLITE_DENY
-    if action == sqlite3.SQLITE_PRAGMA and first not in ("busy_timeout", "database_list"):
+    if action == sqlite3.SQLITE_PRAGMA and not (
+        first in ("busy_timeout", "database_list") or (first == "schema_version" and second is None)
+    ):
         return sqlite3.SQLITE_DENY
     if action in (
         sqlite3.SQLITE_INSERT,
         sqlite3.SQLITE_UPDATE,
         sqlite3.SQLITE_DELETE,
-    ) and first in ("managed_namespace_history", "managed_migration_steps", "kernel_migrations"):
+    ) and first in (
+        "managed_namespace_history",
+        "managed_migration_steps",
+        "kernel_migrations",
+        "oauth_ceremony_projection_state",
+        "oauth_resource_use_projection_state",
+        "routing_profile_projection_state",
+        "core_schema_current",
+    ):
+        return sqlite3.SQLITE_DENY
+    if first in {"oauth_resource_use_global", "routing_profile_global"} and action in (
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_DELETE,
+    ):
         return sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_OK

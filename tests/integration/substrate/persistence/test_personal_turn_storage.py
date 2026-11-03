@@ -239,6 +239,24 @@ class PersonalTurnContract:
             with self.assertRaises(AgentSessionTurnValidationError):
                 session.personal_turns.get(other.turn_id, **self.args())
 
+    def test_active_conversation_checks_only_its_canonical_candidate_set(self):
+        first, selected, last = (self.create() for _ in range(3))
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            turns = session.personal_turns
+            with patch.object(turns, "_read", wraps=turns._read) as read:
+                self.assertEqual(
+                    turns.active_for_conversation(selected.conversation_id, **self.args()),
+                    selected,
+                )
+            self.assertEqual([call.args[0] for call in read.call_args_list], [selected.turn_id])
+            # Global worker selection must still inspect every candidate.
+            with patch.object(turns, "_read", wraps=turns._read) as read:
+                self.assertEqual(turns.next_queued(**self.args()), first)
+            self.assertEqual(
+                {call.args[0] for call in read.call_args_list},
+                {first.turn_id, selected.turn_id, last.turn_id},
+            )
+
     def test_corruption_in_excluded_profile_is_not_hidden(self):
         other, _ = self.create(DIRECT), self.create()
         with self.storage.session() as session, session.transaction():
@@ -268,6 +286,10 @@ class PersonalTurnContract:
                 session.personal_turns.next_queued(**self.args())
             with self.assertRaises(AgentSessionTurnValidationError):
                 session.personal_turns.get(turn.turn_id, **self.args())
+            with self.assertRaises(AgentSessionTurnValidationError):
+                session.personal_turns.active_for_conversation(
+                    turn.conversation_id, **self.args()
+                )
             self.assertIsNone(session.personal_turns.get(str(uuid4()), **self.args()))
 
     def assert_terminal_omission_rejected(
@@ -416,11 +438,17 @@ class PersonalTurnContract:
                 lambda: session.personal_turns.next_queued(**self.args()),
                 lambda: session.personal_turns.list_running(limit=1, **self.args()),
                 lambda: session.personal_turns.active_for_conversation(
-                    later.conversation_id, **self.args()
+                    first.conversation_id, **self.args()
                 ),
             ):
                 with self.assertRaises(AgentSessionTurnValidationError):
                     read()
+            self.assertEqual(
+                session.personal_turns.active_for_conversation(
+                    later.conversation_id, **self.args()
+                ),
+                later,
+            )
 
     def test_missing_terminal_ninth_fact_is_not_ignored(self):
         turn = self.create()
@@ -521,19 +549,25 @@ class PersonalTurnContract:
             session.personal_turns.next_queued(**self.args())
 
     def test_malformed_active_identity_cannot_disappear_before_profile_filtering(self):
+        turn = self.create()
         with self.storage.session() as session, session.transaction():
             session.events.append(
                 event_type="kernel.conversation.turn.dispatch_started",
                 source=AGENT_SESSION_TURN_EVENT_SOURCE,
                 actor_id="local.node.operator",
-                payload={"turn_id": "", "schema_version": 1},
+                payload={
+                    "turn_id": "",
+                    "conversation_id": turn.conversation_id,
+                    "schema_version": 1,
+                },
             )
-        with (
-            self.storage.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(AgentSessionTurnValidationError),
-        ):
-            session.personal_turns.next_queued(**self.args())
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            with self.assertRaises(AgentSessionTurnValidationError):
+                session.personal_turns.next_queued(**self.args())
+            with self.assertRaises(AgentSessionTurnValidationError):
+                session.personal_turns.active_for_conversation(
+                    turn.conversation_id, **self.args()
+                )
 
     def test_bad_dispatch_generation_rolls_back_the_actual_claim(self):
         turn = self.create()

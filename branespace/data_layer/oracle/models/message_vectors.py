@@ -12,13 +12,15 @@ from branespace.data_layer.oracle.models.native_vector_layout import (
     INDEX_CAPABILITY,
     admitted_index_version,
 )
-from branespace.data_layer.oracle.models.native_vector_publication import publish_layout
+from branespace.data_layer.oracle.models.native_vector_publication import (
+    publish_layout,
+    retain_artifacts,
+)
 from branespace.data_layer.oracle.models.native_vector_query import search_candidates
-from branespace.data_layer.oracle.models.native_vector_values import from_native as _vector_bytes
-from branespace.data_layer.oracle.models.native_vector_values import to_native as _native_vector
+from branespace.data_layer.oracle.models.native_vector_values import from_payload as _vector_bytes
 from branespace.data_layer.oracle.runtime.personal import _require_personal_namespace
-from branespace.data_layer.relevance_vectors.records import (
-    SPACE_COLUMNS,
+from branespace.data_layer.relevance.vectors.commands import vector_publication
+from branespace.data_layer.relevance.vectors.records import (
     candidate_vectors_from_rows,
     lexical_document_from_row,
     lexical_terms_from_rows,
@@ -28,7 +30,6 @@ from branespace.data_layer.relevance_vectors.records import (
     require_page,
     require_publication,
     space_from_row,
-    space_values,
 )
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageVectorSearch,
@@ -41,6 +42,7 @@ class OracleMessageVectorStore:
         self._connection, self._transactions = connection, transactions
         self._coordination, self._require_readable = coordination, require_readable
         self._generations = generations
+        self._artifacts = generations._artifacts
 
     def native_index_capabilities(self):
         self._require_readable()
@@ -64,90 +66,61 @@ class OracleMessageVectorStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         record = self._coordination.get(job_id)
         require_publication(job_id, vector_space, vectors, record)
-        with self._atomic():
+        with vector_publication(self, scope), self._atomic():
             self._retain_generation(job_id, vector_space)
-            # Read all source and existing vector facts in one bounded query.
+            # Read exact source and immutable version bindings in one bounded query.
             # No message body or physical file is materialized.
-            markers = ",".join(":" + str(i) for i in range(2, len(vectors) + 2))
+            markers = ",".join(":" + str(i) for i in range(1, len(vectors) + 1))
             source_rows = self._rows(
-                "SELECT s.message_id,s.content_object_id,m.content_object_id AS stored_content_id,"
-                "v.vector_data FROM conversation_relevance_messages s "
+                "SELECT s.message_id,s.content_object_id,m.content_object_id AS stored_content_id "
+                "FROM conversation_relevance_messages s "
                 "JOIN structured_content_references r ON r.brane_id=s.message_id "
                 "AND r.object_id=s.content_object_id "
                 "LEFT JOIN relevance_vector_message_versions m ON m.message_id=s.message_id "
-                "LEFT JOIN relevance_message_vectors v ON v.message_id=s.message_id "
-                "AND v.job_id=:1 WHERE s.eligible=1 AND s.message_id IN (" + markers + ")",
-                (job_id, *(item.message_id for item in vectors)),
+                "WHERE s.eligible=1 AND s.message_id IN (" + markers + ")",
+                tuple(item.message_id for item in vectors),
             )
             sources = {item["message_id"]: item for item in source_rows}
             if {key: row["content_object_id"] for key, row in sources.items()} != {
                 item.message_id: item.content_object_id.value for item in vectors
             }:
                 raise MessageVectorStorageError("Exact eligible message content is unavailable.")
-            self._retain_vectors(job_id, vectors, sources)
+            artifacts = self._retain_vectors(record, vector_space, vectors, sources)
             publish_layout(
                 self._connection,
                 self._transactions,
                 record=record,
                 vector_space=vector_space,
-                vectors=vectors,
+                artifacts=artifacts,
             )
 
     def _retain_generation(self, job_id, vector_space):
-        existing = self._row(
-            "SELECT * FROM relevance_vector_spaces WHERE space_digest=:1",
-            (vector_space.digest,),
-        )
-        if existing is None:
-            self._execute(
-                "INSERT INTO relevance_vector_spaces (space_digest,"
-                + ",".join(SPACE_COLUMNS)
-                + ") VALUES (:1,:2,:3,:4,:5,:6,:7,:8,:9,:10,:11)",
-                space_values(vector_space),
-            )
-        elif space_from_row(existing) != vector_space:
-            raise MessageVectorStorageError("Stored vector space conflicts.")
-        existing = self._row(
-            "SELECT space_digest FROM relevance_vector_generations WHERE job_id=:1",
-            (job_id,),
-        )
-        if existing is None:
-            self._execute(
-                "INSERT INTO relevance_vector_generations(job_id,space_digest) VALUES (:1,:2)",
-                (job_id, vector_space.digest),
-            )
-        elif existing["space_digest"] != vector_space.digest:
-            raise MessageVectorStorageError("Message vector generation conflicts.")
+        self._artifacts.retain_generation(job_id, vector_space)
 
-    def _retain_vectors(self, job_id, vectors, sources):
-        versions, publications, terms = [], [], []
-        existing_terms = self._read_terms(job_id, tuple(item.message_id for item in vectors))
+    def _retain_vectors(self, record, vector_space, vectors, sources):
+        versions = []
         for item in vectors:
             existing = sources[item.message_id]
             if existing["stored_content_id"] is None:
                 versions.append((item.message_id, item.content_object_id.value))
             elif existing["stored_content_id"] != item.content_object_id.value:
                 raise MessageVectorStorageError("Message vector source version conflicts.")
-            if existing["vector_data"] is None:
-                publications.append((job_id, item.message_id, _native_vector(item.vector_f32le)))
-                terms.extend(
-                    (job_id, item.message_id, term.token, term.count) for term in item.lexical_terms
-                )
-            elif _vector_bytes(existing["vector_data"]) != item.vector_f32le:
-                raise MessageVectorStorageError("Message vector bytes conflict.")
-            elif existing_terms.get(item.message_id, ()) != item.lexical_terms:
-                raise MessageVectorStorageError("Message lexical terms conflict.")
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (:1,:2)",
             versions,
         )
-        self._execute_many(
-            "INSERT INTO relevance_message_vectors(job_id,message_id,vector_data) VALUES (:1,:2,:3)",
-            publications,
+        facets = tuple(
+            item.facet_declaration_digest
+            for item in record.facet_set.declarations
+            if item.facet_id == "message.text"
         )
-        self._execute_many(
-            "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) VALUES (:1,:2,:3,:4)",
-            terms,
+        self._artifacts.retain_facets(record, facets)
+        return retain_artifacts(
+            self._connection,
+            self._artifacts,
+            record=record,
+            vector_space=vector_space,
+            vectors=vectors,
         )
 
     def _read_terms(self, job_id, message_ids):
@@ -169,13 +142,16 @@ class OracleMessageVectorStore:
         self._require_readable()
         require_page(job_id, None, 1)
         result = self._row(
-            "SELECT COUNT(*) AS vector_count FROM relevance_message_vectors v "
+            "SELECT COUNT(*) AS vector_count,COUNT(CASE WHEN v.vector_data IS NULL THEN 1 END) AS missing_payloads "
+            "FROM relevance_message_vectors v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id "
             "WHERE v.job_id=:1 AND s.eligible=1",
             (job_id,),
         )
+        if result["missing_payloads"]:
+            raise MessageVectorStorageError("Stored vector payload is unavailable.")
         return result["vector_count"]
 
     def read_candidates(self, *, job_id, vector_space, candidates):
@@ -219,7 +195,9 @@ class OracleMessageVectorStore:
             raise MessageVectorStorageError("Message vector generation is unavailable.")
         comparison = ">=" if after_message_id is None else ">"
         values = self._rows(
-            "SELECT v.message_id,m.content_object_id FROM relevance_message_vectors v "
+            "SELECT v.message_id,m.content_object_id,"
+            "CASE WHEN v.vector_data IS NULL THEN 1 ELSE 0 END AS missing_payload "
+            "FROM relevance_message_vectors v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
@@ -228,6 +206,8 @@ class OracleMessageVectorStore:
             + ":2 ORDER BY v.message_id OFFSET 0 ROWS FETCH NEXT :3 ROWS ONLY",
             (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
         )
+        if any(item["missing_payload"] for item in values):
+            raise MessageVectorStorageError("Stored vector payload is unavailable.")
         terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
         return tuple(
             lexical_document_from_row(item, terms.get(item["message_id"], ())) for item in values

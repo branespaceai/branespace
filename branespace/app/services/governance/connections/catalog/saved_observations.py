@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from contextlib import contextmanager, nullcontext
+from types import FunctionType
 
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_published_runtime_sources,
@@ -11,6 +12,8 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     _resolve_saved_catalog_snapshot,
 )
+from branespace.kernel.domain.substrate.connections import connection_binding_digest
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
 from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
 
@@ -24,6 +27,7 @@ def saved_binding_observation(
     readiness_revision,
     require_readiness,
     storage_session=None,
+    source_inputs=None,
 ):
     """Validate a saved Profile's lineage without recovering discovery contents."""
     from .discovery import (
@@ -40,23 +44,37 @@ def saved_binding_observation(
             raise ValueError
         if owner._closed.is_set() or owner._authority._closed:
             raise ValueError
-        with owner._mounted.open_operation_scope() as scope:
+        generation = owner._mounted.loading_result_for_host(
+            app_home=owner._authority._home, source_roots=owner._authority._roots
+        )
+        # One fresh publication fence owns all nested pure metadata consumers.
+        # Each consumer still validates its facts, without acquiring the same
+        # independent storage admission and change frontier again.
+        with (
+            owner._mounted.open_operation_scope() as scope,
+            (nullcontext(source_inputs) if source_inputs is not None else _borrow_published_runtime_sources(
+                home=owner._authority._home,
+                plugin_source_roots=owner._authority._roots,
+                mounted_runtime=owner._mounted,
+                runtime=generation,
+            )) as published_inputs,
+        ):
 
-            def read():
+            def read(storage_session):
                 # Anchor before materialization: a backward wall-clock jump
                 # must not extend the final witness's monotonic lifetime.
                 anchor_ms, anchor_ns = time.time_ns() // 1_000_000, time.monotonic_ns()
+                options = owner._authority._options
                 with _selected_reader(owner, storage_session) as storage:
                     preliminary = storage.catalog_operations.historical_observation_at(revision)
+                    record = preliminary.record.payload
+                    saved = options.read_selection(
+                        source_id=record["authority_scope"]["remote_source_id"],
+                        connection_id=record["connection_id"],
+                        _storage_session=storage,
+                    )
                 # Historical coordinates supply no currentness. Finish all
                 # runtime materialization before the final fresh read.
-                record = preliminary.record.payload
-                options = owner._authority._options
-                saved = options.read_selection(
-                    source_id=record["authority_scope"]["remote_source_id"],
-                    connection_id=record["connection_id"],
-                    _storage_session=storage_session,
-                )
                 if saved is None:
                     raise ValueError
                 if saved.payload["remote_client_options_snapshot_id"] != snapshot_id:
@@ -66,13 +84,13 @@ def saved_binding_observation(
                     record["authority_scope"]["remote_source_id"],
                     record["connection_id"],
                     _storage_session=storage_session,
+                    _source_inputs=published_inputs,
                 )
                 selected = next(
                     item for item in choices if item.option_id == saved.payload["option_id"]
                 )
                 if (
-                    options._require_saved_selection(selected, _storage_session=storage_session)
-                    != saved
+                    options._require_selection_record(selected, saved) != saved
                     or selected.connection_revision != record["connection_revision"]
                 ):
                     raise ValueError
@@ -81,27 +99,41 @@ def saved_binding_observation(
                 )
                 if oauth:
                     participants = owner._authority._prepare_catalog_participants(
-                        selected, generation
-                    )
-                    source_fence = _borrow_published_runtime_sources(
-                        home=owner._authority._home,
-                        plugin_source_roots=owner._authority._roots,
-                        mounted_runtime=owner._mounted,
-                        runtime=generation,
+                        selected, generation, _source_inputs=published_inputs
                     )
                 else:
-                    source_fence = nullcontext(None)
                     authority, grant, recipient = owner._authority._derive_authority(
                         selected,
                         generation,
                         admission=False,
                         maintenance=maintenance,
                         _storage_session=storage_session,
+                        _source_inputs=published_inputs,
                     )
-                with (
-                    source_fence as source_inputs,
-                    _selected_reader(owner, storage_session) as storage,
-                ):
+                with _selected_reader(owner, storage_session) as storage:
+                    connection, connection_revision = (
+                        storage.connections.get_active_with_event_revision(selected.connection_id)
+                    )
+                    if (
+                        connection_revision != selected.connection_revision
+                        or connection_binding_digest(connection)
+                        != selected.connection_binding_digest
+                    ):
+                        raise ValueError
+                    source_id = selected.source_binding.payload["source_id"]
+                    try:
+                        require_correlation_id(source_id)
+                    except ValueError:
+                        pass  # Declared sources belong to the checked runtime generation.
+                    else:
+                        source = storage.remote_sources.get(source_id)
+                        if (
+                            source is None
+                            or source.state != "active"
+                            or source.connection_id != selected.connection_id
+                            or source.binding != selected.source_binding
+                        ):
+                            raise ValueError
                     if oauth:
                         journal, current_revision, readiness, resource = (
                             _resolve_saved_catalog_snapshot(
@@ -113,7 +145,7 @@ def saved_binding_observation(
                                 revision=revision,
                                 readiness_revision=readiness_revision,
                                 maintenance=maintenance,
-                                source_inputs=source_inputs,
+                                source_inputs=published_inputs,
                             )
                         )
                     else:
@@ -165,13 +197,56 @@ def saved_binding_observation(
                     fact["expires_at_epoch_ms"],
                 )
 
-            return scope._run_while_active(read)
+            with _saved_source_reader(owner, generation, published_inputs, storage_session) as storage:
+                return scope._run_while_active(lambda: read(storage))
     except CatalogObservationChanged, RemoteCatalogObservationChanged:
         raise RemoteCatalogObservationChanged("profile_tools_changed") from None
     except RemoteCatalogReadinessExpired:
         raise
     except Exception:
         raise RemoteCatalogDiscoveryUnavailable("remote_catalog_observation_unavailable") from None
+
+
+@contextmanager
+def _saved_source_reader(owner, generation, published_inputs, storage_session):
+    """One read owner for the built-in published-source metadata pipeline."""
+    from .authority import _TRANSFER_DISPATCH as authority_methods
+    from .authority import RemoteCatalogAuthority
+    from .client_options import _TRANSFER_DISPATCH as options_methods
+    from .client_options import RemoteToolClientOptionsCatalog
+    from .discovery import _TRANSFER_DISPATCH as discovery_methods
+    from .discovery import RemoteCatalogDiscovery
+
+    eligible = published_inputs is not None
+    for target, expected, methods in (
+        (owner, RemoteCatalogDiscovery, discovery_methods),
+        (owner._authority, RemoteCatalogAuthority, authority_methods),
+        (owner._authority._options, RemoteToolClientOptionsCatalog, options_methods),
+    ):
+        if type(target) is not expected:
+            eligible = False
+            break
+        for name, descriptor in methods:
+            if isinstance(descriptor, property):
+                eligible &= expected.__dict__.get(name) is descriptor
+            else:
+                original = descriptor if type(descriptor) is FunctionType else descriptor.__func__
+                actual = getattr(target, name)
+                eligible &= getattr(actual, "__func__", actual) is original
+                if type(descriptor) is FunctionType:
+                    eligible &= getattr(actual, "__self__", None) is target
+                elif type(descriptor) is classmethod:
+                    eligible &= getattr(actual, "__self__", None) is expected
+    if storage_session is not None or not eligible:
+        yield storage_session
+        return
+    with (
+        owner._provider.phase_session(
+            readonly=True, expected_history=generation._publication_metadata.history,
+        ) as custody,
+        custody.admitted_read() as (storage, _),
+    ):
+        yield storage
 
 
 @contextmanager

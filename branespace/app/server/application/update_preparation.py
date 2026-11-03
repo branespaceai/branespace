@@ -420,6 +420,7 @@ def compose_server_update_preparation(
     lifespan,
     sessions,
     agent_worker,
+    agent_work_polling,
     channels,
     relevance,
     managed,
@@ -431,6 +432,7 @@ def compose_server_update_preparation(
     owner = ServerUpdatePreparation(
         http=http,
         owners=(
+            agent_work_polling,
             sessions["scheduler_endpoint"],
             channels,
             sessions["pending_input_endpoint"],

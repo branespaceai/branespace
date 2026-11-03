@@ -27,7 +27,9 @@ class SQLServerRecordPreparationTests(unittest.TestCase):
         self.request = RecordSchemaRequest(
             PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, (record_declaration(),)
         )
-        self.plan = self.native.schema_plan(self.request)
+        from branespace.data_layer.sqlserver.extensions.record_schema import schema_plan
+
+        self.plan = schema_plan(self.request)
         self.runtime = SimpleNamespace(user="runtime_test")
         self.events = []
         self.commit_error = None
@@ -55,6 +57,7 @@ class SQLServerRecordPreparationTests(unittest.TestCase):
             patch.object(self.native, "SQLServerUnitOfWork", return_value=self.transactions)
         )
         self.journal = Mock()
+        self.journal.plan.return_value = self.plan
         self.enterContext(patch.object(self.native, "SchemaJournal", return_value=self.journal))
         self.journal.enter.side_effect = lambda plan, scope: self.events.append(
             ("intent", self.phase)
@@ -168,7 +171,9 @@ class SQLServerMaterializationTests(unittest.TestCase):
         self.request = RecordSchemaRequest(
             PLUGIN, "1.0.0", "sha256:" + "a" * 64, None, declarations
         )
-        self.plan = self.native.schema_plan(self.request)
+        from branespace.data_layer.sqlserver.extensions.record_schema import schema_plan
+
+        self.plan = schema_plan(self.request)
         self.journal = self.native.SchemaJournal(
             self.connection, self.transactions, SimpleNamespace(user="runtime_test")
         )
@@ -307,19 +312,15 @@ class SQLServerRecordPrivilegeTests(unittest.TestCase):
         connection, runtime = object(), SimpleNamespace(namespace="core")
         journal = sorted(privileges._RECORD_PREPARATION_TABLES)
         table = "dr_" + "a" * 52
-        objects = [{"name": name, "type": "U"} for name in [*journal, table]]
         permissions = {name: {"SELECT"} for name in journal} | {table: {"SELECT", "INSERT"}}
-
-        def permission_set(connection, name, kind):
-            return (
-                {"VIEW DEFINITION"} if kind == "SCHEMA" else permissions[name.removeprefix("core.")]
-            )
-
+        facts = {
+            "permissions": {"SCHEMA": {"VIEW DEFINITION"}},
+            "objects": {(name, "U"): values for name, values in permissions.items()},
+        }
         with (
-            patch.object(privileges, "_base"),
-            patch.object(privileges, "rows", return_value=objects),
+            patch.object(privileges, "_require_base"),
+            patch.object(privileges, "_privilege_inventory", return_value=facts),
             patch.object(privileges, "_prepared_tables", return_value={table}),
-            patch.object(privileges, "_permissions", side_effect=permission_set),
         ):
             privileges.require_runtime_privileges(connection, runtime)
             for name in [*journal, table]:

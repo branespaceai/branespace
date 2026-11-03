@@ -31,6 +31,15 @@ interface PendingRouteAction {
   readonly embeddingBindingDigest?: string;
 }
 
+interface MaintenanceDetailRead {
+  readonly sourcePluginId: string;
+  readonly operations: RelevanceAuthorizationOperations;
+  readonly route?: RelevanceMaintenanceAuthorizationRoute;
+  readonly loading: boolean;
+  readonly current: boolean;
+  readonly error?: string;
+}
+
 export interface RelevanceRouteNavigationRequest {
   readonly id: string;
   readonly category: PermissionKind;
@@ -71,12 +80,14 @@ export function SystemRelevancePermissionsPanel(
   >([]);
   const [queryLoading, setQueryLoading] = createSignal(false);
   const [maintenanceLoading, setMaintenanceLoading] = createSignal(false);
+  const [maintenanceListCurrent, setMaintenanceListCurrent] = createSignal(false);
   const [busySourcePluginId, setBusySourcePluginId] = createSignal<string>();
   const [pendingAction, setPendingAction] =
     createSignal<PendingRouteAction>();
   const [error, setError] = createSignal<string>();
   const [queryError, setQueryError] = createSignal<string>();
   const [maintenanceError, setMaintenanceError] = createSignal<string>();
+  const [maintenanceDetail, setMaintenanceDetail] = createSignal<MaintenanceDetailRead>();
   const [status, setStatus] = createSignal<string>();
   const [section, setSection] = createSignal<PermissionKind>(authorizationFocus() ? "query" : "maintenance");
   const [search, setSearch] = createSignal("");
@@ -84,15 +95,17 @@ export function SystemRelevancePermissionsPanel(
   const [feedbackOwner, setFeedbackOwner] = createSignal<PermissionSelection>();
   const [needsRefresh, setNeedsRefresh] = createSignal(false);
   const canManage = () => props.active && props.authorityAvailable && props.operations !== undefined;
-  const loading = () => queryLoading() || maintenanceLoading();
+  const loading = () => queryLoading() || maintenanceLoading() || !!currentMaintenanceDetail()?.loading;
   const busy = () => busySourcePluginId() !== undefined;
   const locked = (kind: PermissionKind) => !canManage() || busy() || needsRefresh()
-    || (kind === "query" ? queryLoading() || !!queryError() || !authorizationFocus() : maintenanceLoading() || !!maintenanceError());
+    || (kind === "query" ? queryLoading() || !!queryError() || !authorizationFocus()
+      : currentMaintenanceDetail() ? !currentMaintenanceDetail()!.current
+        : !maintenanceListCurrent() || maintenanceLoading() || !!maintenanceError());
   createEffect(() => props.onReadinessChanged?.({
     busy: busy() || loading(),
     ready: canManage() && !!authorizationFocus() && !busy() && !loading() && !needsRefresh() &&
-      !queryError() && !maintenanceError() && !error() &&
-      routes().length > 0 && maintenanceRoutes().length > 0 &&
+      !queryError() && !maintenanceError() && !currentMaintenanceDetail()?.error && !error() &&
+      routes().length > 0 && maintenanceListCurrent() && maintenanceRoutes().length > 0 &&
       routes().every(route => ["authorized", "not_declared", "not_participating"].includes(route.state)) &&
       maintenanceRoutes().every(route => route.state === "authorized"),
   }));
@@ -104,20 +117,33 @@ export function SystemRelevancePermissionsPanel(
     `${moduleLabel(route.sourcePluginId)} ${route.sourcePluginId} ${route.destinationId ?? ""}`.toLowerCase().includes(search().trim().toLowerCase())));
   const [closedRouteRequest, setClosedRouteRequest] = createSignal<string>();
   const requestedRoute = () => props.active && props.routeRequest?.id !== closedRouteRequest() ? props.routeRequest : undefined;
+  const selectedIdentity = () => {
+    const request = requestedRoute();
+    return request ? { kind: request.category, sourcePluginId: request.sourcePluginId } : selected();
+  };
+  const currentMaintenanceDetail = () => {
+    const identity = selectedIdentity(), detail = maintenanceDetail();
+    return identity?.kind === "maintenance" && detail?.sourcePluginId === identity.sourcePluginId
+      && detail.operations === props.operations ? detail : undefined;
+  };
+  const detailsLoading = () => selectedIdentity()?.kind === "maintenance"
+    ? currentMaintenanceDetail()?.loading ?? maintenanceLoading() : queryLoading();
+  const detailsError = () => selectedIdentity()?.kind === "maintenance"
+    ? currentMaintenanceDetail() ? currentMaintenanceDetail()!.error : maintenanceError() : queryError();
   createEffect(() => {
     const request = props.routeRequest;
     if (!request) return;
     setSection(request.category); setSearch(""); setSelected(undefined); setPendingAction(undefined);
   });
   const selectedRoute = createMemo<PermissionRoute | undefined>(() => {
-    const request = requestedRoute();
-    const selection = request ? { kind: request.category, sourcePluginId: request.sourcePluginId } : selected();
+    const selection = selectedIdentity();
     if (!selection) return;
     if (selection.kind === "query") {
       const route = routes().find(item => item.sourcePluginId === selection.sourcePluginId);
       return route ? { kind: "query", route } : undefined;
     }
-    const route = maintenanceRoutes().find(item => item.sourcePluginId === selection.sourcePluginId);
+    const detail = currentMaintenanceDetail();
+    const route = detail ? detail.route : maintenanceRoutes().find(item => item.sourcePluginId === selection.sourcePluginId);
     return route ? { kind: "maintenance", route } : undefined;
   });
   const dialogOwnsFeedback = () => selectedRoute()?.kind === feedbackOwner()?.kind
@@ -128,9 +154,13 @@ export function SystemRelevancePermissionsPanel(
   function leaveDetails() { dismissDetails(false); }
   function dismissDetails(returnToSetup: boolean) {
     if (busy()) return;
+    cancelMaintenanceDetail();
     setSelected(undefined); setPendingAction(undefined);
     const request = requestedRoute();
     if (request) { setClosedRouteRequest(request.id); if (returnToSetup) props.onRouteClose?.(); }
+    if (request?.category === "maintenance" && returnToSetup && !props.onRouteClose && canManage() && !maintenanceListCurrent()) {
+      void refresh(props.operations, authorizationFocus(), true);
+    }
   }
   function changeSection(value: string) { if (!busy()) { setSection(value as PermissionKind); setSearch(""); } }
 
@@ -146,7 +176,7 @@ export function SystemRelevancePermissionsPanel(
   });
 
   createEffect(() => {
-    if (selected() && !selectedRoute()) {
+    if (selected()?.kind === "query" && !selectedRoute()) {
       setSelected(undefined);
       setPendingAction(undefined);
     }
@@ -158,7 +188,10 @@ export function SystemRelevancePermissionsPanel(
   let queryController: AbortController | undefined;
   let maintenanceController: AbortController | undefined;
   let mutationController: AbortController | undefined;
+  let detailSequence = 0;
+  let detailController: AbortController | undefined;
   let previousFocusKey = "";
+  let previousOperations: RelevanceAuthorizationOperations | undefined;
 
   createEffect(() => {
     const focus = authorizationFocus();
@@ -166,8 +199,16 @@ export function SystemRelevancePermissionsPanel(
     const operations = props.operations;
     const active = props.active;
 
-    if (focusKey !== previousFocusKey) {
+    if (operations !== previousOperations) {
+      maintenanceSequence += 1;
+      maintenanceController?.abort(); maintenanceController = undefined;
+      setMaintenanceLoading(false); setMaintenanceListCurrent(false);
+      setMaintenanceRoutes([]); setMaintenanceError(undefined);
+    }
+    if (focusKey !== previousFocusKey || operations !== previousOperations) {
+      cancelMaintenanceDetail();
       previousFocusKey = focusKey;
+      previousOperations = operations;
       querySequence += 1;
       mutationSequence += 1;
       queryController?.abort();
@@ -187,12 +228,14 @@ export function SystemRelevancePermissionsPanel(
     }
 
     if (!props.authorityAvailable || operations === undefined) {
+      cancelMaintenanceDetail();
       querySequence += 1;
       maintenanceSequence += 1;
       mutationSequence += 1;
       queryController?.abort(); maintenanceController?.abort(); mutationController?.abort();
       queryController = undefined; maintenanceController = undefined; mutationController = undefined;
       setRoutes([]); setMaintenanceRoutes([]);
+      setMaintenanceListCurrent(false);
       setQueryLoading(false); setMaintenanceLoading(false); setBusySourcePluginId(undefined);
       setPendingAction(undefined); setSelected(undefined); setFeedbackOwner(undefined);
       setError(undefined); setStatus(undefined); setQueryError(undefined); setMaintenanceError(undefined);
@@ -200,6 +243,7 @@ export function SystemRelevancePermissionsPanel(
       return;
     }
     if (!active) {
+      cancelMaintenanceDetail();
       querySequence += 1;
       maintenanceSequence += 1;
       queryController?.abort();
@@ -208,13 +252,19 @@ export function SystemRelevancePermissionsPanel(
       maintenanceController = undefined;
       setQueryLoading(false);
       setMaintenanceLoading(false);
+      setMaintenanceListCurrent(false);
       setSelected(undefined); setPendingAction(undefined);
       return;
     }
-    untrack(() => void refresh(operations, focus));
+    untrack(() => {
+      const request = requestedRoute();
+      if (request?.category === "maintenance") void refreshMaintenanceDetail(operations, request.sourcePluginId);
+      else void refresh(operations, focus);
+    });
   });
 
   onCleanup(() => {
+    cancelMaintenanceDetail();
     querySequence += 1;
     maintenanceSequence += 1;
     mutationSequence += 1;
@@ -229,6 +279,7 @@ export function SystemRelevancePermissionsPanel(
     preserveMutationFeedback = false,
   ): Promise<boolean> {
     if (operations === undefined || !canManage()) return false;
+    cancelMaintenanceDetail();
     setPendingAction(undefined);
     if (!preserveMutationFeedback) {
       setError(undefined);
@@ -293,6 +344,7 @@ export function SystemRelevancePermissionsPanel(
       QUERY_DEADLINE_MS,
     );
     setMaintenanceLoading(true);
+    setMaintenanceListCurrent(false);
     setMaintenanceError(undefined);
     try {
       const inspection =
@@ -300,7 +352,10 @@ export function SystemRelevancePermissionsPanel(
           signal: controller.signal,
         });
       if (sequence !== maintenanceSequence) return false;
-      setMaintenanceRoutes(inspection.routes);
+      const detail = currentMaintenanceDetail();
+      setMaintenanceRoutes(detail?.current
+        ? replaceMaintenanceSource(inspection.routes, detail.sourcePluginId, detail.route) : inspection.routes);
+      setMaintenanceListCurrent(true);
       return true;
     } catch {
       if (sequence !== maintenanceSequence) return false;
@@ -311,6 +366,68 @@ export function SystemRelevancePermissionsPanel(
       if (maintenanceController === controller) maintenanceController = undefined;
       if (sequence === maintenanceSequence) setMaintenanceLoading(false);
     }
+  }
+
+  function replaceMaintenanceSource(
+    routes: readonly RelevanceMaintenanceAuthorizationRoute[], sourcePluginId: string,
+    route: RelevanceMaintenanceAuthorizationRoute | undefined,
+  ) {
+    return [...routes.filter(item => item.sourcePluginId !== sourcePluginId), ...(route ? [route] : [])]
+      .sort((a, b) => a.sourcePluginId.localeCompare(b.sourcePluginId));
+  }
+
+  function cancelMaintenanceDetail() {
+    detailSequence += 1;
+    detailController?.abort();
+    detailController = undefined;
+    setMaintenanceDetail(undefined);
+  }
+
+  async function refreshMaintenanceDetail(operations: RelevanceAuthorizationOperations, sourcePluginId: string): Promise<boolean> {
+    if (!canManage()) return false;
+    const previous = currentMaintenanceDetail()?.route ?? maintenanceRoutes().find(route => route.sourcePluginId === sourcePluginId);
+    const sequence = ++detailSequence;
+    detailController?.abort();
+    const controller = detailController = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), QUERY_DEADLINE_MS);
+    setMaintenanceDetail({ sourcePluginId, operations, route: previous, loading: true, current: false });
+    const isCurrent = () => sequence === detailSequence && canManage() && operations === props.operations
+      && selectedIdentity()?.kind === "maintenance" && selectedIdentity()?.sourcePluginId === sourcePluginId;
+    try {
+      const inspection = await operations.inspectRelevanceMaintenanceAuthorizations({ sourcePluginId, signal: controller.signal });
+      if (!isCurrent()) return false;
+      if (controller.signal.aborted) throw new Error("Permission inspection timed out.");
+      if (inspection.routes.some(route => route.sourcePluginId !== sourcePluginId) || inspection.routes.length > 1) {
+        throw new TypeError("The selected permission source changed.");
+      }
+      const route = inspection.routes[0];
+      setMaintenanceRoutes(previous => replaceMaintenanceSource(previous, sourcePluginId, route));
+      setMaintenanceDetail({ sourcePluginId, operations, route, loading: false, current: true });
+      // A read of this exact owner can settle its prior uncertain permission
+      // presentation; it cannot settle another owner's error or the full list.
+      if (feedbackOwner()?.kind === "maintenance" && feedbackOwner()?.sourcePluginId === sourcePluginId) setNeedsRefresh(false);
+      return true;
+    } catch {
+      if (!isCurrent()) return false;
+      setMaintenanceDetail({ sourcePluginId, operations, route: previous, loading: false, current: false,
+        error: controller.signal.aborted
+          ? "This indexing permission check timed out. Refresh this dialog to try again."
+          : "Branespace could not load this module’s indexing permission. Refresh this dialog to try again." });
+      return false;
+    } finally {
+      window.clearTimeout(timeout);
+      if (detailController === controller) detailController = undefined;
+    }
+  }
+
+  async function refreshDetails() {
+    const identity = selectedIdentity(), operations = props.operations;
+    if (identity?.kind !== "maintenance" || !operations) return refresh();
+    setPendingAction(undefined);
+    if (!feedbackOwner() || (feedbackOwner()?.kind === "maintenance" && feedbackOwner()?.sourcePluginId === identity.sourcePluginId)) {
+      setError(undefined); setStatus(undefined);
+    }
+    return refreshMaintenanceDetail(operations, identity.sourcePluginId);
   }
 
   function reviewRouteAction(
@@ -498,6 +615,9 @@ export function SystemRelevancePermissionsPanel(
             });
       if (sequence !== mutationSequence) return;
       setMaintenanceRoutes(inspection.routes);
+      setMaintenanceError(undefined);
+      setMaintenanceListCurrent(true);
+      cancelMaintenanceDetail();
       setPendingAction(undefined);
       setStatus(
         pending.action === "grant_embedding"
@@ -511,7 +631,11 @@ export function SystemRelevancePermissionsPanel(
       } catch {
         // Presentation listeners cannot change a confirmed Core outcome.
       }
-      await refresh(operations, authorizationFocus(), true);
+      const focus = authorizationFocus();
+      await Promise.all([
+        focus === undefined ? Promise.resolve(true) : refreshQuery(operations, focus),
+        refreshMaintenanceDetail(operations, pending.sourcePluginId),
+      ]);
     } catch (caught) {
       if (sequence !== mutationSequence) return;
       const mutationError =
@@ -573,7 +697,7 @@ export function SystemRelevancePermissionsPanel(
                   <td><PermissionState state={selection.route.state} embeddingNeeded={selection.kind === "maintenance" && !!selection.route.embeddingPermission}
                     settingsReviewNeeded={selection.kind === "maintenance" && !!selection.route.settingsReview} /></td>
                   <td><div class="relevance-permissions__row-actions"><PermissionIconAction label="Review permission" tooltip={`Review ${moduleLabel(selection.route.sourcePluginId)} ${permissionKindLabel(kind).toLowerCase()} permission`}
-                    icon="edit" primary disabled={!canManage() || busy()} onClick={() => { setSelected({ kind, sourcePluginId: selection.route.sourcePluginId }); setPendingAction(undefined); }} /></div></td>
+                    icon="edit" primary disabled={!canManage() || busy()} onClick={() => { cancelMaintenanceDetail(); setSelected({ kind, sourcePluginId: selection.route.sourcePluginId }); setPendingAction(undefined); }} /></div></td>
                 </tr>}</For></tbody>
               </table>
             </div>
@@ -584,21 +708,21 @@ export function SystemRelevancePermissionsPanel(
         </Tabs.Content>
       }</For>
     </Tabs>
-    <Show when={requestedRoute() && !selectedRoute()}>
+    <Show when={selectedIdentity() && !selectedRoute()}>
       <DialogWindow title="Review permission" size="medium" closeLabel="Close permission details" onClose={closeDetails}
-        footer={<Button variant="secondary" onClick={closeDetails}>Back to setup</Button>}>
-        <Show when={loading()} fallback={<UiAlert severity="warning" title="Permission route unavailable">
+        footer={<Button variant="secondary" onClick={closeDetails}>{requestedRoute() ? "Back to setup" : "Close"}</Button>}>
+        <Show when={detailsLoading()} fallback={<UiAlert severity="warning" title="Permission route unavailable">
           {!canManage() ? "Reconnect to review this permission."
-            : requestedRoute()?.category === "query" && !authorizationFocus() ? "This conversation is unavailable. Return to setup to inspect its current permissions."
-            : "The selected module’s permission route could not be read. Return to setup or refresh permissions to try again."}
+            : selectedIdentity()?.kind === "query" && !authorizationFocus() ? "This conversation is unavailable. Return to setup to inspect its current permissions."
+            : detailsError() ?? "The selected module’s permission route could not be read. Return to setup or refresh permissions to try again."}
         </UiAlert>}><p role="status">Reading permissions…</p></Show>
-        <Button variant="secondary" disabled={!canManage() || loading()} onClick={() => void refresh()}>Refresh permissions</Button>
+        <Button variant="secondary" disabled={!canManage() || detailsLoading()} onClick={() => void refreshDetails()}>Refresh permissions</Button>
       </DialogWindow>
     </Show>
     <Show when={selectedRoute()}>{selection => <DialogWindow title={`${moduleLabel(selection().route.sourcePluginId)} permission`}
       size="medium" closeLabel="Close permission details" closeDisabled={busy()} onClose={closeDetails}
       headerActions={<PermissionIconAction label="Refresh permission details" icon="reset" tooltip="Reload permissions before reviewing this exact scope"
-        busy={loading()} disabled={!canManage() || loading() || busy()} onClick={() => void refresh()} />}
+        busy={detailsLoading()} disabled={!canManage() || detailsLoading() || busy()} onClick={() => void refreshDetails()} />}
       footer={<Show when={requestedRoute() || (dialogOwnsFeedback() && (error() || status())) || selectedPending()
         || (selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission)
         || selection().route.state === "permission_needed" || selection().route.state === "authorized"
@@ -651,7 +775,7 @@ export function SystemRelevancePermissionsPanel(
           </>}</Show>
         </div>
       </div></Show>}>
-      <Show when={selection().kind === "query" ? queryError() : maintenanceError()}>{message =>
+      <Show when={detailsError()}>{message =>
         <UiAlert severity="error" title="Permission details could not be refreshed">
           {message()} Previously loaded details remain visible. Refresh this dialog before making another permission change.
         </UiAlert>

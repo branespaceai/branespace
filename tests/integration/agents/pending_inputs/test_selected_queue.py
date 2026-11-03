@@ -547,6 +547,75 @@ class SelectedQueueContract:
         self.assertEqual(self.calls(), [])
 
 
+class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
+    def test_reused_busy_turn_still_requires_personal_execution_scope(self):
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AgentSessionTurnValidationError,
+        )
+        from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
+        from tests.integration.substrate.persistence.test_personal_turn_storage import (
+            SQLitePersonalTurnTests,
+        )
+
+        fixture = SQLitePersonalTurnTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        turn = fixture.create(
+            FUNCTION_TOOLS_PROFILE,
+            origin="remote.channel",
+            actor="remote.channel:" + "a" * 64,
+            claim_generation=str(uuid4()),
+        )
+        inputs = PendingInputs(fixture.home, execution=PersonalExecutionStorage(fixture.storage))
+        with self.assertRaisesRegex(AgentSessionTurnValidationError, "outside the personal"):
+            inputs.snapshot(turn.conversation_id)
+
+    def test_snapshot_reads_each_turn_once_and_observes_the_next_transition(self):
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.data_layer.sqlite.agents.conversation_turns.personal import (
+            SQLitePersonalTurnStore,
+        )
+        from tests.integration.substrate.persistence.test_personal_turn_storage import (
+            SQLitePersonalTurnTests,
+        )
+
+        fixture = SQLitePersonalTurnTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        turn = fixture.create()
+        inputs = PendingInputs(fixture.home, execution=PersonalExecutionStorage(fixture.storage))
+        reads = []
+        original = SQLitePersonalTurnStore._read
+
+        def observe(store, turn_id, *args, **kwargs):
+            record = original(store, turn_id, *args, **kwargs)
+            reads.append(record)
+            return record
+
+        with patch.object(SQLitePersonalTurnStore, "_read", observe):
+            self.assertEqual(inputs.snapshot(turn.conversation_id)["items"], [])
+            self.assertEqual(reads, [turn])
+            self.assertEqual(inputs.snapshot(turn.conversation_id)["items"], [])
+            self.assertEqual(reads, [turn, turn])
+            terminal = fixture._cancel_for_history(turn)
+            reads.clear()
+            result = inputs.snapshot(turn.conversation_id)
+            self.assertTrue(result["control"]["paused"])
+            # Reconciliation needs fresh facts in its new writer and after
+            # changing the control. Records cannot cross those boundaries.
+            self.assertEqual(reads, [terminal, terminal, terminal])
+            reads.clear()
+            self.assertEqual(inputs.snapshot(turn.conversation_id)["items"], [])
+            self.assertEqual(reads, [terminal])
+
+
 class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
     def test_http_update_pause_refuses_unadmitted_prompt_then_resumes_without_replay(self):
         self.prepare()

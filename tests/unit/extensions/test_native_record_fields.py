@@ -200,6 +200,7 @@ class NativeRecordFieldLayoutTests(unittest.TestCase):
         from branespace.data_layer.sqlite.extensions.domain_records.field_schema import (
             record_schema_objects,
         )
+        from branespace.data_layer.sqlite.transactions.change_tracking import trigger_name
 
         malicious = "x'); DROP TABLE branes; --"
         schema = dict(self.declaration.record_schema)
@@ -209,9 +210,17 @@ class NativeRecordFieldLayoutTests(unittest.TestCase):
         layout = compile_record_layout(PLUGIN, replace(self.declaration, record_schema=schema))
         objects = record_schema_objects(layout, declarations=(layout,))
         self.assertTrue(objects)
+        clock_names = {
+            trigger_name(table, operation)
+            for table in (layout.root.name + "_id", *(item.name for item in layout.tables))
+            for operation in ("INSERT", "UPDATE", "DELETE")
+        }
         for obj in objects:
             self.assertNotIn(malicious, obj.sql)
-            self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_[gud])?$")
+            if obj.name not in clock_names:
+                self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_[gud])?$")
+            else:
+                self.assertEqual(obj.kind, "trigger")
 
 
 class PostgreSQLScalarEncodingTests(unittest.TestCase):

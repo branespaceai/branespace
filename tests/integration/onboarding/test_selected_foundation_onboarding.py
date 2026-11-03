@@ -4,7 +4,7 @@ import os
 import shutil
 import unittest
 from contextlib import contextmanager
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import UTC, datetime
 from unittest.mock import patch
 
@@ -35,18 +35,23 @@ class SelectedFoundationContract:
     snapshot = preparation.SelectedProviderPreparationContract.snapshot
 
     def test_missing_artifact_contract_rejects_setup_before_mutation(self):
+        self.assert_missing_foundation_rejects_setup("ai.branespace.core.artifacts")
+
+    def test_missing_compaction_rejects_setup_before_mutation(self):
+        self.assert_missing_foundation_rejects_setup(fixture.COMPACTION_PLUGIN_ID)
+
+    def assert_missing_foundation_rejects_setup(self, plugin_id):
         self.arrange()
-        shutil.rmtree(self.roots[0] / "core.artifacts")
+        directory = plugin_id.removeprefix("ai.branespace.")
+        shutil.rmtree(next(root / directory for root in self.roots if (root / directory).exists()))
         with self.client() as client:
             before = self.snapshot()
             status = client.get("/api/v1/onboarding", headers=fixture.AUTHORIZATION)
             self.assertEqual(status.status_code, 200, status.text)
-            artifact = next(
-                item
-                for item in status.json()["foundations"]
-                if item["plugin_id"] == "ai.branespace.core.artifacts"
+            foundation = next(
+                item for item in status.json()["foundations"] if item["plugin_id"] == plugin_id
             )
-            self.assertFalse(artifact["source_discovered"])
+            self.assertFalse(foundation["source_discovered"])
             selection = {
                 "provider_key": "ollama",
                 "model_id": fixture.MODEL_ID,
@@ -60,7 +65,7 @@ class SelectedFoundationContract:
             )
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(response.json()["failure_code"], "plugin_source_unavailable")
-            self.assertEqual(response.json()["repair_plugin_ids"], ["ai.branespace.core.artifacts"])
+            self.assertEqual(response.json()["repair_plugin_ids"], [plugin_id])
             self.assertEqual(response.json()["completed_steps"], [])
             self.assertEqual(self.snapshot(), before)
 
@@ -101,6 +106,58 @@ class SelectedFoundationContract:
             status = client.get("/api/v1/onboarding", headers=fixture.AUTHORIZATION)
             self.assertEqual(status.status_code, 200, status.text)
             self.assertEqual(status.json()["state"], "configured")
+            from branespace.app.services.onboarding.queries import (
+                inspect_onboarding,
+            )
+
+            inputs = dict(
+                home=self.home,
+                plugin_source_roots=self.roots,
+                storage_provider=self.provider,
+                executable_lookup=lambda _: None,
+            )
+            self.assertEqual(inspect_onboarding(**inputs).state, "configured")
+            from branespace.app.runtime.plugins.sources import (
+                discover_activation_manifest_candidates,
+                discover_source_plugins,
+            )
+            from branespace.app.services.onboarding.observation import (
+                acquire_onboarding_observation,
+            )
+            from branespace.app.services.onboarding.queries import (
+                current_onboarding_runtime_plugin_ids,
+                project_onboarding_observation,
+            )
+
+            observation = acquire_onboarding_observation(self.provider)
+            discovery = discover_source_plugins(self.roots)
+            source_facts = dict(
+                home=self.home,
+                roots=self.roots,
+                discovery=discovery,
+                activation_candidates=discover_activation_manifest_candidates(discovery),
+                runtime_loaded_plugin_ids=frozenset(
+                    current_onboarding_runtime_plugin_ids(
+                        home=self.home,
+                        plugin_source_roots=self.roots,
+                        mounted_runtime=self.mounted,
+                    )
+                ),
+                executable_lookup=lambda _: None,
+            )
+            for settings, code in (
+                (None, "plugin_settings_missing"),
+                (
+                    replace(observation.memory_settings, plugin_version="99.0.0"),
+                    "plugin_settings_release_stale",
+                ),
+            ):
+                with self.subTest(memory_settings=code):
+                    projected = project_onboarding_observation(
+                        observation=replace(observation, memory_settings=settings),
+                        **source_facts,
+                    )
+                    self.assertIn(code, {item.code for item in projected.readiness_blockers})
             before = self.snapshot()
             selection["settings"] = {}
             repeated = client.post(

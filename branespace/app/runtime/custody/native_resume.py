@@ -31,7 +31,7 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.selection import load, paths_for
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import selected_core_binding
 from branespace.app.runtime.web_shell.control import WebShellControlError
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
 from branespace.bootstrap.storage.runtime import borrow_native_storage_maintenance
@@ -195,7 +195,7 @@ def resume(raw: bytes) -> int:
             ):
                 selection, evidence = _selected(paths, value)
                 if (
-                    _sha256(select_core_storage(home).binding.to_bytes())
+                    _sha256(selected_core_binding(home).to_bytes())
                     != evidence["storage_after_sha256"]
                 ):
                     raise DesktopServiceError("storage_selection_changed")
@@ -371,7 +371,7 @@ def resume_windows_service(paths):
         transfer.resume_runtime()
         if (
             _windows_selected(paths) != (selection, evidence, application, digest)
-            or _sha256(select_core_storage(paths.home).binding.to_bytes())
+            or _sha256(selected_core_binding(paths.home).to_bytes())
             != evidence["storage_after_sha256"]
         ):
             raise DesktopServiceError("update_registration_changed")
@@ -806,7 +806,7 @@ class WindowsPackageRepair(_WindowsPackagePreparation):
                         raise DesktopServiceError("storage_selection_changed")
                 if (
                     capture_settled_binding(home) != plan.storage_after
-                    or select_core_storage(home).binding != plan.storage_after
+                    or selected_core_binding(home) != plan.storage_after
                 ):
                     raise DesktopServiceError("storage_selection_changed")
             preparation.snapshot.require_current()

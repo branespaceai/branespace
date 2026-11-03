@@ -27,12 +27,28 @@ from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.storage import (
+    CORE_PROVIDER_ADMITTED_EVENT,
+    CORE_STORE_EVENT_SOURCE,
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+    CoreStoreIdentity,
+)
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.integration.substrate.persistence.test_plugin_configuration_adapters import (
+    PreparationFrontierContract,
+)
 
 
-class PreparationChangesContract:
+class PreparationChangesContract(PreparationFrontierContract):
     def activation(self, *, plugin="ai.fixture.history", **changes):
         payload = {
             "plugin_id": plugin,
+            "version": "0.1.0",
+            "manifest_path": "/synthetic/plugin.json",
             "manifest_digest": "sha256:" + "1" * 64,
             "runtime_artifact_revision": "sha256:" + "a" * 64,
             "provider_runtime_artifacts": [],
@@ -44,6 +60,31 @@ class PreparationChangesContract:
                 source=PLUGIN_EVENT_SOURCE,
                 actor_id="synthetic.operator",
                 payload=payload,
+            )
+
+    def raw_activation(self, payload):
+        """Corrupt canonical fixture evidence without passing the publication validator."""
+        with self.provider.session() as session, session.transaction():
+            placeholder = (
+                "%s"
+                if type(session).__module__.startswith("branespace.data_layer.postgresql")
+                else "?"
+            )
+            session._connection.execute(
+                "INSERT INTO events (id, event_type, actor_id, source, payload_json) VALUES ("
+                + ", ".join([placeholder] * 5)
+                + ")",
+                (
+                    str(uuid4()),
+                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    "synthetic.operator",
+                    PLUGIN_EVENT_SOURCE,
+                    payload,
+                ),
+            )
+            # Keep admission's latest-event witness valid while corrupting history.
+            session.events.append(
+                event_type="fixture.raw_tail", source="fixture", actor_id=None, payload={}
             )
 
     def history_selectors(self, *, plugin="ai.fixture.history", limit=4097):
@@ -91,7 +132,8 @@ class PreparationChangesContract:
         ):
             plugin = f"ai.fixture.malformed{index}"
             self.activation(plugin=plugin)
-            self.activation(plugin=plugin, **changes)
+            bad = self.activation(plugin=plugin)
+            self.raw_activation(json.dumps(to_json_compatible(dict(bad.payload, **changes))))
             reader = self.reader()
             cursor = reader.read().cursor
             with (
@@ -116,18 +158,7 @@ class PreparationChangesContract:
                 + json.dumps(last)
                 + "}"
             )
-            with self.provider.session() as session, session.transaction():
-                placeholder = (
-                    "%s"
-                    if type(session).__module__.startswith("branespace.data_layer.postgresql")
-                    else "?"
-                )
-                session._connection.execute(
-                    "INSERT INTO events (id, event_type, actor_id, source, payload_json) VALUES ("
-                    + ", ".join([placeholder] * 5)
-                    + ")",
-                    (str(uuid4()), bad.event_type, bad.actor_id, bad.source, payload),
-                )
+            self.raw_activation(payload)
             reader = self.reader()
             cursor = reader.read().cursor
             with (
@@ -336,12 +367,11 @@ class SQLitePreparationChangesTests(PreparationChangesContract, unittest.TestCas
 )
 class PostgreSQLPreparationChangesTests(PreparationChangesContract, unittest.TestCase):
     def pin_selection(self):
-        from branespace.data_layer.postgresql.agents.composition.session import (
+        from branespace.data_layer.postgresql.agents.composition.provider import (
             PostgreSQLConversationProofProvider,
         )
         from branespace.data_layer.postgresql.database.connection import open_connection
         from branespace.data_layer.postgresql.database.schema import inspect_core_identity
-        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 
         with open_connection(self.provider.destination) as connection:
             identity = inspect_core_identity(connection, expected_store_id=self.identity[0])
@@ -353,8 +383,6 @@ class PostgreSQLPreparationChangesTests(PreparationChangesContract, unittest.Tes
 
     def test_selected_admission_reads_changed_package_on_each_new_operation(self):
         from branespace.data_layer.postgresql.database import migrations
-        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-        from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 
         conversation = self.pin_selection()
         reader = self.reader()
@@ -391,12 +419,6 @@ class PostgreSQLPreparationChangesTests(PreparationChangesContract, unittest.Tes
 
     def test_new_provider_admission_invalidates_warm_readers_and_previous_selection(self):
         from branespace.data_layer.postgresql.database.migrations import manifest_digest
-        from branespace.kernel.domain.substrate.storage import (
-            CORE_PROVIDER_ADMITTED_EVENT,
-            CORE_STORE_EVENT_SOURCE,
-            CoreStorageUnavailable,
-        )
-        from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 
         conversation = self.pin_selection()
         before = self.provider.expected_revision
@@ -443,13 +465,6 @@ class PostgreSQLPreparationChangesTests(PreparationChangesContract, unittest.Tes
             self.assertEqual(session.preparation_changes.read().cursor, advanced)
 
     def test_selected_admission_rejects_foreign_store_revision_and_history(self):
-        from branespace.kernel.domain.substrate.storage import (
-            CoreHistoryAdmission,
-            CoreStorageUnavailable,
-        )
-        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-        from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
-
         conversation = self.pin_selection()
         revision = self.provider.expected_revision
         identity = replace(revision.identity, initialization_id=str(uuid4()))
@@ -664,3 +679,317 @@ class PostgreSQLPreparationChangesTests(PreparationChangesContract, unittest.Tes
         with open_connection(destination) as connection:
             identity = inspect_core_identity(connection, expected_store_id=store_id)
         self.identity = (identity.store_id, identity.history_id)
+
+
+class SQLiteCurrentAdmissionTests(unittest.TestCase):
+    """Current facts and explicit phase lifetime; fixture construction is not measured."""
+
+    def setUp(self):
+        from branespace.data_layer.sqlite.database.manager import connect_existing_database
+        from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.sqlite3"
+        self.identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        SQLiteCoreStorageBootstrap(self.path).initialize(self.identity)
+        self.db = connect_existing_database(self.path)
+        self.addCleanup(self.db.close)
+        self.transactions = SQLiteUnitOfWork(self.db)
+        self.revision = CoreStorageRevision(self.identity, 1, "b" * 64, "a" * 64)
+
+    def provider(self):
+        from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
+            SQLiteConversationStorageProvider,
+        )
+
+        return SQLiteConversationStorageProvider(
+            self.path,
+            expected_identity=self.identity,
+            expected_revision=self.revision,
+        )
+
+    def read(self, db=None, **changes):
+        from branespace.data_layer.sqlite.runtime.history import read_current_admission
+
+        return read_current_admission(
+            self.db if db is None else db,
+            **{"expected_identity": self.identity, "expected_revision": self.revision, **changes},
+        )
+
+    def append(self, session, kind="fixture.observed", source="fixture"):
+        return session.events.append(event_type=kind, source=source, actor_id="fixture", payload={})
+
+    def test_current_read_is_one_statement_and_does_not_grow_with_admission_history(self):
+        from branespace.data_layer.sqlite.runtime import provider_selection
+        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+        from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+        from branespace.data_layer.transactions.schema_maintenance import complete
+
+        store, measurements = SQLiteEventStore(self.db), []
+        for target in (1, 10, 1000):
+            with self.transactions.transaction() as scope:
+                while self.revision.revision < target:
+                    before = self.revision
+                    self.revision = replace(
+                        before,
+                        revision=before.revision + 1,
+                        binding_digest=f"{before.revision + 1:064x}",
+                    )
+                    event = store.append(
+                        event_type=CORE_PROVIDER_ADMITTED_EVENT,
+                        source=CORE_STORE_EVENT_SOURCE,
+                        actor_id="local.node.operator",
+                        payload={
+                            **self.revision.to_payload(),
+                            "previous_binding_digest": before.binding_digest,
+                            "migration_digest": provider_selection.migration_manifest_digest(),
+                        },
+                    )
+                    complete(
+                        self.db,
+                        dialect="sqlite",
+                        identity=self.identity,
+                        source_event_id=event.id,
+                        transactions=self.transactions,
+                        scope=scope,
+                    )
+            statements, steps = [], []
+            with sqlite_read_snapshot(self.db):
+                self.db.set_trace_callback(statements.append)
+                self.db.set_progress_handler(lambda steps=steps: steps.append(1) or 0, 1)
+                result = self.read()
+                self.db.set_trace_callback(None)
+                self.db.set_progress_handler(None, 0)
+            self.assertEqual(result.revision, self.revision)
+            self.assertEqual(len(statements), 1)
+            measurements.append(len(steps))
+        self.assertLess(measurements[-1], measurements[1] * 1.05)
+
+    def test_foreign_identity_history_and_later_provider_admission_are_rejected(self):
+        from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+
+        with sqlite_read_snapshot(self.db):
+            current = self.read()
+            for values in (
+                {"expected_identity": replace(self.identity, initialization_id=str(uuid4()))},
+                {"expected_revision": replace(self.revision, revision=2)},
+                {
+                    "expected_history": CoreHistoryAdmission(
+                        replace(self.identity, store_id=str(uuid4())), self.identity.history_id
+                    )
+                },
+                {"cursor": replace(current.cursor, event_id=str(uuid4()))},
+            ):
+                with self.subTest(values=tuple(values)), self.assertRaises(CoreStorageUnavailable):
+                    self.read(**values)
+
+    def test_phase_reads_twice_and_rejects_callback_writes_even_after_savepoint_rollback(self):
+        provider = self.provider()
+        reader = provider.preparation_reader()
+        self.addCleanup(reader.close)
+        reader.observe_current()
+        with provider.phase_session() as owner:
+            session = owner._session
+
+            def acquire(scope):
+                return self.read(session._connection), "loaded"
+
+            statements = []
+            session._connection.set_trace_callback(statements.append)
+            borrow = reader._borrow
+
+            @contextmanager
+            def traced_borrow(*args, **kwargs):
+                with borrow(*args, **kwargs) as connection:
+                    connection.set_trace_callback(statements.append)
+                    try:
+                        yield connection
+                    finally:
+                        connection.set_trace_callback(None)
+
+            with (
+                patch.object(reader, "_borrow", traced_borrow),
+                session.observation_phase(
+                    acquire, lambda cursor: reader.observe_current(cursor=cursor)
+                ) as (scope, facts),
+            ):
+                self.assertIsNone(scope)
+                self.assertEqual(facts, "loaded")
+                session.require_coherent_read()
+            reads = [
+                sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
+            ]
+            self.assertEqual(len(reads), 2)
+            session._connection.set_trace_callback(None)
+            with (
+                self.assertRaises(TransactionScopeError),
+                session.observation_phase(
+                    acquire, lambda cursor: reader.observe_current(cursor=cursor), writer=True
+                ) as (scope, _),
+            ):
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                session._connection.execute("SAVEPOINT callback")
+                self.append(session)
+                session._connection.execute("ROLLBACK TO callback")
+                session._connection.execute("RELEASE callback")
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+            with self.assertRaises(TransactionScopeError):
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+
+    def test_only_acknowledged_owner_writes_commit_and_nested_phase_is_denied(self):
+        provider, ids = self.provider(), []
+        reader = provider.preparation_reader()
+        self.addCleanup(reader.close)
+        with provider.phase_session() as owner:
+            session = owner._session
+
+            def acquire(scope):
+                return self.read(session._connection), None
+
+            def confirm(cursor):
+                return reader.observe_current(cursor=cursor)
+
+            with session.observation_phase(acquire, confirm, writer=True) as (scope, _):
+                session.require_active(scope)
+                ids.append(self.append(session).id)
+                session.transactions.accept_phase_owned_writes(scope)
+                with (
+                    self.assertRaises(TransactionScopeError),
+                    session.observation_phase(acquire, confirm),
+                ):
+                    self.fail("A nested phase was admitted.")
+            with (
+                self.assertRaises(TransactionScopeError),
+                session.observation_phase(acquire, confirm, writer=True),
+            ):
+                ids.append(self.append(session).id)
+            self.assertIsNotNone(session.events.get_event(ids[0]))
+            self.assertIsNone(session.events.get_event(ids[1]))
+
+    def test_callback_checkpoint_rejects_rolled_back_dml_without_observation_phase(self):
+        with self.provider().session() as session, session.transaction() as scope:
+            checkpoint = session.transactions.phase_checkpoint(scope)
+            session.transactions.require_phase_unchanged(scope, checkpoint)
+            session._connection.execute("SAVEPOINT callback")
+            self.append(session)
+            session._connection.execute("ROLLBACK TO callback")
+            session._connection.execute("RELEASE callback")
+            with self.assertRaises(TransactionScopeError):
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+
+    def test_acquisition_cannot_write_or_adopt_a_foreign_observation(self):
+        provider = self.provider()
+        reader = provider.preparation_reader()
+        self.addCleanup(reader.close)
+        with provider.phase_session() as owner:
+            session = owner._session
+
+            def acquire_with_write(scope):
+                observation = self.read(session._connection)
+                self.append(session)
+                return observation, None
+
+            def acquire_foreign(scope):
+                observation = self.read(session._connection)
+                return replace(observation, revision=replace(self.revision, revision=2)), None
+
+            for acquire, error in (
+                (acquire_with_write, TransactionScopeError),
+                (acquire_foreign, CoreStorageUnavailable),
+            ):
+                with (
+                    self.subTest(acquire=acquire.__name__),
+                    self.assertRaises(error),
+                    session.observation_phase(
+                        acquire, lambda cursor: reader.observe_current(cursor=cursor), writer=True
+                    ),
+                ):
+                    self.fail("An untrusted acquisition released owner facts.")
+
+    def test_exit_fence_observes_runtime_revocation_outside_the_old_snapshot(self):
+        provider = self.provider()
+        reader = provider.preparation_reader()
+        self.addCleanup(reader.close)
+        with provider.phase_session(readonly=True) as owner:
+            session = owner._session
+
+            def acquire(scope):
+                return self.read(session._connection), None
+
+            def confirm(cursor):
+                self.assertFalse(session._connection.in_transaction)
+                with provider.session() as writer, writer.transaction():
+                    self.append(writer, PLUGIN_DISABLED_EVENT_TYPE, PLUGIN_EVENT_SOURCE)
+                return reader.observe_current(cursor=cursor)
+
+            with (
+                self.assertRaises(ProfilePreparationChangesUnavailable),
+                session.observation_phase(acquire, confirm),
+            ):
+                # The old SQL snapshot cannot certify the still-live publication.
+                self.read(session._connection)
+
+    def test_deferred_owner_does_not_release_participants_before_admission(self):
+        import sqlite3
+
+        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+            SQLiteConversationSession,
+        )
+
+        provider = self.provider()
+        reader = provider.preparation_reader()
+        self.addCleanup(reader.close)
+        statements, connect = [], sqlite3.connect
+
+        def observed_connect(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        with (
+            patch("sqlite3.connect", observed_connect),
+            patch.object(
+                SQLiteConversationSession,
+                "_require_selection",
+                side_effect=AssertionError("legacy admission"),
+            ),
+        ):
+            with provider.phase_session(readonly=True) as owner:
+                self.assertFalse(
+                    any(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements)
+                )
+                self.assertFalse(hasattr(owner, "events"))
+                self.assertFalse(hasattr(owner, "transaction"))
+
+                def acquire(private, scope):
+                    return self.read(private._connection), "validated"
+
+                def confirmation(connection, *, dialect, **pins):
+                    self.assertEqual(dialect, "sqlite")
+                    observation = self.read(connection, **pins)
+                    return observation, observation
+
+                with owner.observation_phase(
+                    acquire, lambda cursor: reader.observe_phase(confirmation, cursor=cursor)
+                ) as (session, scope, facts):
+                    self.assertIsNone(scope)
+                    self.assertEqual(facts, "validated")
+                    session.require_coherent_read()
+                self.assertEqual(
+                    sum(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements),
+                    2,
+                )
+                with self.assertRaises(ProfilePreparationChangesUnavailable):
+                    reader.observe_phase(
+                        lambda connection, **_: (
+                            replace(
+                                self.read(connection), revision=replace(self.revision, revision=2)
+                            ),
+                            "must not escape",
+                        )
+                    )
+            with (
+                self.assertRaises(TransactionScopeError),
+                owner.observation_phase(acquire, reader.observe_current),
+            ):
+                self.fail("Closed opaque owner released its session.")

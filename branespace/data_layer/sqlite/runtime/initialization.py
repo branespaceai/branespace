@@ -14,8 +14,8 @@ from branespace.data_layer.sqlite.database.manager import (
     migration_compatibility_problem,
     run_migrations,
 )
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore, brane_from_row
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
@@ -122,6 +122,23 @@ class SQLiteCoreStorageBootstrap:
                         transactions=transactions,
                         scope=scope,
                     )
+                    from branespace.data_layer.transactions.schema_maintenance import complete
+
+                    confirmation = SQLiteEventStore(connection).list_events_by_type(
+                        event_types=(CORE_STORE_INITIALIZED_EVENT,), limit=2
+                    )
+                    if len(confirmation) != 1:
+                        raise CoreStorageUnavailable(
+                            "Core initialization confirmation is unavailable."
+                        )
+                    complete(
+                        connection,
+                        dialect="sqlite",
+                        identity=identity,
+                        source_event_id=confirmation[0].id,
+                        transactions=transactions,
+                        scope=scope,
+                    )
                 self._require_canonical_identity(connection, identity)
         return applied
 
@@ -168,13 +185,30 @@ class SQLiteCoreStorageBootstrap:
 
     @staticmethod
     def _require_canonical_identity(connection, identity):
+        # The initialization and its exact graph witnesses form one bounded
+        # observation, rather than four point reads through separate stores.
+        event_columns = (
+            "sequence",
+            "id",
+            "event_type",
+            "actor_id",
+            "source",
+            "payload_json",
+            "created_at",
+        )
         rows = connection.execute(
-            "SELECT id FROM events WHERE event_type = ? LIMIT 2", (CORE_STORE_INITIALIZED_EVENT,)
+            "SELECT e.*, b.id AS brane_id, b.brane_type, b.source_event_id, "
+            "b.created_at AS brane_created_at, "
+            + ", ".join(f"c.{name} AS creation_{name}" for name in event_columns)
+            + " FROM events e LEFT JOIN branes b ON b.id = ? "
+            "LEFT JOIN events c ON c.id = b.source_event_id "
+            "WHERE e.event_type = ? LIMIT 2",
+            (identity.store_id, CORE_STORE_INITIALIZED_EVENT),
         ).fetchall()
         if len(rows) != 1:
             raise CoreStorageUnavailable("Core initialization confirmation is unavailable.")
-        events = SQLiteEventStore(connection)
-        event = events.get_event(rows[0]["id"])
+        row = rows[0]
+        event = event_from_row(row)
         if (
             event.source != CORE_STORE_EVENT_SOURCE
             or event.actor_id != "local.node.operator"
@@ -183,9 +217,23 @@ class SQLiteCoreStorageBootstrap:
             raise CoreStorageUnavailable(
                 "Core initialization confirmation contradicts its binding."
             )
-        branes = SQLiteBraneStore(connection)
-        brane = branes.get_brane(identity.store_id)
-        creation = None if brane is None else events.get_event(brane.source_event_id)
+        brane = (
+            None
+            if row["brane_id"] is None
+            else brane_from_row(
+                {
+                    "id": row["brane_id"],
+                    "brane_type": row["brane_type"],
+                    "source_event_id": row["source_event_id"],
+                    "created_at": row["brane_created_at"],
+                }
+            )
+        )
+        creation = (
+            None
+            if row["creation_id"] is None
+            else event_from_row({name: row[f"creation_{name}"] for name in event_columns})
+        )
         require_brane_fact(brane, creation, brane_type=CORE_STORE_BRANE_TYPE)
         if creation.actor_id != "local.node.operator":
             raise CoreStorageUnavailable("Core store creation has invalid operator provenance.")

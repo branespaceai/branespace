@@ -140,9 +140,17 @@ def publish_index_completion(
                 or job.state is not JobState.COMPLETED
             ):
                 return
+            # A valid Job has at most QUEUED -> RUNNING -> terminal. Observe
+            # one extra transition to reject ambiguous/corrupt history without
+            # materializing every Run, Move and indexing-progress event.
+            transitions = events.list_events_by_type(
+                event_types=(JOB_STATE_CHANGED_EVENT_TYPE,), job_id=job_id, limit=3
+            )
+            if len(transitions) > 2:
+                return
             terminal_events = tuple(
                 event
-                for event in events.list_events_for_job_or_run(job_id=job_id, run_id=job_id)
+                for event in transitions
                 if event.source == RUNTIME_EVENT_SOURCE
                 and event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
                 and event.payload.get("job_id") == job_id

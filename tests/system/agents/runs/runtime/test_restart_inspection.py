@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import patch
 from uuid import NAMESPACE_URL, uuid5
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
@@ -106,13 +107,18 @@ class SequentialAgentRestartInspectionTests(unittest.TestCase):
         self._temporary_directory = tempfile.TemporaryDirectory()
         root = Path(self._temporary_directory.name)
         self.app_home = _initialized_home(root)
-        initialized = _initialize(self.app_home, binding=_binding())
-        self.assertEqual(initialized.state, "initialized")
-        assert initialized.custody is not None
-        claim = initialized.custody.claim_for_worker_launch()
-        self.job = claim.job
-        self.run = claim.run
-        self.delegation = claim.delegation
+        with select_core_storage(self.app_home) as selected:
+            initialized = _initialize(
+                self.app_home,
+                binding=_binding(),
+                storage_provider=selected.conversation_storage(),
+            )
+            self.assertEqual(initialized.state, "initialized")
+            assert initialized.custody is not None
+            claim = initialized.custody.claim_for_worker_launch()
+            self.job = claim.job
+            self.run = claim.run
+            self.delegation = claim.delegation
 
     def tearDown(self) -> None:
         self._temporary_directory.cleanup()
@@ -551,13 +557,15 @@ class SequentialAgentCanonicalQuarantineInspectionTests(
         )
         self.lock_id = challenge.physical_resource_lock_id
         self.app_home = _initialized_home(Path(self._temporary_directory.name))
-        initialized = _initialize(
-            self.app_home,
-            binding=_binding_with_physical_lock(self.lock_id),
-        )
-        self.assertEqual(initialized.state, "initialized")
-        assert initialized.custody is not None
-        self.job = initialized.custody.claim_for_worker_launch().job
+        with select_core_storage(self.app_home) as selected:
+            initialized = _initialize(
+                self.app_home,
+                binding=_binding_with_physical_lock(self.lock_id),
+                storage_provider=selected.conversation_storage(),
+            )
+            self.assertEqual(initialized.state, "initialized")
+            assert initialized.custody is not None
+            self.job = initialized.custody.claim_for_worker_launch().job
 
         self.connection = connect_existing_database(database_path(self.app_home))
         self.transactions = SQLiteUnitOfWork(self.connection)

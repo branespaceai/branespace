@@ -8,6 +8,7 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import read_approval_snapshot
 from branespace.data_layer.postgresql.sequential.challenges import (
     PostgreSQLSequentialRunChallengeStore,
 )
@@ -17,6 +18,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.tools.agent.authority.approvals import (
@@ -120,6 +122,12 @@ class PostgreSQLToolOperationApprovalStore:
             if self._connection.info.transaction_status != TransactionStatus.IDLE
             else postgresql_read_snapshot(self._connection),
         ):
+            acquired = read_approval_snapshot(
+                self, approval_id, dialect="postgresql", implementations=_APPROVAL_READERS,
+                lineage_sql=_APPROVAL_LINEAGE_SQL,
+            )
+            if acquired is not NotImplemented:
+                return acquired
             canonical, latest, first = self._lineage(approval_id)
             row = self._connection.execute(
                 "SELECT * FROM agent_tool_operation_approvals WHERE approval_id = %s",
@@ -337,9 +345,7 @@ class PostgreSQLToolOperationApprovalStore:
         self, approval_id: str
     ) -> tuple[ToolOperationApproval | None, str | None, str | None]:
         rows = self._connection.execute(
-            """SELECT id, payload_json FROM events WHERE source = 'kernel.agent_tools'
-               AND event_type = 'kernel.agent_tool.operation_approval.transitioned'
-               AND (payload_json::jsonb ->> 'approval_id') = %s ORDER BY sequence LIMIT 4""",
+            _APPROVAL_LINEAGE_SQL,
             (approval_id,),
         ).fetchall()
         if len(rows) > 3:
@@ -410,6 +416,16 @@ class PostgreSQLToolOperationApprovalStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary():
             self._connection.execute("SAVEPOINT agent_tool_approval_mutation")
             try:
@@ -781,3 +797,11 @@ class PostgreSQLToolDelegationStore:
             except Error:
                 raise ToolDelegationPersistenceError("tool_allowance_rollback_uncertain") from None
             raise
+
+
+_APPROVAL_LINEAGE_SQL = (
+    "SELECT id, payload_json FROM events WHERE source = 'kernel.agent_tools'\n               AND "
+    "event_type = 'kernel.agent_tool.operation_approval.transitioned'\n               AND "
+    "(payload_json::jsonb ->> 'approval_id') = %s ORDER BY sequence LIMIT 4"
+)
+_APPROVAL_READERS = graph_reader_implementations(PostgreSQLToolOperationApprovalStore, PostgreSQLBraneStore)

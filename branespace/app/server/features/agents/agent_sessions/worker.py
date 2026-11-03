@@ -36,6 +36,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnRecord,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommand,
     AgentRunCommandProjection,
@@ -79,8 +80,8 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
         "submit a new request."
     ),
     "web_operation_presenter_unavailable": (
-        "The trusted Web Shell presenter expired or became unavailable. Restart Core, "
-        "open its newly printed Web Shell launch link, and submit the turn again."
+        "The browser approval session is unavailable or has expired. Restart Branespace "
+        "and reopen it, then review the conversation before submitting a new turn."
     ),
     "sequential_run_preparation_unavailable": (
         "The sequential Agent Run could not be prepared before dispatch."
@@ -107,6 +108,7 @@ class AgentSessionWorker:
         generation_id: str,
         activity_hub: AgentSessionActivityHub | None = None,
         poll_seconds: float = AGENT_SESSION_WORKER_POLL_SECONDS,
+        work_poll=None,
     ) -> None:
         if type(poll_seconds) is not float or poll_seconds <= 0.0:
             raise ValueError("agent session worker poll interval is invalid.")
@@ -117,7 +119,10 @@ class AgentSessionWorker:
         self._generation_id = generation_id
         self._activity_hub = activity_hub or AgentSessionActivityHub()
         self._poll_seconds = poll_seconds
+        self._work_poll = work_poll
+        self._queue_may_have_work = False
         self._wake = asyncio.Event()
+        self._claim_lock = asyncio.Lock()
         self._event_loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
@@ -237,27 +242,60 @@ class AgentSessionWorker:
             # Recheck the current owner before admitting another database call.
             if self._update_hold is not None:
                 continue
-            claimed: AgentSessionTurnRecord | None = None
+            claimed = await self._next_claim()
+            if claimed is not None:
+                try:
+                    await self._execute_claim(claimed)
+                finally:
+                    self._active_claims -= 1
+
+    async def _next_claim(self) -> AgentSessionTurnRecord | None:
+        # One owner polls the durable queue. Independent consumers retain their
+        # execution concurrency without issuing four identical empty claims or
+        # occupying every foreground storage admission slot.
+        async with self._claim_lock:
+            if self._stopping or self._update_hold is not None:
+                return None
+            notified = self._wake.is_set()
+            self._wake.clear()
+            claimed = None
             self._active_claims += 1
             try:
-                with suppress(AgentSessionUnavailable):
+                with suppress(AgentSessionUnavailable, CoreStorageUnavailable):
                     claimed = await asyncio.to_thread(
-                        self._service.claim_next_turn,
-                        generation_id=self._generation_id,
+                        self._poll_next_turn,
+                        notified=notified,
                     )
-                if claimed is not None:
-                    await self._execute_claim(claimed)
-            finally:
+            except BaseException:
                 self._active_claims -= 1
+                raise
             if claimed is None:
+                self._active_claims -= 1
+                # Keep polling custody while idle; a wake or the existing
+                # reconciliation interval admits the next queue observation.
                 await self._wait_for_work()
+            return claimed
+
+    def _poll_next_turn(self, *, notified=False):
+        if self._work_poll is None:
+            return self._service.poll_next_turn(generation_id=self._generation_id)
+        if not notified and not self._queue_may_have_work and not self._work_poll.read().queued_turns:
+            return None
+        if self._shutdown_started:
+            return None
+        try:
+            claimed = self._service.claim_next_turn(generation_id=self._generation_id)
+        except BaseException:
+            self._queue_may_have_work = False
+            raise
+        self._queue_may_have_work = claimed is not None
+        return claimed
 
     async def _wait_for_work(self) -> None:
         if self._stopping:
             return
         with suppress(TimeoutError):
             await asyncio.wait_for(self._wake.wait(), timeout=self._poll_seconds)
-        self._wake.clear()
 
     async def _execute_claim(self, claimed: AgentSessionTurnRecord) -> None:
         core_activity_sink = _best_effort_activity_sink(

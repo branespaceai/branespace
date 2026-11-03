@@ -188,7 +188,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.candidate.rename(self.root / "Unused.app")
         shutil.copytree(self.app, self.candidate)
         self.spec = replace(self.spec, expected_compatibility_record_sha256="sha256:" + "a" * 64)
-        with patch.object(direct_update, "select_core_storage") as storage:
+        with patch.object(direct_update, "selected_core_binding") as storage:
             self.assertEqual(self.inspect(), {"state": "already_installed"})
             storage.assert_not_called()
         self.assertFalse((self.app.parent / ".branespace-app-updates").exists())

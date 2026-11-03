@@ -22,7 +22,7 @@ from branespace.app.services.models.inference.commands import (
     decide_model_inference_authority,
     revalidate_prepared_model_inference_provider,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path

@@ -1,7 +1,8 @@
 """Explicit managed-profile selection through admitted storage factories."""
 
 import hashlib
-from dataclasses import dataclass, field
+import sys
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,6 +38,7 @@ from .selection import (
     BUNDLED_SQLSERVER_PROVIDER,
     MANAGED_MODEL_PROFILE,
     admitted_provider,
+    close_selected_storage,
 )
 
 
@@ -103,7 +105,6 @@ def _compose(home, binding, vault):
         factory,
         read_history_binding(home, binding.identity),
     )
-    selected._services()
     return selected
 
 
@@ -128,13 +129,10 @@ class SelectedManagedCoreStorage:
     _context: CoreStorageContext = field(repr=False, compare=False)
     _factory: ManagedCoreStorageFactory = field(repr=False, compare=False)
     history_binding: CoreHistoryBinding | None = None
+    _retained_services: ManagedCoreStorageServices = field(init=False, repr=False, compare=False)
 
-    @property
-    def identity(self):
-        return self.binding.identity
-
-    def _services(self) -> ManagedCoreStorageServices:
-        return self._factory(
+    def __post_init__(self):
+        services = self._factory(
             ManagedCoreStorageContext(
                 self._context.revision,
                 self._context.destination,
@@ -142,6 +140,30 @@ class SelectedManagedCoreStorage:
                 history=None if self.history_binding is None else self.history_binding.admission,
             )
         )
+        if type(services) is not ManagedCoreStorageServices:
+            raise CoreStorageUnavailable("Managed storage factory contract is unavailable.")
+        object.__setattr__(self, "_retained_services", services)
+
+    def close(self) -> None:
+        self._retained_services.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        close_selected_storage(self, error=error)
+
+    def with_history(self, binding):
+        """Retire a settled prior owner before constructing the exact replacement pin."""
+        self.close()
+        return replace(self, history_binding=binding)
+
+    @property
+    def identity(self):
+        return self.binding.identity
+
+    def _services(self) -> ManagedCoreStorageServices:
+        return self._retained_services
 
     def _storage(self, *, operator):
         services = self._services()
@@ -188,8 +210,12 @@ def select_managed_core_storage(home: Path, *, vault) -> SelectedManagedCoreStor
     _managed_selection(binding, home)
     require_settled_maintenance(home, binding)
     selected = _compose(home, binding, vault)
-    with selected.runtime_storage().session(readonly=True):
-        pass
+    try:
+        with selected.runtime_storage().session(readonly=True):
+            pass
+    except BaseException as error:
+        close_selected_storage(selected, error=error)
+        raise
     return selected
 
 
@@ -252,6 +278,7 @@ def initialize_managed_core_under_maintenance(
     if current is not None:
         selected = select_managed_core_storage(home, vault=vault)
         if selected.binding.destination_digest != digest:
+            selected.close()
             raise CoreStorageUnavailable("Managed destination differs from its binding.")
         return selected
     binding = (
@@ -278,20 +305,23 @@ def initialize_managed_core_under_maintenance(
     credentials = (
         vault if isinstance(vault, BootCredentialResolver) else BootCredentialResolver(home, vault)
     )
-    compose_managed_setup(home, binding, destination, credentials)
+    compose_managed_setup(home, binding, destination, credentials).close()
     if publish_destination(home, destination) != digest:
         raise CoreStorageUnavailable("Managed destination changed during publication.")
     if staged is None:
         staged = publish_binding(home, binding)
     selected = _compose(home, staged, vault)
-    bootstrap = selected._services().bootstrap
-    bootstrap.initialize(staged.identity)
-    bootstrap.require_ready(staged.identity)
-    namespace = selected.operator_namespace()
-    namespace.provision()
-    namespace.provision_runtime_access()
-    with selected.runtime_storage().session(readonly=True):
-        pass
+    try:
+        bootstrap = selected._services().bootstrap
+        bootstrap.initialize(staged.identity)
+        bootstrap.require_ready(staged.identity)
+        namespace = selected.operator_namespace()
+        namespace.provision()
+        namespace.provision_runtime_access()
+        with selected.runtime_storage().session(readonly=True):
+            pass
+    finally:
+        close_selected_storage(selected, error=sys.exception())
     if publish_binding(home, staged, current=True) != staged:
         raise CoreStorageUnavailable("Managed Core binding changed during publication.")
     return select_managed_core_storage(home, vault=vault)

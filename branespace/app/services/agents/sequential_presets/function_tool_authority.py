@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -54,7 +55,10 @@ from branespace.kernel.domain.governance.command_idempotency import (
 )
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
+)
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
@@ -126,6 +130,7 @@ class FunctionToolGrantInspection:
     binding_digest: str
     requirements: tuple[FunctionToolGrantRequirement, ...]
     expires_in_seconds: int
+    compaction_configuration_revision: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +139,9 @@ class FunctionToolAuthorityMutationResult:
     preset_revision: str
     operation: str
     duplicate: bool
+    grant_states: tuple[
+        tuple[ScopedPermissionGrant, ScopedPermissionGrantRecord | None, int | None], ...
+    ] = ()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -365,6 +373,9 @@ class FunctionToolProfileAuthority:
             self._binding.digest,
             tuple(item.view for item in snapshot.requirements),
             max(0, math.floor(snapshot.deadline - self._now())),
+            None
+            if self._compaction_selection is None
+            else self._compaction_selection.configuration_revision,
         )
 
     def leaf_dependents(
@@ -404,6 +415,7 @@ class FunctionToolProfileAuthority:
         expected_preset_revision: str,
         idempotency_key: str,
         command_origin: str | None,
+        require_review_current: Callable[[], None] | None = None,
     ) -> FunctionToolAuthorityMutationResult:
         _admit("authorize_all", command_origin)
         with self._entry():
@@ -416,7 +428,13 @@ class FunctionToolProfileAuthority:
                 return self._result("authorize_all", expected_preset_revision, True)
             with self._profile.mounted_runtime.open_operation_scope() as operation:
                 return operation._run_while_active(
-                    lambda: self._mutate("authorize_all", command_origin, idempotency_key, payload)
+                    lambda: self._mutate(
+                        "authorize_all",
+                        command_origin,
+                        idempotency_key,
+                        payload,
+                        require_review_current,
+                    )
                 )
 
     def _completed_authorize_all(
@@ -459,7 +477,7 @@ class FunctionToolProfileAuthority:
             )
             return self._mutate("revoke", command_origin, idempotency_key, payload)
 
-    def _mutate(self, action, origin, key, payload):
+    def _mutate(self, action, origin, key, payload, require_review_current=None):
         idempotency_scope, digest = self._command(action, origin, key, payload)
         now = datetime.now(UTC)
         timestamps = {
@@ -467,6 +485,7 @@ class FunctionToolProfileAuthority:
             "expires_at": (now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         duplicate = False
+        grant_states = ()
         with self._storage_provider.session() as session:
             grants = session.scoped_permissions
             service = ScopedPermissionGrantService(
@@ -492,6 +511,8 @@ class FunctionToolProfileAuthority:
                     snapshot, requirements = self._select(action, payload)
                     before = self._read_states(grants, requirements)
                     self._require_revisions(action, payload, requirements, before)
+                    if require_review_current is not None:
+                        require_review_current()
                     if action == "authorize_all":
                         self._require_current()
                         service.grant_many_in_current_transaction(
@@ -516,7 +537,13 @@ class FunctionToolProfileAuthority:
                         raise FunctionToolAuthorityUnavailable(
                             "tool_profile_grant_state_unconfirmed"
                         )
+                    grant_states = tuple(
+                        (item.request.grant, record, revision)
+                        for item, (record, revision) in zip(requirements, after, strict=True)
+                    )
                     self._require_deadline(snapshot)
+                    if require_review_current is not None:
+                        require_review_current()
                     idempotency.complete(
                         expected_reservation=reservation.record,
                         scope=idempotency_scope,
@@ -534,7 +561,7 @@ class FunctionToolProfileAuthority:
             raise FunctionToolAuthorityOutcomeUnknown(
                 "tool_profile_grant_acknowledgement_unavailable"
             ) from None
-        return self._result(action, payload["expected_preset_revision"], duplicate)
+        return self._result(action, payload["expected_preset_revision"], duplicate, grant_states)
 
     def _completed(self, action, origin, key, payload):
         scope, digest = self._command(action, origin, key, payload)
@@ -879,8 +906,10 @@ class FunctionToolProfileAuthority:
         )
         return scope, command_idempotency_request_digest(scope=scope, payload=payload)
 
-    def _result(self, action, revision, duplicate):
-        return FunctionToolAuthorityMutationResult(self._preset_id, revision, action, duplicate)
+    def _result(self, action, revision, duplicate, grant_states=()):
+        return FunctionToolAuthorityMutationResult(
+            self._preset_id, revision, action, duplicate, grant_states
+        )
 
     @contextmanager
     def _read_session(self):

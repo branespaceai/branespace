@@ -50,10 +50,12 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
     def test_real_endpoint_supports_cas_default_tombstone_and_no_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = initialized_home(Path(tmpdir))
-            endpoint = AppModelEmbeddingTargetPresetEndpoint(
-                app_home=home,
-                plugin_source_roots=(),
-                runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+            endpoint = self.enterContext(
+                AppModelEmbeddingTargetPresetEndpoint(
+                    app_home=home,
+                    plugin_source_roots=(),
+                    runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+                )
             )
             client = TestClient(route_app(endpoint))
 
@@ -118,17 +120,21 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_default_endpoint_selects_storage_once_for_its_lifetime(self) -> None:
-        from branespace.app.services.models.embedding_presets import storage
+        from branespace.app.server.features.model_embedding_target_presets import (
+            composition as storage,
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             home = initialized_home(Path(tmpdir))
             with patch.object(
                 storage, "select_core_storage", wraps=storage.select_core_storage
             ) as select:
-                endpoint = AppModelEmbeddingTargetPresetEndpoint(
-                    app_home=home,
-                    plugin_source_roots=(),
-                    runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+                endpoint = self.enterContext(
+                    AppModelEmbeddingTargetPresetEndpoint(
+                        app_home=home,
+                        plugin_source_roots=(),
+                        runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+                    )
                 )
                 with TestClient(route_app(endpoint)) as client:
                     created = client.post(PATH, headers=AUTHORIZATION, json=document_body())

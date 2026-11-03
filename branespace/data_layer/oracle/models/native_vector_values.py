@@ -23,3 +23,10 @@ def from_native(value):
         value = array("f", value)
         value.byteswap()
     return value.tobytes()
+
+
+def from_payload(value):
+    """Artifact BLOBs preserve the original float32 encoding exactly."""
+    if type(value) is not bytes or not 4 <= len(value) <= 8192 * 4 or len(value) % 4:
+        raise MessageVectorStorageError("Stored vector artifact payload differs.")
+    return value

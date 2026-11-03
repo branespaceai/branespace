@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -108,6 +108,7 @@ class CanonicalAgentRunFixture:
     scope: CommandIdempotencyScope
     idempotency_key: str
     reservation: CommandIdempotencyRecord
+    storage_provider: object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +139,7 @@ def begin_canonical_agent_run(
     model_id: str,
     execution_profile: str,
     request_payload: dict[str, Any],
+    storage_provider=None,
 ) -> CanonicalAgentRunFixture:
     if not idempotency_key.startswith("agent-session-turn-"):
         raise AssertionError("session Agent Run key is not deterministic")
@@ -156,7 +158,9 @@ def begin_canonical_agent_run(
         requested_provider_id=agent_provider_id,
     )
     reservation = reserve_command_idempotency(
-        storage_provider=sqlite_storage_provider(app_home),
+        storage_provider=(
+            sqlite_storage_provider(app_home) if storage_provider is None else storage_provider
+        ),
         scope=scope,
         idempotency_key=idempotency_key,
         request_digest=command_idempotency_request_digest(
@@ -176,6 +180,7 @@ def begin_canonical_agent_run(
     )
     initialized = initialize_agent_run_lifecycle(
         app_home=app_home,
+        storage_provider=storage_provider,
         agent_run_invocation_id=invocation_id,
         caller_plugin_id=None,
         initiator=prepared.initiator,
@@ -199,6 +204,7 @@ def begin_canonical_agent_run(
         scope=scope,
         idempotency_key=idempotency_key,
         reservation=reservation.record,
+        storage_provider=storage_provider,
     )
 
 
@@ -212,6 +218,7 @@ def finish_canonical_agent_run(
     if outcome == "completed":
         terminal = write_success_terminal(
             app_home=fixture.app_home,
+            storage_provider=fixture.storage_provider,
             prepared=fixture.prepared,
             lifecycle=fixture.lifecycle,
             agent_run_invocation_id=fixture.invocation_id,
@@ -221,7 +228,11 @@ def finish_canonical_agent_run(
             raise AssertionError(f"canonical Agent Run did not complete: {terminal}")
         record = (
             complete_command_idempotency(
-                storage_provider=sqlite_storage_provider(fixture.app_home),
+                storage_provider=(
+                    sqlite_storage_provider(fixture.app_home)
+                    if fixture.storage_provider is None
+                    else fixture.storage_provider
+                ),
                 expected_reservation=fixture.reservation,
                 scope=fixture.scope,
                 idempotency_key=fixture.idempotency_key,
@@ -237,6 +248,7 @@ def finish_canonical_agent_run(
     else:
         terminal = write_failure_terminal(
             app_home=fixture.app_home,
+            storage_provider=fixture.storage_provider,
             prepared=fixture.prepared,
             lifecycle=fixture.lifecycle,
             agent_run_invocation_id=fixture.invocation_id,
@@ -251,7 +263,11 @@ def finish_canonical_agent_run(
             raise AssertionError(f"canonical Agent Run did not fail: {terminal}")
         record = (
             fail_command_idempotency(
-                storage_provider=sqlite_storage_provider(fixture.app_home),
+                storage_provider=(
+                    sqlite_storage_provider(fixture.app_home)
+                    if fixture.storage_provider is None
+                    else fixture.storage_provider
+                ),
                 expected_reservation=fixture.reservation,
                 scope=fixture.scope,
                 idempotency_key=fixture.idempotency_key,
@@ -323,6 +339,17 @@ def _prepared_session_binding(
     )
 
 
+@contextmanager
+def _model_fact_events(fixture):
+    if fixture.storage_provider is not None:
+        with fixture.storage_provider.session() as session, session.transaction() as scope:
+            session.require_participants(scope)
+            yield session.events
+    else:
+        with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
+            yield SQLiteEventStore(connection)
+
+
 def _append_completed_model_attempt(
     fixture: CanonicalAgentRunFixture,
 ) -> AgentRunBoundModelAttemptResult:
@@ -350,8 +377,7 @@ def _append_completed_model_attempt(
         "payload_persisted": False,
         "response_data_persisted": False,
     }
-    with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-        events = SQLiteEventStore(connection)
+    with _model_fact_events(fixture) as events:
         intent = events.append(
             event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
             actor_id=prepared.agent_provider_plugin_id,

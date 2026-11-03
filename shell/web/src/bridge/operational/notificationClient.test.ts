@@ -14,6 +14,8 @@ test("uses only fixed bounded routes and explicit attention commands", async () 
   expect(get).toHaveBeenCalledWith("/api/v1/notifications?limit=50&include_dismissed=true&before=30", expect.objectContaining({ signal }));
   expect((await operations.listNotifications({ limit: 1, signal })).unreadCount).toBe(1);
   expect(get).toHaveBeenLastCalledWith("/api/v1/notifications?limit=1&include_dismissed=false", expect.objectContaining({ signal }));
+  await operations.listNotifications({ attention: "dismissed", signal });
+  expect(get).toHaveBeenLastCalledWith("/api/v1/notifications?limit=50&include_dismissed=false&attention=dismissed", expect.objectContaining({ signal }));
   expect(post).not.toHaveBeenCalled();
   await operations.changeNotificationAttention("notice-1", "read", signal);
   expect(post).toHaveBeenCalledExactlyOnceWith("/api/v1/notifications/notice-1/attention", expect.objectContaining({ body: { action: "read" }, signal }));
@@ -38,6 +40,25 @@ test("counts notification title and body limits as Unicode code points, matching
   expect(() => parseNotificationPage({ ...page, items: [{ ...notice, body: `${body}a` }] })).toThrow();
   expect(parseNotificationPage({ ...page, items: [{ ...notice, title: "e\u0301".repeat(80), body: "" }] }).items[0]?.body).toBe("");
   expect(() => parseNotificationPage({ ...page, items: [{ ...notice, title: "e\u0301".repeat(81) }] })).toThrow();
+});
+
+test("batch attention pins the cutoff and rejects mismatched or non-advancing results without retry", async () => {
+  const batch = { action: "read", through_revision: 100, changed_count: 50, unread_count: 3, revision: 150, next_cursor: "30" };
+  const post = vi.fn(async () => batch);
+  const operations = createNotificationOperations({ post } as unknown as TrustedRouteClient);
+  const signal = new AbortController().signal;
+  expect(await operations.changeNotificationAttentionBatch({ action: "read", throughRevision: 100, signal })).toEqual({
+    action: "read", throughRevision: 100, changedCount: 50, unreadCount: 3, revision: 150, nextCursor: "30",
+  });
+  expect(post).toHaveBeenLastCalledWith("/api/v1/notifications/attention", expect.objectContaining({
+    body: { action: "read", through_revision: 100, before: null }, signal,
+  }));
+  for (const change of [{ action: "dismiss" }, { through_revision: 101 }, { changed_count: 51 },
+    { unread_count: -1 }, { revision: 99 }, { next_cursor: "40" }, { next_cursor: "101" }, { next_cursor: "01" }]) {
+    post.mockClear().mockResolvedValue({ ...batch, ...change });
+    await expect(operations.changeNotificationAttentionBatch({ action: "read", throughRevision: 100, before: "40" })).rejects.toThrow();
+    expect(post).toHaveBeenCalledOnce();
+  }
 });
 
 test("admits only measured source-revision progress and explicit pagination", async () => {

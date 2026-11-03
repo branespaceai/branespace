@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
+    select_core_storage,
+)
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
@@ -126,14 +130,19 @@ def prepare_durable_sequential_run_challenge(
 ) -> SequentialRunChallengePreparationResult:
     """Persist one content-free prepared challenge and strictly read it back."""
 
+    if storage_provider is None:
+        return _run_owned_challenge_operation(
+            prepare_durable_sequential_run_challenge,
+            app_home=app_home,
+            expected_history=expected_history,
+            challenge=challenge,
+            now=now,
+        )
+
     committed = False
     try:
         home = _app_home(app_home)
-        provider = (
-            select_core_storage(home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
+        provider = storage_provider
         _require_canonical_timestamp(now)
         exact = revalidate_sequential_run_supervised_challenge(challenge)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
@@ -187,13 +196,18 @@ def read_durable_sequential_run_challenge(
 ) -> SequentialRunSupervisedChallenge | None:
     """Read and revalidate one content-free challenge from a fresh connection."""
 
-    try:
-        home = _app_home(app_home)
-        provider = (
-            select_core_storage(home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
+    if storage_provider is None:
+        return _run_owned_challenge_operation(
+            read_durable_sequential_run_challenge,
+            readonly=True,
+            app_home=app_home,
+            expected_history=expected_history,
+            challenge_id=challenge_id,
         )
+
+    try:
+        _app_home(app_home)
+        provider = storage_provider
         with provider.session(readonly=True) as session, session.read_snapshot():
             if expected_history is not None:
                 session.history.require_current(expected_history)
@@ -215,14 +229,19 @@ def access_durable_sequential_run_challenge(
 ) -> SequentialRunSupervisedChallenge | None:
     """Apply exact expiry-on-access and strictly confirm the resulting row."""
 
+    if storage_provider is None:
+        return _run_owned_challenge_operation(
+            access_durable_sequential_run_challenge,
+            app_home=app_home,
+            expected_history=expected_history,
+            challenge_id=challenge_id,
+            now=now,
+        )
+
     committed = False
     try:
         home = _app_home(app_home)
-        provider = (
-            select_core_storage(home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
+        provider = storage_provider
         _require_canonical_timestamp(now)
         with provider.session() as session:
             store = session.sequential_challenges
@@ -292,14 +311,21 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
 ) -> SequentialRunCliChallengeDecisionReceipt:
     """Apply one CLI decision and prove whether this caller won the CAS."""
 
+    if storage_provider is None:
+        return _run_owned_challenge_operation(
+            apply_cli_sequential_run_challenge_decision_with_receipt,
+            app_home=app_home,
+            expected_history=expected_history,
+            expected=expected,
+            prepare_result=prepare_result,
+            approval_phrase=approval_phrase,
+            transitioned_at=transitioned_at,
+        )
+
     committed = False
     try:
         home = _app_home(app_home)
-        provider = (
-            select_core_storage(home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
+        provider = storage_provider
         _require_canonical_timestamp(transitioned_at)
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
@@ -387,14 +413,21 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
 ) -> SequentialRunWebChallengeDecisionReceipt:
     """Apply only the nonce-consuming CAS after exact Web proof verification."""
 
+    if storage_provider is None:
+        return _run_owned_challenge_operation(
+            apply_verified_web_sequential_run_challenge_decision_with_receipt,
+            app_home=app_home,
+            expected_history=expected_history,
+            expected=expected,
+            prepare_result=prepare_result,
+            decision=decision,
+            transitioned_at=transitioned_at,
+        )
+
     committed = False
     try:
         home = _app_home(app_home)
-        provider = (
-            select_core_storage(home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
+        provider = storage_provider
         _require_canonical_timestamp(transitioned_at)
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
@@ -476,14 +509,22 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
 ) -> SequentialRunImplicitChallengeDecisionReceipt:
     """CAS outer approval while a caller revalidates its durable selection."""
 
+    if storage_provider is None:
+        return _run_owned_challenge_operation(
+            apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt,
+            app_home=app_home,
+            expected_history=expected_history,
+            expected=expected,
+            prepare_result=prepare_result,
+            authority_revalidator=authority_revalidator,
+            storage_authority_revalidator=storage_authority_revalidator,
+            _remote_turn=_remote_turn,
+        )
+
     committed = False
     try:
         home = _app_home(app_home)
-        provider = (
-            select_core_storage(home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
+        provider = storage_provider
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
             raise ValueError("implicit decision requires prepared state.")
@@ -584,14 +625,20 @@ def invalidate_durable_sequential_run_challenge(
 ) -> SequentialRunSupervisedChallenge:
     """CAS one proven pre-lifecycle drift code and strictly read it back."""
 
+    if storage_provider is None:
+        return _run_owned_challenge_operation(
+            invalidate_durable_sequential_run_challenge,
+            app_home=app_home,
+            expected_history=expected_history,
+            expected=expected,
+            invalidation_code=invalidation_code,
+            transitioned_at=transitioned_at,
+        )
+
     committed = False
     try:
         home = _app_home(app_home)
-        provider = (
-            select_core_storage(home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
+        provider = storage_provider
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state not in {
             SequentialRunSupervisedChallengeState.PREPARED,
@@ -642,6 +689,35 @@ def invalidate_durable_sequential_run_challenge(
         return written
     except Exception:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
+def _run_owned_challenge_operation(operation, *, app_home, readonly=False, **arguments):
+    """Own the entire challenge transaction and its strict confirmation readback.
+
+    Each write caller returns only a settled, exactly read-backed challenge
+    result. Cleanup cannot turn that proof into a request to replay the write.
+    This helper is private to those closed challenge operations.
+    """
+    try:
+        selected = select_core_storage(_app_home(app_home))
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+    try:
+        result = operation(
+            app_home=app_home,
+            storage_provider=selected.conversation_storage(),
+            **arguments,
+        )
+    except BaseException as error:
+        close_selected_storage(selected, error=error)
+        raise
+    try:
+        selected.close()
+    except Exception:
+        if readonly:
+            raise SequentialRunInitialChallengePersistenceUnavailableError from None
+        report_storage_cleanup_failure()
+    return result
 
 
 def _transaction_utc_timestamp(session: ConversationStorageSession, scope: TransactionScope) -> str:

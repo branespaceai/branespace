@@ -104,35 +104,51 @@ def _invoke_provider_handler_membrane(
     phase, handler_entered = "context_setup", False
     try:
         # An explicit conversation provider does not attest a statistics store.
-        # Omit optional diagnostics instead of selecting another store by home.
-        statistics = (
-            None
-            if storage_provider is not None and native_stats_repository is None
-            else invocation_native_stats(
-                preparation.app_home, request_envelope, repository=native_stats_repository
-            )
-        )
-        if handler_ref.accepts_context:
-            context = ProviderInvocationContext(
-                app_home=preparation.app_home,
-                plugin_source_roots=plugin_source_roots,
-                selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
-                vault=vault if vault is not None else default_secret_vault_registry(),
-                storage_provider=storage_provider,
-                secret_value_recorder=activity_guard.record_revealed_secret,
-                operation_binding_context=operation_binding_context,
-                bound_model_inference_invoker=bound_model_inference_invoker,
-                enforce_bound_connection_type=enforce_bound_connection_type,
-                bound_connection_type_id=bound_connection_type_id,
-                activity_sink=activity_guard.activity_sink,
-                operation_authority_guard=operation_authority_guard,
-                connection_record_validator=connection_record_validator,
-                native_stats_sink=None if statistics is None else statistics.record,
-                channel_receive_context=channel_receive_context,
-                compaction_context=compaction_context,
-                native_model_request=native_model_request,
-            )
-            try:
+        with invocation_native_stats(
+            preparation.app_home,
+            request_envelope,
+            repository=native_stats_repository,
+            capture_default=storage_provider is None,
+        ) as statistics:
+            if handler_ref.accepts_context:
+                context = ProviderInvocationContext(
+                    app_home=preparation.app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
+                    vault=vault if vault is not None else default_secret_vault_registry(),
+                    storage_provider=storage_provider,
+                    secret_value_recorder=activity_guard.record_revealed_secret,
+                    operation_binding_context=operation_binding_context,
+                    bound_model_inference_invoker=bound_model_inference_invoker,
+                    enforce_bound_connection_type=enforce_bound_connection_type,
+                    bound_connection_type_id=bound_connection_type_id,
+                    activity_sink=activity_guard.activity_sink,
+                    operation_authority_guard=operation_authority_guard,
+                    connection_record_validator=connection_record_validator,
+                    native_stats_sink=None if statistics is None else statistics.record,
+                    channel_receive_context=channel_receive_context,
+                    compaction_context=compaction_context,
+                    native_model_request=native_model_request,
+                )
+                try:
+                    pre_handler_result = _pre_handler_revalidation_result(
+                        preparation=preparation,
+                        request_envelope=request_envelope,
+                        pre_handler_check=pre_handler_check,
+                    )
+                    if pre_handler_result is not None:
+                        return pre_handler_result
+                    phase, handler_entered = "provider_handler", True
+                    provider_return = handler_ref.handler(request_envelope, context)
+                    if native_model_request is not None:
+                        native_model_request.require_consumed()
+                finally:
+                    try:
+                        context._invalidate_operation_scope()
+                    except Exception:
+                        phase = "context_cleanup"
+                        raise
+            else:
                 pre_handler_result = _pre_handler_revalidation_result(
                     preparation=preparation,
                     request_envelope=request_envelope,
@@ -141,27 +157,7 @@ def _invoke_provider_handler_membrane(
                 if pre_handler_result is not None:
                     return pre_handler_result
                 phase, handler_entered = "provider_handler", True
-                provider_return = handler_ref.handler(request_envelope, context)
-                if native_model_request is not None:
-                    native_model_request.require_consumed()
-            finally:
-                try:
-                    context._invalidate_operation_scope()
-                    if statistics is not None:
-                        statistics.finish()
-                except Exception:
-                    phase = "context_cleanup"
-                    raise
-        else:
-            pre_handler_result = _pre_handler_revalidation_result(
-                preparation=preparation,
-                request_envelope=request_envelope,
-                pre_handler_check=pre_handler_check,
-            )
-            if pre_handler_result is not None:
-                return pre_handler_result
-            phase, handler_entered = "provider_handler", True
-            provider_return = handler_ref.handler(request_envelope)
+                provider_return = handler_ref.handler(request_envelope)
     except Exception:
         activity_guard.discard()
         state = (

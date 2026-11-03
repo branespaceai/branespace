@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
+    select_core_storage,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.storage import (
@@ -29,6 +33,7 @@ from branespace.kernel.domain.governance.identity import (
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .catalog import ActivatedDomainRecordType, list_activated_domain_record_types
 
@@ -46,14 +51,39 @@ class CoreLocalRecordStorage:
 
     def __init__(self, home, *, provider=None, expected_history=None):
         self.home = resolve_home(home)
-        self.provider = (
-            select_core_storage(self.home).conversation_storage() if provider is None else provider
-        )
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.history = session.history.require_current(
-                session.admitted_history if expected_history is None else expected_history
-            )
-            self.principal = self._personal_scope(session)
+        self._owner = None
+        self._closed = self._acknowledged = False
+        try:
+            if provider is None:
+                self._owner = select_core_storage(self.home)
+                provider = self._owner.conversation_storage()
+            self.provider = provider
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                self.history = session.history.require_current(
+                    session.admitted_history if expected_history is None else expected_history
+                )
+                self.principal = self._personal_scope(session)
+        except BaseException as error:
+            self.close(error=error)
+            raise
+
+    def close(self, *, error=None):
+        self._closed = True
+        if self._owner is not None:
+            close_selected_storage(self._owner, error=error)
+
+    def __enter__(self):
+        if self._closed:
+            raise DomainRecordAuthorityUnavailable("Private record storage is closed.")
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        try:
+            self.close(error=error)
+        except Exception:
+            if error is not None or not self._acknowledged:
+                raise
+            report_storage_cleanup_failure()
 
     def _personal_scope(self, session):
         identity = session.local_identity.read()
@@ -73,6 +103,8 @@ class CoreLocalRecordStorage:
     @contextmanager
     def open(self, *, readonly=False):
         try:
+            if self._closed:
+                raise CoreStorageUnavailable("Private record storage is closed.")
             with self.provider.session(readonly=readonly) as session:
                 with session.read_snapshot():
                     self.require_current(session)
@@ -95,17 +127,74 @@ class CoreLocalRecordStorage:
 
     @contextmanager
     def snapshot(self):
-        with self.open(readonly=True) as session, session.read_snapshot():
-            self.require_current(session)
-            yield session
-            self.require_current(session)
+        try:
+            if self._closed:
+                raise CoreStorageUnavailable("Private record storage is closed.")
+            with (
+                self.provider.phase_session(readonly=True, expected_history=self.history) as owner,
+                owner.admitted_read() as (session, history),
+            ):
+                if history != self.history:
+                    raise CoreStorageUnavailable("Private record history changed.")
+                self.require_current(session)
+                session.domain_records = session.domain_records.for_private_scope(self.principal)
+                fields = getattr(session, "record_fields", None)
+                if fields is not None:
+                    session.record_fields = fields.for_private_scope(self.principal)
+                yield session
+                self.require_current(session)
+            cleanup = getattr(session, "_fact_cleanup_receipt", None)
+            if cleanup is not None and cleanup.confirmed is not True:
+                raise CoreStorageUnavailable("Private record read cleanup is unconfirmed.")
+        except (
+            CoreStorageUnavailable,
+            ConversationStorageError,
+            ResourceAuthorityError,
+            LocalIdentityUnavailable,
+        ) as exc:
+            raise DomainRecordAuthorityUnavailable(
+                "Private record storage is unavailable."
+            ) from exc
 
     @contextmanager
     def transaction(self, session):
+        self._acknowledged = False
         with session.transaction() as scope:
             self.require_current(session, scope)
             yield scope
             self.require_current(session, scope)
+        self._acknowledged = True
+
+    @contextmanager
+    def command_writer(self):
+        """Bind private stores after the command's original fresh writer check."""
+        self._acknowledged = committed = False
+        try:
+            if self._closed:
+                raise CoreStorageUnavailable("Private record storage is closed.")
+            with self.provider.session() as session:
+                with self.transaction(session) as scope:
+                    session.domain_records = session.domain_records.for_private_scope(self.principal)
+                    fields = getattr(session, "record_fields", None)
+                    if fields is not None:
+                        session.record_fields = fields.for_private_scope(self.principal)
+                    yield session, scope
+                committed = True
+            cleanup = getattr(session, "_fact_cleanup_receipt", None)
+            if cleanup is not None and cleanup.confirmed is not True:
+                raise TransactionOutcomeUnknownError("Committed record cleanup is unconfirmed.")
+            self._acknowledged = True
+        except TransactionOutcomeUnknownError:
+            raise
+        except BaseException as error:
+            if committed:
+                raise TransactionOutcomeUnknownError("Committed record owner is uncertain.") from error
+            if isinstance(error, (
+                CoreStorageUnavailable, ConversationStorageError,
+                ResourceAuthorityError, LocalIdentityUnavailable,
+            )):
+                raise DomainRecordAuthorityUnavailable("Private record storage is unavailable.") from error
+            raise
 
 
 def core_local_record_storage(
@@ -143,6 +232,17 @@ def core_local_record_storage(
     if type(storage) is not CoreLocalRecordStorage or storage.home != resolve_home(home):
         raise DomainRecordAuthorityUnavailable("Private record storage binding is unavailable.")
     return storage
+
+
+@contextmanager
+def core_local_record_storage_scope(home, storage=None, **options):
+    """Own a standalone authority for the operation; injected authorities remain borrowed."""
+    captured = core_local_record_storage(home, storage, **options)
+    if storage is not None:
+        yield captured
+    else:
+        with captured:
+            yield captured
 
 
 @dataclass(frozen=True, slots=True)

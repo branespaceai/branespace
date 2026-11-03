@@ -2,6 +2,7 @@
 
 import json
 
+from branespace.data_layer.agent_custody.turns.intake_candidates import read_current_intake
 from branespace.data_layer.sqlite.agents.pending_inputs.history import current_personal_inputs
 from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
     SQLiteManagedPendingInputStore,
@@ -16,7 +17,6 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.kernel.ports.agents.pending_inputs import PendingInputHead
 from branespace.kernel.services.runtime.direct_intake import (
-    INTAKE_EVENT_TYPES,
     require_direct_intake_available,
     require_pending_intake_available,
     require_routed_intake_available,
@@ -75,7 +75,13 @@ class SQLiteDirectIntakeGuard:
             != route
         ):
             raise PendingInputConflict("Scheduled routing claim changed.")
-        events, rows = self._facts(occurrence.session_id)
+        events, rows = self._facts(
+            occurrence.session_id,
+            claims={
+                "occurrence": occurrence.occurrence_id,
+                **({} if route is None else {"routing": route.attempt_id}),
+            },
+        )
         actors = self._actors(occurrence.session_id, events, scope)
         require_scheduled_intake_available(
             occurrence=occurrence,
@@ -94,7 +100,7 @@ class SQLiteDirectIntakeGuard:
         )
         if current != route:
             raise PendingInputConflict("Routing intake claim changed.")
-        events, rows = self._facts(route.session_id)
+        events, rows = self._facts(route.session_id, claims={"routing": route.attempt_id})
         actors = self._actors(route.session_id, events, scope)
         require_routed_intake_available(
             route=route,
@@ -120,7 +126,9 @@ class SQLiteDirectIntakeGuard:
         )
         if current != head:
             raise PendingInputConflict("Managed queue promotion facts changed.")
-        events, rows = self._facts(head.input.record.session_id)
+        events, rows = self._facts(
+            head.input.record.session_id, claims={"pending": head.input.record.input_id}
+        )
         require_pending_intake_available(
             head=head,
             events=events,
@@ -130,49 +138,16 @@ class SQLiteDirectIntakeGuard:
             pending_actor_ids=self._actors(head.input.record.session_id, events, scope),
         )
 
-    def _facts(self, conversation_id):
-        events, rows = [], []
-        for table, key, session_key, event_type in (
-            (
-                "conversation_routing_attempts",
-                "attempt_id",
-                "conversation_id",
-                INTAKE_EVENT_TYPES[0],
-            ),
-            ("conversation_pending_inputs", "input_id", "session_id", INTAKE_EVENT_TYPES[1]),
-            ("scheduled_occurrences", "occurrence_id", "session_id", INTAKE_EVENT_TYPES[2]),
-        ):
-            # Only adapter-owned identifiers are interpolated; bind count does
-            # not grow with history or the number of distinct intake owners.
-            latest = f"""WITH ranked AS (
-                SELECT *, ROW_NUMBER() OVER (
-                    PARTITION BY json_extract(payload_json, '$.{key}')
-                    ORDER BY sequence DESC) AS current_rank
-                FROM events WHERE event_type = ?
-                    AND json_extract(payload_json, '$.session_id') = ?
-            ), latest AS (SELECT * FROM ranked WHERE current_rank = 1) """
-            events.extend(
-                event_from_row(row)
-                for row in self._connection.execute(
-                    latest + "SELECT * FROM latest ORDER BY sequence",
-                    (event_type, conversation_id),
-                ).fetchall()
-            )
-            records = [
-                dict(row)
-                for row in self._connection.execute(
-                    latest
-                    + f"""SELECT projection.* FROM {table} projection
-                    WHERE projection.{session_key} = ? OR EXISTS (
-                        SELECT 1 FROM latest WHERE json_extract(latest.payload_json, '$.{key}')
-                            = projection.{key})""",
-                    (event_type, conversation_id, conversation_id),
-                ).fetchall()
-            ]
-            if key == "attempt_id":
-                for record in records:
-                    record["payload_json"] = json.loads(record["payload_json"])
-            rows.append(records)
+    def _facts(self, conversation_id, *, claims=None):
+        raw_events, rows = read_current_intake(
+            lambda sql, params: self._connection.execute(sql, params).fetchall(),
+            conversation_id,
+            dialect="sqlite",
+            claims=claims,
+        )
+        events = [event_from_row(row) for row in raw_events]
+        for row in rows[0]:
+            row["payload_json"] = json.loads(row["payload_json"])
         events, rows[0] = SQLiteRoutingAttemptStore(
             self._connection, self._transactions
         )._current_intake(events, rows[0])

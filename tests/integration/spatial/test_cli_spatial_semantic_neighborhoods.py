@@ -539,6 +539,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
         self.assertEqual(stderr, "")
         query_neighborhood.assert_called_once_with(
             home=app_home,
+            selected_storage=None,
             plugin_source_roots=(first_source, second_source),
             query=SpatialSemanticNeighborhoodQuery(
                 focus_session_id=FOCUS_SESSION_ID,

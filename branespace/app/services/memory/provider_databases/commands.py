@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
+from contextlib import contextmanager
 from threading import RLock
 from typing import Any, Self
 
@@ -9,6 +10,7 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeUnavailable,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .corpus_binding import MemoryCorpusOperationBinding
 from .corpus_controller import _SelectedMemoryTransactionController
@@ -26,6 +28,69 @@ from .queries import (
     _revalidate_prepared_memory_provider_database,
 )
 from .rebuild_binding import MemoryRebuildOperationBinding
+
+
+class _MemoryProviderSessionAuthority:
+    """Closed host check of the selected binding in its callback transaction."""
+
+    __slots__ = ("_prepared", "_scope", "_provider", "_runtime", "_publication")
+
+    def __init__(self, prepared, scope):
+        from branespace.app.services.agents.tools.preparation.storage import (
+            runtime_storage_provider,
+        )
+
+        if (
+            type(prepared) is not _PreparedMemoryProviderDatabase
+            or type(scope) is not PluginRuntimeOperationScope
+        ):
+            raise unavailable()
+        self._prepared, self._scope = prepared, scope
+        self._runtime = prepared._mounted_runtime.loading_result
+        self._publication = self._runtime._publication_metadata
+        self._provider = runtime_storage_provider(prepared._app_home, self._runtime)
+
+    def require_selected_provider(self, provider):
+        self._scope.ensure_active()
+        if (provider is not self._provider
+                or self._prepared._mounted_runtime.loading_result is not self._runtime
+                or self._runtime._publication_metadata is not self._publication):
+            raise unavailable()
+
+    @contextmanager
+    def read_session(self, provider, *, completion):
+        self.require_selected_provider(provider)
+        runtime, publication = self._runtime, self._publication
+        if publication is None or publication.storage_provider is not provider:
+            raise unavailable()
+        phase_completed = False
+        try:
+            with provider.phase_session(
+                readonly=True, expected_history=publication.history
+            ) as owner:
+                with owner.admitted_read() as (session, history):
+                    if history != publication.history:
+                        raise unavailable()
+                    yield session
+                phase_completed = True
+        except Exception as error:
+            if phase_completed:
+                raise TransactionOutcomeUnknownError(
+                    "Memory read transport release is unconfirmed."
+                ) from error
+            raise
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise TransactionOutcomeUnknownError("Memory read cleanup is unconfirmed.")
+        completion.owner_closed = True
+        if (self._prepared._mounted_runtime.loading_result is not runtime
+                or runtime._publication_metadata is not publication):
+            raise unavailable()
+        self.require_selected_provider(provider)
+
+    def __call__(self, session):
+        self._scope.ensure_active()
+        _revalidate_prepared_memory_provider_database(self._prepared, storage_session=session)
 
 
 class MemoryProviderDatabaseContext:
@@ -153,13 +218,16 @@ class MemoryProviderDatabaseOperation:
                 raise ValueError
             scope = self._prepared._mounted_runtime.open_operation_scope()
             scope.ensure_active()
-            _revalidate_prepared_memory_provider_database(self._prepared)
 
             def revalidate() -> None:
                 scope.ensure_active()
                 _revalidate_prepared_memory_provider_database(self._prepared)
 
-            controller = self._open_controller(revalidate=revalidate)
+            revalidate_in_session = _MemoryProviderSessionAuthority(self._prepared, scope)
+
+            controller = self._open_controller(
+                revalidate=revalidate, revalidate_in_session=revalidate_in_session
+            )
 
             def invoke(work: Callable[[Any], Any]) -> Any:
                 if context is None:
@@ -199,10 +267,14 @@ class MemoryProviderDatabaseOperation:
             ) from None
         return self
 
-    def _open_controller(self, *, revalidate):
+    def _open_controller(self, *, revalidate, revalidate_in_session=None):
         # Every Memory operation binds a typed selected-store view. Missing
         # coordinates cannot open a private database or invent a new corpus.
-        return self._corpus_binding.open(self._prepared, require_authority=revalidate)
+        return self._corpus_binding.open(
+            self._prepared,
+            require_authority=revalidate,
+            require_session_authority=revalidate_in_session,
+        )
 
     def freeze_and_revoke(self) -> MemoryProviderDatabaseOperationSnapshot | None:
         return self._close(interrupt=False)

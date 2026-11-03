@@ -2,12 +2,13 @@
 
 from functools import partial
 
-from branespace.data_layer.postgresql.agents.composition.session import (
+from branespace.data_layer.postgresql.agents.composition.provider import (
     PostgreSQLConversationProofProvider,
 )
 from branespace.data_layer.postgresql.agents.memory.native_provisioning import (
     PostgreSQLMemoryNativeVectorLayoutProvisioner,
 )
+from branespace.data_layer.postgresql.database.connection import PostgreSQLConnectionOwner
 from branespace.data_layer.postgresql.database.destination import PostgreSQLCoreDestination
 from branespace.data_layer.postgresql.database.migrations import manifest_digest
 from branespace.data_layer.postgresql.database.probe import probe_initialization_credentials
@@ -53,6 +54,9 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
     target = PostgreSQLCoreDestination.from_bytes(context.destination)
     vault, revision = context.credentials, context.revision
     runtime, operator = target.runtime(vault), target.operator(vault)
+    connections = PostgreSQLConnectionOwner(
+        runtime, expected_revision=revision, expected_history=context.history
+    )
     bootstrap = PostgreSQLPersonalCoreStorageBootstrap(
         operator, runtime, expected_history=context.history
     )
@@ -61,6 +65,7 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         revision.identity.store_id,
         expected_revision=revision,
         expected_history=context.history,
+        connection_owner=connections,
     )
     return CoreStorageServices(
         bootstrap=bootstrap,
@@ -70,18 +75,21 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            connection_owner=connections,
         ),
         statistics=PostgreSQLNativeStatsRepository(
             runtime,
             expected_identity=revision.identity,
             expected_revision=revision,
             expected_history=context.history,
+            connection_owner=connections,
         ),
         browser_bindings=PostgreSQLLocalShellBrowserBindingStore(
             runtime,
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            connection_owner=connections,
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         require_revision=partial(bootstrap.require_revision, revision),
@@ -104,6 +112,7 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
             operator, runtime, revision, expected_history=context.history
         ),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
+        close=connections.close,
     )
 
 
@@ -115,6 +124,9 @@ def compose_managed_core_storage(context: ManagedCoreStorageContext) -> ManagedC
         raise CoreStorageUnavailable("Managed database connections require verified TLS.")
     revision, history = context.revision, context.history
     runtime, operator = target.runtime(context.credentials), target.operator(context.credentials)
+    connections = PostgreSQLConnectionOwner(
+        runtime, expected_revision=revision, expected_history=history
+    )
     return ManagedCoreStorageServices(
         bootstrap=PostgreSQLCoreStorageBootstrap(operator),
         runtime=PostgreSQLConversationProofProvider(
@@ -122,6 +134,7 @@ def compose_managed_core_storage(context: ManagedCoreStorageContext) -> ManagedC
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=history,
+            connection_owner=connections,
         ),
         operator=PostgreSQLConversationProofProvider(
             operator,
@@ -145,4 +158,5 @@ def compose_managed_core_storage(context: ManagedCoreStorageContext) -> ManagedC
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
+        close=connections.close,
     )

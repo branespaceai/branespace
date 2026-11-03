@@ -14,10 +14,15 @@ from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.services.agents.tools.preparation import options as tool_options
 from branespace.app.services.agents.tools.preparation.options import (
     FunctionToolOptionsCatalog,
     FunctionToolOptionsConflict,
     FunctionToolOptionsUnavailable,
+)
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    disable_plugin,
+    enable_plugin,
 )
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
@@ -31,10 +36,12 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.extensions.plugins import PluginLifecycleState, PluginManifest
+from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+)
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT_DIGEST
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
@@ -103,6 +110,9 @@ class FunctionToolOptionsTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name).resolve()
         self.home = ensure_home(self.directory / "home")
+        from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
+
+        self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
         initialize_selected_core(self.home)
         self.root = self.directory / "plugins"
         shutil.copytree(REPOSITORY_ROOT / "plugins" / "core.models", self.root / "core.models")
@@ -240,6 +250,54 @@ def register(context):
             monotonic=lambda: self.now,
         )
         self.addCleanup(self.catalog.close)
+
+    def test_missing_connection_contents_fail_before_runtime_loading(self):
+        from threading import RLock
+        from unittest.mock import Mock
+
+        from branespace.app.services.agents.tools.preparation.options import (
+            FunctionToolConnectionOptionsUnavailable,
+        )
+        from branespace.app.services.governance.connections.catalog.discovery import (
+            RemoteCatalogDiscovery,
+        )
+
+        remote = object.__new__(RemoteCatalogDiscovery)
+        remote._lock, remote._observations = RLock(), {}
+        remote._expire = Mock()
+        self.catalog._remote_catalog = remote
+        with (
+            patch(
+                "branespace.app.services.agents.tools.preparation.options.load_plugin_runtime_providers",
+                side_effect=AssertionError("expired contents must fail first"),
+            ) as load,
+            self.assertRaises(FunctionToolConnectionOptionsUnavailable),
+        ):
+            self.catalog.issue(
+                **QUERY, remote_catalog_operation_ids=("11111111-1111-4111-8111-111111111111",)
+            )
+        load.assert_not_called()
+        remote._expire.assert_called_once()
+
+        # Presence is not approval: a surviving transient entry must still pass
+        # the ordinary binding/currentness check after runtime preparation.
+        identity = "11111111-1111-4111-8111-111111111111"
+        remote._observations[identity] = object()
+        from branespace.app.services.governance.connections.catalog.discovery import (
+            RemoteCatalogDiscoveryUnavailable,
+        )
+
+        with (
+            patch(
+                "branespace.app.services.agents.tools.preparation.options.remote_catalog_binding_choices",
+                side_effect=RemoteCatalogDiscoveryUnavailable(
+                    "remote_catalog_observation_unavailable"
+                ),
+            ) as current,
+            self.assertRaises(FunctionToolConnectionOptionsUnavailable),
+        ):
+            self.catalog.issue(**QUERY, remote_catalog_operation_ids=(identity,))
+        current.assert_called_once()
 
     def resolve(self, snapshot, ids, **values):
         return self.catalog.resolve(
@@ -381,29 +439,92 @@ def register(context):
 
     def test_disabled_provider_invalidates_the_whole_snapshot_including_empty_selection(self):
         snapshot = self.catalog.issue(**QUERY)
-        with closing(connect_database(database_path(self.home))) as connection:
-            SQLitePluginLifecycleStore(connection).update_state(
-                plugin_id=PROVIDER_PLUGIN, state=PluginLifecycleState.DISABLED
-            )
+        disable_plugin(
+            home=self.home, plugin_source_roots=(self.root,), plugin_id=PROVIDER_PLUGIN, **ORIGIN
+        )
         with self.assertRaises(FunctionToolOptionsUnavailable):
             self.resolve(snapshot, [])
         with self.assertRaises(FunctionToolOptionsConflict):
             self.resolve(snapshot, [])
 
-    def test_source_manifest_drift_and_stopped_runtime_block_selection(self):
+    def test_source_edits_retain_the_loaded_release_but_stopped_runtime_blocks_selection(self):
         snapshot = self.catalog.issue(**QUERY)
         path = self.root / PROVIDER_PLUGIN / "plugin.json"
         original = path.read_text()
         raw = json.loads(original)
         raw["name"] = "Changed source"
         path.write_text(json.dumps(raw))
-        with self.assertRaises(FunctionToolOptionsUnavailable):
-            self.resolve(snapshot, [snapshot.options[0].binding_id])
+        selected = self.resolve(snapshot, [snapshot.options[0].binding_id])
+        self.assertEqual(
+            selected.bindings[0].payload["public_name"], snapshot.options[0].public_name
+        )
         path.write_text(original)
         replacement = self.catalog.issue(**QUERY)
         asyncio.run(self.mounted.stop())
         with self.assertRaises(FunctionToolOptionsUnavailable):
             self.resolve(replacement, [])
+
+    def test_options_and_save_use_the_published_release_without_registration_or_source_scan(self):
+        with (
+            patch.object(
+                tool_options,
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError(
+                    "A profile metadata check must not execute plugin registration."
+                ),
+            ),
+            patch.object(
+                tool_options,
+                "discover_source_plugins",
+                side_effect=AssertionError(
+                    "A published release must not be reconstructed from mutable sources."
+                ),
+            ),
+            patch.object(
+                tool_options, "_typed_bindings", wraps=tool_options._typed_bindings
+            ) as typed,
+        ):
+            snapshot = self.catalog.issue(**QUERY)
+            selected = self.resolve(snapshot, [item.binding_id for item in snapshot.options])
+        self.assertEqual(len(selected.bindings), 2)
+        # Each observation still validates current bindings, exactly once.
+        self.assertEqual(typed.call_count, 2)
+
+    def test_lifecycle_change_during_options_read_and_change_back_do_not_publish_a_snapshot(self):
+        resolve = tool_options.resolve_model_provider_option
+
+        def change_after_model_read(**query):
+            result = resolve(**query)
+            for command in (disable_plugin, enable_plugin):
+                command(
+                    home=self.home,
+                    plugin_source_roots=(self.root,),
+                    plugin_id=PROVIDER_PLUGIN,
+                    **ORIGIN,
+                )
+            return result
+
+        with (
+            patch.object(tool_options, "resolve_model_provider_option", change_after_model_read),
+            self.assertRaises(FunctionToolOptionsUnavailable),
+        ):
+            self.catalog.issue(**QUERY)
+        self.assertEqual(self.catalog._snapshots, {})
+        with self.assertRaises(FunctionToolOptionsUnavailable):
+            self.catalog.issue(**QUERY)
+
+    def test_unreadable_publication_changes_cannot_reuse_or_reload_positive_choices(self):
+        snapshot = self.catalog.issue(**QUERY)
+        reader = self.mounted._published_currentness.reader
+        with (
+            patch.object(type(reader), "read", side_effect=ProfilePreparationChangesUnavailable),
+            patch.object(tool_options, "load_plugin_runtime_providers") as reload,
+            self.assertRaises(FunctionToolOptionsUnavailable),
+        ):
+            self.resolve(snapshot, [snapshot.options[0].binding_id])
+        reload.assert_not_called()
+        with self.assertRaises(FunctionToolOptionsConflict):
+            self.resolve(snapshot, [snapshot.options[0].binding_id])
 
     def test_unknown_binding_rejection_does_not_invoke_an_options_resolver(self):
         snapshot = self.catalog.issue(**QUERY)

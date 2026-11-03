@@ -124,6 +124,28 @@ interface RemoteRequest {
 
 export interface RemoteTargetRequest extends RemoteTarget, RemoteRequest {}
 
+export type RemoteCatalogLoadState = "permission_required" | "client_selection_required" |
+  "oauth_reauthorization_required" | "oauth_recovery_required" | "catalog_caller_unavailable" |
+  "outcome_unknown" | "unavailable" | "conflict" | "busy";
+
+/** Presentation of existing Core command outcomes; never an approval or retry grant. */
+export class RemoteCatalogLoadError extends Error {
+  constructor(readonly state: RemoteCatalogLoadState) {
+    super({
+      permission_required: "Allow this connection to share its tool list before loading tools.",
+      client_selection_required: "Confirm this connection’s connection method before loading tools.",
+      oauth_reauthorization_required: "Sign in to this connection again before loading tools.",
+      oauth_recovery_required: "Sign-in renewal could not be confirmed. Check this connection’s sign-in status.",
+      catalog_caller_unavailable: "Tool discovery is unavailable. Review the Remote Tool Catalog Caller plugin in Settings → Plugins.",
+      outcome_unknown: "The tool refresh result is unknown. Open connection setup to inspect the saved result.",
+      unavailable: "Tools could not be loaded. Check this connection or try loading its tools again.",
+      conflict: "This connection changed while loading tools. Open connection setup to review its current settings.",
+      busy: "This connection’s tools are already being loaded. Wait for that check to finish.",
+    }[state]);
+    this.name = "RemoteCatalogLoadError";
+  }
+}
+
 export interface RemoteSourceCreate extends RemoteRequest {
   readonly connectionId: string;
   readonly publicName: string;
@@ -177,10 +199,12 @@ export class RemoteCatalogAccessReviewError extends Error {
 export class RemoteToolMutationError extends Error {
   constructor(
     readonly outcome: "refused" | "conflict" | "outcome_unknown",
-    readonly reason?: "oauth_runtime_unavailable" | "review_expired_after_refresh",
+    readonly reason?: "oauth_runtime_unavailable" | "review_expired_after_refresh" | "oauth_recovery_required",
   ) {
     super(outcome === "refused" && reason === "oauth_runtime_unavailable"
-      ? "OAuth sign-in support is not loaded or current in this Core process. Review its plugin in Settings → Plugins. If a development-server restart is pending, restart Core before retrying MCP setup. Your saved connection will be reused."
+      ? "OAuth sign-in support is unavailable. In System → Settings → Plugins, make sure an OAuth sign-in plugin is installed, enabled and activated. Complete any requested restart, then retry MCP setup. Your saved connection will be reused."
+      : outcome === "outcome_unknown" && reason === "oauth_recovery_required"
+        ? "Tool discovery did not start because sign-in renewal could not be confirmed. Check the sign-in result before continuing."
       : outcome === "outcome_unknown"
       ? "The request result is unknown. Inspect the saved state before continuing."
       : outcome === "conflict"
@@ -211,6 +235,8 @@ export interface RemoteToolOperations {
   authorizeRemoteCatalog(options: RemoteCatalogAuthorization): Promise<RemoteCatalogAccessMutation>;
   revokeRemoteCatalog(options: RemoteCatalogCommand): Promise<RemoteCatalogAccessMutation>;
   discoverRemoteCatalog(options: RemoteCatalogDiscover): Promise<RemoteCatalogOperation>;
+  /** Explicit Load/Refresh action. Reuses current contents and existing exact grants. */
+  loadRemoteCatalog(options: RemoteTargetRequest & { readonly refresh?: boolean }): Promise<RemoteCatalogOperation>;
   inspectLatestRemoteCatalog(options: RemoteTargetRequest): Promise<RemoteCatalogLatest>;
   inspectRemoteCatalogOperation(options: RemoteTargetRequest & {
     readonly operationId: string;

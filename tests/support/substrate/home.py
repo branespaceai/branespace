@@ -38,13 +38,17 @@ def durable_snapshot(app_home: Path):
     )
 
 
-def sqlite_storage_provider(app_home: Path):
+def sqlite_storage_provider(app_home: Path, *, expected_history=None):
     """Compose the explicitly SQLite test profile without opening or initializing it."""
-    from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
         SQLiteConversationStorageProvider,
     )
 
-    return SQLiteConversationStorageProvider(database_path(app_home))
+    return SQLiteConversationStorageProvider(
+        database_path(app_home),
+        expected_identity=None if expected_history is None else expected_history.identity,
+        expected_history=expected_history,
+    )
 
 
 def sqlite_session(connection, transactions=None):

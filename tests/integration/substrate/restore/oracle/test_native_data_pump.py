@@ -117,6 +117,205 @@ class OracleNativeDataPumpTests(OracleRestoreFixture):
             self
         )
 
+    def test_message_cardinality_and_maintenance_triggers_survive_native_replacement(self):
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import execute, row
+        from branespace.data_layer.oracle.runtime.archive import prepare_replacement
+        from tests.integration.relevance.performance.message_cardinality import (
+            verify_native_projection,
+        )
+
+        verify_native_projection(
+            self,
+            dialect="oracle",
+            runtime=lambda: open_connection(self.runtime),
+            operator=lambda: open_connection(self.operator),
+        )
+        statement = "SELECT eligible_count,projection_revision FROM conversation_relevance_state"
+        with open_connection(self.operator) as connection:
+            before = row(connection, statement)
+        history, namespace, departed = self.prepare()
+        path, backup = self.capture(history, namespace, departed)
+        with open_connection(self.operator) as connection:
+            execute(connection, "UPDATE conversation_relevance_messages SET eligible=0")
+            connection.commit()
+            self.assertEqual(row(connection, statement)["eligible_count"], 0)
+        with (
+            namespace.restoration(expected_history=history, departed=departed) as lease,
+            prepare_replacement(
+                lease,
+                archive_path=path,
+                expected_archive_digest=backup.archive_digest,
+                expected_fingerprint=backup.fingerprint,
+            ) as prepared,
+        ):
+            self.assertEqual(prepared.replace(), backup.fingerprint)
+        with open_connection(self.runtime) as connection:
+            self.assertEqual(row(connection, statement), before)
+            execute(connection, "UPDATE conversation_relevance_messages SET eligible=0")
+            changed = row(connection, statement)
+            self.assertEqual(changed["eligible_count"], 0)
+            self.assertEqual(changed["projection_revision"], before["projection_revision"] + 3)
+            connection.rollback()
+            self.assertEqual(row(connection, statement), before)
+
+    def test_fact_heads_and_routines_survive_native_replacement(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import execute, rows
+        from branespace.data_layer.oracle.runtime.archive import prepare_replacement
+        from branespace.kernel.domain.governance.scoped_permissions import (
+            scoped_authority_scope_digest,
+        )
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        provider = self.provider()
+        payload = {"schema_version": 1, "synthetic": "retained-head-restore"}
+        with provider.session() as session, session.transaction() as scope:
+            identity = initialize_local_identity_in_session(session, scope=scope)
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).grant_in_current_transaction(
+                caller_plugin_id="test.heads.restore",
+                capability_name="test.heads.read",
+                risk_class="low",
+                authority_scope_schema_id="test.heads.scope.v1",
+                authority_scope=payload,
+                authority_scope_digest=scoped_authority_scope_digest(payload),
+                scope=scope,
+                actor_id="fixture",
+            )
+
+        from types import SimpleNamespace
+
+        from tests.integration.relevance.performance.test_native_operation_current import (
+            NativeCurrentContract,
+        )
+
+        projection = SimpleNamespace(provider=provider)
+        projection.permission = lambda session: NativeCurrentContract.permission(
+            projection, session
+        )
+        NativeCurrentContract.arrange_current(projection)
+
+        def heads(connection):
+            return tuple(
+                rows(connection, "SELECT * FROM " + table + order)
+                for table, order in (
+                    ("local_identity_fact_state", ""),
+                    ("scoped_grant_invalid_state", ""),
+                    ("scoped_grant_fact_state", " ORDER BY coordinate_key"),
+                )
+            ) + (
+                rows(
+                    connection,
+                    "SELECT job_id,source_coordinate_key FROM "
+                    "relevance_host_projection_coordination ORDER BY job_id",
+                ),
+            )
+
+        with open_connection(self.operator) as connection:
+            before = heads(connection)
+        history, namespace, departed = self.prepare()
+        path, backup = self.capture(history, namespace, departed)
+        with open_connection(self.operator) as connection:
+            execute(connection, "UPDATE scoped_permission_grants SET granted_at=granted_at")
+            execute(
+                connection,
+                "UPDATE branes SET created_at=created_at WHERE id=:1",
+                (identity.principal_id,),
+            )
+            connection.commit()
+            self.assertNotEqual(heads(connection), before)
+        with (
+            namespace.restoration(expected_history=history, departed=departed) as lease,
+            prepare_replacement(
+                lease,
+                archive_path=path,
+                expected_archive_digest=backup.archive_digest,
+                expected_fingerprint=backup.fingerprint,
+            ) as prepared,
+        ):
+            self.assertEqual(prepared.replace(), backup.fingerprint)
+        with open_connection(self.runtime) as connection:
+            self.assertEqual(heads(connection), before)
+            self.assertIsNotNone(
+                rows(
+                    connection,
+                    "SELECT scoped_fact_coordinate(caller_plugin_id,capability_name,risk_class,"
+                    "authority_scope_schema_id,authority_scope_digest) AS k FROM scoped_grant_fact_state",
+                )[0]["k"]
+            )
+            self.assertEqual(
+                rows(
+                    connection,
+                    "SELECT projection_source_coordinate(source_authority_id,source_corpus_id,"
+                    "JSON_VALUE(authorization_json,'$.source_plugin_id.stringOnly()' RETURNING CLOB)) AS k "
+                    "FROM relevance_host_projection_coordination",
+                )[0]["k"],
+                before[3][0]["source_coordinate_key"],
+            )
+            execute(
+                connection,
+                "UPDATE relevance_host_projection_coordination SET updated_at=updated_at",
+            )
+            self.assertEqual(heads(connection)[3], before[3])
+            execute(connection, "UPDATE scoped_permission_grants SET granted_at=granted_at")
+            self.assertGreater(heads(connection)[2][0]["revision"], before[2][0]["revision"])
+            execute(
+                connection,
+                "UPDATE branes SET created_at=created_at WHERE id=:1",
+                (identity.principal_id,),
+            )
+            self.assertGreater(heads(connection)[0][0]["revision"], before[0][0]["revision"])
+            connection.rollback()
+            self.assertEqual(heads(connection), before)
+
+    def test_settings_heads_survive_native_replacement(self):
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import execute, row
+        from branespace.data_layer.oracle.runtime.archive import prepare_replacement
+
+        with self.provider().session() as session, session.transaction():
+            session.settings.upsert(
+                plugin_id="test.settings.restore",
+                plugin_version="1.0.0",
+                manifest_digest="sha256:" + "a" * 64,
+                revision="restore-r1",
+                settings={"value": 1},
+            )
+        statement = "SELECT coordinate_key,revision FROM settings_fact_state"
+        with open_connection(self.operator) as connection:
+            before = row(connection, statement)
+        history, namespace, departed = self.prepare()
+        path, backup = self.capture(history, namespace, departed)
+        with open_connection(self.operator) as connection:
+            execute(connection, "UPDATE settings SET updated_at=updated_at")
+            connection.commit()
+            self.assertGreater(row(connection, statement)["revision"], before["revision"])
+        with (
+            namespace.restoration(expected_history=history, departed=departed) as lease,
+            prepare_replacement(
+                lease,
+                archive_path=path,
+                expected_archive_digest=backup.archive_digest,
+                expected_fingerprint=backup.fingerprint,
+            ) as prepared,
+        ):
+            self.assertEqual(prepared.replace(), backup.fingerprint)
+        with open_connection(self.runtime) as connection:
+            self.assertEqual(row(connection, statement), before)
+            execute(connection, "UPDATE settings SET updated_at=updated_at")
+            self.assertGreater(row(connection, statement)["revision"], before["revision"])
+            connection.rollback()
+            self.assertEqual(row(connection, statement), before)
+
     def test_entered_unknown_replacement_stays_closed(self):
         existing.OracleNativeRecoveryTests.test_unknown_native_replacement_cannot_retry_or_reopen(
             self
@@ -288,8 +487,10 @@ class OracleSchemaRecoveryTests(unittest.TestCase):
             )
             self.native.created_users.append(name)
             cursor.execute(
-                f"GRANT CREATE SESSION,CREATE TABLE,CREATE VIEW,CREATE TRIGGER,CREATE SEQUENCE TO {name}"
+                "GRANT CREATE SESSION,CREATE TABLE,CREATE VIEW,CREATE TRIGGER,"
+                f"CREATE SEQUENCE,CREATE PROCEDURE TO {name}"
             )
+            cursor.execute(f"GRANT EXECUTE ON SYS.DBMS_CRYPTO TO {name}")
             cursor.execute(f"GRANT EXECUTE ON SYS.DBMS_LOCK TO {name}")
             cursor.execute(f"GRANT EXECUTE ON SYS.DBMS_FLASHBACK TO {name}")
             cursor.execute(

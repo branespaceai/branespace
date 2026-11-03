@@ -9,7 +9,7 @@ import json
 import shutil
 import time
 import unittest
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -33,12 +33,13 @@ from branespace.app.services.governance.connections.catalog.bindings import (
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
 )
-from branespace.data_layer.authorization_journal.resource_custody import (
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     TOOL_CUSTODY_CLOSURE_SCHEMA_ID,
     OAuthResourceUseUnavailable,
     tool_custody_closure_receipt,
 )
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     close_tool_credential_custody,
     inspect_tool_custody_closure,
@@ -46,6 +47,7 @@ from branespace.data_layer.sqlite.governance.authorizations.resource_use import 
     require_no_active_resource_uses,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.agent_run_policy import (
@@ -64,7 +66,6 @@ from tests.support.connections.sqlite_contention import pending_commit
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
 from tests.support.plugins.catalog import conformance_plugin_directory
-from tests.support.substrate.home import sqlite_storage_provider
 
 TOKEN = "oauth.mcp.private.fixture"
 
@@ -107,9 +108,10 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         base = self.base = oauth.OAuthMcpCatalogTests()
         self.addCleanup(base.doCleanups)
         base.home, base.roots, base.runtime, base.harness = h.home, (h.root,), runtime, h
+        base.storage_provider = runtime._publication_metadata.storage_provider
         base.connection = base.new_connection()
         base.commands = CustomRemoteSourceCommands(
-            storage_provider=sqlite_storage_provider(h.home),
+            storage_provider=runtime._publication_metadata.storage_provider,
             home=h.home,
             plugin_source_roots=(h.root,),
             mounted_runtime=h.mounted,
@@ -202,7 +204,8 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         self.assertEqual(failure.exception.diagnostic_code, "authorization_required")
         read_secret.assert_not_called()
         reserve.assert_not_called()
-        self.assertEqual(self.f.journal._store.list_for_run(self.h.run.id), ())
+        with self.h.run_storage.read("test_oauth_unreserved") as phase:
+            self.assertEqual(phase.session.tool_invocations.list_for_run(self.h.run.id), ())
         self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 1)
         message = " ".join(captured.output)
         self.assertIn("stage=credential_preparation", message)
@@ -313,13 +316,21 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         command = self.f.proposal(index=0)
         # Only the competing frontier read has a shortened timeout. The writer
         # keeps its normal bound, so the old second-reader cycle fails first.
-        reader = self.h.mounted._published_currentness.reader._connection
-        reader.execute("PRAGMA busy_timeout = 250")
+        reader = self.h.mounted._published_currentness.reader
+        borrow = reader._borrow
+
+        @contextmanager
+        def bounded_frontier(path, *, confirmation=True):
+            with borrow(path, confirmation=confirmation) as connection:
+                connection.execute("PRAGMA busy_timeout = 250")
+                yield connection
+
         source_join = readiness.inspect_oauth_discovery_source
         resolve = self.base.catalog._authority._oauth
         contended = []
 
         with ExitStack() as writers:
+            writers.enter_context(patch.object(reader, "_borrow", bounded_frontier))
 
             def join(**fields):
                 if not contended:
@@ -429,7 +440,8 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         moves = worker.h.store.list_moves_for_run(worker.h.run.id)
         self.assertEqual(len(moves), 3)
         self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
-        invocations = worker.journal._store.list_for_run(worker.h.run.id)
+        with worker.h.run_storage.read("test_oauth_settled") as phase:
+            invocations = phase.session.tool_invocations.list_for_run(worker.h.run.id)
         self.assertEqual(len(invocations), 1)
         invocation = invocations[0]
         self.assertIsNotNone(invocation.dispatch)
@@ -468,6 +480,8 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         releases = []
 
         def checked_read(reference):
+            self.assertIsNone(self.h.run_storage._phase)
+            self.assertEqual(self.h.run_storage.provider.connection_owner.state().active, 0)
             current = self.f.invocation()
             self.assertIsNotNone(current.dispatch)
             self.assertIsNone(current.settlement)
@@ -615,10 +629,10 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             self.assertEqual(current, self.f.invocation())
             proofs.append(current.dispatch_event_id)
 
-        def close(scope, current, **overrides):
+        def close(scope, current, *, connection=None, transactions=None, **overrides):
             return close_tool_credential_custody(
-                self.h.connection,
-                self.h.transactions,
+                self.h.connection if connection is None else connection,
+                self.h.transactions if transactions is None else transactions,
                 **(
                     {
                         "scope": scope,
@@ -671,8 +685,16 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
                 self.h.transactions.transaction() as scope,
             ):
                 close(scope, current, require_evidence=evidence)
-        with self.assertRaises(TransactionError), self.h.transactions.transaction() as scope:
-            close(scope, current, require_evidence=lambda _: self.h.connection.rollback())
+        with closing(connect_existing_database(database_path(self.h.home))) as isolated:
+            transactions = SQLiteUnitOfWork(isolated)
+            with self.assertRaises(TransactionError), transactions.transaction() as scope:
+                close(
+                    scope,
+                    current,
+                    connection=isolated,
+                    transactions=transactions,
+                    require_evidence=lambda _: isolated.rollback(),
+                )
         self.assertEqual(
             self.h.events.list_events_by_type(event_types=(TOOL_CUSTODY_CLOSED_EVENT,)), ()
         )
@@ -724,12 +746,17 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "rollback fixture"),
                 self.h.transactions.transaction(),
             ):
-                SQLiteEventStore(self.h.connection).append(
-                    event_type=TOOL_CUSTODY_CLOSED_EVENT,
-                    source=source,
-                    actor_id=actor,
-                    payload=forged,
-                )
+                # Inject historical corruption past the current append guard,
+                # then restore it before exercising actual canonical readers.
+                with patch(
+                    "branespace.data_layer.sqlite.substrate.events.store.project_resource_event"
+                ):
+                    SQLiteEventStore(self.h.connection).append(
+                        event_type=TOOL_CUSTODY_CLOSED_EVENT,
+                        source=source,
+                        actor_id=actor,
+                        payload=forged,
+                    )
                 with self.assertRaises(OAuthResourceUseUnavailable):
                     inspect_tool_custody_closure(
                         self.h.connection, self.h.transactions, invocation_id
@@ -758,12 +785,15 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "rollback fixture"),
             self.h.transactions.transaction(),
         ):
-            SQLiteEventStore(self.h.connection).append(
-                event_type=TOOL_CUSTODY_CLOSED_EVENT,
-                source="kernel.agent_tools",
-                actor_id="local.node.operator",
-                payload=payload,
-            )
+            with patch(
+                "branespace.data_layer.sqlite.substrate.events.store.project_resource_event"
+            ):
+                SQLiteEventStore(self.h.connection).append(
+                    event_type=TOOL_CUSTODY_CLOSED_EVENT,
+                    source="kernel.agent_tools",
+                    actor_id="local.node.operator",
+                    payload=payload,
+                )
             with self.assertRaises(OAuthResourceUseUnavailable):
                 require_no_active_resource_uses(
                     self.h.connection,

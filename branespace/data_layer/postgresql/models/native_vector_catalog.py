@@ -1,6 +1,7 @@
 """Exact PostgreSQL native definitions; no adoption by object name alone."""
 
 from branespace.data_layer.postgresql.models.native_vector_layout import layout_name
+from branespace.data_layer.postgresql.transactions.change_tracking import require_table_trigger
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 
 
@@ -56,18 +57,111 @@ def _relation(connection, name):
 
 def inspect_layout(connection, request, *, allow_index=False):
     table = layout_name(request.job_id)
-    return inspect_definition(
-        connection,
-        table=table,
-        columns=(
-            ("job_id", "text", -1, "C"),
-            ("message_id", "text", -1, "C"),
-            ("vector_data", "vector", request.vector_space.dimensions, None),
-        ),
-        check_definition=f"CHECK (job_id = '{request.job_id}'::text)",
-        referenced_table="relevance_message_vectors",
-        allow_index=allow_index,
+    relation = _relation(connection, table)
+    if relation is None:
+        return False
+    origin = connection.execute(
+        "SELECT scope_digest FROM relevance_native_vector_slots WHERE origin_job_id=%s",
+        (request.job_id,),
+    ).fetchone()
+    _require(origin is not None)
+    profile = extension_profile(connection)
+    _require(
+        relation["relkind"] == "r"
+        and relation["relpersistence"] == "p"
+        and relation["relowner"] == relation["nspowner"]
+        and not any(
+            relation[k]
+            for k in ("relrowsecurity", "relforcerowsecurity", "relispartition", "reloptions")
+        )
     )
+    columns = connection.execute(
+        "SELECT a.attname,a.atttypid,a.atttypmod,a.attnotnull,a.atthasdef,a.attidentity,"
+        "a.attgenerated,a.attisdropped,a.attacl,c.collname FROM pg_attribute a "
+        "LEFT JOIN pg_collation c ON c.oid=a.attcollation "
+        "WHERE a.attrelid=%s AND a.attnum>0 ORDER BY a.attnum",
+        (relation["oid"],),
+    ).fetchall()
+    text_type = connection.execute("SELECT 'text'::regtype::oid AS oid").fetchone()["oid"]
+    wanted = (
+        ("scope_digest", text_type, -1, "C"),
+        ("message_id", text_type, -1, "C"),
+        ("artifact_digest", text_type, -1, "C"),
+        ("vector_data", profile["vector_type"], request.vector_space.dimensions, None),
+    )
+    _require(len(columns) == len(wanted))
+    for column, expected in zip(columns, wanted, strict=True):
+        _require(
+            tuple(column[key] for key in ("attname", "atttypid", "atttypmod", "collname"))
+            == expected
+            and column["attnotnull"]
+            and not any(
+                column[key]
+                for key in ("atthasdef", "attidentity", "attgenerated", "attisdropped", "attacl")
+            )
+        )
+    constraints = connection.execute(
+        "SELECT conname,contype,convalidated,condeferrable,condeferred,conkey,confkey,confrelid,"
+        "confdeltype,confupdtype,confmatchtype,pg_get_constraintdef(oid,true) AS definition "
+        "FROM pg_constraint WHERE conrelid=%s",
+        (relation["oid"],),
+    ).fetchall()
+    by_name = {item["conname"]: item for item in constraints}
+    _require(set(by_name) == {table + suffix for suffix in ("_p", "_s", "_f", "_c")})
+    _require(
+        all(
+            c["convalidated"] and not c["condeferrable"] and not c["condeferred"]
+            for c in constraints
+        )
+    )
+    primary, check = (by_name[table + suffix] for suffix in ("_p", "_s"))
+    _require(primary["contype"] == "p" and primary["conkey"] == [1, 2])
+    _require(
+        check["contype"] == "c"
+        and check["definition"] == f"CHECK (scope_digest = '{origin['scope_digest']}'::text)"
+    )
+    for suffix, target, local, remote, deletion in (
+        ("_f", "relevance_vector_payloads", [3, 2], [1, 2], "c"),
+        ("_c", "relevance_vector_artifacts", [3, 1], [1, 2], "a"),
+    ):
+        foreign = by_name[table + suffix]
+        oid = connection.execute("SELECT %s::regclass::oid AS oid", (target,)).fetchone()["oid"]
+        _require(
+            foreign["contype"] == "f"
+            and foreign["conkey"] == local
+            and foreign["confkey"] == remote
+            and foreign["confrelid"] == oid
+            and foreign["confdeltype"] == deletion
+            and foreign["confupdtype"] == "a"
+            and foreign["confmatchtype"] == "s"
+        )
+    indexes = connection.execute(
+        "SELECT c.relname,i.indisvalid,i.indisready,i.indislive,i.indisprimary,i.indisunique,"
+        "i.indkey::smallint[] AS keys,i.indexprs,i.indpred FROM pg_index i "
+        "JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid=%s",
+        (relation["oid"],),
+    ).fetchall()
+    native = [item for item in indexes if item["relname"] == table + "_a"]
+    if native:
+        _require(allow_index and inspect_native_index(connection, table, vector_column=4))
+        indexes = [item for item in indexes if item not in native]
+    _require(len(indexes) == 1)
+    index = indexes[0]
+    _require(
+        index["relname"] == table + "_p"
+        and index["keys"] == [1, 2]
+        and all(
+            index[k]
+            for k in ("indisvalid", "indisready", "indislive", "indisprimary", "indisunique")
+        )
+        and index["indexprs"] is None
+        and index["indpred"] is None
+    )
+    require_table_trigger(connection, relation_oid=relation["oid"])
+    _require(not connection.execute(
+        "SELECT 1 FROM pg_rewrite WHERE ev_class=%s", (relation["oid"],)
+    ).fetchall())
+    return True
 
 
 def inspect_definition(
@@ -163,18 +257,15 @@ def inspect_definition(
         and index["indexprs"] is None
         and index["indpred"] is None
     )
-    _require(
-        not connection.execute(
-            "SELECT 1 FROM pg_trigger WHERE tgrelid=%s AND NOT tgisinternal UNION ALL "
-            "SELECT 1 FROM pg_rewrite WHERE ev_class=%s",
-            (relation["oid"], relation["oid"]),
-        ).fetchall()
-    )
+    require_table_trigger(connection, relation_oid=relation["oid"])
+    _require(not connection.execute(
+        "SELECT 1 FROM pg_rewrite WHERE ev_class=%s", (relation["oid"],)
+    ).fetchall())
     return True
 
 
 def inspect_index(connection, request):
-    return inspect_native_index(connection, layout_name(request.job_id), vector_column=3)
+    return inspect_native_index(connection, layout_name(request.job_id), vector_column=4)
 
 
 def inspect_native_index(connection, table_name, *, vector_column):

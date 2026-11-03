@@ -563,39 +563,56 @@ class PersonalPendingContract:
         record = self.record()
         with self.transaction() as (_, writer, __):
             writer.put(record, content=self.input_content)
-        with self.storage.session() as session:
-            with (
-                self.assertRaises(TransactionScopeError),
-                session.personal_inputs.reader(self.principal),
+        with (
+            self.storage.session() as session,
+            self.assertRaises(TransactionScopeError),
+            session.personal_inputs.reader(self.principal),
+        ):
+            self.fail("A reader without a caller snapshot was admitted.")
+        # A refused native observation may retire its participant irreversibly.
+        with self.storage.session() as session, session.read_snapshot():
+            before = session.events.list_events()
+            with session.personal_inputs.reader(self.principal) as reader:
+                self.assertEqual(reader.get(record.input_id), record)
+                self.assertEqual(reader.list(record.session_id), (record,))
+                facts = reader.snapshot_facts(record.session_id)
+                self.assertEqual(facts.inputs, (record,))
+                self.assertEqual(facts.control.payload(), reader.control(record.session_id))
+                self.assertFalse(reader.ledger_is_empty())
+                self.assertIsNone(reader._operation_admission)
+                with patch.object(
+                    reader._history, "require_current", wraps=reader._history.require_current
+                ) as current:
+                    reader.control(record.session_id)
+                    current.assert_called()
+                with self.assertRaises(AttributeError):
+                    facts.control.paused = True
+                mutations = (
+                    lambda: reader.put(
+                        replace(record, input_id=str(uuid4())), content=self.input_content
+                    ),
+                    lambda: reader.advance(record, position=2),
+                    lambda: reader.set_control(record.session_id, expected_revision=0, paused=True),
+                    lambda: reader.record_model_context(
+                        turn_id=str(uuid4()),
+                        run_id=str(uuid4()),
+                        invocation_id=str(uuid4()),
+                        input_ids=(record.input_id,),
+                    ),
+                )
+                for mutation in mutations:
+                    with self.assertRaises(TransactionScopeError):
+                        mutation()
+                self.assertFalse(reader.control(record.session_id)["paused"])
+            with self.assertRaises(TransactionScopeError):
+                reader.get(record.input_id)
+            for read in (
+                reader.ledger_is_empty,
+                lambda: reader.snapshot_facts(record.session_id),
             ):
-                self.fail("A reader without a caller snapshot was admitted.")
-            with session.read_snapshot():
-                before = session.events.list_events()
-                with session.personal_inputs.reader(self.principal) as reader:
-                    self.assertEqual(reader.get(record.input_id), record)
-                    self.assertEqual(reader.list(record.session_id), (record,))
-                    mutations = (
-                        lambda: reader.put(
-                            replace(record, input_id=str(uuid4())), content=self.input_content
-                        ),
-                        lambda: reader.advance(record, position=2),
-                        lambda: reader.set_control(
-                            record.session_id, expected_revision=0, paused=True
-                        ),
-                        lambda: reader.record_model_context(
-                            turn_id=str(uuid4()),
-                            run_id=str(uuid4()),
-                            invocation_id=str(uuid4()),
-                            input_ids=(record.input_id,),
-                        ),
-                    )
-                    for mutation in mutations:
-                        with self.assertRaises(TransactionScopeError):
-                            mutation()
-                    self.assertFalse(reader.control(record.session_id)["paused"])
                 with self.assertRaises(TransactionScopeError):
-                    reader.get(record.input_id)
-                self.assertEqual(session.events.list_events(), before)
+                    read()
+            self.assertEqual(session.events.list_events(), before)
 
     def test_reader_rejects_foreign_principal_participants_and_thread(self):
         conversation = self.conversation()
@@ -886,14 +903,14 @@ class PersonalPendingContract:
                 payload=changed.payload(),
             )
             fields = dict(
-                attempt_id=changed.attempt_id,
+                attempt_id=route.attempt_id,
                 conversation_id=conversation,
-                request_key_digest=changed.request_key_digest,
-                state=changed.state,
-                revision=changed.revision,
+                request_key_digest=route.request_key_digest,
+                state=route.state,
+                revision=route.revision,
                 turn_id=None,
-                latest_event_id=latest.id,
-                payload_json=json.dumps(changed.payload(), sort_keys=True, separators=(",", ":")),
+                latest_event_id=first.id,
+                payload_json=json.dumps(route.payload(), sort_keys=True, separators=(",", ":")),
             )
             self.fixture_execute(
                 session,
@@ -903,6 +920,18 @@ class PersonalPendingContract:
                 + ", ".join(self.placeholder for _ in fields)
                 + ")",
                 tuple(fields.values()),
+            )
+            self.fixture_execute(
+                session,
+                "UPDATE conversation_routing_attempts SET state = "
+                + self.placeholder
+                + ", revision = 2, latest_event_id = "
+                + self.placeholder
+                + ", payload_json = "
+                + self.placeholder
+                + " WHERE attempt_id = "
+                + self.placeholder,
+                (changed.state, latest.id, json.dumps(changed.payload()), route.attempt_id),
             )
             with self.assertRaises(PendingInputConflict):
                 store.active_route(conversation)

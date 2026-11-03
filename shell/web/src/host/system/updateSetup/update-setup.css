@@ -12,4 +12,16 @@
   .update-setup__detail { display: grid; gap: .5rem; border-block-start: 1px solid var(--br-border); padding-block-start: 1rem; }
   .update-setup__actions, .update-setup__primary-actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
   .update-setup__actions { width: 100%; justify-content: space-between; }
+  .update-setup__permission-owner { display: grid; gap: .75rem; padding-block: 1rem; border-block-end: 1px solid var(--br-border); }
+  .update-setup__permission-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+  .update-setup__permission-scroll { overflow-x: auto; }
+  .update-setup__permission-table { border-collapse: collapse; table-layout: fixed; width: 100%; min-width: 42rem; font-size: .875rem; text-align: start; }
+  .update-setup__permission-table th { color: var(--br-text-muted); font-weight: 500; white-space: nowrap; }
+  .update-setup__permission-table th:nth-child(2) { width: 25%; }
+  .update-setup__permission-table th:nth-child(3) { width: 10rem; }
+  .update-setup__permission-table th, .update-setup__permission-table td { padding: .65rem .75rem; vertical-align: top; text-align: start; border-block-end: 1px solid var(--br-border); overflow-wrap: anywhere; }
+  .update-setup__permission-table th:first-child, .update-setup__permission-table td:first-child { padding-inline-start: 0; }
+  .update-setup__permission-table td:nth-child(3) { white-space: nowrap; overflow-wrap: normal; }
+  .update-setup__permission-details { display: grid; gap: .5rem; list-style: none; padding: .75rem 0; margin: 0; }
+  .update-setup p.update-setup__permission-disclosure { margin-block-start: .5rem; line-height: 1.5; }
 }

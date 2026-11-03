@@ -26,7 +26,7 @@ from branespace.data_layer.postgresql.database.archive_envelope import (
     prepared_fingerprint,
     unpack,
 )
-from branespace.data_layer.postgresql.database.catalog import require_catalog
+from branespace.data_layer.postgresql.database.catalog import VECTOR_READ_VIEWS, require_catalog
 from branespace.data_layer.postgresql.database.connection import (
     _report_custody_failure,
     _verified_tls_root,
@@ -245,10 +245,20 @@ def normalized_archive_roster(raw, namespace):
                 raise CoreStorageUnavailable("Native archive contains a foreign schema.")
             item = [kind, "<core>"]
         else:
+            # The admitted writer routine has one TEXT argument. Keep its
+            # signature intact: the exact roster/fingerprint still decides
+            # which functions belong to this schema, including their bodies.
+            names_valid = (
+                len(fields) == 3
+                and re.fullmatch(r"[a-z][a-z0-9_]*\((?:text)?\)", fields[1]) is not None
+                if kind == "FUNCTION"
+                else all(re.fullmatch(r"[a-z][a-z0-9_]*", x) for x in fields[1:-1])
+            )
             if (
                 kind
                 not in {
                     "TABLE",
+                    "VIEW",
                     "TABLE DATA",
                     "SEQUENCE",
                     "SEQUENCE SET",
@@ -260,7 +270,8 @@ def normalized_archive_roster(raw, namespace):
                 }
                 or len(fields) not in {3, 4}
                 or fields[0] != namespace
-                or any(not re.fullmatch(r"[a-z][a-z0-9_]*(?:\(\))?", x) for x in fields[1:-1])
+                or not names_valid
+                or (kind == "VIEW" and fields[1] not in VECTOR_READ_VIEWS)
             ):
                 raise CoreStorageUnavailable("Native archive contains an unsupported object.")
             item = [kind, "<core>", *fields[1:-1]]

@@ -4,7 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID, uuid4, uuid5
 
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
+)
 from branespace.app.services.governance.identity.local_nodes import prepared_credential
+from branespace.app.services.governance.identity.storage import capture_origin_storage
 from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialTarget,
     admit_local_node_operator,
@@ -100,6 +105,37 @@ def send_managed_turn(
     store. Only this invocation's newly committed custody object reaches Engine
     execution. A deterministic attempt UUID identifies, but authorizes nothing.
     """
+
+    if storage_provider is None:
+        provider, owned = capture_origin_storage(home)
+        try:
+            result = send_managed_turn(
+                home=home,
+                context=context,
+                node_binding=node_binding,
+                operation_id=operation_id,
+                idempotency_key=idempotency_key,
+                command_origin=command_origin,
+                conversation_id=conversation_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                text_blocks=text_blocks,
+                mounted_runtime=mounted_runtime,
+                plugin_source_roots=plugin_source_roots,
+                vault=vault,
+                attachments=attachments,
+                attachment_egress_confirmed=attachment_egress_confirmed,
+                attachment_recipient_digest=attachment_recipient_digest,
+                storage_provider=provider,
+            )
+        except BaseException as error:
+            close_selected_storage(owned, error=error)
+            raise
+        try:
+            owned.close()
+        except Exception:
+            report_storage_cleanup_failure()
+        return result
     if command_origin not in (LOCAL_HTTP_COMMAND_ORIGIN, LOCAL_CLI_COMMAND_ORIGIN):
         raise OriginCustodyError("Managed send requires an admitted local origin.")
     if (

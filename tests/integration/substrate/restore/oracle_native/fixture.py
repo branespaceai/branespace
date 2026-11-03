@@ -1,6 +1,7 @@
 """Real personal vector preparation followed by closed managed recovery."""
 
 import json
+import zipfile
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -37,6 +38,13 @@ class NativeOracleRecoveryFixture(OracleVectorFixture):
             OracleVectorFixture.setUpClass.__func__(type(self))
         super().setUp()
         self.operator = self.owner
+        # Native indexes plus Data Pump staging exceed the basic 64 MiB
+        # schema fixture quota (ORA-01536). Bound only this owned test schema.
+        self.assertIn(self.operator.user, self.created_users)
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER USER " + catalog.identifier(self.operator.user) + " QUOTA 128M ON USERS"
+            )
         self.revision = CoreStorageRevision(
             self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
         )
@@ -61,23 +69,12 @@ class NativeOracleRecoveryFixture(OracleVectorFixture):
                     CoreAnchorEnrollment(identity, str(uuid4()), "8" * 64), scope=scope
                 )
             current = catalog.read_catalog(connection)
-        profile = self.home / "profiles"
-        profile.mkdir()
-        (profile / "fingerprint_profile.json").write_text(
-            json.dumps(catalog.catalog_profile(current))
+        installed = json.loads(
+            catalog.resources.files("branespace.data_layer.oracle.database")
+            .joinpath("fingerprint_profile.json")
+            .read_text()
         )
-        real_files = catalog.resources.files
-        self.enterContext(
-            patch.object(
-                catalog.resources,
-                "files",
-                side_effect=lambda package: (
-                    profile
-                    if package == "branespace.data_layer.oracle.database"
-                    else real_files(package)
-                ),
-            )
-        )
+        self.assertEqual(catalog.catalog_profile(current), installed)
         self.history = history
         self.namespace = OracleManagedNamespace(
             self.operator,
@@ -92,21 +89,26 @@ class NativeOracleRecoveryFixture(OracleVectorFixture):
     def capture(self):
         with (
             self.namespace.capture(expected_history=self.history, departed=self.departed) as lease,
-            lease.snapshot() as snapshot,
+            lease.snapshot(timeout=300) as snapshot,
         ):
             return export_core(snapshot, self.archive_path)
 
     def manifest(self):
-        with self.archive_path.open() as stream:
-            return json.loads(stream.readline())["catalog"].get("native_vectors", [])
+        with zipfile.ZipFile(self.archive_path) as archive:
+            return json.loads(archive.read("manifest.json"))["catalog"].get("native_vectors", [])
 
     def restore(self, artifact):
+        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+
+        connections = OracleConnectionOwner(self.runtime)
+        self.addCleanup(connections.close)
         proxy = SimpleNamespace(
             identity=self.initialization_identity,
             operator=self.operator,
             runtime=self.runtime,
             revision=None,
             addCleanup=self.addCleanup,
+            connection_owner=connections,
         )
         proxy.provider = lambda *args, **kwargs: OracleRestoreFixture.provider(
             proxy, *args, **kwargs

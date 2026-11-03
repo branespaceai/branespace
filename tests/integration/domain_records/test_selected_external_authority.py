@@ -2,8 +2,10 @@
 
 import io
 import json
+import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -32,6 +34,7 @@ from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID,
+    DomainRecordExternalAuthorityRequest,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     domain_record_declaration_set_digest,
@@ -64,6 +67,7 @@ class SyntheticVault:
 class SelectedExternalAuthorityContract:
     arrange = local.SelectedAuthoritySwitchingContract.arrange
     prepare = local.SelectedAuthoritySwitchingContract.prepare
+    prepare_record_schema = local.SelectedAuthoritySwitchingContract.prepare_record_schema
     create_account = local.SelectedAuthoritySwitchingContract.create_account
     select_local = local.SelectedAuthoritySwitchingContract.select_local
     active_grants = local.SelectedAuthoritySwitchingContract.active_grants
@@ -449,6 +453,125 @@ class SelectedExternalAuthorityContract:
         ):
             response = self.query()
         self.assertEqual(response.status_code, 200, response.text)
+
+    def test_public_inspection_and_provider_dispatch_release_selected_native_leases(self):
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+
+        self.authorize()
+        runtime = self.mounted.loading_result_for_host(
+            app_home=self.home, source_roots=(self.catalog,)
+        )
+        handler = next(
+            item.handler
+            for item in runtime.provider_handlers
+            if item.provider_id == PLUGIN + ".supabase"
+        )
+        while hasattr(handler, "__wrapped__"):
+            handler = handler.__wrapped__
+        owners, readings, observer_errors = set(), [], []
+        lease = ConnectionOwner.lease
+
+        @contextmanager
+        def borrow(owner, *args, **kwargs):
+            owners.add(owner)
+            with lease(owner, *args, **kwargs) as active:
+                yield active
+
+        def observe(label):
+            try:
+                readings.append((label, sum(owner.state().active for owner in owners)))
+            except Exception as error:
+                observer_errors.append(type(error).__name__)
+
+        def profile(frame, event, _argument):
+            if event == "call" and frame.f_code is handler.__code__:
+                observe("provider")
+
+        present, read = self.vault.has_secret, self.vault.read_secret
+
+        def has_secret(reference):
+            observe("vault_presence")
+            return present(reference)
+
+        def read_secret(reference):
+            observe("vault_read")
+            return read(reference)
+
+        request = DomainRecordExternalAuthorityRequest.from_payload(
+            {
+                "schema_version": 1,
+                "operation": "query",
+                "limit": 10,
+                "record_type_id": self.account.declaration.record_type_id,
+                "declaration_digest": self.account.declaration_digest,
+            }
+        )
+        before = self.state()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            local_records = tuple(session.domain_records.list_semantic_snapshot(limit=10))
+        self.assertEqual(len(local_records), 1)
+        self.assertIsNone(sys.getprofile())
+        arguments = dict(
+            app_home=self.home,
+            plugin_source_roots=(self.catalog,),
+            mounted_runtime=self.mounted,
+            declaring_plugin_id=PLUGIN,
+            authority_mode_id="supabase",
+            vault=self.vault,
+        )
+        with (
+            patch.object(ConnectionOwner, "lease", borrow),
+            patch.object(self.vault, "has_secret", has_secret),
+            patch.object(self.vault, "read_secret", read_secret),
+            patch.object(
+                authority, "select_core_storage", side_effect=AssertionError("reselection")
+            ),
+        ):
+            try:
+                sys.setprofile(profile)
+                inspected = external_authority.inspect_external_domain_record_route(
+                    **arguments, settings_revision=self.revision
+                )
+                self.assertTrue(inspected.ready)
+                invoked = external_authority.invoke_external_domain_record(
+                    **arguments,
+                    request=request,
+                    expected_authority_scope_digest=inspected.scope.digest,
+                )
+            finally:
+                sys.setprofile(None)
+        self.assertEqual(invoked.invocation_state, "succeeded")
+        self.assertTrue(owners)
+        self.assertEqual(observer_errors, [])
+        self.assertEqual(
+            {label for label, _ in readings}, {"vault_presence", "vault_read", "provider"}
+        )
+        self.assertTrue(all(active == 0 for _, active in readings), readings)
+        self.assertEqual(self.state(), before, "External query created a local mirror")
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                tuple(session.domain_records.list_semantic_snapshot(limit=10)), local_records
+            )
+
+    def test_unavailable_remote_authority_never_falls_back_to_the_local_dataset(self):
+        self.authorize()
+        before = self.state()
+        with patch(
+            "urllib.request.build_opener", side_effect=TimeoutError("synthetic unavailable")
+        ):
+            response = self.query()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn(self.local_record, response.text)
+        self.assertNotIn("Synthetic private account", response.text)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.state(), before)
+        # The independent local dataset is still present; it becomes visible
+        # only through an explicit authority switch, not remote failure.
+        selected = self.select_local()
+        self.assertEqual(selected.status_code, 200, selected.text)
+        local_query = self.query()
+        self.assertEqual(local_query.status_code, 200, local_query.text)
+        self.assertIn(self.local_record, local_query.text)
 
     def test_unwitnessed_connection_projection_prevents_credential_read(self):
         self.authorize()

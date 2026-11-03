@@ -27,7 +27,7 @@ from .dtos import (
     SequentialAgentRunCompositionPresetResultV5,
     SequentialAgentRunFunctionToolPresetResult,
 )
-from .storage import SEQUENTIAL_PRESET_STORAGE_ERRORS, sequential_preset_storage
+from .storage import SEQUENTIAL_PRESET_STORAGE_ERRORS, sequential_preset_storage_scope
 
 
 class SequentialAgentRunCompositionPresetQueryError(RuntimeError):
@@ -47,8 +47,11 @@ def get_sequential_agent_run_composition_preset(
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetAnyResult:
     try:
-        provider = sequential_preset_storage(home, storage_provider)
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            sequential_preset_storage_scope(home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             record = session.sequential_presets.get(preset_id)
     except (*SEQUENTIAL_PRESET_STORAGE_ERRORS, ValueError):
         raise SequentialAgentRunCompositionPresetQueryError(
@@ -71,8 +74,11 @@ def list_sequential_agent_run_composition_presets(
     if type(limit) is not int or not 1 <= limit <= 100:
         raise SequentialAgentRunCompositionPresetQueryError("limit must be between 1 and 100.")
     try:
-        provider = sequential_preset_storage(home, storage_provider)
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            sequential_preset_storage_scope(home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             records = session.sequential_presets.list_records(
                 limit=limit + 1, after_preset_id=after_preset_id, include_deleted=False
             )

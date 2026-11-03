@@ -486,12 +486,11 @@ class ManagedExecutionHttpContract:
                 assignment["retained_authority_id"], scope=scope
             )
             self.assertEqual(custody.custody_state, "settled")
-        from branespace.app.services.governance.identity.storage import select_origin_storage
+        from branespace.app.services.governance.identity.storage import origin_storage_scope
 
         with (
-            select_origin_storage(self.origin_home, self.origin_storage).session(
-                readonly=True
-            ) as session,
+            origin_storage_scope(self.origin_home, self.origin_storage) as provider,
+            provider.session(readonly=True) as session,
             session.read_snapshot(),
         ):
             self.assertEqual(session.runtime.list_jobs(), ())

@@ -27,6 +27,7 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.outer_pre
     _mint_sequential_memory_profile_caller_execution_identity,
     _prepare_agent_run_sequential_memory_outer_prebinding,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ProviderHandlerReference,
@@ -172,6 +173,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
         )
         cls.computer_resource = prepare_sequential_run_computer_resource(
             app_home=cls.fixture.app_home,
+            storage_provider=runtime_storage_provider(cls.fixture.app_home, runtime),
             catalog=cls.mounted.computer_resources,
             prepared_resource=prepared_computer,
             presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,

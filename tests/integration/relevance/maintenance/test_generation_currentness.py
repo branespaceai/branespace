@@ -33,6 +33,9 @@ from branespace.app.services.relevance.maintenance.worker_protocol import (
 from branespace.app.services.relevance.persistence.projections import (
     RelevanceProjectionStorage,
 )
+from branespace.app.services.relevance.persistence.provider_state import (
+    SelectedProjectionStateController,
+)
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
@@ -52,6 +55,9 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    ProjectionStorageUnavailable,
+)
 from tests.integration.relevance.maintenance._fixtures import (
     NOW,
     digest,
@@ -62,6 +68,8 @@ from tests.integration.relevance.maintenance.test_service import (
     _not_committed_outcome,
     _receipt,
 )
+from tests.integration.relevance.performance.meter import SQLiteMeter
+from tests.integration.relevance.storage.test_message_vectors import vector_space
 from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import mounted_runtime
 
@@ -80,38 +88,18 @@ class _Worker:
         raise AssertionError("stale recovery worker must not run")
 
 
-class _Context:
-    def _revoke(self) -> None:
-        return None
+class _EmbeddingGuardContext:
+    """Isolate embedding-guard wiring after material admission."""
 
-
-class _DatabaseContext:
-    def __init__(self, database, *, embed_documents=None) -> None:
-        self.provider_database = database
+    def __init__(self, database, *, embed_documents) -> None:
+        self.projection_storage = database
         self._embed_documents = embed_documents
 
     def embed_documents(self, *, text_inputs):
-        if self._embed_documents is None:
-            raise AssertionError("embedding callback is unavailable")
         return self._embed_documents(text_inputs=text_inputs)
 
     def _revoke(self) -> None:
-        self.provider_database.interrupt_and_revoke()
-
-
-class _RevalidatingDatabase:
-    def __init__(self, revalidate) -> None:
-        self._revalidate = revalidate
-        self.revoked = False
-
-    def with_transaction(self, work):
-        self._revalidate()
-        result = work(object())
-        self._revalidate()
-        return result
-
-    def interrupt_and_revoke(self) -> None:
-        self.revoked = True
+        self.projection_storage.revoke()
 
 
 class _Scope:
@@ -167,21 +155,19 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         service = self._recovery_service(current=current)
 
         with (
-            self.storage.open() as storage,
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding"
-            ) as prepare_database,
+                "SelectedProjectionStateController"
+            ) as open_storage,
         ):
             result = service._recover_operation(
-                storage=storage,
                 record=record,
                 prepared=prepared,
             )
 
         self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN)
         self.assertFalse(result.more_work)
-        prepare_database.assert_not_called()
+        open_storage.assert_not_called()
         self.assertEqual(stale_worker.calls, 0)
         frozen = self._record(record.job_id)
         self.assertIs(
@@ -260,21 +246,19 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         )
 
         with (
-            self.storage.open() as storage,
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding"
-            ) as prepare_database,
+                "SelectedProjectionStateController"
+            ) as open_storage,
         ):
             result = service._recover_operation(
-                storage=storage,
                 record=record,
                 prepared=prepared,
             )
 
         self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.RETRY)
         self.assertEqual(result.reason_code, "relevance.maintenance.receipt_recovery_unavailable")
-        prepare_database.assert_not_called()
+        open_storage.assert_not_called()
         self.assertEqual(stale_worker.calls, 0)
         retained = self._record(record.job_id)
         self.assertIs(retained.lifecycle_state, RelevanceHostProjectionLifecycleState.ACTIVE)
@@ -290,7 +274,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         planner.revalidate_recovery.return_value = prepared
         provider = self.storage.provider
         session_calls = self.enterContext(
-            patch.object(type(provider), "session", wraps=provider.session)
+            patch.object(type(provider), "phase_session", wraps=provider.phase_session)
         )
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
@@ -307,11 +291,31 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             require_exact_target=False,
         )
 
-        session_calls.assert_called_once_with(readonly=True)
+        session_calls.assert_called_once_with(readonly=True, expected_history=self.storage.history)
         planner.revalidate_recovery.assert_called_once_with(
             record=record,
             prepared=prepared,
         )
+
+    def test_currentness_refuses_a_planner_that_omits_the_operation_check(self) -> None:
+        record = self._open_unresolved_operation()
+        prepared = _ordinary_prepared(response={})
+        planner = MagicMock(_storage=self.storage)
+        planner.revalidate_prepared.return_value = prepared
+        invoker = RelevanceHostProjectionWorkerInvoker(
+            app_home=self.home,
+            plugin_source_roots=(),
+            mounted_runtime=_MountedRuntime(),
+            planner=planner,
+            vault=None,
+        )
+        with self.assertRaisesRegex(RelevanceHostProjectionMaintenanceUnavailable, "not checked"):
+            invoker._require_operation_current(
+                record=record,
+                prepared=prepared,
+                operation=record.inflight_operation,
+                require_exact_target=True,
+            )
 
     def test_source_growth_after_dispatch_keeps_the_validated_receipt(self) -> None:
         record = self._open_unresolved_operation()
@@ -337,8 +341,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock(_storage=self.storage)
-        planner.revalidate_prepared.return_value = prepared
+        planner = _ordinary_planner(self.storage, prepared)
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
@@ -348,11 +351,6 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         )
         prefix = "branespace.app.services.relevance.maintenance.worker_protocol."
         with (
-            patch(prefix + "prepare_relevance_provider_database_binding", return_value=object()),
-            patch(prefix + "open_relevance_provider_database_controller", return_value=object()),
-            patch(
-                prefix + "_seal_relevance_host_projection_worker_context", return_value=_Context()
-            ),
             patch(prefix + "require_relevance_host_projection_maintenance_authorization"),
         ):
             receipt = invoker.invoke(
@@ -380,14 +378,34 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         record = self._open_unresolved_operation()
         operation = record.inflight_operation
         assert operation is not None
-        prepared = _ordinary_prepared(
-            response=lambda _request, context: _database_worker_response(
-                context=context,
-                record=record,
-                operation=operation,
-                transaction_count=2,
-            )
-        )
+        boundary_reads = []
+        boundary_statements = []
+        original_get = SQLiteRelevanceHostProjectionCoordinationStore.get
+
+        def response(_request, context):
+            self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Worker entry.
+            for method in ("with_snapshot", "with_transaction"):
+                reads = []
+
+                def get(store, job_id, *, reads=reads):
+                    reads.append(job_id)
+                    return original_get(store, job_id)
+
+                meter = SQLiteMeter()
+                with (
+                    meter.enabled(), meter.measure(method),
+                    patch.object(SQLiteRelevanceHostProjectionCoordinationStore, "get", get),
+                ):
+                    getattr(context.projection_storage, method)(lambda _database: None)
+                report = meter.report()
+                self.assertTrue(report["valid"])
+                statements = report["windows"][0]["statements"]
+                boundary_statements.append(statements.get("SELECT", 0) + statements.get("WITH", 0))
+                boundary_reads.append(reads)
+            self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Receipt not released yet.
+            return dict(_receipt(record=record, operation=operation).payload)
+
+        prepared = _ordinary_prepared(response=response)
         request = build_relevance_host_projection_worker_request(
             storage=self.storage,
             record=record,
@@ -402,8 +420,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock(_storage=self.storage)
-        planner.revalidate_prepared.return_value = prepared
+        planner = _ordinary_planner(self.storage, prepared)
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
@@ -413,27 +430,16 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         )
         databases = []
 
-        def open_database(*, binding, revalidate):
-            del binding
-            database = _RevalidatingDatabase(revalidate)
+        def open_storage(**values):
+            database = SelectedProjectionStateController(**values)
             databases.append(database)
             return database
 
         with (
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "open_relevance_provider_database_controller",
-                side_effect=open_database,
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "_seal_relevance_host_projection_worker_context",
-                side_effect=lambda **values: _DatabaseContext(values["provider_database"]),
+                "SelectedProjectionStateController",
+                side_effect=open_storage,
             ),
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
@@ -448,10 +454,17 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 require_exact_target=True,
             )
 
-        self.assertEqual(planner.revalidate_prepared.call_count, 3)
-        self.assertEqual(require_authorization.call_count, 7)
+        self.assertEqual(boundary_reads, [[], []])
+        # The fresh native exit witness proves these no-op callbacks unchanged;
+        # only entry and independent confirmation acquire the combined facts.
+        self.assertEqual(boundary_statements, [2, 2])
+        # Full planning fences worker dispatch and receipt release. Each of the
+        # two provider callbacks adds its own entry/exit grant observations.
+        self.assertEqual(planner.revalidate_prepared.call_count, 2)
+        self.assertEqual(require_authorization.call_count, 6)
         self.assertEqual(len(databases), 1)
-        self.assertTrue(databases[0].revoked)
+        with self.assertRaises(ProjectionStorageUnavailable):
+            databases[0].with_transaction(lambda _state: self.fail("Revoked storage was used"))
 
     def test_revoked_maintenance_grant_stops_before_next_database_effect(self) -> None:
         record = self._open_unresolved_operation()
@@ -461,9 +474,10 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         authority = {"active": True}
 
         def response(_request, context):
-            context.provider_database.with_transaction(lambda _database: effects.append("first"))
+            self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Worker entry.
+            context.projection_storage.with_transaction(lambda _database: effects.append("first"))
             authority["active"] = False
-            context.provider_database.with_transaction(
+            context.projection_storage.with_transaction(
                 lambda _database: effects.append("must-not-run")
             )
             raise AssertionError("revoked database effect unexpectedly returned")
@@ -483,8 +497,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock(_storage=self.storage)
-        planner.revalidate_prepared.return_value = prepared
+        planner = _ordinary_planner(self.storage, prepared)
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
@@ -503,28 +516,10 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         with (
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "open_relevance_provider_database_controller",
-                side_effect=lambda *, binding, revalidate: _RevalidatingDatabase(revalidate),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "_seal_relevance_host_projection_worker_context",
-                side_effect=lambda **values: _DatabaseContext(values["provider_database"]),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "require_relevance_host_projection_maintenance_authorization",
                 side_effect=require_authorization,
             ),
-            self.assertRaisesRegex(
-                RelevanceHostProjectionMaintenanceUnavailable,
-                "maintenance permission revoked",
-            ),
+            self.assertRaises(ProjectionStorageUnavailable),
         ):
             invoker.invoke(
                 record=record,
@@ -535,7 +530,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             )
 
         self.assertEqual(effects, ["first"])
-        self.assertEqual(planner.revalidate_prepared.call_count, 2)
+        self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Denial prevents release.
 
     def test_embedding_guard_does_not_repeat_full_plan_resolution(self) -> None:
         record = self._open_unresolved_operation()
@@ -543,7 +538,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         assert operation is not None
 
         def response(_request, context):
-            context.embed_documents(text_inputs=("bounded semantic material",))
+            context.embed_documents(text_inputs=())
             return dict(_receipt(record=record, operation=operation).payload)
 
         prepared = _ordinary_prepared(response=response)
@@ -561,8 +556,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock(_storage=self.storage)
-        planner.revalidate_prepared.return_value = prepared
+        planner = _ordinary_planner(self.storage, prepared)
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
@@ -572,26 +566,18 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         )
 
         def invoke_embedding(**values):
+            self.assertEqual(planner.revalidate_prepared.call_count, 2)  # Worker and model entry.
             self.assertIsNone(values["pre_provider_revalidation"]())
             self.assertIsNone(values["pre_provider_revalidation"]())
+            self.assertIsNone(values["before_provider_dispatch"]())
             return SimpleNamespace(invocation_state="succeeded", response=object())
 
         with (
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "open_relevance_provider_database_controller",
-                side_effect=lambda *, binding, revalidate: _RevalidatingDatabase(revalidate),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_seal_relevance_host_projection_worker_context",
-                side_effect=lambda **values: _DatabaseContext(
-                    values["provider_database"],
+                side_effect=lambda **values: _EmbeddingGuardContext(
+                    values["projection_storage"],
                     embed_documents=values["embed_documents"],
                 ),
             ),
@@ -599,7 +585,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_invoke_presealed_model_embedding",
                 side_effect=invoke_embedding,
-            ),
+            ) as embedding,
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
                 "require_relevance_host_projection_maintenance_authorization"
@@ -613,7 +599,8 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 require_exact_target=True,
             )
 
-        self.assertEqual(planner.revalidate_prepared.call_count, 4)
+        self.assertEqual(planner.revalidate_prepared.call_count, 3)  # Plus receipt release.
+        embedding.assert_called_once()
 
     def test_receipt_recovery_database_effect_remains_grant_free(self) -> None:
         record = self._open_unresolved_operation()
@@ -621,7 +608,8 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         assert operation is not None
 
         def response(request, context):
-            context.provider_database.with_transaction(lambda _database: None)
+            self.assertEqual(planner.revalidate_recovery.call_count, 1)  # Recovery entry.
+            context.projection_storage.with_transaction(lambda _database: None)
             return _not_committed_outcome(
                 record=record,
                 operation=operation,
@@ -654,21 +642,6 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         with (
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "open_relevance_provider_database_controller",
-                side_effect=lambda *, binding, revalidate: _RevalidatingDatabase(revalidate),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "_seal_relevance_host_projection_worker_context",
-                side_effect=lambda **values: _DatabaseContext(values["provider_database"]),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "require_relevance_host_projection_maintenance_authorization"
             ) as require_authorization,
         ):
@@ -680,47 +653,43 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 require_exact_target=False,
             )
 
-        self.assertEqual(planner.revalidate_recovery.call_count, 3)
+        self.assertEqual(planner.revalidate_recovery.call_count, 2)  # Plus receipt release.
         require_authorization.assert_not_called()
 
-    def test_drift_after_database_open_stops_before_stale_worker(self) -> None:
+    def test_durable_drift_during_dispatch_stops_next_database_callback(self) -> None:
         record = self._open_unresolved_operation()
-        prepared, stale_worker = _recovery_prepared(route_marker="route-a")
-        current, _ = _recovery_prepared(route_marker="route-b")
-        service = self._recovery_service(current=(prepared, current))
+        original_job = self._job(record.job_id)
+        changed, effects = [], []
 
-        with (
-            self.storage.open() as storage,
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding",
-                return_value=object(),
-            ) as prepare_database,
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "open_relevance_provider_database_controller",
-                return_value=object(),
-            ) as open_database,
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "_seal_relevance_host_projection_worker_context",
-                return_value=_Context(),
-            ),
-        ):
-            result = service._recover_operation(
-                storage=storage,
-                record=record,
-                prepared=prepared,
+        def response(_request, context):
+            # A second owner acquires after dispatch, before the provider's
+            # database callback. Pure controller construction is not a boundary.
+            with self.storage.write() as selected:
+                changed.append(
+                    selected.projections.acquire(
+                        job_id=record.job_id,
+                        authorization_digest=record.authorization_digest,
+                        expected_lifecycle_state=record.lifecycle_state,
+                        expected_acquisition_generation=record.acquisition_generation,
+                        now=NOW,
+                    )
+                )
+            context.projection_storage.with_transaction(
+                lambda _state: effects.append("must-not-run")
             )
+            raise AssertionError("Stale provider database callback returned")
 
-        self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN)
-        prepare_database.assert_called_once()
-        open_database.assert_called_once()
-        self.assertEqual(stale_worker.calls, 0)
-        self.assertIs(
-            self._record(record.job_id).lifecycle_state,
-            RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN,
-        )
+        prepared, worker = _recovery_prepared(route_marker="route-a", response=response)
+        service = self._recovery_service(current=prepared)
+        result = service._recover_operation(record=record, prepared=prepared)
+
+        self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.RETRY)
+        self.assertEqual(worker.calls, 1)
+        self.assertEqual(effects, [])
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(changed[0].acquisition_generation, record.acquisition_generation + 1)
+        self.assertEqual(self._record(record.job_id), changed[0])
+        self.assertEqual(self._job(record.job_id), original_job)
 
     def test_drift_after_worker_response_rejects_stale_proof_and_freezes(self) -> None:
         record = self._open_unresolved_operation()
@@ -739,31 +708,8 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             response=response,
         )
         current, _ = _recovery_prepared(route_marker="route-b")
-        service = self._recovery_service(current=(prepared, prepared, current))
-
-        with (
-            self.storage.open() as storage,
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "prepare_relevance_provider_database_binding",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "open_relevance_provider_database_controller",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "_seal_relevance_host_projection_worker_context",
-                return_value=_Context(),
-            ),
-        ):
-            result = service._recover_operation(
-                storage=storage,
-                record=record,
-                prepared=prepared,
-            )
+        service = self._recovery_service(current=(prepared, current))
+        result = service._recover_operation(record=record, prepared=prepared)
 
         self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN)
         self.assertEqual(stale_worker.calls, 1)
@@ -919,6 +865,19 @@ def _recovery_prepared(
     )
 
 
+def _ordinary_planner(storage, prepared):
+    """Supply fixture plan facts while preserving the host-owned currentness check."""
+    planner = MagicMock(_storage=storage)
+
+    def revalidate(*, require_current_facts, **_values):
+        with storage.read() as selected:
+            require_current_facts(selected, prepared)
+        return prepared
+
+    planner.revalidate_prepared.side_effect = revalidate
+    return planner
+
+
 def _ordinary_prepared(*, response):
     prepared = object.__new__(PreparedRelevanceHostProjection)
     values = {
@@ -934,7 +893,7 @@ def _ordinary_prepared(*, response):
         "provider_plan": SimpleNamespace(
             activated_provider=object(),
             document_embedding_child=SimpleNamespace(
-                binding=SimpleNamespace(vector_space=object())
+                binding=SimpleNamespace(vector_space=vector_space())
             ),
         ),
         "worker": _Worker(response),
@@ -942,12 +901,6 @@ def _ordinary_prepared(*, response):
     for name, value in values.items():
         object.__setattr__(prepared, name, value)
     return prepared
-
-
-def _database_worker_response(*, context, record, operation, transaction_count):
-    for _ in range(transaction_count):
-        context.provider_database.with_transaction(lambda _database: None)
-    return dict(_receipt(record=record, operation=operation).payload)
 
 
 def _create_coordination(home: Path, *, target: int):

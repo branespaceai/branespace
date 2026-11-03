@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
@@ -15,25 +18,35 @@ def skill_provenance_recorder(
 ):
     if storage is None or type(expected_history) is not CoreHistoryAdmission:
         raise ValueError("skill_provenance_storage_invalid")
-    transactions, events = storage, storage.events
-    brane_store, relations = storage.branes, storage.relations
 
-    def require_storage(scope):
+    participants = (
+        None if type(storage) is RunStorage else (storage.events, storage.branes, storage.relations)
+    )
+
+    def require_session(scope):
         storage.require_participants(scope)
-        storage.history.require_current(expected_history)
-        if (
-            events is not storage.events
-            or brane_store is not storage.branes
-            or relations is not storage.relations
+        storage.history.require_current(expected_history, scope=scope)
+        if any(
+            current is not original
+            for current, original in zip(
+                (storage.events, storage.branes, storage.relations), participants, strict=True
+            )
         ):
             raise ValueError("skill_provenance_storage_changed")
 
-    branes = BraneRegistryService(
-        branes=brane_store,
-        relations=relations,
-        events=events,
-        transactions=transactions,
-    )
+    @contextmanager
+    def write():
+        if type(storage) is RunStorage:
+            if storage.history != expected_history:
+                raise ValueError("skill_provenance_storage_changed")
+            with storage.write("skill_provenance") as phase:
+                yield phase.session, phase.scope
+        else:
+            with storage.transaction() as scope:
+                require_session(scope)
+                yield storage, scope
+                require_session(scope)
+
     bindings = {}
     unknown = False
 
@@ -48,8 +61,13 @@ def skill_provenance_recorder(
             raise
 
     def publish(kind, payload):
-        with transactions.transaction() as scope:
-            require_storage(scope)
+        with write() as (session, scope):
+            branes = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
             key = payload.get("skill_id", "catalog")
             brane_id = bindings.get(key)
             if brane_id is None:
@@ -70,13 +88,12 @@ def skill_provenance_recorder(
                         RelationParticipant("skill_context", RelationTargetType.BRANE, brane_id, 2),
                     ),
                 )
-            events.append(
+            session.events.append(
                 event_type=f"agent_run.skill_{kind}.v1",
                 actor_id=actor_id,
                 source="kernel.agent_skills",
                 payload={"schema_version": 1, "run_id": run_id, "brane_id": brane_id, **payload},
             )
-            require_storage(scope)
         bindings[key] = brane_id
 
     return record

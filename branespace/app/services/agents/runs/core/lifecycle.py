@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.governance.permissions.storage import select_permission_storage
+from branespace.app.services.governance.permissions.storage import permission_storage_scope
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
@@ -233,7 +233,12 @@ def _initialize_agent_run_lifecycle_with_payloads(
     allocation = AgentRunLifecycleAllocation()
     committed = False
     try:
-        with select_permission_storage(app_home, storage_provider).session() as session:
+        with (
+            permission_storage_scope(
+                app_home, storage_provider, preserve_result=lambda: committed
+            ) as provider,
+            provider.session() as session,
+        ):
             with session.transaction() as scope:
                 initialize_agent_run_lifecycle_in_current_transaction(
                     session=session,

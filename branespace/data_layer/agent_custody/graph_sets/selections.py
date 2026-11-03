@@ -1,0 +1,202 @@
+"""Stream complete saved client history and graph in one native statement.
+
+Connection parents travel beside their selection events. Neither long history
+nor an unusually large related graph introduces per-record database calls.
+The original native replay, graph and adjacency validators still decide validity.
+"""
+
+from contextlib import closing
+from importlib import import_module
+
+from branespace.data_layer.transactions.observations import native_readers_match
+from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.remote.client_selections import (
+    REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+    REMOTE_CLIENT_SELECTION_EVENTS,
+    REMOTE_CLIENT_SELECTION_RELATION,
+    replay_remote_client_selection,
+)
+from branespace.kernel.ports.tools.remote_client_selections import (
+    RemoteClientSelectionPersistenceError,
+)
+
+_EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_FIELDS = {
+    "lineage": tuple(f"{alias}_{field}" for alias in ("e", "p") for field in _EVENT),
+    "brane": ("id", "brane_type", "source_event_id", "created_at"),
+    "relation": ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version"),
+    "participant": ("relation_id", "position", "role", "target_type", "target_id"),
+    "adjacency": ("anchor_target_type", "anchor_target_id", "relation_type", "source_event_sequence",
+                  "relation_id", "peer_role", "peer_target_type", "peer_target_id",
+                  "relation_created_at", "source_event_id"),
+}
+
+
+def _bind(dialect, name):
+    return ":" + name if dialect in ("sqlite", "oracle") else f"%({name})s"
+
+
+def _table(dialect, name):
+    return "[__core__].[" + name + "]" if dialect == "sqlserver" else name
+
+
+def _lineage_query(identity, dialect):
+    if dialect == "sqlite":
+        from branespace.data_layer.sqlite.substrate.events.store import event_from_row as event
+
+        match = "json_extract(e.payload_json,'$.selection_id')=" + _bind(dialect, "cs_identity")
+        parent = "json_extract(e.payload_json,'$.record.connection_event_id')"
+    else:
+        event = import_module(f"branespace.data_layer.{dialect}.substrate.events")._event
+        if dialect == "postgresql":
+            match = "(e.payload_json::jsonb->>'selection_id') COLLATE \"C\"=" + _bind(dialect, "cs_identity")
+            parent = "(e.payload_json::jsonb->'record'->>'connection_event_id') COLLATE \"C\""
+        else:
+            native = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
+            match = native.identity_match("selection_id", "cs_identity").replace("payload_json", "e.payload_json")
+            parent = native.identity_key("record.connection_event_id").replace("payload_json", "e.payload_json")
+    fields = [f"{alias}.{field} AS {alias}_{field}" for alias in ("e", "p") for field in _EVENT]
+    events = _table(dialect, "events")
+    query = (f"SELECT {','.join(fields)} FROM {events} e LEFT JOIN {events} p ON p.id={parent} "
+             f"WHERE e.event_type IN ({_bind(dialect, 'cs_selected')},{_bind(dialect, 'cs_cleared')}) "
+             f"AND ({match})")
+    parameters = {"cs_identity": identity, "cs_selected": REMOTE_CLIENT_SELECTION_EVENTS[0],
+                  "cs_cleared": REMOTE_CLIENT_SELECTION_EVENTS[1]}
+    return query, parameters, event
+
+
+def _selection_query(identity, dialect):
+    def bind(name):
+        return _bind(dialect, name)
+
+    lineage, parameters, event = _lineage_query(identity, dialect)
+    participants, relations, branes = (_table(dialect, name) for name in (
+        "relation_participants", "relations", "branes",
+    ))
+    queries = {
+        "lineage": lineage,
+        "brane": f"SELECT * FROM {branes} WHERE id={bind('cs_identity')}",
+        # A valid expected relation necessarily participates in this complete
+        # anchor set. If it does not, the unchanged validator rejects absence.
+        "relation": f"SELECT * FROM {relations} WHERE id IN "
+                    f"(SELECT relation_id FROM {participants} WHERE target_type='brane' "
+                    f"AND target_id={bind('cs_identity')})",
+        "participant": f"SELECT * FROM {participants} WHERE relation_id IN (SELECT id FROM cs_relation)",
+    }
+    if dialect == "sqlite":
+        parameters["cs_relation_kind"] = REMOTE_CLIENT_SELECTION_RELATION
+        queries["adjacency"] = (
+            "SELECT *,ROW_NUMBER() OVER (ORDER BY relation_id,anchor_target_type,anchor_target_id,"
+            "peer_role,peer_target_type,peer_target_id) AS ordinal FROM relation_adjacency "
+            f"WHERE relation_id IN (SELECT id FROM cs_relation WHERE relation_type={bind('cs_relation_kind')})"
+        )
+    ctes, owners, columns = [], [], []
+    for kind, query in queries.items():
+        name, alias = "cs_" + kind, "v_" + kind
+        key = "e_id" if kind == "lineage" else (
+            "relation_id" if kind in ("participant", "adjacency") else "id")
+        position = {"lineage": "e_sequence", "participant": "position", "adjacency": "ordinal"}.get(kind, "0")
+        ctes.append(name + " AS (" + query + ")")
+        keys = f"SELECT '{name}' AS record_role,{key} AS record_key,{position} AS record_position FROM {name}"
+        selected = {name + "_" + field: alias + "." + field for field in _FIELDS[kind]}
+        join = f"LEFT JOIN {name} {alias} ON k.record_role='{name}' AND {alias}.{key}=k.record_key"
+        if position != "0":
+            join += f" AND {alias}.{position}=k.record_position"
+        owners.append((keys, selected, join))
+        columns.extend(selected)
+    if dialect == "mysql":
+        # Read each component directly. Rejoining the shared lineage CTE
+        # produced a server crash in the admitted MySQL 8.4 fixture.
+        branches = []
+        for kind in queries:
+            name = "cs_" + kind
+            key = "e_id" if kind == "lineage" else "relation_id" if kind == "participant" else "id"
+            position = {"lineage": "v.e_sequence", "participant": "v.position"}.get(kind, "0")
+            selected = {name + "_" + field: "v." + field for field in _FIELDS[kind]}
+            fields = ",".join(selected.get(column, "NULL") + " AS " + column for column in columns)
+            branches.append(f"SELECT '{name}' AS record_role,v.{key} AS record_key,"
+                            f"{position} AS record_position," + fields + " FROM " + name + " v")
+        result = "SELECT * FROM (" + " UNION ALL ".join(branches) + ") cs_rows"
+    elif dialect in ("oracle", "sqlserver"):
+        # Independent owner branches avoid expanding native CLOB join plans.
+        branches = []
+        for index, (keys, selected, join) in enumerate(owners):
+            name = f"cs_keys_{index}"
+            ctes.append(name + " AS (" + keys + ")")
+            fields = ",".join(selected.get(column, "NULL") + " AS " + column for column in columns)
+            branches.append("SELECT k.record_role,k.record_key,k.record_position," + fields +
+                            " FROM " + name + " k " + join)
+        result = "SELECT * FROM (" + " UNION ALL ".join(branches) + ") cs_rows"
+    else:
+        ctes.append("cs_keys AS (" + " UNION ALL ".join(keys for keys, _, _ in owners) + ")")
+        result = "SELECT k.record_role,k.record_key,k.record_position," + ",".join(
+            expression + " AS " + name for _, selected, _ in owners for name, expression in selected.items()
+        ) + " FROM cs_keys k " + " ".join(join for _, _, join in owners)
+    # History is streamed in canonical order, without a row cap or N+1 fallback.
+    return "WITH " + ",".join(ctes) + " " + result + " ORDER BY record_role,record_position", parameters, event
+
+
+def _decode_graph(groups, current):
+    identity, relation_id = current.payload["selection_id"], current.relation_id
+    if len(groups["brane"]) > 1:
+        raise ValueError("remote_client_selection_brane_ambiguous")
+    members, records = {}, {}
+    for row in sorted(groups["participant"], key=lambda row: row["position"]):
+        members.setdefault(row["relation_id"], []).append(
+            RelationParticipant(**{key: value for key, value in row.items() if key != "relation_id"}),
+        )
+    for row in groups["relation"]:
+        records[row["id"]] = Relation(**row, participants=tuple(members.get(row["id"], ())))
+    related = tuple(sorted((record for record in records.values() if any(
+        member.target_type == "brane" and member.target_id == identity for member in record.participants
+    )), key=lambda record: (record.created_at, record.id)))
+    brane = None if not groups["brane"] else Brane(**groups["brane"][0])
+    return brane, related, records.get(relation_id)
+
+
+def read_selection_snapshot(store, identity, *, dialect, implementations):
+    if not native_readers_match((store, store._events, store._branes, store._relations),
+                                implementations, store._connection):
+        return NotImplemented
+    query, parameters, event = _selection_query(identity, dialect)
+    reader = (store._connection.execute(query, parameters) if dialect in ("sqlite", "postgresql") else
+              import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(
+                  store._connection, query, parameters))
+    groups = {kind: [] for kind in _FIELDS if kind != "lineage"}
+    current = first = relation_event = None
+    with closing(reader):
+        for row in reader:
+            kind = row["record_role"].removeprefix("cs_")
+            value = {field: row[f"cs_{kind}_{field}"] for field in _FIELDS[kind]}
+            if kind != "lineage":
+                groups[kind].append(value)
+                continue
+            item = event({field: value[f"e_{field}"] for field in _EVENT})
+            if (item.source, item.actor_id) != (REMOTE_CLIENT_SELECTION_EVENT_SOURCE, "local.node.operator"):
+                raise ValueError("remote_client_selection_source_invalid")
+            current = replay_remote_client_selection(
+                current, item.event_type, parse_bounded_json(value["e_payload_json"], maximum_bytes=65_536),
+            )
+            if current.payload["selection_id"] != identity:
+                raise ValueError("remote_client_selection_identity_invalid")
+            parent = None if value["p_id"] is None else event(
+                {field: value[f"p_{field}"] for field in _EVENT},
+            )
+            store._require_connection_event(current, before_sequence=item.sequence, event=parent)
+            if first is None:
+                first = item
+            if item.event_type == REMOTE_CLIENT_SELECTION_EVENTS[0]:
+                relation_event = item
+    if current is None:
+        if groups["brane"]:
+            raise RemoteClientSelectionPersistenceError("remote_client_selection_lineage_missing")
+        return None
+    brane, related, relation = _decode_graph(groups, current)
+    store._require_brane(brane, first)
+    adjacency = (tuple(tuple(row[field] for field in _FIELDS["adjacency"])
+                       for row in groups["adjacency"] if row["relation_id"] == current.relation_id)
+                 if dialect == "sqlite" else None)
+    store._require_relation(current, relation_event.id, _graph=(related, relation, relation_event),
+                            **({"_adjacency": adjacency} if dialect == "sqlite" else {}))
+    return current

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.authorization_journal import ceremony_replay
+from branespace.data_layer.authorization_journal.ceremony.history import ceremony_replay
 from branespace.data_layer.sqlite.database import _dependency_memo
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations import ceremonies, ceremony_read_memo

@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.artifact_approvals.owner import (
     ComputerArtifactApprovalOutcomeUnknown,
     ComputerArtifactApprovalOwner,
@@ -66,7 +67,7 @@ from tests.integration.agents.function_tools.profiles.test_http_presets import (
     services,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 DIGEST = "sha256:" + "a" * 64
 ORIGIN = "http://127.0.0.1:8766"
@@ -79,7 +80,7 @@ class ArtifactApprovalTests(unittest.TestCase):
         cls._template_home = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls._template_home.cleanup)
         home = Path(cls._template_home.name)
-        store_fixture.initialize_database(home)
+        store_fixture.initialize_selected_core(home)
         cls._template_database = store_fixture.database_path(home)
 
     def initialize_disposable(self, home):
@@ -89,11 +90,16 @@ class ArtifactApprovalTests(unittest.TestCase):
         return path
 
     def initialize_runtime(self):
-        with patch.object(store_fixture, "initialize_database", self.initialize_disposable):
+        with patch.object(store_fixture, "initialize_selected_core", self.initialize_disposable):
             store_fixture.ToolOperationApprovalStoreTests.setUp(self)
 
     def setUp(self):
         self.initialize_runtime()
+        history = sqlite_session(self.connection, self.transactions).history.current()
+        self.run_storage = RunStorage(
+            sqlite_storage_provider(self.home, expected_history=history), history
+        )
+        self.addCleanup(self.run_storage.close)
         self.now = datetime(2026, 9, 26, 10, 0, 0, tzinfo=UTC)
         self.monotonic = 10.0
         self.current = True
@@ -150,7 +156,11 @@ class ArtifactApprovalTests(unittest.TestCase):
         )
 
     def storage_arguments(self):
-        return dict(connection=self.connection, transactions=self.transactions)
+        return dict(storage=self.run_storage, expected_history=self.run_storage.history)
+
+    def read_approval(self, approval_id):
+        with self.run_storage.read("test_approval_read") as phase:
+            return phase.session.artifact_approvals.get_by_id(approval_id)
 
     def approval_payloads(self):
         return tuple(
@@ -184,8 +194,8 @@ class ArtifactApprovalTests(unittest.TestCase):
             monotonic_now=lambda: self.monotonic,
         )
 
-    def require_current(self, scope):
-        self.transactions.require_active_for_connection(scope, connection=self.connection)
+    def require_current(self, scope, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
         if not self.current:
             raise ComputerArtifactApprovalUnavailable("fixture_currentness_lost")
 
@@ -270,9 +280,10 @@ class ArtifactApprovalTests(unittest.TestCase):
         return self.owner.decide(self.proof(review))
 
     def consume_read(self, record, **changes):
-        with self.transactions.transaction() as scope:
+        with self.run_storage.write("test_approval_consume") as phase:
             return self.owner.consume_read(
-                scope,
+                phase.scope,
+                phase=phase,
                 **(
                     {
                         "approval_id": record.payload["approval_id"],
@@ -289,10 +300,12 @@ class ArtifactApprovalTests(unittest.TestCase):
         with self.assertRaises(ComputerArtifactApprovalUnavailable):
             self.consume_read(approved)
         with (
-            self.transactions.transaction() as scope,
+            self.run_storage.write("test_approval_consume") as phase,
             self.assertRaises(ComputerArtifactApprovalUnavailable),
         ):
-            self.owner.require_disclosure(scope, self.metadata, approved.payload["approval_id"])
+            self.owner.require_disclosure(
+                phase.scope, self.metadata, approved.payload["approval_id"], phase=phase
+            )
 
     def test_changed_path_cannot_consume_exact_read(self):
         approved = self.approve()
@@ -339,19 +352,20 @@ class ArtifactApprovalTests(unittest.TestCase):
         with self.assertRaises(ComputerArtifactApprovalUnavailable):
             self.consume_read(record)
         self.assertEqual(
-            self.owner._store.get_by_id(record.payload["approval_id"]).payload["state"], "approved"
+            self.read_approval(record.payload["approval_id"]).payload["state"], "approved"
         )
 
     def test_restart_can_inspect_but_cannot_consume_old_consent(self):
         record = self.approve()
         restarted = self.make_owner()
-        self.assertEqual(restarted._store.get_by_id(record.payload["approval_id"]), record)
+        self.assertEqual(self.read_approval(record.payload["approval_id"]), record)
         with (
-            self.transactions.transaction() as scope,
+            self.run_storage.write("test_approval_consume") as phase,
             self.assertRaises(ComputerArtifactApprovalUnavailable),
         ):
             restarted.consume_read(
-                scope,
+                phase.scope,
+                phase=phase,
                 approval_id=record.payload["approval_id"],
                 operation_id=self.operation_id,
                 path=self.path,
@@ -361,22 +375,27 @@ class ArtifactApprovalTests(unittest.TestCase):
         record = self.approve("disclose")
         identity = record.payload["approval_id"]
         for _ in range(2):
-            with self.transactions.transaction() as scope:
-                result = self.owner.require_disclosure(scope, self.metadata, identity)
+            with self.run_storage.write("test_approval_consume") as phase:
+                result = self.owner.require_disclosure(
+                    phase.scope, self.metadata, identity, phase=phase
+                )
                 self.assertEqual(result.payload["state"], "consumed")
         with (
-            self.transactions.transaction() as scope,
+            self.run_storage.write("test_approval_consume") as phase,
             self.assertRaises(ComputerArtifactApprovalUnavailable),
         ):
             self.owner.require_disclosure(
-                scope, replace(self.metadata, content_object_id="c" * 64), identity
+                phase.scope,
+                replace(self.metadata, content_object_id="c" * 64),
+                identity,
+                phase=phase,
             )
         self.current = False
         with (
-            self.transactions.transaction() as scope,
+            self.run_storage.write("test_approval_consume") as phase,
             self.assertRaises(ComputerArtifactApprovalUnavailable),
         ):
-            self.owner.require_disclosure(scope, self.metadata, identity)
+            self.owner.require_disclosure(phase.scope, self.metadata, identity, phase=phase)
 
     def test_approval_events_do_not_contain_path_or_rendering(self):
         self.consume_read(self.approve())
@@ -389,27 +408,28 @@ class ArtifactApprovalTests(unittest.TestCase):
 
     def test_commit_unknown_consumes_proof_nonce_and_does_not_acknowledge_consent(self):
         review = self.prepare()
-        original = self.transactions.transaction
+        manager_type = type(self.transactions)
+        original = manager_type.transaction
         transaction_count = 0
 
         @contextmanager
-        def uncertain():
+        def uncertain(manager):
             nonlocal transaction_count
             transaction_count += 1
-            with original() as scope:
+            with original(manager) as scope:
                 yield scope
             if transaction_count == 2:
                 raise TransactionCommitOutcomeUnknownError("fixture lost acknowledgement")
 
         with (
-            patch.object(self.transactions, "transaction", uncertain),
+            patch.object(manager_type, "transaction", uncertain),
             self.assertRaises(ComputerArtifactApprovalOutcomeUnknown),
         ):
             self.owner.decide(self.proof(review))
         self.assertTrue(self.owner._closed.is_set())
         self.assertEqual(self.owner._acknowledged, {})
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]).payload["state"],
+            self.read_approval(review.approval.payload["approval_id"]).payload["state"],
             "approved",
         )
         with self.assertRaises(ComputerArtifactApprovalUnavailable):
@@ -576,13 +596,19 @@ class ArtifactApprovalTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=1) as pool:
             result = pool.submit(browser)
             read_id = self.owner.review_read(operation_id=self.operation_id, path=self.path)
-            with self.transactions.transaction() as scope:
+            with self.run_storage.write("test_approval_consume") as phase:
                 self.owner.consume_read(
-                    scope, approval_id=read_id, operation_id=self.operation_id, path=self.path
+                    phase.scope,
+                    phase=phase,
+                    approval_id=read_id,
+                    operation_id=self.operation_id,
+                    path=self.path,
                 )
             disclosure_id = self.owner.review_disclosure(self.metadata)
-            with self.transactions.transaction() as scope:
-                self.owner.require_disclosure(scope, self.metadata, disclosure_id)
+            with self.run_storage.write("test_approval_consume") as phase:
+                self.owner.require_disclosure(
+                    phase.scope, self.metadata, disclosure_id, phase=phase
+                )
             result.result(timeout=5)
         self.assertNotEqual(read_id, disclosure_id)
         rows = self.approval_payloads()
@@ -599,14 +625,16 @@ class ArtifactApprovalTests(unittest.TestCase):
         approval_id = record.payload["approval_id"]
         with (
             self.assertRaisesRegex(RuntimeError, "fixture admission rolled back"),
-            self.transactions.transaction() as scope,
+            self.run_storage.write("test_approval_consume") as phase,
         ):
-            self.owner.require_disclosure(scope, self.metadata, approval_id)
+            self.owner.require_disclosure(phase.scope, self.metadata, approval_id, phase=phase)
             raise RuntimeError("fixture admission rolled back")
-        self.assertEqual(self.owner._store.get_by_id(approval_id).payload["state"], "approved")
-        with self.transactions.transaction() as scope:
+        self.assertEqual(self.read_approval(approval_id).payload["state"], "approved")
+        with self.run_storage.write("test_approval_consume") as phase:
             self.assertEqual(
-                self.owner.require_disclosure(scope, self.metadata, approval_id).payload["state"],
+                self.owner.require_disclosure(
+                    phase.scope, self.metadata, approval_id, phase=phase
+                ).payload["state"],
                 "consumed",
             )
 

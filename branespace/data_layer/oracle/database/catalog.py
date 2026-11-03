@@ -4,7 +4,6 @@ import json
 import re
 from hashlib import sha256
 from types import SimpleNamespace
-from xml.etree import ElementTree
 
 from branespace.data_layer.native_files import resources
 from branespace.data_layer.oracle.agents.memory.initial_layout import InitialMemoryLayoutJournal
@@ -15,6 +14,7 @@ from branespace.data_layer.oracle.database.migrations import (
     manifest_digest,
     require_migration_history,
 )
+from branespace.data_layer.oracle.database.snapshots import decode
 from branespace.data_layer.oracle.database.statements import row, rows
 from branespace.data_layer.oracle.extensions.record_recovery import (
     fixed_record_catalog,
@@ -25,20 +25,29 @@ from branespace.data_layer.oracle.models.native_vector_catalog import (
     inspect_definition,
     inspect_table_grants,
 )
-from branespace.data_layer.oracle.models.native_vector_indexes import inspect_ivf_index
+from branespace.data_layer.oracle.models.native_vector_indexes import (
+    hnsw_auxiliaries,
+    inspect_index,
+    inspect_ivf_index,
+    ivf_auxiliaries,
+)
 from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.oracle.models.native_vector_layout import (
-    INDEX_DIGEST,
-    INDEX_KIND,
     INDEX_RECIPE,
+    IVF_INDEX_DIGEST,
+    IVF_INDEX_KIND,
+    IVF_INDEX_RECIPE,
     admitted_index_version,
 )
+from branespace.data_layer.oracle.runtime.privileges import fact_routine_inventory
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
     CoreStorageUnavailable,
+    CoreStoreIdentity,
     storage_payload_digest,
 )
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
@@ -169,8 +178,70 @@ def read_catalog(connection, *, transactions=None, captured_grants=None, fixed_t
     )
     if any(
         item["data_type"]
-        not in {"VARCHAR2", "CHAR", "CLOB", "NUMBER", "BINARY_DOUBLE", "RAW", "VECTOR"}
-        or item["virtual_column"] != "NO"
+        not in {"VARCHAR2", "CHAR", "CLOB", "NUMBER", "BINARY_DOUBLE", "RAW", "VECTOR", "BLOB"}
+        or (
+            item["table_name"] == "RELEVANCE_HOST_PROJECTION_COORDINATION"
+            and item["column_name"] == "SOURCE_PLUGIN_KEY"
+            and (
+                item["data_type"] != "RAW"
+                or item["data_length"] != 32
+                or item["virtual_column"] != "YES"
+            )
+        )
+        or (
+            item["data_type"] == "BLOB"
+            and (item["table_name"], item["column_name"])
+            not in {
+                ("RELEVANCE_VECTOR_PAYLOADS", "VECTOR_DATA"),
+                ("RELEVANCE_MESSAGE_VECTORS", "VECTOR_DATA"),
+                ("RELEVANCE_RECORD_VECTORS", "VECTOR_DATA"),
+            }
+        )
+        or (
+            item["virtual_column"] != "NO"
+            and not (
+                item["table_name"] == "EVENTS"
+                and item["column_name"]
+                in {
+                    "OAUTH_SLOT_DIGEST",
+                    "OAUTH_SELECTION_ID",
+                    "REMOTE_SOURCE_ID",
+                    "OAUTH_CONNECTION_ID",
+                    "OAUTH_RESOURCE_IDENTITY",
+                    "OAUTH_CEREMONY_SUBJECT_ID",
+                    "OAUTH_CEREMONY_AUTHORIZATION_ID",
+                    "OAUTH_CEREMONY_CONNECTION_ID",
+                    "OAUTH_CEREMONY_PROFILE_ID",
+                    "OAUTH_REFRESH_SCOPE_DIGEST",
+                    "OAUTH_USE_KIND",
+                    "OAUTH_USE_IDENTITY",
+                    "OAUTH_USE_BINDING",
+                    "OAUTH_USE_PRESENT",
+                    "ROUTING_PROFILE_ID",
+                    "STORAGE_EFFECTIVE_ADMISSION",
+                    "CONTEXT_OPERATION_KEY",
+                }
+                and item["virtual_column"] == "YES"
+            )
+            and not (
+                item["table_name"] == "RELEVANCE_HOST_PROJECTION_COORDINATION"
+                and item["column_name"] == "SOURCE_COORDINATE_KEY"
+                and item["virtual_column"] == "YES"
+            )
+            and not (
+                item["table_name"] == "RELEVANCE_HOST_PROJECTION_COORDINATION"
+                and item["column_name"] == "SOURCE_PLUGIN_KEY"
+                and item["data_type"] == "RAW"
+                and item["data_length"] == 32
+                and item["virtual_column"] == "YES"
+            )
+            and not (
+                item["table_name"] == "NOTIFICATION_ATTENTION"
+                and item["column_name"] in {"INBOX_STATE", "UNREAD_STATE"}
+                and item["data_type"] == "NUMBER"
+                and item["virtual_column"] == "YES"
+            )
+        )
         for item in columns
     ):
         raise CoreStorageUnavailable("Oracle recovery contains an unsupported native value type.")
@@ -285,8 +356,20 @@ def read_catalog(connection, *, transactions=None, captured_grants=None, fixed_t
         connection,
         "SELECT object_name,object_type,status,generated FROM user_objects ORDER BY object_type,object_name",
     )
+    routines = rows(
+        connection,
+        "SELECT name,type,line,text FROM user_source "
+        "WHERE type IN ('FUNCTION','PROCEDURE','PACKAGE','PACKAGE BODY','TYPE','TYPE BODY') "
+        "ORDER BY name,type,line",
+    )
+    expected_routines = fact_routine_inventory(tables, columns)
+    if {(item["name"], item["type"]) for item in routines} != expected_routines:
+        raise CoreStorageUnavailable("Oracle recovery routine inventory differs.")
     if any(
-        item["object_type"] not in {"TABLE", "INDEX", "SEQUENCE", "TRIGGER", "LOB", "VIEW"}
+        (
+            item["object_type"] not in {"TABLE", "INDEX", "SEQUENCE", "TRIGGER", "LOB", "VIEW"}
+            and (item["object_name"], item["object_type"]) not in expected_routines
+        )
         or item["status"] != "VALID"
         for item in objects
     ):
@@ -352,6 +435,8 @@ def read_catalog(connection, *, transactions=None, captured_grants=None, fixed_t
         objects=objects,
         views=views,
     )
+    if routines:
+        native["routines"] = routines
 
     def normalize(value):
         if isinstance(value, dict):
@@ -434,6 +519,11 @@ _VIEWS = {
     "RELEVANCE_VECTOR_INDEX_METADATA",
     "MEMORY_VECTOR_INDEX_METADATA",
     "PLUGIN_RECORD_OBJECT_METADATA",
+    "RELEVANCE_VECTOR_MEMBERS",
+    "RELEVANCE_MESSAGE_VECTORS",
+    "RELEVANCE_RECORD_VECTORS",
+    "RELEVANCE_MESSAGE_LEXICAL_TERMS",
+    "RELEVANCE_RECORD_LEXICAL_TERMS",
 }
 
 
@@ -447,10 +537,14 @@ def validate_native_manifest(
 ):
     """Closed inert facts; neither archive nor plugin supplies SQL identifiers."""
     _require_native(type(objects) is list)
-    names = set()
+    names, slots = set(), set()
     for obj in objects:
-        _require_native(type(obj) is dict and set(obj) == _NATIVE_FIELDS)
-        _require_native(type(obj["family"]) is str and obj["family"] in _NATIVE_FAMILIES)
+        _require_native(type(obj) is dict)
+        _require_native(type(obj.get("family")) is str and obj["family"] in _NATIVE_FAMILIES)
+        fields = _NATIVE_FIELDS | (
+            {"scope_digest", "slot"} if obj["family"] == "message" else set()
+        )
+        _require_native(set(obj) == fields)
         identity = obj["identity"]
         _require_native(type(identity) is str and re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", identity))
         table = (
@@ -479,7 +573,7 @@ def validate_native_manifest(
         _require_native(not obj["indexed"] or obj["granted"])
         _require_native(
             (type(obj["partitions"]) is int and obj["partitions"] in (1, 8))
-            if obj["indexed"]
+            if obj["indexed"] and obj["family"] != "message"
             else obj["partitions"] is None
         )
         if obj["family"] == "message":
@@ -487,7 +581,14 @@ def validate_native_manifest(
                 re.fullmatch(r"[0-9a-f-]{36}", identity)
                 and obj["scope_key"] is None
                 and obj["generation_pin"] is None
+                and type(obj["scope_digest"]) is str
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", obj["scope_digest"])
+                and type(obj["slot"]) is int
+                and obj["slot"] in (0, 1)
             )
+            coordinate = (obj["scope_digest"], obj["slot"])
+            _require_native(coordinate not in slots)
+            slots.add(coordinate)
         else:
             _require_native(
                 type(obj["scope_key"]) is str and re.fullmatch(r"[0-9a-f]{64}", obj["scope_key"])
@@ -528,22 +629,40 @@ def native_definition(obj):
     return dict(
         table=table,
         columns=(
-            ("JOB_ID", "VARCHAR2", 36),
+            ("SCOPE_DIGEST", "VARCHAR2", 71),
             ("MESSAGE_ID", "VARCHAR2", 36),
+            ("ARTIFACT_DIGEST", "VARCHAR2", 71),
             ("VECTOR_DATA", "VECTOR", space.dimensions),
         ),
         checks={
-            "J": "JOB_ID IS NOT NULL",
+            "S": "SCOPE_DIGEST IS NOT NULL",
             "M": "MESSAGE_ID IS NOT NULL",
+            "A": "ARTIFACT_DIGEST IS NOT NULL",
             "V": "VECTOR_DATA IS NOT NULL",
-            "S": "JOB_ID='" + obj["identity"] + "'",
+            "C": "SCOPE_DIGEST='" + obj["scope_digest"] + "'",
         },
-        key_columns=("JOB_ID", "MESSAGE_ID"),
-        referenced_table="RELEVANCE_MESSAGE_VECTORS",
+        key_columns=("SCOPE_DIGEST", "MESSAGE_ID"),
+        referenced_table=None,
+        foreign_keys={
+            "F": (
+                "RELEVANCE_VECTOR_PAYLOADS",
+                ("ARTIFACT_DIGEST", "MESSAGE_ID"),
+                ("ARTIFACT_DIGEST", "VERSION_ID"),
+                "CASCADE",
+            ),
+            "G": (
+                "RELEVANCE_VECTOR_ARTIFACTS",
+                ("ARTIFACT_DIGEST", "SCOPE_DIGEST"),
+                ("ARTIFACT_DIGEST", "SCOPE_DIGEST"),
+                "NO ACTION",
+            ),
+        },
     )
 
 
-def _native_one(connection, transactions, family, identity, journal_type, captured_grants=None):
+def _native_one(
+    connection, transactions, family, identity, journal_type, captured_grants=None, origins=None
+):
     request = SimpleNamespace(**{journal_type.identity_column: identity})
     retained = row(
         connection,
@@ -560,11 +679,12 @@ def _native_one(connection, transactions, family, identity, journal_type, captur
     _require_native(facts.get(journal_type.identity_column) == identity)
     if family == "message":
         _require_native(facts.get("index_recipe") == INDEX_RECIPE)
+        _require_native(origins[identity] == (facts.get("scope_digest"), facts.get("slot")))
     else:
         _require_native(
             facts.get("corpus") == "memory"
-            and facts.get("index_kind_id") == INDEX_KIND
-            and facts.get("index_kind_digest") == INDEX_DIGEST
+            and facts.get("index_kind_id") == IVF_INDEX_KIND
+            and facts.get("index_kind_digest") == IVF_INDEX_DIGEST
         )
     journal = journal_type(connection, transactions, request, facts)
     steps = {step: journal.read(step) for step in ("table", "grant", "index")}
@@ -584,30 +704,36 @@ def _native_one(connection, transactions, family, identity, journal_type, captur
         indexed=False,
         partitions=None,
     )
+    if family == "message":
+        obj.update(scope_digest=facts.get("scope_digest"), slot=facts.get("slot"))
+        request.vector_space = ModelEmbeddingVectorSpace.from_payload(facts["vector_space"])
     validate_native_manifest([obj])
     table = obj["table"]
 
     # A valid empty-built IVF can later hold rows. Preserve the observed target
     # partition count, rather than infer its build-time size from today's rows.
-    def inspect_index():
+    def inspect_native_index():
+        if family == "message":
+            return inspect_index(connection, request)
         return inspect_ivf_index(
-            connection, table=table, index=table + "_A", recipe=INDEX_RECIPE, empty_at_build=True
+            connection,
+            table=table,
+            index=table + "_A",
+            recipe=IVF_INDEX_RECIPE,
+            empty_at_build=True,
         )
 
     obj["present"] = inspect_definition(
         connection,
         **native_definition(obj),
         vector_index_name=table + "_A" if steps["index"] else None,
-        inspect_vector_index=inspect_index,
+        inspect_vector_index=inspect_native_index,
     )
     obj["granted"] = obj["present"] and inspect_table_grants(connection, table, obj["runtime_user"])
     if captured_grants is not None:
         _require_native(not obj["granted"])
         obj["granted"] = captured_grants.get(table, False)
-    obj["indexed"] = obj["present"] and inspect_index()
-    retirement = journal.read("retire") if family == "message" else None
-    if retirement is not None:
-        _require_native(retirement["completion_event_id"] is None or not obj["present"])
+    obj["indexed"] = obj["present"] and inspect_native_index()
     native = dict(table=obj["present"], grant=obj["granted"], index=obj["indexed"])
     previous = None
     for step in ("table", "grant", "index"):
@@ -622,138 +748,106 @@ def _native_one(connection, transactions, family, identity, journal_type, captur
                     and steps[previous]["completion_event_id"] is not None
                 )
             )
-            _require_native(
-                record["completion_event_id"] is None
-                or native[step]
-                or (retirement is not None and not obj["present"])
-            )
+            _require_native(record["completion_event_id"] is None or native[step])
         previous = step
     return obj
 
 
-def _ivf_auxiliaries(connection, obj):
-    """Bind only this owner's admitted global IVF internals, not a VECTOR$ prefix."""
-    table, index = obj["table"], obj["table"] + "_A"
-    text = row(
-        connection,
-        "SELECT DBMS_METADATA.GET_XML('VECTOR_INDEX',:name) AS definition FROM dual",
-        {"name": index},
-    )["definition"]
-    _require_native(
-        type(text) is str
-        and len(text) <= 1024 * 1024
-        and "<!DOCTYPE" not in text.upper()
-        and "<!ENTITY" not in text.upper()
-    )
-    try:
-        root = ElementTree.fromstring(text)
-        nodes = root.findall("./ROW/VECTOR_INDEX_T")
-        _require_native(len(nodes) == 1)
-        node = nodes[0]
-
-        def value(path):
-            found = node.findall(path)
-            _require_native(len(found) == 1 and found[0].text is not None)
-            return found[0].text.strip()
-
-        owner = row(connection, "SELECT USER AS name FROM dual")["name"]
-        _require_native(
-            value("IDX_NAME") == index
-            and value("BASE_OBJ/NAME") == table
-            and value("BASE_OBJ/OWNER_NAME") == owner
-            and value("SCHEMA_OBJ/OWNER_NAME") == owner
-        )
-        _require_native(
-            value("TYPE") == "IVF_FLAT"
-            and value("DISTANCE") == "COSINE"
-            and value("VEC_TYPE") == "FLOAT32"
-            and value("ACCURACY") == "95"
-            and value("PARALLEL") == "1"
-        )
-        _require_native(
-            int(value("VEC_DIMENSION"))
-            == ModelEmbeddingVectorSpace.from_payload(obj["vector_space"]).dimensions
-        )
-        partitions = int(value("TARGET_CENTROIDS"))
-        _require_native(partitions in (1, 8))
-        base_id, index_id = int(value("BASE_OBJ_NUM")), int(value("IDX_OBJNUM"))
-        for name, kind, oid in ((table, "TABLE", base_id), (index, "INDEX", index_id)):
-            _require_native(
-                row(
-                    connection,
-                    "SELECT object_id FROM user_objects WHERE object_name=:name AND object_type=:kind",
-                    {"name": name, "kind": kind},
-                )
-                == {"object_id": oid}
-            )
-        prefix = f"VECTOR${index}${base_id}_{index_id}_0$IVF_FLAT_"
-        centroids, members = prefix + "CENTROIDS", prefix + "CENTROID_PARTITIONS"
-        _require_native(value("CENTROIDS_NAME") == centroids)
-        _require_native(
-            row(
-                connection,
-                "SELECT object_id FROM user_objects WHERE object_name=:name AND object_type='TABLE'",
-                {"name": centroids},
-            )
-            == {"object_id": int(value("CENTROIDS_OBJN"))}
-        )
-    except ElementTree.ParseError, ValueError, TypeError:
-        raise CoreStorageUnavailable("Oracle IVF recovery metadata is invalid.") from None
-    # The global-IVF profile names the second table using the exact XML-bound
-    # base/index object IDs. Inspect its shape too; unknown objects remain fatal.
-    for name, expected in (
-        (centroids, (("CENTROID_ID", "NUMBER"), ("CENTROID_VECTOR", "VECTOR"))),
-        (
-            members,
-            (("BASE_TABLE_ROWID", "ROWID"), ("CENTROID_ID", "NUMBER"), ("DATA_VECTOR", "VECTOR")),
-        ),
+def _message_origins(connection):
+    """Reconcile shared physical origins once, independently of historical Jobs."""
+    origins, coordinates = {}, {}
+    for item in rows(
+        connection, "SELECT scope_digest,slot,origin_job_id FROM relevance_native_vector_slots"
     ):
-        actual = rows(
-            connection,
-            "SELECT column_name,data_type FROM user_tab_cols WHERE table_name=:name ORDER BY column_id",
-            {"name": name},
-        )
-        _require_native(tuple((c["column_name"], c["data_type"]) for c in actual) == expected)
+        coordinate = (item["scope_digest"], item["slot"])
         _require_native(
-            row(
-                connection,
-                "SELECT temporary,partitioned,iot_type,nested,secondary FROM user_tables WHERE table_name=:name",
-                {"name": name},
-            )
-            == dict(
-                temporary="N",
-                partitioned="YES" if name == members else "NO",
-                iot_type=None,
-                nested="NO",
-                secondary="N",
-            )
+            type(coordinate[0]) is str
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", coordinate[0])
+            and type(coordinate[1]) is int
+            and coordinate[1] in (0, 1)
+            and item["origin_job_id"] not in origins
+            and coordinate not in coordinates
         )
+        origins[item["origin_job_id"]] = coordinate
+        coordinates[coordinate] = item["origin_job_id"]
+    states = {
+        (item["scope_digest"], item["slot"]): item
+        for item in rows(connection, "SELECT * FROM relevance_native_vector_slot_state")
+    }
+    _require_native(set(states) == set(coordinates))
+    bindings, revisions = {}, set()
+    for item in rows(
+        connection,
+        "SELECT b.*,g.scope_digest AS generation_scope,g.lineage_id,g.base_epoch,g.published_epoch "
+        "FROM relevance_native_vector_bindings b LEFT JOIN relevance_artifact_generations g "
+        "ON g.job_id=b.job_id",
+    ):
+        coordinate = (item["scope_digest"], item["slot"])
+        state = states.get(coordinate)
+        revision = (*coordinate, item["serving_revision"])
         _require_native(
-            not rows(
-                connection, "SELECT 1 FROM user_triggers WHERE table_name=:name", {"name": name}
-            )
+            state is not None
+            and item["generation_scope"] == coordinate[0]
+            and type(item["serving_revision"]) is int
+            and 0 < item["serving_revision"] <= state["serving_revision"]
+            and item["job_id"] not in bindings
+            and revision not in revisions
         )
+        bindings[item["job_id"]] = item
+        revisions.add(revision)
+    for coordinate, state in states.items():
+        current = bindings.get(state["current_job_id"])
         _require_native(
-            not rows(
-                connection, "SELECT 1 FROM user_tab_privs WHERE table_name=:name", {"name": name}
+            current is not None
+            and (current["scope_digest"], current["slot"]) == coordinate
+            and current["serving_revision"] == state["serving_revision"]
+            and type(state["ready"]) is int
+            and state["ready"] in (0, 1)
+            and type(state["applied_epoch"]) is int
+            and state["applied_epoch"] >= 0
+        )
+        if state["ready"]:
+            expected = current["published_epoch"]
+            expected = (current["base_epoch"] or 0) if expected is None else expected
+            _require_native(
+                state["lineage_id"] == current["lineage_id"] and state["applied_epoch"] == expected
             )
-        )
-        constraints = rows(
-            connection,
-            "SELECT constraint_type,status,validated FROM user_constraints WHERE table_name=:name",
-            {"name": name},
-        )
+    for item in rows(
+        connection,
+        "SELECT r.job_id,r.request_digest,e.event_type,e.source,e.actor_id,e.payload_json,"
+        "e.sequence,a.event_id AS abandonment_event_id,a.request_digest AS abandonment_digest,"
+        "aevent.sequence AS abandonment_sequence FROM relevance_native_binding_retirements r "
+        "LEFT JOIN events e ON e.id=r.completion_event_id "
+        "LEFT JOIN relevance_host_projection_abandonments a ON a.job_id=r.job_id "
+        "LEFT JOIN events aevent ON aevent.id=a.event_id",
+    ):
+        selected = bindings.get(item["job_id"])
         _require_native(
-            sum(c["constraint_type"] == "P" for c in constraints) == 1
-            and all(
-                c["constraint_type"] in ("P", "C")
-                and c["status"] == "ENABLED"
-                and c["validated"] == "VALIDATED"
-                for c in constraints
-            )
+            selected is not None
+            and item["request_digest"] == item["abandonment_digest"]
+            and item["event_type"] == "kernel.storage.native_vector_binding.retired.v1"
+            and item["source"] == "kernel.storage.native_vector_layout"
+            and item["actor_id"] == "local.node.operator"
+            and item["sequence"] > item["abandonment_sequence"]
         )
-    obj["partitions"] = partitions
-    return {centroids, members}
+        payload = decode(item["payload_json"])
+        expected = dict(
+            job_id=item["job_id"],
+            retirement_request_digest=item["request_digest"],
+            abandonment_event_id=item["abandonment_event_id"],
+            scope_digest=selected["scope_digest"],
+            slot=selected["slot"],
+            serving_revision=selected["serving_revision"],
+            origin_job_id=coordinates[(selected["scope_digest"], selected["slot"])],
+        )
+        _require_native(set(payload) == {*expected, "history"})
+        _require_native(
+            {key: value for key, value in payload.items() if key != "history"} == expected
+        )
+        history = dict(payload["history"])
+        history["identity"] = CoreStoreIdentity(**history["identity"])
+        CoreHistoryAdmission(**history)  # Historical custody is never compared to today's history.
+    return origins
 
 
 def read_native_objects(connection, *, transactions=None, captured_grants=None):
@@ -771,18 +865,22 @@ def read_native_objects(connection, *, transactions=None, captured_grants=None):
     )
     result, auxiliaries = [], set()
     try:
+        origins = _message_origins(connection)
         for family, (journal, _prefix) in _NATIVE_FAMILIES.items():
             identities = rows(
                 connection,
                 f"SELECT {journal.identity_column} AS identity FROM {journal.layouts_table}",
             )
+            if family == "message":
+                _require_native({item["identity"] for item in identities} == set(origins))
             for item in identities:
                 obj = _native_one(
-                    connection, transactions, family, item["identity"], journal, grants
+                    connection, transactions, family, item["identity"], journal, grants, origins
                 )
                 if obj["indexed"]:
                     _require_native(admitted_index_version(connection.version))
-                    auxiliaries.update(_ivf_auxiliaries(connection, obj))
+                    inspector = hnsw_auxiliaries if family == "message" else ivf_auxiliaries
+                    auxiliaries.update(inspector(connection, obj))
                 result.append(obj)
         result = validate_native_manifest(sorted(result, key=lambda obj: obj["table"]))
         _require_native(captured_grants is None or result == captured_grants)

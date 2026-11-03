@@ -28,6 +28,7 @@ from branespace.data_layer.sqlite.governance.agent_run_policy.run_captures impor
     read_captured_agent_run_policy,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
@@ -168,7 +169,7 @@ class SQLiteFunctionToolRunReader:
 
     def read_in_transaction(self, connection, *, job_id, after_sequence, page_limit, validate_move):
         """Read in a caller-owned snapshot; the caller translates failures."""
-        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+        if not isinstance(native_sqlite_connection(connection), sqlite3.Connection) or not connection.in_transaction:
             raise FunctionToolRunReadError("function_tool_inspection_snapshot_required")
         if (
             type(after_sequence) is not int

@@ -32,22 +32,39 @@ def get_promoted_source_generation(
     provider_id: str,
     provider_plugin_id: str,
 ) -> RelevanceHostProjectionCoordinationRecord | None:
-    row = native_row(
-        connection,
-        (
-            f"SELECT "
-            f"{COLUMNS}"
-            f" FROM relevance_host_projection_coordination WHERE "
-            f"STRCMP(source_authority_id,%(1)s)=0 AND STRCMP(source_corpus_id,%(2)s)=0 AND "
-            f"STRCMP((CASE WHEN (JSON_TYPE(JSON_EXTRACT(authorization_json, "
-            f"'$.source_plugin_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-            f"(JSON_UNQUOTE(JSON_EXTRACT(authorization_json, '$.source_plugin_id')) COLLATE "
-            f"utf8mb4_0900_bin) END),%(3)s)=0 AND STRCMP(provider_id,%(4)s)=0 AND "
-            f"STRCMP(provider_plugin_id,%(5)s)=0 AND lifecycle_state = 'promoted' AND NOT "
-            f"EXISTS ( SELECT 1 FROM relevance_host_projection_abandonments abandoned WHERE "
-            f"abandoned.job_id = relevance_host_projection_coordination.job_id ) ORDER BY "
-            f"target_generation DESC LIMIT 1"
-        ),
+    query, parameters = promoted_source_query(
+        source_authority_id=source_authority_id,
+        source_corpus_id=source_corpus_id,
+        source_plugin_id=source_plugin_id,
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+    )
+    row = native_row(connection, query, parameters)
+    return None if row is None else record_from_row(row)
+
+
+def promoted_source_query(
+    *,
+    source_authority_id,
+    source_corpus_id,
+    source_plugin_id,
+    provider_id,
+    provider_plugin_id,
+):
+    """The original finite source selector, also composable by a closed owner."""
+    return (
+        f"SELECT "
+        f"{COLUMNS}"
+        f" FROM relevance_host_projection_coordination WHERE "
+        f"STRCMP(source_authority_id,%(1)s)=0 AND STRCMP(source_corpus_id,%(2)s)=0 AND "
+        f"STRCMP((CASE WHEN (JSON_TYPE(JSON_EXTRACT(authorization_json, "
+        f"'$.source_plugin_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
+        f"(JSON_UNQUOTE(JSON_EXTRACT(authorization_json, '$.source_plugin_id')) COLLATE "
+        f"utf8mb4_0900_bin) END),%(3)s)=0 AND STRCMP(provider_id,%(4)s)=0 AND "
+        f"STRCMP(provider_plugin_id,%(5)s)=0 AND lifecycle_state = 'promoted' AND NOT "
+        f"EXISTS ( SELECT 1 FROM relevance_host_projection_abandonments abandoned WHERE "
+        f"abandoned.job_id = relevance_host_projection_coordination.job_id ) ORDER BY "
+        f"target_generation DESC LIMIT 1",
         native_bindings(
             tuple(
                 (
@@ -67,7 +84,6 @@ def get_promoted_source_generation(
             )
         ),
     )
-    return None if row is None else record_from_row(row)
 
 
 def require_matching_base(

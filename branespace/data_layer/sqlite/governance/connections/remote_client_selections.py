@@ -5,10 +5,15 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 
+from branespace.data_layer.agent_custody.graph_sets.selections import read_selection_snapshot
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
@@ -46,17 +51,28 @@ class SQLiteRemoteClientSelectionStore:
     def get(self, selection_id):
         require_correlation_id(selection_id)
         with self._read_snapshot():
-            current, first, relation_event = self._lineage(selection_id)
-            brane = self._branes.get_brane(selection_id)
-            if current is None:
-                if brane is not None:
-                    raise RemoteClientSelectionPersistenceError(
-                        "remote_client_selection_lineage_missing"
-                    )
-                return None
-            self._require_brane(brane, first)
-            self._require_relation(current, relation_event)
-            return current
+            return read_graph_observation(
+                self, selection_id, lambda: self._get_snapshot(selection_id),
+                participant="remote_client_selections", implementations=_GRAPH_READERS,
+            )
+
+    def _get_snapshot(self, selection_id):
+        selected = read_selection_snapshot(
+            self, selection_id, dialect="sqlite", implementations=_GRAPH_READERS,
+        )
+        if selected is not NotImplemented:
+            return selected
+        current, first, relation_event = self._lineage(selection_id)
+        brane = self._branes.get_brane(selection_id)
+        if current is None:
+            if brane is not None:
+                raise RemoteClientSelectionPersistenceError(
+                    "remote_client_selection_lineage_missing"
+                )
+            return None
+        self._require_brane(brane, first)
+        self._require_relation(current, relation_event)
+        return current
 
     def connection_event_id(self, revision):
         row = self._connection.execute(
@@ -163,9 +179,10 @@ class SQLiteRemoteClientSelectionStore:
         ):
             raise RemoteClientSelectionConflict("remote_client_selection_connection_stale")
 
-    def _require_connection_event(self, record, *, before_sequence):
+    def _require_connection_event(self, record, *, before_sequence, event=...):
         value = record.payload
-        event = self._events.get_event(value["connection_event_id"])
+        if event is ...:
+            event = self._events.get_event(value["connection_event_id"])
         if (
             event is None
             or event.source != CONNECTION_EVENT_SOURCE
@@ -196,13 +213,17 @@ class SQLiteRemoteClientSelectionStore:
         ):
             raise RemoteClientSelectionPersistenceError("remote_client_selection_brane_mismatch")
 
-    def _require_relation(self, record, event_id):
-        relations = tuple(
-            r
-            for r in self._relations.list_relations_for_brane(record.payload["selection_id"])
-            if r.relation_type == REMOTE_CLIENT_SELECTION_RELATION
-        )
-        relation = self._relations.get_relation(record.relation_id)
+    def _require_relation(self, record, event_id, *, _graph=None, _adjacency=None):
+        if _graph is None:
+            relations = tuple(
+                r
+                for r in self._relations.list_relations_for_brane(record.payload["selection_id"])
+                if r.relation_type == REMOTE_CLIENT_SELECTION_RELATION
+            )
+            relation = self._relations.get_relation(record.relation_id)
+        else:
+            related, relation, _ = _graph
+            relations = tuple(item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION)
         if (
             len(relations) != 1
             or relation is None
@@ -217,7 +238,7 @@ class SQLiteRemoteClientSelectionStore:
             != (REMOTE_CLIENT_SELECTION_RELATION, record.relation_participants, event_id, 1.0, 1)
         ):
             raise RemoteClientSelectionPersistenceError("remote_client_selection_relation_mismatch")
-        event = self._events.get_event(event_id)
+        event = self._events.get_event(event_id) if _graph is None else _graph[2]
         expected = sorted(
             (
                 a.target_type.value,
@@ -233,7 +254,7 @@ class SQLiteRemoteClientSelectionStore:
             )
             for a, b in (record.relation_participants, record.relation_participants[::-1])
         )
-        actual = self._connection.execute(
+        actual = _adjacency if _adjacency is not None else self._connection.execute(
             "SELECT * FROM relation_adjacency WHERE relation_id = ?", (relation.id,)
         ).fetchall()
         if sorted(tuple(row) for row in actual) != expected:
@@ -290,8 +311,18 @@ class SQLiteRemoteClientSelectionStore:
                         "ROLLBACK TO SAVEPOINT remote_client_selection_mutation"
                     )
                     self._connection.execute("RELEASE SAVEPOINT remote_client_selection_mutation")
-                except sqlite3.Error:
+                except BaseException:
+                    from branespace.data_layer.sqlite.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
                     raise TransactionRollbackOutcomeUnknownError(
                         "remote_client_selection_rollback_unknown"
                     ) from None
                 raise
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    SQLiteRemoteClientSelectionStore, SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore,
+)

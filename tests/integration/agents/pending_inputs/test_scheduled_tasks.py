@@ -26,11 +26,62 @@ class Calendar:
         return timestamp(utc_time(after) + timedelta(hours=1))
 
 
+def selected_availability_provider(service):
+    from dataclasses import replace
+
+    provider = service.execution.provider
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        history = session.history.current()
+    return replace(provider, expected_history=history)
+
+
 class ScheduledTaskTests(unittest.TestCase):
+    def test_calendar_history_change_cannot_advance_in_the_replacement_history(self):
+        from tests.support.agents.scheduling.history import (
+            calendar_history_change_does_not_pause_new_history,
+        )
+
+        calendar_history_change_does_not_pause_new_history(self, advance=True)
+
+    def test_generic_initial_provider_claim_keeps_its_observed_history(self):
+        from tests.support.agents.scheduling.claims import (
+            generic_initial_provider_claims_observed_history,
+        )
+
+        generic_initial_provider_claims_observed_history(self)
+
+    def test_calendar_history_change_cannot_pause_or_claim_in_the_replacement_history(self):
+        from tests.support.agents.scheduling.history import (
+            calendar_history_change_does_not_pause_new_history,
+        )
+
+        calendar_history_change_does_not_pause_new_history(self)
+
+    def test_fixed_claim_validates_every_historical_active_chunk_before_exclusion(self):
+        from tests.support.agents.scheduling.history import historical_chunks_are_complete
+
+        historical_chunks_are_complete(self)
+
+    def test_uncertain_fixed_schedule_commit_never_returns_a_dispatchable_claim(self):
+        from tests.support.agents.scheduling.claims import uncertain_commit_is_not_dispatchable
+
+        uncertain_commit_is_not_dispatchable(self)
+
+    def test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip(self):
+        from tests.support.agents.scheduling.claims import preserves_claim_and_busy_skip
+
+        preserves_claim_and_busy_skip(self)
+
+    def test_fixed_schedule_claim_rejects_substitution_and_changed_writer(self):
+        from tests.support.agents.scheduling.claims import rejects_substitution_and_changed_writer
+
+        rejects_substitution_and_changed_writer(self)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.sessions, self.profile, self.revision = configured_service(Path(self.tmp.name))
+        self.addCleanup(self.sessions.close)
         self.now = datetime(2026, 10, 4, 9, tzinfo=UTC)
         self.service = ScheduledTasks(
             self.sessions.app_home,
@@ -70,6 +121,100 @@ class ScheduledTaskTests(unittest.TestCase):
     def due(self):
         self.now += timedelta(hours=1)
         return self.service.claim_due()
+
+    def test_detached_schedule_collection_matches_native_history(self):
+        from branespace.kernel.domain.agents.scheduling.collections import (
+            ScheduleCollectionRequest,
+        )
+        from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+        self.save()
+        for after_claim in (False, True):
+            expected = self.service.snapshot()
+            with self.service.transaction(readonly=True) as store:
+                request = ScheduleCollectionRequest(store.context.principal_scope)
+                result = store.store.read_collection(request)
+            actual = [
+                dict(
+                    **item.schedule.payload(),
+                    definition=to_json_compatible(item.definition),
+                    requires_review=not result.definition_is_current(
+                        item.definition_event_sequence
+                    ),
+                    occurrences=[
+                        dict(
+                            **child.occurrence.payload(),
+                            historical=not result.definition_is_current(
+                                child.definition_event_sequence
+                            ),
+                            conversation_deleted=child.conversation_deleted,
+                        )
+                        for child in item.occurrences
+                    ],
+                )
+                for item in result.schedules
+            ]
+            self.assertEqual(actual, expected)
+            with self.assertRaises(TypeError):
+                result.schedules[0].definition["title"] = "changed"
+            if not after_claim:
+                self.due()
+
+    def test_detached_collection_does_not_hide_missing_occurrence_projection(self):
+        from branespace.kernel.domain.agents.scheduling.collections import (
+            ScheduleCollectionRequest,
+        )
+
+        self.save()
+        self.due()
+        with self.service.transaction() as store:
+            store.context.session._connection.execute("DELETE FROM scheduled_occurrences")
+        with self.service.transaction(readonly=True) as store, self.assertRaises(ScheduleConflict):
+            store.store.read_collection(ScheduleCollectionRequest(store.context.principal_scope))
+
+    def test_scheduler_availability_includes_canonical_and_projected_work(self):
+        provider = selected_availability_provider(self.service)
+
+        def available():
+            result = provider.scheduler_work_availability(due_at=timestamp(self.now))
+            return result.due, result.active
+
+        self.assertEqual(available(), (False, False))
+        self.save()
+        self.assertEqual(available(), (False, False))
+        self.now += timedelta(hours=1)
+        self.assertEqual(available(), (True, False))
+        self.service.claim_due()
+        self.assertEqual(available(), (False, True))
+        with self.service.transaction() as store:
+            store.context.session._connection.execute("DELETE FROM scheduled_occurrences")
+        self.assertEqual(available(), (False, True))
+
+    def test_native_scheduler_availability_preserves_due_and_active_presence(self):
+        provider = selected_availability_provider(self.service)
+        available = provider.scheduler_work_availability
+        self.assertFalse(available(due_at=timestamp(self.now)).due)
+        self.save()
+        self.assertFalse(available(due_at=timestamp(self.now)).due)
+        self.now += timedelta(hours=1)
+        self.assertTrue(available(due_at=timestamp(self.now)).due)
+        self.service.claim_due()
+        result = available(due_at=timestamp(self.now))
+        self.assertFalse(result.due)
+        self.assertTrue(result.active)
+
+    def test_idle_observations_do_not_open_writers_or_call_calendar(self):
+        self.save()
+        with (
+            patch.object(self.service, "transaction", wraps=self.service.transaction) as opened,
+            patch.object(self.service.planner, "next", side_effect=AssertionError("idle calendar")),
+        ):
+            self.service.reconcile()
+            self.assertEqual(self.service.claim_due(), [])
+            self.service.advance_missed()
+            self.service.recover()
+        self.assertEqual(len(opened.call_args_list), 5)
+        self.assertTrue(all(call.kwargs == {"readonly": True} for call in opened.call_args_list))
 
     def test_definition_revisions_stay_in_database(self):
         from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
@@ -259,6 +404,12 @@ class ScheduledTaskTests(unittest.TestCase):
                 "UPDATE scheduled_tasks SET state = 'active', revision = 1, latest_event_id = ?",
                 (old_event,),
             )
+        # Idle ticks select only due work; explicit inspection still validates
+        # future tasks, and either side of the due union must expose a rewind.
+        self.assertEqual(self.service.claim_due(), [])
+        with self.assertRaises(ScheduleConflict):
+            self.service.snapshot()
+        self.now += timedelta(hours=1)
         with self.assertRaises(ScheduleConflict):
             self.service.claim_due()
 
@@ -266,6 +417,18 @@ class ScheduledTaskTests(unittest.TestCase):
 class SelectedSchedulingContract:
     save = ScheduledTaskTests.save
     due = ScheduledTaskTests.due
+    test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip = (
+        ScheduledTaskTests.test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip
+    )
+    test_fixed_schedule_claim_rejects_substitution_and_changed_writer = (
+        ScheduledTaskTests.test_fixed_schedule_claim_rejects_substitution_and_changed_writer
+    )
+    test_detached_schedule_collection_matches_native_history = (
+        ScheduledTaskTests.test_detached_schedule_collection_matches_native_history
+    )
+    test_native_scheduler_availability_preserves_due_and_active_presence = (
+        ScheduledTaskTests.test_native_scheduler_availability_preserves_due_and_active_presence
+    )
     test_definition_revisions_stay_in_database = (
         ScheduledTaskTests.test_definition_revisions_stay_in_database
     )
@@ -401,16 +564,22 @@ class SelectedSchedulingContract:
             self.service.snapshot()
 
     def test_foreign_schedule_is_not_disclosed_or_recovered(self):
-        from unittest.mock import patch
-
         self.save()
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            store_type = type(session.ownership)
-        with patch.object(store_type, "get_owned", return_value=None):
-            with self.assertRaises(ScheduleConflict):
-                self.service.snapshot()
-            with self.assertRaises(ScheduleConflict):
-                self.service.recover()
+        with self.provider.session() as session, session.transaction():
+            # Remove the exact caller-owned projection in this disposable
+            # fixture. Both individual and set readers must prove real owner
+            # evidence rather than depend on a mocked per-row lookup method.
+            marker = "%s" if hasattr(self, "destination") else "?"
+            session._connection.execute(
+                f"DELETE FROM resource_ownerships WHERE resource_id = {marker}", (self.schedule,)
+            )
+        with self.assertRaises(ScheduleConflict):
+            self.service.snapshot()
+        self.service.recover()
+        self.assertEqual(self.service.claim_due(), [])
+        self.now += timedelta(hours=1)
+        with self.assertRaises(ScheduleConflict):
+            self.service.recover()
 
 
 class SelectedSQLiteScheduledTasks(SelectedSchedulingContract, unittest.TestCase):
@@ -455,6 +624,18 @@ class ScheduledDeletionContract:
 
     save = ScheduledTaskTests.save
     due = ScheduledTaskTests.due
+    test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip = (
+        ScheduledTaskTests.test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip
+    )
+    test_fixed_schedule_claim_rejects_substitution_and_changed_writer = (
+        ScheduledTaskTests.test_fixed_schedule_claim_rejects_substitution_and_changed_writer
+    )
+    test_detached_schedule_collection_matches_native_history = (
+        ScheduledTaskTests.test_detached_schedule_collection_matches_native_history
+    )
+    test_native_scheduler_availability_preserves_due_and_active_presence = (
+        ScheduledTaskTests.test_native_scheduler_availability_preserves_due_and_active_presence
+    )
 
     def prepare_deletion(self, provider):
         from branespace.app.services.agents.composition_presets import (

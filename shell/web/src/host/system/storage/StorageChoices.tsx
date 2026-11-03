@@ -31,12 +31,19 @@ export function StorageChoices(props: {
         <RadioGroup.Item class="storage-setup__database" value={choiceKey(option)} disabled={!option.available}>
           <RadioGroup.ItemInput aria-label={databaseLabel(option)} />
           <RadioGroup.ItemControl class="br-radio__control"><RadioGroup.ItemIndicator class="br-radio__indicator" /></RadioGroup.ItemControl>
-          <RadioGroup.ItemLabel class="storage-setup__database-label">
-            <span class="storage-setup__database-title"><Icon name={option.destination_kind === "local-path" ? "folder" : "layers"} /><strong>{databaseLabel(option)}</strong></span>
-            <span class="storage-setup__database-description">{option.destination_kind === "local-path" ? "On this computer · no connection details" : "Your database server · connection details required"}</span>
-            <Show when={option.is_default}><Badge class="br-badge">Recommended</Badge></Show>
-            <Show when={!option.available}><span class="storage-setup__requirement">Setup unavailable. {option.unavailable_reason ?? "This adapter is not available on this computer."}</span></Show>
-          </RadioGroup.ItemLabel>
+          <div class="storage-setup__database-details">
+            <RadioGroup.ItemLabel class="storage-setup__database-label">
+              <span class="storage-setup__database-title"><Icon name={option.destination_kind === "local-path" ? "folder" : "layers"} /><strong>{databaseLabel(option)}</strong></span>
+              <span class="storage-setup__database-description">{option.destination_kind === "local-path" ? "On this computer · no connection details" : "Your database server · connection details required"}</span>
+              <Show when={option.is_default}><Badge class="br-badge">Recommended</Badge></Show>
+              <Show when={!option.available}><span class="storage-setup__requirement">Setup unavailable. {option.unavailable_reason ?? "This adapter is not available on this computer."}</span></Show>
+            </RadioGroup.ItemLabel>
+            <Show when={!option.available && option.provider_id === "branespace.storage.sqlserver.bundled"}>
+              <a class="storage-setup__driver-link"
+                href="https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server"
+                target="_blank" rel="noopener noreferrer">Get ODBC Driver 18</a>
+            </Show>
+          </div>
         </RadioGroup.Item>
       }</For>
     </RadioGroup>

@@ -340,7 +340,7 @@ class PersonalHistoryTests(unittest.TestCase):
             "prepare",
             "prepare_message_layout",
             "build_message_index",
-            "retire_message_layout",
+            "retire_message_binding",
             "inspect_message_retirement",
             "list_pending_message_retirements",
             "prepare_initial_layout",
@@ -361,6 +361,7 @@ class PersonalHistoryTests(unittest.TestCase):
             native,
             native,
             "synthetic",
+            close=implementation.close,
             record_schemas=implementation,
             native_vector_layouts=implementation,
             memory_native_vector_layouts=implementation,
@@ -382,7 +383,7 @@ class PersonalHistoryTests(unittest.TestCase):
             lambda: services.record_schemas.prepare("record request"),
             lambda: services.native_vector_layouts.prepare_message_layout("request"),
             lambda: services.native_vector_layouts.build_message_index("request"),
-            lambda: services.native_vector_layouts.retire_message_layout(
+            lambda: services.native_vector_layouts.retire_message_binding(
                 "request", reconcile_only=True
             ),
             lambda: services.native_vector_layouts.list_pending_message_retirements(limit=7),

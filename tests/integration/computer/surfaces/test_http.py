@@ -19,7 +19,7 @@ from branespace.app.services.governance.local_access.http_command_authority impo
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (

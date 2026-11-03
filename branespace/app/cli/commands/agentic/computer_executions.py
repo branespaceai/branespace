@@ -5,9 +5,11 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from branespace.app.cli.storage.lifetime import run_storage_command
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
@@ -162,12 +164,21 @@ def has_malformed_computer_execution_leaf(argv: Sequence[str]) -> bool:
     return argv[1] not in _COMPUTER_EXECUTIONS_LEAVES
 
 
-def run_computer_resources_list(args: argparse.Namespace) -> int:
+def run_computer_resources_list(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run_computer_resources_list,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_computer_resources_list(args, *, selected_storage):
     mounted_runtime = None
     exit_code = 1
     try:
         app_home = resolve_home(args.home)
-        storage_provider = select_core_storage(app_home).conversation_storage()
+        storage_provider = selected_storage.conversation_storage()
         mounted_runtime = load_and_mount_plugin_runtime(
             home=app_home,
             storage_provider=storage_provider,
@@ -193,19 +204,27 @@ def run_computer_resources_list(args: argparse.Namespace) -> int:
     return exit_code
 
 
-def run_computer_executions_execute(args: argparse.Namespace) -> int:
+def run_computer_executions_execute(args, *, selected_storage=None):
     try:
         request_payload = _request_payload_from_args(args)
     except Exception:
         _print_fixed_error("Computer execution request is invalid.")
         return 2
+    return run_storage_command(
+        args,
+        partial(_run_computer_executions_execute, request_payload=request_payload),
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
 
+
+def _run_computer_executions_execute(args, *, selected_storage, request_payload):
     mounted_runtime = None
     service = None
     exit_code = 1
     try:
         app_home = resolve_home(args.home)
-        storage_provider = select_core_storage(app_home).conversation_storage()
+        storage_provider = selected_storage.conversation_storage()
         source_roots = _plugin_source_roots(args)
         mounted_runtime = load_and_mount_plugin_runtime(
             home=app_home,
@@ -299,11 +318,20 @@ def run_computer_executions_execute(args: argparse.Namespace) -> int:
     return exit_code
 
 
-def run_computer_executions_approve(args: argparse.Namespace) -> int:
+def run_computer_executions_approve(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run_computer_executions_approve,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_computer_executions_approve(args, *, selected_storage):
     try:
         state = approve_supervised_computer_execution_from_local_controlling_terminal(
             app_home=resolve_home(args.home),
-            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
+            storage_provider=selected_storage.conversation_storage(),
         )
     except Exception, KeyboardInterrupt:
         _print_fixed_error("Computer execution approval failed.")
@@ -312,11 +340,20 @@ def run_computer_executions_approve(args: argparse.Namespace) -> int:
     return 0 if state is LocalComputerExecutionPresenterState.APPROVED else 1
 
 
-def run_computer_executions_show(args: argparse.Namespace) -> int:
+def run_computer_executions_show(args, *, selected_storage=None):
+    return run_storage_command(
+        args,
+        _run_computer_executions_show,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_computer_executions_show(args, *, selected_storage):
     try:
         inspection = inspect_computer_execution_operation(
             home=resolve_home(args.home),
-            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
+            storage_provider=selected_storage.conversation_storage(),
             operation_id=args.operation_id,
         )
     except Exception:

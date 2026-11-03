@@ -107,3 +107,33 @@ def reviewed_convention_files(path: str, today: date) -> frozenset[str]:
     if convention is None or not APPROVED_ON <= today <= REVIEW_ON:
         return frozenset()
     return convention.allowed_files
+
+
+def reviewed_mixed_layout(path, files, directories, today):
+    """Ivan Sivak's bounded 2026-10-26 Homebrew exception, not a metadata convention.
+
+    Matching source modules and the single child are exact. Width and source-line
+    checks still apply independently; unrelated names acquire no exception.
+    """
+    return (
+        path == "branespace/app/runtime/custody"
+        and date(2026, 10, 26) <= today <= date(2026, 11, 1)
+        and set(directories) == {"homebrew"}
+        and set(files) - {"__init__.py"}
+        <= {
+            "adoption.py",
+            "application.py",
+            "application_guard.py",
+            "direct_repair.py",
+            "direct_update.py",
+            "handoff.py",
+            "native_resume.py",
+            "personal_backup.py",
+            "receiver.py",
+            "record_activation.py",
+            "registration_update.py",
+            "registrations.py",
+            "storage.py",
+            "updates.py",
+        }
+    )

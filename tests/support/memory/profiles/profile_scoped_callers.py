@@ -115,6 +115,7 @@ def _build_fixture(
         root,
         with_provider_databases=with_memory_provider_databases,
     )
+    memory.runtime.close()
     _write_outer_plugins(memory.source_root)
     for plugin_id in (_MODEL_PLUGIN_ID, _AGENT_PLUGIN_ID):
         install_enable_activate_plugin(memory.app_home, plugin_id, memory.source_root)

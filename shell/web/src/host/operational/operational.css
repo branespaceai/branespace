@@ -1,35 +1,22 @@
 
 @layer br.layout {
-.operational-status-panel, .operational-failure {
+.operational-status-panel {
   display: grid;
   gap: 14px;
 }
 
-.operational-failure {
-  padding: 16px;
-  border: 1px solid var(--br-border);
-  border-radius: var(--br-radius-control);
-  overflow-wrap: anywhere;
-}
-
-.operational-failure header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.operational-failure h5, .operational-failure p, .operational-failure dl {
-  margin: 0;
-}
-
-.operational-failure h5 { font-size: 0.95rem; }
-.operational-failure__state { font-size: 0.8rem; }
-.operational-failure__details { display: grid; gap: 7px; font-size: 0.8rem; }
-.operational-failure__details > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
-.operational-failure__details dt, .operational-history time { color: var(--br-text-muted); }
-.operational-failure__details dd { margin: 0; }
+.operational-table { min-width: 780px; font-size: 0.8rem; }
+.operational-table .operational-failure > :is(th, td) { vertical-align: top; }
+.operational-failure { overflow-wrap: anywhere; }
+.operational-failure th { width: 30%; font-weight: normal; }
+.operational-failure td:last-child { width: 25%; }
+.operational-failure p { margin: 6px 0; }
+.operational-failure small { display: block; margin-top: 6px; color: var(--br-text-muted); }
+.operational-failure code { font-size: 0.75rem; }
+.operational-failure time { white-space: nowrap; font-size: 0.75rem; }
+.operational-history time { color: var(--br-text-muted); }
+.operational-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.operational-toolbar p { margin: 0; }
 .operational-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 9px; }
 .operational-action { display: grid; gap: 5px; }
 .operational-action small { max-width: 250px; }
@@ -39,10 +26,5 @@
 .operational-history li p { margin-top: 4px; }
 .operational-toast { z-index: 600; }
 .operational-toast-mount { display: contents; }
-
-@media (max-width: 560px) {
-  .operational-failure { padding: 12px; }
-  .operational-failure__details > div { grid-template-columns: 1fr; gap: 2px; }
-}
 
 }

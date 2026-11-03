@@ -23,7 +23,12 @@ class NotificationRepository(Protocol):
     def unread_count(self) -> int: ...
 
     def list_page(
-        self, *, limit: int = 50, before: str | None = None, include_dismissed: bool = False
+        self,
+        *,
+        limit: int = 50,
+        before: str | None = None,
+        include_dismissed: bool = False,
+        attention_filter: str | None = None,
     ) -> NotificationPage: ...
 
     def put(self, notification: Notification, *, event: Event) -> None: ...

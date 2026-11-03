@@ -37,7 +37,7 @@ class SQLiteToolDelegationStore:
         self._events, self._branes = SQLiteEventStore(connection), SQLiteBraneStore(connection)
 
     def _snapshot(self):
-        return nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db)
+        return nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db, transactions=self._tx)
 
     def get(self, allowance_id):
         require_correlation_id(allowance_id)

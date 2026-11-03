@@ -3,7 +3,8 @@
 These bounded storage methods have no model, ranking, promotion or grant logic.
 """
 
-from branespace.data_layer.relevance_vectors.records import (
+from branespace.data_layer.relevance.vectors.commands import vector_publication
+from branespace.data_layer.relevance.vectors.records import (
     SPACE_COLUMNS,
     candidate_vectors_from_rows,
     lexical_document_from_row,
@@ -17,6 +18,8 @@ from branespace.data_layer.relevance_vectors.records import (
 )
 from branespace.data_layer.sqlserver.database.statements import execute, execute_many, row, rows
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
+
+from .artifacts import SQLServerVectorArtifacts
 
 
 class SQLServerMessageVectorStore:
@@ -33,32 +36,32 @@ class SQLServerMessageVectorStore:
     def __init__(self, connection, transactions, *, coordination, require_readable):
         self._connection, self._transactions = connection, transactions
         self._coordination, self._require_readable = coordination, require_readable
+        self._artifacts = SQLServerVectorArtifacts(connection)
 
     def publish(self, *, job_id, vector_space, vectors, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         record = self._coordination.get(job_id)
         require_publication(job_id, vector_space, vectors, record)
-        with self._atomic():
+        with vector_publication(self, scope), self._atomic():
             self._retain_generation(job_id, vector_space)
-            # Read all source and existing vector facts in one bounded query.
+            # Read the bounded source/version facts without inherited payloads.
             # No message body or physical file is materialized.
-            markers = ",".join("%(" + str(i) + ")s" for i in range(2, len(vectors) + 2))
+            markers = ",".join("%(" + str(i) + ")s" for i in range(1, len(vectors) + 1))
             source_rows = self._rows(
-                "SELECT s.message_id,s.content_object_id,m.content_object_id AS stored_content_id,"
-                "v.vector_data FROM conversation_relevance_messages s "
+                "SELECT s.message_id,s.content_object_id,m.content_object_id AS stored_content_id "
+                "FROM conversation_relevance_messages s "
                 "JOIN structured_content_references r ON r.brane_id=s.message_id "
                 "AND r.object_id=s.content_object_id "
                 "LEFT JOIN relevance_vector_message_versions m ON m.message_id=s.message_id "
-                "LEFT JOIN relevance_message_vectors v ON v.message_id=s.message_id "
-                "AND v.job_id=%(1)s WHERE s.eligible=1 AND s.message_id IN (" + markers + ")",
-                (job_id, *(item.message_id for item in vectors)),
+                "WHERE s.eligible=1 AND s.message_id IN (" + markers + ")",
+                tuple(item.message_id for item in vectors),
             )
             sources = {item["message_id"]: item for item in source_rows}
             if {key: row["content_object_id"] for key, row in sources.items()} != {
                 item.message_id: item.content_object_id.value for item in vectors
             }:
                 raise MessageVectorStorageError("Exact eligible message content is unavailable.")
-            self._retain_vectors(job_id, vectors, sources)
+            self._retain_vectors(job_id, vectors, sources, record, vector_space)
 
     def _retain_generation(self, job_id, vector_space):
         existing = self._row(
@@ -86,37 +89,19 @@ class SQLServerMessageVectorStore:
         elif existing["space_digest"] != vector_space.digest:
             raise MessageVectorStorageError("Message vector generation conflicts.")
 
-    def _retain_vectors(self, job_id, vectors, sources):
-        versions, publications, terms = [], [], []
-        existing_terms = self._read_terms(job_id, tuple(item.message_id for item in vectors))
+    def _retain_vectors(self, job_id, vectors, sources, parent, vector_space):
+        versions = []
         for item in vectors:
             existing = sources[item.message_id]
             if existing["stored_content_id"] is None:
                 versions.append((item.message_id, item.content_object_id.value))
             elif existing["stored_content_id"] != item.content_object_id.value:
                 raise MessageVectorStorageError("Message vector source version conflicts.")
-            if existing["vector_data"] is None:
-                publications.append((job_id, item.message_id, item.vector_f32le))
-                terms.extend(
-                    (job_id, item.message_id, term.token, term.count) for term in item.lexical_terms
-                )
-            elif bytes(existing["vector_data"]) != item.vector_f32le:
-                raise MessageVectorStorageError("Message vector bytes conflict.")
-            elif existing_terms.get(item.message_id, ()) != item.lexical_terms:
-                raise MessageVectorStorageError("Message lexical terms conflict.")
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (%(1)s,%(2)s)",
             versions,
         )
-        self._execute_many(
-            "INSERT INTO relevance_message_vectors(job_id,message_id,vector_data) VALUES (%(1)s,%(2)s,%(3)s)",
-            publications,
-        )
-        self._execute_many(
-            "INSERT INTO relevance_message_lexical_terms(job_id,message_id,token,term_count) "
-            "VALUES (%(1)s,%(2)s,%(3)s,%(4)s)",
-            terms,
-        )
+        self._artifacts.retain(parent, vector_space, vectors)
 
     def _read_terms(self, job_id, message_ids):
         if not message_ids:
@@ -137,13 +122,17 @@ class SQLServerMessageVectorStore:
         self._require_readable()
         require_page(job_id, None, 1)
         result = self._row(
-            "SELECT COUNT(*) AS vector_count FROM relevance_message_vectors v "
+            "SELECT COUNT(*) AS vector_count,"
+            "SUM(CASE WHEN v.vector_data IS NULL THEN 1 ELSE 0 END) AS missing_payloads "
+            "FROM relevance_message_vectors v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id "
             "WHERE v.job_id=%(1)s AND s.eligible=1",
             (job_id,),
         )
+        if result["missing_payloads"]:
+            raise MessageVectorStorageError("Live vector artifact payload is unavailable.")
         return result["vector_count"]
 
     def read_candidates(self, *, job_id, vector_space, candidates):

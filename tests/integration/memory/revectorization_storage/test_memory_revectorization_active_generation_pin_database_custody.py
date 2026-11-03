@@ -52,7 +52,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = _add_revectorization_provider(fixture, "binding")
             mounted = fixture.mount()
             purpose = MemoryRevectorizationStartPinReadPurpose()
@@ -106,7 +106,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = _add_revectorization_provider(fixture, "read")
             mounted = fixture.mount()
             transaction_count = 0
@@ -178,7 +178,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
 
     def test_revectorization_preparation_is_capability_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             observe_provider = fixture.add_provider("wrong_capability")
             mounted = fixture.mount()
 
@@ -194,7 +194,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = _add_revectorization_provider(fixture, "drift")
             mounted = fixture.mount()
             purpose = MemoryRevectorizationProviderContextPinReadPurpose(

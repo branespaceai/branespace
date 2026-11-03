@@ -10,6 +10,7 @@ from branespace.kernel.domain.governance.permissions import (
     RiskClass,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
 )
@@ -149,3 +150,17 @@ class ScopedPermissionGrantCurrentReader(Protocol):
         discovery, not proof that a missing projection's authority never existed.
         """
         ...
+
+
+class ScopedPermissionGrantSetReader(Protocol):
+    """Optional set acquisition beside the existing exact single-key reader.
+
+    All records are reconciled with canonical events in one coherent snapshot,
+    in selector order. Invalid evidence rejects the whole result. Empty input
+    does no work; native statement chunking must not truncate the set. The
+    result contains raw records and revisions, never a permission decision.
+    """
+
+    def get_current_set_with_event_revisions(
+        self, *, grants: tuple[ScopedPermissionGrant, ...]
+    ) -> tuple[tuple[ScopedPermissionGrantRecord | None, int | None], ...]: ...

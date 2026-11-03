@@ -164,16 +164,18 @@ class OracleRuntimeStore:
         run_id = require_non_empty("run_id", run_id)
         move_type = require_non_empty("move_type", move_type)
         payload_json = _encode_payload(payload)
-        if self.get_run(run_id) is None:
-            raise RuntimeValidationError(f"run not found: {run_id}.")
         identity = str(uuid.uuid4())
         # The database write gate remains held through commit, including this
-        # per-Run position allocation and its canonical event in the caller.
-        sequence = row(
+        # allocation, which also checks parent existence without a second read.
+        allocation = row(
             self._connection,
-            "SELECT COALESCE(MAX(sequence),0)+1 AS next_sequence FROM moves WHERE run_id=:run_id",
+            "SELECT COALESCE(MAX(m.sequence),0)+1 AS next_sequence "
+            "FROM runs r LEFT JOIN moves m ON m.run_id=r.id "
+            "WHERE r.id=:run_id GROUP BY r.id",
             {"run_id": run_id},
-        )["next_sequence"]
+        )
+        if allocation is None:
+            raise RuntimeValidationError(f"run not found: {run_id}.")
         # Bind CLOB values directly into INSERT VALUES. An INSERT SELECT limits
         # these string binds to VARCHAR2 before assigning the destination CLOB.
         execute(
@@ -183,7 +185,7 @@ class OracleRuntimeStore:
             {
                 "id": identity,
                 "run_id": run_id,
-                "sequence": sequence,
+                "sequence": allocation["next_sequence"],
                 "move_type": move_type,
                 "payload_json": payload_json,
             },

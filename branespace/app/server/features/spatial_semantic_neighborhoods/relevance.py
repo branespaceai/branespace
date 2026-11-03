@@ -98,6 +98,16 @@ class AppRelevanceMessageNeighborhoodEndpoint:
         )
         return focus, coordinate, revision, watermark, presentation
 
+    def _message_facts(self, source, focus_session_id, claims):
+        return self._message_facts_set(source, focus_session_id, claims)
+
+    def _message_facts_set(self, source, focus_session_id, claims):
+        from branespace.app.services.relevance.persistence.query_reads import query_message_facts
+
+        ids = tuple(identity for claim in claims
+            for identity in (claim["target"]["brane_id"], claim["context_match"]["brane_id"]))
+        return query_message_facts(source, focus_conversation_id=focus_session_id, message_ids=ids)
+
     def paged_query(
         self,
         *,
@@ -187,18 +197,25 @@ class AppRelevanceMessageNeighborhoodEndpoint:
             edges = []
             with self._storage.open(readonly=True) as storage, storage.snapshot():
                 source = storage.source
+                facts = self._message_facts(source, focus_session_id, claims)
+                messages = {} if facts is None else {value.message_id: value for value in facts.messages}
+                owned = set() if facts is None else {value.resource_id for value in facts.conversations}
                 for claim in claims:
                     target_id = claim["target"]["brane_id"]
                     anchor_id = claim["context_match"]["brane_id"]
                     for message_id, is_focus in ((anchor_id, True), (target_id, False)):
-                        message = source.messages.get(message_id)
+                        message = (source.messages.get(message_id) if facts is None
+                                   else messages.get(message_id))
                         if (
                             message is None
                             or not message.eligible
                             or ((message.conversation_id == focus_session_id) != is_focus)
                         ):
                             raise SpatialSemanticNeighborhoodEndpointCursorStale
-                        source.require_owned_conversation(message.conversation_id)
+                        if facts is None:
+                            source.require_owned_conversation(message.conversation_id)
+                        elif message.conversation_id not in owned:
+                            raise SpatialSemanticNeighborhoodEndpointCursorStale
                         if message_id in nodes:
                             continue
                         event = source.events.get_event_at_sequence(message.source_event_sequence)

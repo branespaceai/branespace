@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.services.relevance.sources.storage import (
+    RelevanceSourceStorage,
     relevance_source_storage,
     require_relevance_storage_provider,
 )
@@ -30,6 +31,20 @@ class LocalFeedbackCommands:
     @contextmanager
     def _storage(self, *, readonly=False):
         try:
+            if readonly and self._history is not None:
+                with (
+                    self._provider.phase_session(
+                        readonly=True, expected_history=self._history
+                    ) as owner,
+                    owner.admitted_read() as (session, _),
+                ):
+                    yield RelevanceSourceStorage(
+                        session=session, expected_history=self._history, existing_snapshot=True
+                    )
+                cleanup = getattr(session, "_fact_cleanup_receipt", None)
+                if cleanup is not None and cleanup.confirmed is not True:
+                    raise FeedbackUnavailable("Personal feedback read cleanup is unconfirmed.")
+                return
             with relevance_source_storage(
                 provider=self._provider,
                 readonly=readonly,

@@ -5,7 +5,6 @@ from uuid import UUID, uuid5
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.runtime.history import (
     MySQLHistoryReader,
-    inspect_current_history,
 )
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
@@ -50,7 +49,7 @@ def _read_exclusions(connection, transactions):
     Reading a resource cannot turn a missing exclusion index into permission.
     Caller owns a coherent read snapshot or writer; no admission is created here.
     """
-    current = inspect_current_history(connection, transactions)
+    current = MySQLHistoryReader(connection, transactions).current()
     if current.transition_event_id is None:
         return ()
     events = MySQLEventStore(connection, transactions)

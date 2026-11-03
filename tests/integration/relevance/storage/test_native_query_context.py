@@ -421,3 +421,84 @@ class SQLiteRecordQueryContextTests(unittest.TestCase):
         with self.assertRaises(ProjectionStorageUnavailable):
             controller.with_snapshot(read)
         self.assertEqual(received, [])
+
+
+    def test_record_sets_reject_another_valid_private_selector(self):
+        from branespace.app.services.relevance.sources.storage import relevance_source_read
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        controller, fixture, created = self.bind()
+        other, _ = fixture.create("Another private record")
+        identity = fixture.record_identity
+        wanted = (
+            identity["declaring_plugin_id"], identity["record_type_id"], created["record_id"]
+        )
+        with relevance_source_read(
+            provider=fixture.storage, expected_history=controller._history
+        ) as source, source.snapshot():
+            different = source.domain_records.get(
+                declaring_plugin_id=identity["declaring_plugin_id"],
+                record_type_id=identity["record_type_id"], record_id=other["record_id"],
+            )
+            different_owner = source.session.ownership.get_owned(other["record_id"], source.principal)
+            self.assertIsNotNone(different)
+            self.assertIsNotNone(different_owner)
+            for kind in ("current_record", "ownership"):
+                with self.subTest(kind=kind):
+                    if kind == "current_record":
+                        with (
+                            patch.object(type(source.domain_records), "get_many", return_value=(different,)),
+                            self.assertRaises(CoreStorageUnavailable),
+                        ):
+                            source.current_record_rows((wanted,))
+                    else:
+                        with (
+                            patch.object(
+                                type(source.session.ownership), "get_owned_many", return_value=(different_owner,)
+                            ),
+                            self.assertRaises(CoreStorageUnavailable),
+                        ):
+                            source.require_owned_records((created["record_id"],))
+
+
+
+class SQLiteProjectionQuerySessionTests(unittest.TestCase):
+    def test_exact_only_callback_uses_one_coherent_session_and_retires_it(self):
+        from branespace.kernel.domain.relevance.host_projection_jobs import (
+            RelevanceHostProjectionBaseGeneration,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+        from tests.integration.relevance.storage.fixture import SQLiteVectorFixture
+        from tests.integration.relevance.storage.test_message_vectors import vector_space
+
+        class Fixture(SQLiteVectorFixture, unittest.TestCase):
+            pass
+
+        fixture = Fixture()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        self.addCleanup(fixture.doCleanups)
+        with fixture.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+        generation = RelevanceHostProjectionBaseGeneration(
+            str(uuid4()),
+            1,
+            *["sha256:" + char * 64 for char in "12345"],
+            8,
+            "sha256:" + "6" * 64,
+        )
+        coordinates = dict(
+            generation=generation,
+            authorization_digest="sha256:" + "7" * 64,
+            vector_space=vector_space(),
+            expected_history=history,
+        )
+        observed = []
+        for _ in range(2):
+            with fixture.provider.projection_query_session(**coordinates) as session:
+                session.require_coherent_read()
+                self.assertEqual(session.require_observed_history(history), history)
+                observed.append(session)
+            with self.assertRaises(TransactionScopeError):
+                session.require_coherent_read()
+        self.assertIsNot(observed[0], observed[1])

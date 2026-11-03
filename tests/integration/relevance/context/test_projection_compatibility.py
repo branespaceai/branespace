@@ -29,6 +29,7 @@ from tests.integration.relevance.context.test_multimodal_embedding import (
 )
 from tests.support.models import embedding_provider as fixtures
 from tests.support.models.embedding_invocations import all_events
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 
 def _resolve(fixture, runtime):
@@ -109,7 +110,7 @@ class ProjectionEmbeddingCompatibilityTests(unittest.TestCase):
                 source.write_text(
                     source.read_text() + "\n# Unrelated release implementation change.\n"
                 )
-                history.install_enable_activate_plugin(
+                install_enable_activate_plugin(
                     fixture.app_home,
                     fixtures.FIXTURE_PROVIDER_PLUGIN_ID,
                     fixture.plugin_source_root,

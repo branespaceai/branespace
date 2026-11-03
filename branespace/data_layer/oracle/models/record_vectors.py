@@ -2,20 +2,22 @@
 
 from oracledb import DB_TYPE_CLOB
 
-from branespace.data_layer.oracle.models.native_vector_values import from_native, to_native
-from branespace.data_layer.relevance_vectors.record_storage import RecordVectorStorage
-from branespace.data_layer.relevance_vectors.records import space_from_row
+from branespace.data_layer.oracle.database.statements import rows
+from branespace.data_layer.oracle.models.native_vector_values import from_payload
+from branespace.data_layer.relevance.vectors.record_storage import RecordVectorStorage
+from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 
 
 class OracleRecordVectorStore(RecordVectorStorage):
-    _encode = staticmethod(to_native)
-    _decode = staticmethod(from_native)
+    _encode = staticmethod(bytes)
+    _decode = staticmethod(from_payload)
 
     def _sources(self, plugin, vectors):
         versions = tuple(sorted({item.source.version_id for item in vectors}))
         markers = ",".join((":" + str(i)) for i in range(2, len(versions) + 2))
-        return self._descriptors._rows(
+        return rows(
+            self._connection,
             (
                 "SELECT c.current_version_brane_id AS version_id,c.record_id,c.content_object_id, "
                 "r.record_id AS stored_record_id,r.content_object_id AS stored_content_id FROM "
@@ -28,7 +30,8 @@ class OracleRecordVectorStore(RecordVectorStorage):
             )
             + markers
             + ")",
-            (self._connection.createlob(DB_TYPE_CLOB, plugin), *versions),
+            (plugin, *versions),
+            clob_parameters=("1",) if len(plugin.encode("utf-8")) > 4000 else (),
         )
 
     def _existing_facets(self, job_id, vectors):
@@ -80,24 +83,18 @@ class OracleRecordVectorStore(RecordVectorStorage):
             (job_id, *(value for key in keys for value in key)),
         )
 
-    def _insert(self, facets, memberships, versions, vectors, terms):
-        # Declaration identifiers have no VARCHAR-width limit in the contract.
-        facets = [
-            (
-                digest,
-                self._connection.createlob(DB_TYPE_CLOB, plugin),
-                self._connection.createlob(DB_TYPE_CLOB, facet),
-            )
-            for digest, plugin, facet in facets
-        ]
+    def _insert(self, facets, memberships, versions, *, parent, vector_space, source_vectors):
+        # Bind the exact unbounded declarations directly. A temporary LOB
+        # locator would unnecessarily discard an otherwise reusable connection.
+        if facets:
+            with self._connection.cursor() as cursor:
+                cursor.setinputsizes(None, DB_TYPE_CLOB, DB_TYPE_CLOB)
+                cursor.executemany(
+                    "INSERT INTO relevance_vector_facets(facet_digest,source_plugin_id,facet_id) "
+                    "VALUES (:1,:2,:3)",
+                    facets,
+                )
         for statement, values in (
-            (
-                (
-                    "INSERT INTO relevance_vector_facets(facet_digest,source_plugin_id,facet_id) VALUES "
-                    "(:1,:2,:3)"
-                ),
-                facets,
-            ),
             (
                 "INSERT INTO relevance_vector_generation_facets(job_id,facet_digest) VALUES (:1,:2)",
                 memberships,
@@ -109,28 +106,23 @@ class OracleRecordVectorStore(RecordVectorStorage):
                 ),
                 versions,
             ),
-            (
-                (
-                    "INSERT INTO relevance_record_vectors(job_id,version_id,facet_digest,vector_data) VALUES "
-                    "(:1,:2,:3,:4)"
-                ),
-                vectors,
-            ),
-            (
-                (
-                    "INSERT INTO "
-                    "relevance_record_lexical_terms(job_id,version_id,facet_digest,token,term_count) VALUES "
-                    "(:1,:2,:3,:4,:5)"
-                ),
-                terms,
-            ),
         ):
             self._descriptors._execute_many(statement, values)
+        from branespace.data_layer.oracle.models.native_vector_publication import retain_artifacts
+
+        retain_artifacts(
+            self._connection,
+            self._descriptors._artifacts,
+            record=parent,
+            vector_space=vector_space,
+            vectors=source_vectors,
+        )
 
     def _count(self, job_id):
-        return self._descriptors._row(
+        value = self._descriptors._row(
             (
-                "SELECT COUNT(*) AS vector_count FROM relevance_record_vectors v JOIN "
+                "SELECT COUNT(*) AS vector_count,COUNT(CASE WHEN v.vector_data IS NULL THEN 1 END) AS missing_payloads "
+                "FROM relevance_record_vectors v JOIN "
                 "relevance_vector_record_versions r ON r.version_id=v.version_id JOIN "
                 "relevance_vector_facets f ON f.facet_digest=v.facet_digest JOIN "
                 "plugin_domain_record_current c ON c.current_version_brane_id=r.version_id AND "
@@ -139,7 +131,10 @@ class OracleRecordVectorStore(RecordVectorStorage):
                 "WHERE v.job_id=:1 AND c.lifecycle_state='active' "
             ),
             (job_id,),
-        )["vector_count"]
+        )
+        if value["missing_payloads"]:
+            raise MessageVectorStorageError("Stored vector payload is unavailable.")
+        return value["vector_count"]
 
     def _space(self, job_id):
         row = self._descriptors._row(

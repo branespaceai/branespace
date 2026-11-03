@@ -124,6 +124,23 @@ class AgentRunModelAuthorityGrantResult:
     provider_class: str | None = None
     data_egress_class: str | None = None
     connection_type_id: str | None = None
+    grant_revision: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunModelAuthorityReview:
+    """Detached exact selection and canonical grant revisions for explicit consent."""
+
+    app_home: Path
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    model_id: str
+    execution_profile: str
+    binding_digest: str
+    required_grants: tuple[AgentRunModelAuthorityGrantResult, ...]
+    compaction_configuration_revision: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +170,7 @@ class AgentRunModelAuthorityResult:
     reactivated: bool = False
     grant_found: bool = False
     already_revoked: bool = False
+    review: AgentRunModelAuthorityReview | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +249,7 @@ class _DerivedAgentRunModelAuthority:
     app_home: Path
     selection: _AuthoritySelection
     requirements: tuple[_AuthorityRequirement, ...]
+    compaction_configuration_revision: str | None = None
 
 
 def _all_active(records: Sequence[ScopedPermissionGrantRecord | None]) -> bool:
@@ -258,6 +277,7 @@ def _result(
     reactivated: bool = False,
     grant_found: bool = False,
     already_revoked: bool = False,
+    review: AgentRunModelAuthorityReview | None = None,
 ) -> AgentRunModelAuthorityResult:
     selection = derived.selection
     reason = {
@@ -308,4 +328,39 @@ def _result(
         reactivated=reactivated,
         grant_found=grant_found,
         already_revoked=already_revoked,
+        review=review,
+    )
+
+
+def _authority_review(derived, states) -> AgentRunModelAuthorityReview:
+    selection = derived.selection
+    return AgentRunModelAuthorityReview(
+        app_home=derived.app_home,
+        agent_provider_id=selection.agent_provider_id,
+        agent_provider_plugin_id=selection.agent_provider_plugin_id,
+        model_provider_id=selection.model_provider_id,
+        model_provider_plugin_id=selection.model_provider_plugin_id,
+        model_id=selection.selected_model_id,
+        execution_profile=selection.execution_profile,
+        binding_digest=selection.binding_digest,
+        compaction_configuration_revision=derived.compaction_configuration_revision,
+        required_grants=tuple(
+            AgentRunModelAuthorityGrantResult(
+                kind=requirement.kind,
+                state="missing" if record is None else record.status.value,
+                authority_scope_schema_id=requirement.scope_schema_id,
+                authority_scope_digest=requirement.scope_digest,
+                caller_plugin_id=requirement.caller_plugin_id,
+                capability_name=requirement.capability_name,
+                risk_class=requirement.risk_class.value,
+                provider_id=requirement.provider_id,
+                provider_plugin_id=requirement.provider_plugin_id,
+                model_id=requirement.model_id,
+                provider_class=requirement.provider_class,
+                data_egress_class=requirement.data_egress_class,
+                connection_type_id=requirement.connection_type_id,
+                grant_revision=revision,
+            )
+            for requirement, (record, revision) in zip(derived.requirements, states, strict=True)
+        ),
     )

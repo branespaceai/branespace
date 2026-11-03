@@ -1,17 +1,19 @@
 """PostgreSQL committed-prefix observations for runtime publication/preparation."""
 
 import json
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from threading import RLock
 
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.postgresql.database.connection import open_connection
-from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryReader
-from branespace.data_layer.postgresql.runtime.provider_selection import require_session_admission
+from branespace.data_layer.postgresql.database.connection import runtime_connection
+from branespace.data_layer.postgresql.runtime.history import read_current_admission
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
-    PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
+)
+from branespace.data_layer.transactions.phase import (
+    observed_preparation_cursor,
+    read_observed_record,
 )
 from branespace.kernel.domain.extensions.preparation_changes import (
     MAX_PREPARATION_PAYLOAD_BYTES,
@@ -92,6 +94,11 @@ class PostgreSQLProfilePreparationSessionReader:
                 runtime_only,
                 self._expected_history,
                 expected_revision=self._expected_revision,
+                observation=observed_preparation_cursor(self),
+                cursor_head=lambda sequence: read_observed_record(
+                    self, participant="preparation_changes", key=("cursor_head", sequence),
+                    read=lambda: _cursor_head(self._connection, sequence),
+                ),
             )
         except Exception:
             raise ProfilePreparationChangesUnavailable(
@@ -100,49 +107,193 @@ class PostgreSQLProfilePreparationSessionReader:
 
 
 class PostgreSQLProfilePreparationChangeReader:
-    """One serialized read-only transport; each observation owns a fresh snapshot.
+    """Serialized logical reader; each observation borrows an independent transport.
 
     No observed history, cursor or authorization result is retained. A failed observation
     discards the connection; only a later explicit call may open another one.
     """
 
     def __init__(
-        self, destination, expected_store_id, *, expected_revision=None, expected_history=None
+        self,
+        destination,
+        expected_store_id,
+        *,
+        expected_revision=None,
+        expected_history=None,
+        connection_owner=None,
     ):
         self._destination = destination
+        self._connection_owner = connection_owner
         self._expected_revision = expected_revision
         self._expected_history = expected_history
         self._expected_store_id = expected_store_id
         self._lock = RLock()
         self._connection = None
-        self._custody = None
         self._closed = False
 
     @contextmanager
     def _snapshot(self):
         if self._closed:
             raise ValueError
-        if self._connection is None:
-            self._custody = ExitStack()
-            self._connection = self._custody.enter_context(
-                open_connection(self._destination, readonly=True)
-            )
-        with postgresql_read_snapshot(self._connection):
-            yield PostgreSQLProfilePreparationSessionReader(
-                self._connection,
-                self._expected_store_id,
-                is_snapshot_active=lambda: True,
-                expected_revision=self._expected_revision,
-                expected_history=self._expected_history,
-            )
+        with runtime_connection(
+            self._destination,
+            readonly=True,
+            connection_owner=self._connection_owner,
+            expected_revision=self._expected_revision,
+            expected_history=self._expected_history,
+            confirmation=True,
+        ) as connection:
+            self._connection = connection
+            try:
+                with postgresql_read_snapshot(connection):
+                    yield PostgreSQLProfilePreparationSessionReader(
+                        connection,
+                        self._expected_store_id,
+                        is_snapshot_active=lambda: self._connection is connection,
+                        expected_revision=self._expected_revision,
+                        expected_history=self._expected_history,
+                    )
+            finally:
+                self._connection = None
 
     def _discard(self):
-        custody = self._custody
-        self._connection = self._custody = None
-        if custody is not None:
-            custody.close()
+        self._connection = None
+
+    def observe_current(self, *, cursor=None):
+        """Acquire a fresh committed current-admission fence; retain no facts."""
+        if type(self) is PostgreSQLProfilePreparationChangeReader and self._connection_owner is not None:
+            from branespace.data_layer.postgresql.transactions.fixed_reads import (
+                observe_preparation_current,
+            )
+
+            return observe_preparation_current(self, cursor=cursor)
+        from branespace.data_layer.postgresql.runtime.history import read_current_admission
+
+        def acquire(reader, identity):
+            observation = read_current_admission(
+                self._connection,
+                expected_store_id=self._expected_store_id,
+                expected_identity=identity,
+                expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+                cursor=cursor,
+            )
+            return observation, observation
+
+        return self._observe_phase(acquire, cursor=cursor, require_pins=False)
+
+    def observe_phase(self, acquire, *, cursor=None):
+        """Release a supplied frontier only after independent committed admission."""
+        return self._observe_phase(
+            lambda reader, identity: acquire(
+                self._connection,
+                dialect="postgresql",
+                expected_identity=identity,
+                expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+                cursor=cursor,
+            ),
+            cursor=cursor,
+            require_pins=True,
+        )
+
+    def _observe_phase(self, acquire, *, cursor, require_pins):
+        from branespace.data_layer.transactions.admission import CurrentStorageObservation
+        from branespace.data_layer.transactions.phase import require_observation
+        from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
+
+        with self._lock:
+            try:
+                revision, history = self._expected_revision, self._expected_history
+                identity = (
+                    revision.identity
+                    if revision is not None
+                    else (history.identity if history is not None else None)
+                )
+                if (
+                    cursor is not None
+                    and type(cursor) is not ProfilePreparationChangeCursor
+                    or require_pins
+                    and type(identity) is not CoreStoreIdentity
+                    or identity is not None
+                    and identity.store_id != self._expected_store_id
+                    or history is not None
+                    and history.identity != identity
+                ):
+                    raise ValueError
+                with self._snapshot() as reader:
+                    observation, frontier = acquire(reader, identity)
+                    if type(observation) is not CurrentStorageObservation:
+                        raise ValueError
+                    if identity is not None:
+                        require_observation(
+                            observation, identity=identity, revision=revision, history=history
+                        )
+                    if (
+                        observation.history.identity.store_id != self._expected_store_id
+                        or cursor is not None
+                        and (
+                            observation.cursor.sequence < cursor.sequence
+                            or (observation.cursor.store_id, observation.cursor.history_id)
+                            != (cursor.store_id, cursor.history_id)
+                        )
+                    ):
+                        raise ValueError
+                return frontier
+            except BaseException as error:
+                with suppress(BaseException):
+                    self._discard()
+                if not isinstance(error, Exception):
+                    raise
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_changes_unavailable"
+                ) from None
 
     def read(self, *, cursor=None, max_events=512, runtime_only=False):
+        return self._read_with_current_head(cursor=cursor, max_events=max_events, runtime_only=runtime_only)
+
+    def _read_with_current_head(self, *, cursor=None, max_events=512, runtime_only=False):
+        """Observe admission and relevant changes together before reusing metadata."""
+        with self._lock:
+            try:
+                if self._closed:
+                    raise ValueError
+                if (
+                    type(max_events) is not int
+                    or not 1 <= max_events <= 4096
+                    or type(runtime_only) is not bool
+                    or cursor is not None and type(cursor) is not ProfilePreparationChangeCursor
+                ):
+                    raise ValueError
+                if cursor is not None and self._connection_owner is not None:
+                    if (type(self) is PostgreSQLProfilePreparationChangeReader
+                            and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT
+                            and type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63):
+                        from branespace.data_layer.postgresql.transactions.fixed_reads import (
+                            observe_preparation_current,
+                        )
+
+                        changes = observe_preparation_current(self, cursor=cursor, frontier_runtime_only=runtime_only)
+                        if changes is not None:
+                            return changes
+                    else:
+                        observation = self.observe_current()
+                        if (type(cursor.sequence) is int and 0 <= cursor.sequence < 2**63
+                                and observation.cursor == cursor):
+                            return ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+                return self._read_changes(
+                    cursor=cursor, max_events=max_events, runtime_only=runtime_only
+                )
+            except BaseException as error:
+                with suppress(BaseException):
+                    self._discard()
+                if not isinstance(error, Exception):
+                    raise
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_changes_unavailable"
+                ) from None
+
+    def _read_changes(self, *, cursor=None, max_events=512, runtime_only=False):
         with self._lock:
             try:
                 with self._snapshot() as reader:
@@ -207,25 +358,19 @@ def _read(
     expected_history,
     *,
     expected_revision=None,
+    observation=None,
+    cursor_head=None,
 ):
-    if expected_revision is None:
-        history = PostgreSQLHistoryReader(
-            connection, PostgreSQLUnitOfWork(connection), expected_store_id=expected_store_id
-        ).require_current(expected_history)
-    else:
-        history = require_session_admission(
+    if observation is None:
+        observation = read_current_admission(
             connection,
             expected_store_id=expected_store_id,
             expected_revision=expected_revision,
             expected_history=expected_history,
         )
+    history, current = observation.history, observation.cursor
     identity = history.identity
-    head = _head(
-        connection.execute(
-            f"SELECT {_HEAD_COLUMNS} FROM events ORDER BY sequence DESC LIMIT 1"
-        ).fetchone()
-    )
-    current = ProfilePreparationChangeCursor(identity.store_id, history.history_id, *head)
+    head = (current.sequence, current.event_id, current.event_type, current.event_source)
 
     def reset(reason):
         return ProfilePreparationChanges(current, frozenset(), True, reason)
@@ -246,24 +391,22 @@ def _read(
     if cursor.sequence == 0:
         if previous != (0, None, None, None):
             raise ValueError
-    elif (
-        _head(
-            connection.execute(
-                f"SELECT {_HEAD_COLUMNS} FROM events WHERE sequence = %s", (cursor.sequence,)
-            ).fetchone()
-        )
-        != previous
-    ):
+    elif (cursor_head or (lambda sequence: _cursor_head(connection, sequence)))(
+        cursor.sequence
+    ) != previous:
         return reset("history_changed")
 
     event_types, sources = preparation_event_filter(runtime_only)
 
-    rows = connection.execute(
-        f"SELECT {_HEAD_COLUMNS}, octet_length(payload_json) AS payload_bytes "
+    suffix = (
         "FROM events WHERE sequence > %s AND sequence <= %s "
         "AND (event_type = ANY(%s) OR source = ANY(%s)) "
-        "ORDER BY sequence LIMIT %s",
-        (cursor.sequence, head[0], list(event_types), list(sources), max_events + 1),
+        "ORDER BY sequence LIMIT %s"
+    )
+    parameters = (cursor.sequence, head[0], list(event_types), list(sources), max_events + 1)
+    rows = connection.execute(
+        f"SELECT {_HEAD_COLUMNS}, octet_length(payload_json) AS payload_bytes " + suffix,
+        parameters,
     ).fetchall()
     if len(rows) > max_events:
         return reset("configuration_batch_overflow")
@@ -271,12 +414,21 @@ def _read(
         return reset("configuration_invalid")
     if sum(row["payload_bytes"] for row in rows) > MAX_PREPARATION_PAYLOAD_BYTES:
         return reset("configuration_batch_overflow")
+    if not rows:
+        return ProfilePreparationChanges(current, frozenset(), False, None)
+    # Repeat the bounded suffix in the same snapshot, avoiding one payload
+    # round trip per event and a variable-size list of sequence parameters.
+    payload_rows = connection.execute(
+        "SELECT sequence, payload_json " + suffix, parameters
+    ).fetchall()
+    if len(payload_rows) != len(rows) or any(
+        type(payload_row["sequence"]) is not int or payload_row["sequence"] != row["sequence"]
+        for row, payload_row in zip(rows, payload_rows, strict=True)
+    ):
+        return reset("configuration_invalid")
     changed = set()
-    for row in rows:
+    for row, payload_row in zip(rows, payload_rows, strict=True):
         _head(row)
-        payload_row = connection.execute(
-            "SELECT payload_json FROM events WHERE sequence = %s", (row["sequence"],)
-        ).fetchone()
         try:
             if payload_row is None or type(payload_row["payload_json"]) is not str:
                 raise ValueError
@@ -290,3 +442,14 @@ def _read(
         except ValueError, TypeError, KeyError:
             return reset("configuration_invalid")
     return ProfilePreparationChanges(current, frozenset(changed), False, None)
+
+
+def _cursor_head(connection, sequence):
+    return _head(
+        connection.execute(
+            f"SELECT {_HEAD_COLUMNS} FROM events WHERE sequence = %s", (sequence,)
+        ).fetchone()
+    )
+
+
+_ORIGINAL_OBSERVE_CURRENT = PostgreSQLProfilePreparationChangeReader.observe_current

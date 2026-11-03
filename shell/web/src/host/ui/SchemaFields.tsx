@@ -96,6 +96,7 @@ export function SchemaFields(props: {
   schema: JsonValue;
   values: Record<string, JsonValue>;
   disabled?: boolean;
+  showDefaultHints?: boolean;
   modelOptions?: CapabilityModelOptionsOperations;
   onChange: (values: Record<string, JsonValue>) => void;
 }) {
@@ -124,6 +125,9 @@ export function SchemaFields(props: {
       const issue = () => schemaValuesIssue({ properties: { [name]: field }, required: required() ? [name] : [] }, props.values);
       const invalid = () => (touched() || props.values[name] !== undefined) && !!issue();
       const description = () => typeof field.description === "string" ? field.description : undefined;
+      const defaultHint = () => props.showDefaultHints &&
+        (typeof field.default === "number" || (typeof field.default === "string" && field.default !== ""))
+        ? `Default: ${field.default}` : undefined;
       const options = () => (Array.isArray(field.enum) ? field.enum : []).map(value => ({ value: String(value), label: String(value) }));
       const multiline = field.type === "string" && field["x-branespace-ui"] === "multiline";
       const inheritsDefault = () => inheritedTextDefault(props.schema, name, field);
@@ -141,7 +145,7 @@ export function SchemaFields(props: {
           <Index each={rows()}>{(row, index) => <fieldset class="schema-model-selector">
             <legend class="br-label">Entry {index + 1}</legend>
             <SchemaFields schema={itemSchema} values={jsonObject(row()) ? row() as Record<string, JsonValue> : {}}
-              modelOptions={props.modelOptions} disabled={props.disabled}
+              modelOptions={props.modelOptions} disabled={props.disabled} showDefaultHints={props.showDefaultHints}
               onChange={value => change(name, rows().map((item, position) => position === index ? value : item))} />
             <Button variant="quiet" size="small" type="button" disabled={props.disabled || (typeof field.minItems === "number" && rows().length <= field.minItems)}
               aria-label={`Remove ${label.toLowerCase()} entry ${index + 1}`}
@@ -156,7 +160,7 @@ export function SchemaFields(props: {
         <legend class="br-label">{label}{required() ? " *" : ""}</legend>
         <Show when={description()}>{text => <p class="schema-field__description">{text()}</p>}</Show>
         <SchemaFields schema={field} values={jsonObject(props.values[name]) ? props.values[name] as Record<string, JsonValue> : {}}
-          modelOptions={props.modelOptions} disabled={props.disabled} onChange={value => change(name, value)} />
+          modelOptions={props.modelOptions} disabled={props.disabled} showDefaultHints={props.showDefaultHints} onChange={value => change(name, value)} />
       </fieldset>;
       return <Show when={Array.isArray(field.enum)} fallback={
         field.type === "boolean" ?
@@ -175,8 +179,8 @@ export function SchemaFields(props: {
             onChange={value => change(name, !multiline && value === "" ? undefined : value)} disabled={props.disabled} required={required()}
             validationState={invalid() ? "invalid" : "valid"}>
             <TextField.Label class="br-label">{label}{required() ? " *" : ""}</TextField.Label>
-            <Show when={multiline} fallback={<TextField.Input class="br-input" aria-label={label} onBlur={() => setTouched(true)} />}>
-              <TextField.TextArea class="br-input schema-field__multiline" rows={6} aria-label={label} onBlur={() => setTouched(true)} />
+            <Show when={multiline} fallback={<TextField.Input class="br-input" aria-label={label} placeholder={defaultHint()} onBlur={() => setTouched(true)} />}>
+              <TextField.TextArea class="br-input schema-field__multiline" rows={6} aria-label={label} placeholder={defaultHint()} onBlur={() => setTouched(true)} />
             </Show>
             <Show when={description()}>{text => <TextField.Description class="schema-field__description">{text()}</TextField.Description>}</Show>
             <Show when={inheritsDefault()}>
@@ -199,7 +203,7 @@ export function SchemaFields(props: {
             <NumberField.Label class="br-label">{label}{required() ? " *" : ""}</NumberField.Label>
             <div class="br-number__control">
               <NumberField.DecrementTrigger class="br-number__step" aria-label={`Decrease ${label.toLowerCase()}`}><Icon name="minus" /></NumberField.DecrementTrigger>
-              <NumberField.Input class="br-number__input" aria-label={label} value={String(props.values[name] ?? "")} onBlur={() => setTouched(true)} />
+              <NumberField.Input class="br-number__input" aria-label={label} value={String(props.values[name] ?? "")} placeholder={defaultHint()} onBlur={() => setTouched(true)} />
               <NumberField.IncrementTrigger class="br-number__step" aria-label={`Increase ${label.toLowerCase()}`}><Icon name="plus" /></NumberField.IncrementTrigger>
             </div>
             <Show when={description()}>{text => <NumberField.Description class="schema-field__description">{text()}</NumberField.Description>}</Show>

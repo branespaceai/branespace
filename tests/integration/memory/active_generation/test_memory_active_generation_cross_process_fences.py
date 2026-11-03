@@ -10,7 +10,9 @@ import threading
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences as fences
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     MemoryActiveGenerationFenceUnavailable,
     acquire_memory_active_generation_exclusive_provider_fence,
@@ -151,6 +153,11 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
         self.home = Path(temporary_directory.name).resolve()
+        if os.name == "nt":
+            from branespace.bootstrap.windows.custody import create_private_directory
+
+            self.home = self.home / "home"
+            create_private_directory(self.home)
         self.spawn = multiprocessing.get_context("spawn")
 
     def _start_spawned_holder(
@@ -223,6 +230,84 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
 
     def _coordination_files(self) -> tuple[Path, ...]:
         return tuple(sorted(self.home.rglob("*.sqlite3")))
+
+    def test_established_fences_validate_once_inside_the_held_transaction(self):
+        values = dict(app_home=self.home, provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID)
+        custody = acquire_memory_active_generation_shared_scope_fence(**values)
+        custody.release()
+        validations = []
+        original = fences._validate_identity
+
+        def validate(connection, **selectors):
+            validations.append((selectors["fence_kind"], connection.in_transaction))
+            return original(connection, **selectors)
+
+        with patch.object(fences, "_validate_identity", side_effect=validate):
+            custody = acquire_memory_active_generation_shared_scope_fence(**values)
+            self.addCleanup(custody.release)
+            custody._require_active()
+            custody.release()
+        self.assertEqual(validations, [("provider", True), ("scope", True)])
+
+    def test_identity_changed_after_empty_probe_is_rejected_under_the_fence(self):
+        values = dict(app_home=self.home, provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID)
+        custody = acquire_memory_active_generation_shared_scope_fence(**values)
+        custody.release()
+        scope = next(path for path in self._coordination_files() if path.name.startswith("scope-"))
+        original = fences._initialize_empty_identity
+        changed = []
+
+        def initialize(connection, **selectors):
+            original(connection, **selectors)
+            if selectors["fence_kind"] == "scope":
+                with sqlite3.connect(scope, isolation_level=None) as writer:
+                    writer.execute("UPDATE fence_identity SET key_digest=?", ("0" * 64,))
+                writer.close()
+                changed.append(True)
+
+        with (
+            patch.object(fences, "_initialize_empty_identity", side_effect=initialize),
+            self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised,
+        ):
+            acquire_memory_active_generation_shared_scope_fence(**values)
+        self._assert_unavailable(raised.exception)
+        self.assertEqual(changed, [True])
+        for path in self._coordination_files():
+            connection = sqlite3.connect(path, isolation_level=None, timeout=0)
+            try:
+                connection.execute("BEGIN EXCLUSIVE")
+                connection.execute("ROLLBACK")
+            finally:
+                connection.close()
+
+    def test_nonempty_hostile_schema_is_refused_without_repair_or_payload_read(self):
+        values = dict(app_home=self.home, provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID)
+        custody = acquire_memory_active_generation_shared_scope_fence(**values)
+        custody.release()
+        scope = next(path for path in self._coordination_files() if path.name.startswith("scope-"))
+        connection = sqlite3.connect(scope, isolation_level=None)
+        try:
+            connection.execute("DROP TABLE fence_identity")
+            connection.execute("CREATE VIEW fence_identity AS SELECT fixture_hostile_payload()")
+        finally:
+            connection.close()
+        before = scope.read_bytes()
+        executed = []
+        connect = sqlite3.connect
+
+        def opened(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            connection.create_function("fixture_hostile_payload", 0, lambda: executed.append(True))
+            return connection
+
+        with (
+            patch.object(fences.sqlite3, "connect", side_effect=opened),
+            self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised,
+        ):
+            acquire_memory_active_generation_shared_scope_fence(**values)
+        self._assert_unavailable(raised.exception)
+        self.assertEqual(executed, [])
+        self.assertEqual(scope.read_bytes(), before)
 
     def test_provider_exclusive_waits_for_scope_shared_in_another_process(self) -> None:
         shared = acquire_memory_active_generation_shared_scope_fence(
@@ -342,7 +427,13 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
             self.assertNotIn(scope_id.encode(), path.read_bytes())
             metadata = path.stat()
             self.assertTrue(stat.S_ISREG(metadata.st_mode))
-            self.assertEqual(stat.S_IMODE(metadata.st_mode), 0o600)
+            if os.name == "nt":
+                from branespace.data_layer.native_files.windows import private_database_file
+
+                with private_database_file(path, writable=True) as (_, require_held):
+                    require_held()
+            else:
+                self.assertEqual(stat.S_IMODE(metadata.st_mode), 0o600)
             self.assertEqual(metadata.st_nlink, 1)
         identities = {
             path.relative_to(self.home): (path.stat().st_dev, path.stat().st_ino) for path in files
@@ -426,6 +517,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
             )
         self._assert_unavailable(raised.exception)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX symbolic link fixture")
     def test_symlinked_coordination_database_fails_closed(self) -> None:
         custody = acquire_memory_active_generation_shared_scope_fence(
             app_home=self.home,
@@ -451,6 +543,64 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
                 memory_scope_id=_SCOPE_ID,
             )
         self._assert_unavailable(raised.exception)
+
+    @unittest.skipUnless(os.name == "nt", "Native Windows file custody")
+    def test_windows_custody_denies_replacement_and_rejects_unsafe_existing_files(self):
+        custody = _acquire_fence(
+            mode="shared_scope", app_home=str(self.home),
+            provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+        )
+        self.addCleanup(custody.release)
+        path = next(path for path in self._coordination_files() if path.name.startswith("scope-"))
+        with self.assertRaises(OSError):
+            path.unlink()
+        with self.assertRaises(OSError):
+            path.parent.rename(path.parent.with_name("moved"))
+        custody._require_active()
+        custody.release()
+        contents = path.read_bytes()
+        path.unlink()
+        path.write_bytes(contents)  # The token-default ACL is not the private profile.
+        with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
+            _acquire_fence(
+                mode="shared_scope", app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+            )
+        self.assertEqual(path.read_bytes(), contents)
+
+    @unittest.skipUnless(os.name == "nt", "Native Windows directory custody")
+    def test_windows_custody_rejects_unsafe_existing_coordination_directory(self):
+        (self.home / "runs").mkdir()  # Intentionally no protected private DACL.
+        with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
+            _acquire_fence(
+                mode="shared_scope", app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+            )
+        self.assertEqual(self._coordination_files(), ())
+
+    @unittest.skipUnless(os.name == "nt", "Native Windows file custody")
+    def test_windows_custody_rejects_hardlinks_and_named_streams(self):
+        custody = _acquire_fence(
+            mode="shared_scope", app_home=str(self.home),
+            provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+        )
+        custody.release()
+        path = next(path for path in self._coordination_files() if path.name.startswith("scope-"))
+        alias = self.home / "alias.sqlite3"
+        os.link(path, alias)
+        with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
+            _acquire_fence(
+                mode="shared_scope", app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+            )
+        alias.unlink()
+        with open(str(path) + ":unexpected", "wb") as stream:
+            stream.write(b"untracked")
+        with self.assertRaises(MemoryActiveGenerationFenceUnavailable):
+            _acquire_fence(
+                mode="shared_scope", app_home=str(self.home),
+                provider_plugin_id=_PLUGIN_ID, memory_scope_id=_SCOPE_ID,
+            )
 
     @unittest.skipUnless(
         "fork" in multiprocessing.get_all_start_methods(),

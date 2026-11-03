@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.branes import (
     Relation,
@@ -40,12 +40,11 @@ def list_relations(
     normalized_target_id = require_non_empty("target_id", target_id)
     normalized_limit = validate_limit(limit)
     try:
-        provider = (
-            select_core_storage(app_home).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            conversation_storage_scope(app_home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             relation_read_results = session.relations.read_results_for_target(
                 target_type=normalized_target_type,
                 target_id=normalized_target_id,

@@ -108,13 +108,39 @@ identity database; ID remains an independently deployed OIDC issuer.
 
 A DBA provisions two dedicated uppercase accounts with names of at most 30
 characters. The owner has a sufficient tablespace quota and `CREATE SESSION`,
-`CREATE TABLE`, `CREATE TRIGGER`, `CREATE SEQUENCE`, and `CREATE VIEW`. The separate runtime user
+`CREATE TABLE`, `CREATE TRIGGER`, `CREATE SEQUENCE`, `CREATE VIEW`, and
+`CREATE PROCEDURE`, plus a direct `EXECUTE` grant on `SYS.DBMS_CRYPTO`.
+The separate runtime user
 has `CREATE SESSION`, without ownership or system maintenance authority. Both
 need a DBA-provisioned `EXECUTE` grant on `SYS.DBMS_LOCK`. Initialization grants
 the runtime account its exact Core table privileges and SELECT on the adapter's
 read-only native-index metadata view. Do not use `SYS` or `SYSTEM`
 as either Core account. The migration account is the dedicated schema owner;
-an existing populated schema cannot be adopted.
+an existing populated schema cannot be adopted. The runtime receives `EXECUTE`
+only on the adapter's pure `SCOPED_FACT_COORDINATE` and
+`PROJECTION_SOURCE_COORDINATE` functions, which hash complete length-framed grant
+and projection-source selectors; it receives no `DBMS_CRYPTO` or mutating-routine
+authority. Updating an existing owner to migration 0024 requires the DBA to add
+these owner privileges before maintenance. An independently provisioned recovery
+workspace needs the same `CREATE PROCEDURE` and direct `DBMS_CRYPTO` grant so
+native backup restoration can reconstruct the exact routines. Missing privileges
+fail admission; ordinary Core cannot grant them to itself.
+
+For a separately admitted native host-relevance workflow, the DBA must enable
+and size Oracle's effective Vector Pool before HNSW index preparation. Account
+for both serving slots per projection scope and other native vector workloads;
+the applicable CDB/PDB settings depend on the Oracle memory-management mode.
+The owner's tablespace quota must also cover Oracle-created auxiliary objects;
+a small vector count does not imply a small initial index allocation.
+Use Oracle's [Vector Pool sizing guidance](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/size-vector-pool.html).
+The exercised disposable Oracle 23.26.3 profile starts with a fixed 128 MiB pool;
+that is an R&D fixture coordinate, not a deployment sizing recommendation.
+Core does not change `VECTOR_MEMORY_SIZE`, restart the database, or substitute
+IVF or an exact scan for an admitted HNSW descriptor. Failed or unconfirmed
+preparation retains its recorded outcome for the existing recovery workflow.
+Memory's separately admitted native storage keeps its existing IVF recipe.
+These prerequisites do not enable Relevance or Memory in the managed model-only
+profile described above.
 
 Configure a TCPS listener and a hostname-matching certificate before setup. The
 port below must be that listener, not an ordinary unencrypted TCP listener.

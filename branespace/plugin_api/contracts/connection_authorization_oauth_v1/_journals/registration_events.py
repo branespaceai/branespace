@@ -140,3 +140,30 @@ def replay_registration_event(current, event_type, payload):
         replacement=incoming,
         supersedes=_identity(value["supersedes_registration_id_and_digest"]),
     ), registration
+
+
+def registration_publication(payload):
+    """Decode one immutable publication's resulting slot, without replaying history.
+
+    The store owns canonical provenance, uniqueness and the current pointer. This
+    parser validates the complete event encoding using the ordinary reducer.
+    """
+    value = record(bounded_value(payload, maximum_bytes=65_536), _PUBLICATION_FIELDS)
+    expected = record(value["expected_catalog_current"], ("revision", "current"))
+    predecessor = ExternalRegistrationSlot(
+        value["slot_digest"], expected["revision"], _identity(expected["current"])
+    )
+    return replay_registration_event(predecessor, REGISTRATION_PUBLISHED_EVENT, value)
+
+
+def registration_head(event_type, payload, previous=None):
+    """Interpret the indexed slot head; retirement also needs its exact predecessor."""
+    if event_type == REGISTRATION_PUBLISHED_EVENT:
+        return registration_publication(payload)
+    if event_type != REGISTRATION_RETIRED_EVENT or previous is None:
+        _invalid()
+    previous_type, previous_payload = previous
+    if previous_type != REGISTRATION_PUBLISHED_EVENT:
+        _invalid()
+    predecessor, _ = registration_publication(previous_payload)
+    return replay_registration_event(predecessor, event_type, payload)

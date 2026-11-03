@@ -12,10 +12,13 @@ from branespace.app.runtime.plugins.artifacts import (
 from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+    report_storage_cleanup_failure,
+)
 from branespace.app.services.extensions.management.persistence.storage import (
     ValidatedConfigurationTransactions,
-    plugin_configuration_storage,
+    plugin_configuration_storage_scope,
 )
 from branespace.app.services.extensions.management.skills.packages import validate_skill_artifacts
 from branespace.app.services.extensions.views.assets import (
@@ -144,8 +147,12 @@ def install_plugin(
     )
     app_home = resolve_home(home)
     discovery = discover_source_plugins(plugin_source_roots)
+    outcome = None
     try:
-        with plugin_configuration_storage(app_home, storage_provider).session() as session:
+        with (
+            plugin_configuration_storage_scope(app_home, storage_provider) as provider,
+            provider.session() as session,
+        ):
             lifecycle = session.lifecycle
 
             def validate_current():
@@ -167,7 +174,9 @@ def install_plugin(
                 actor_id=actor_id,
             )
     except PluginConfigurationStorageError as exc:
-        raise PluginInstallError("plugin configuration storage is unavailable.") from exc
+        if outcome is None:
+            raise PluginInstallError("plugin configuration storage is unavailable.") from exc
+        report_storage_cleanup_failure()
     except PluginLifecycleValidationError as exc:
         raise PluginInstallError(str(exc)) from exc
 
@@ -253,8 +262,12 @@ def _change_plugin_lifecycle_state(
         if expected_identity is not None
         else SourcePluginDiscovery()
     )
+    record = None
     try:
-        with plugin_configuration_storage(app_home, storage_provider).session() as session:
+        with (
+            plugin_configuration_storage_scope(app_home, storage_provider) as provider,
+            provider.session() as session,
+        ):
             lifecycle = session.lifecycle
             before = None
 
@@ -282,7 +295,11 @@ def _change_plugin_lifecycle_state(
                     f"unsupported durable lifecycle target: {target_state.value}."
                 )
     except PluginConfigurationStorageError as exc:
-        raise PluginLifecycleChangeError("plugin configuration storage is unavailable.") from exc
+        if record is None:
+            raise PluginLifecycleChangeError(
+                "plugin configuration storage is unavailable."
+            ) from exc
+        report_storage_cleanup_failure()
     except PluginLifecycleValidationError as exc:
         raise PluginLifecycleChangeError(str(exc)) from exc
 
@@ -314,28 +331,30 @@ def activate_plugin(
     )
     from .selected_activation import activate_selected_plugin
 
+    result = None
     try:
-        provider = (
-            select_core_storage(resolve_home(home)).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
-        if not callable(getattr(provider, "runtime_session", None)):
-            raise PluginActivationCommandError(
-                "Plugin activation is unavailable through the configuration-only storage profile."
+        with conversation_storage_scope(resolve_home(home), storage_provider) as provider:
+            if not callable(getattr(provider, "runtime_session", None)):
+                raise PluginActivationCommandError(
+                    "Plugin activation is unavailable through the configuration-only storage profile."
+                )
+            result = activate_selected_plugin(
+                home=home,
+                plugin_id=plugin_id,
+                plugin_source_roots=plugin_source_roots,
+                actor_id=actor_id,
+                expected_identity=expected_identity,
+                storage_provider=provider,
             )
-        return activate_selected_plugin(
-            home=home,
-            plugin_id=plugin_id,
-            plugin_source_roots=plugin_source_roots,
-            actor_id=actor_id,
-            expected_identity=expected_identity,
-            storage_provider=provider,
-        )
     except (CoreStorageUnavailable, PluginConfigurationStorageError) as exc:
-        raise PluginActivationCommandError("plugin configuration storage is unavailable.") from exc
+        if result is None:
+            raise PluginActivationCommandError(
+                "plugin configuration storage is unavailable."
+            ) from exc
+        report_storage_cleanup_failure()
     except (PluginLifecycleValidationError, PluginActivationError) as exc:
         raise PluginActivationCommandError(str(exc)) from exc
+    return result
 
 
 def require_current_plugin_identity(

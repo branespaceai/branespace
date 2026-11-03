@@ -9,12 +9,10 @@ from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
 from branespace.app.services.extensions.management.persistence.storage import (
-    plugin_configuration_storage,
+    plugin_configuration_storage_scope,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
 )
@@ -36,6 +34,7 @@ from branespace.kernel.services.extensions.plugins.activation_preflight import (
 from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
+    SourcePluginDiscovery,
     SourcePluginRecord,
     is_source_only_contract_manifest,
 )
@@ -66,6 +65,30 @@ def list_plugins(
         configuration_facts_for_home(app_home, storage_provider=storage_provider)
     )
 
+    return project_plugin_list(
+        app_home=app_home,
+        source_roots=source_roots,
+        discovery=discovery,
+        lifecycle_records=lifecycle_records,
+        lifecycle_error=lifecycle_error,
+        activation_statuses=activation_statuses,
+        activation_error=activation_error,
+        runtime_loaded_plugin_ids=runtime_loaded_plugin_ids,
+    )
+
+
+def project_plugin_list(
+    *,
+    app_home: Path,
+    source_roots: tuple[Path, ...],
+    discovery: SourcePluginDiscovery,
+    lifecycle_records: tuple[PluginLifecycleRecord, ...],
+    lifecycle_error: str | None,
+    activation_statuses: Mapping[str, PluginActivationStatus],
+    activation_error: str | None,
+    runtime_loaded_plugin_ids: frozenset[str],
+) -> PluginListResult:
+    """Project supplied configuration facts; catalog files are read without storage."""
     source_by_id = {record.manifest.id: record for record in discovery.records}
     lifecycle_by_id = {record.plugin_id: record for record in lifecycle_records}
     plugin_ids = tuple(sorted(set(source_by_id) | set(lifecycle_by_id)))
@@ -163,40 +186,32 @@ def preflight_plugins(
     )
 
 
-def configuration_facts_for_session(session):
+def configuration_facts_for_session(session, *, plugin_ids=None):
     """Read activation facts in the caller's selected snapshot or transaction."""
-    records = session.lifecycle.list_records()
+    facts = session.lifecycle.current_activation_facts(
+        **({} if plugin_ids is None else {"plugin_ids": plugin_ids})
+    )
+    records = tuple(item.lifecycle for item in facts)
     statuses = activation_statuses_from_events(
-        session.events.list_events_by_type(
-            event_types=(
-                PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-            )
-        )
+        item.activation_event for item in facts if item.activation_event is not None
     )
     return records, statuses
 
 
-def configuration_facts_for_home(app_home, *, storage_provider=None):
+def configuration_facts_for_home(app_home, *, storage_provider=None, plugin_ids=None):
     """One selected snapshot for lifecycle and activation facts."""
     try:
         with (
-            plugin_configuration_storage(app_home, storage_provider).session(
-                readonly=True
-            ) as session,
+            plugin_configuration_storage_scope(app_home, storage_provider) as provider,
+            provider.session(readonly=True) as session,
             session.read_snapshot(),
         ):
-            lifecycle = session.lifecycle.list_records()
             try:
-                statuses = activation_statuses_from_events(
-                    session.events.list_events_by_type(
-                        event_types=(
-                            PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                            PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                        ),
-                    )
-                )
+                lifecycle, statuses = configuration_facts_for_session(session, plugin_ids=plugin_ids)
             except (ValueError, KeyError, TypeError) as exc:
+                # An exact selected-owner read must not expand into an unrelated
+                # catalog acquisition when its own canonical facts are invalid.
+                lifecycle = session.lifecycle.list_records() if plugin_ids is None else ()
                 return (lifecycle, None), ({}, activation_error_detail(exc))
         return (lifecycle, None), (statuses, None)
     except (

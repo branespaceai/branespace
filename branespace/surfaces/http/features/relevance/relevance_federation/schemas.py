@@ -283,6 +283,10 @@ class RelevanceAuthorizationListResponse(_ClosedHttpModel):
         )
 
 
+class RelevanceMaintenanceAuthorizationInspectRequest(_ClosedHttpModel):
+    source_plugin_id: CanonicalIdentifier | None = None
+
+
 class _RelevanceMaintenanceAuthorizationMutationRequest(_ClosedHttpModel):
     source_plugin_id: CanonicalIdentifier
     authority_scope_digest: Sha256Digest

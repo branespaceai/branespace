@@ -25,6 +25,47 @@ PLUGIN_ID = "ai.branespace.fixture.windows"
 
 
 class WindowsArtifactProtocolTests(unittest.TestCase):
+    def test_sqlserver_fixture_cleanup_rejects_reparse_identity_and_owner_changes(self):
+        from contextlib import nullcontext
+
+        from tests.support.substrate import sqlserver
+
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            (home / "runtime_artifacts").mkdir()
+            for failure in ("reparse", "identity", "owner"):
+                with self.subTest(failure=failure):
+                    api = Mock()
+                    api.root.return_value = nullcontext(70)
+                    api.entries.return_value = (
+                        native.DirectoryEntry(
+                            "artifact", b"a" * 16, 0x400 if failure == "reparse" else 0
+                        ),
+                    )
+                    api.facts.return_value = SimpleNamespace(
+                        identifier=(b"b" if failure == "identity" else b"a") * 16,
+                        directory=False,
+                    )
+                    api.security.inspect.side_effect = ["mutable", OSError("foreign owner")]
+                    create = Mock(return_value=71)
+                    with (
+                        patch.object(sqlserver, "os", SimpleNamespace(name="nt")),
+                        patch.object(native, "WindowsArtifactApi", return_value=api),
+                        patch.object(
+                            c,
+                            "WinDLL",
+                            create=True,
+                            return_value=SimpleNamespace(CreateFileW=create),
+                        ),
+                        self.assertRaises(OSError),
+                    ):
+                        sqlserver.restore_fixture_runtime_artifact_acls(home)
+                    api.security._api.SetSecurityInfo.assert_not_called()
+                    if failure == "reparse":
+                        create.assert_not_called()
+                    else:
+                        api.close.assert_called_once_with(71)
+
     def test_windows_names_reject_aliases_without_rewriting_canonical_paths(self):
         invalid = [
             "C:/runtime.py",

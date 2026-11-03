@@ -317,10 +317,8 @@ def finish_model_in_transaction(
         )
     ):
         raise ManagedTurnUnavailable("Managed result attribution differs from its dispatch.")
-    dispatches = tuple(
-        event
-        for event in session.events.list_events_by_type(event_types=(_DISPATCH,))
-        if event.payload.get("operation_id") == operation.origin.operation_id
+    dispatches = session.events.list_events_by_type(
+        event_types=(_DISPATCH,), operation_id=operation.origin.operation_id, limit=2
     )
     if len(dispatches) != 1 or dispatches[0].payload != {
         "schema_version": 1,
@@ -339,10 +337,8 @@ def finish_model_in_transaction(
         or session.events.get_event(dispatch.started_event.id) != dispatch.started_event
     ):
         raise ManagedTurnUnavailable("Managed result dispatch provenance differs.")
-    existing = tuple(
-        event
-        for event in session.events.list_events_by_type(event_types=_TERMINALS)
-        if event.payload.get("invocation_id") == request.invocation_id
+    existing = session.events.list_events_by_type(
+        event_types=_TERMINALS, invocation_id=request.invocation_id, limit=1
     )
     if existing:
         raise ManagedTurnUnavailable(
@@ -351,7 +347,9 @@ def finish_model_in_transaction(
     if result.invocation_state == "outcome_unknown":
         observations = tuple(
             event
-            for event in session.events.list_events_by_type(event_types=(_OBSERVED,))
+            for event in session.events.list_events_by_type(
+                event_types=(_OBSERVED,), operation_id=operation.origin.operation_id
+            )
             if event.payload.get("child_id") == request.invocation_id
         )
         if not observations:

@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.authority_checks import (
-    _inspect_current_memory_observe_authority,
+    _MemoryAuthorityRead,
     _MemoryOperationAuthorityInspectionState,
 )
 from branespace.app.services.memory.operation_contracts.execution_profiles import (
@@ -410,15 +410,50 @@ def _inspect_current_participant(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryObserveParticipant,
+    input_owner=None,
 ) -> _CurrentMemoryObserveParticipant:
     try:
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise ValueError
+        if input_owner is not None:
+            from branespace.app.services.memory.operation_coordination.plans.participant_read import (
+                _MemoryParticipantRead,
+            )
+
+            if type(input_owner) is not _MemoryParticipantRead:
+                raise ValueError
+            state = input_owner.inspect(
+                participant,
+                home=app_home,
+                roots=plugin_source_roots,
+                runtime=mounted_runtime.loading_result_for_host(
+                    app_home=app_home, source_roots=plugin_source_roots
+                ),
+            )
+            if not _resolve_memory_observe_execution_profile(
+                participant=participant
+            ).persistence_admitted:
+                raise ValueError
+            if state is None:
+                return _CurrentMemoryObserveParticipant(
+                    _CurrentMemoryObserveState.READY, participant
+                )
+            return _CurrentMemoryObserveParticipant(
+                _CurrentMemoryObserveState.DENIED
+                if state == "authority_denied"
+                else _CurrentMemoryObserveState.UNAVAILABLE
+            )
+        authority = _MemoryAuthorityRead(
+            app_home=app_home,
+            runtime_snapshot=mounted_runtime.loading_result,
+            participant=participant,
+        )
         current = rederive_prepared_memory_observe_participant(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             runtime_snapshot=mounted_runtime.loading_result,
             prepared=participant,
+            _read_current_facts=authority.acquire,
         )
         profile = _resolve_memory_observe_execution_profile(participant=current)
         if not profile.persistence_admitted:
@@ -427,11 +462,7 @@ def _inspect_current_participant(
         return _CurrentMemoryObserveParticipant(_CurrentMemoryObserveState.UNAVAILABLE)
     if not _same_prepared_observe_participant(current, participant):
         return _CurrentMemoryObserveParticipant(_CurrentMemoryObserveState.DENIED)
-    grant_state = _inspect_current_memory_observe_authority(
-        app_home=app_home,
-        participant=current,
-        runtime_snapshot=mounted_runtime.loading_result,
-    )
+    grant_state = authority.inspect(current)
     if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _CurrentMemoryObserveParticipant(_CurrentMemoryObserveState.DENIED)
     if grant_state is not _MemoryOperationAuthorityInspectionState.READY:

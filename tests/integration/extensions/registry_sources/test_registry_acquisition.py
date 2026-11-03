@@ -21,6 +21,7 @@ from branespace.app.services.extensions.registry_sources import (
     replace_plugin_registry_source,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.commands import CommandPolicyDenied
 from branespace.kernel.services.extensions.registry_acquisition.facts import (
     AcquisitionAuthorityError,
@@ -46,7 +47,8 @@ class RegistryAcquisitionTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.home = ensure_home(Path(self.temporary.name).resolve() / "home")
         initialize_selected_core(self.home)
-        self.provider = select_core_storage(self.home).plugin_configuration_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        self.provider = selected.plugin_configuration_storage()
         self.repository = SignedRepository()
         self.origin = self.enterContext(self.repository.serve())
         discovery = _discovery(origin=self.origin, registry_id=REGISTRY)
@@ -119,7 +121,8 @@ class RegistryAcquisitionTests(unittest.TestCase):
 
         # New composition reconstructs canonical receipt state. Local reconciliation
         # performs no network operation, even when the remote repository is absent.
-        self.provider = select_core_storage(self.home).plugin_configuration_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        self.provider = selected.plugin_configuration_storage()
         self.repository.files.clear()
         before = list(self.repository.requests)
         repeated = reconcile_install(**self.arguments(), plugin_id=PLUGIN, version=VERSION)
@@ -153,9 +156,64 @@ class RegistryAcquisitionTests(unittest.TestCase):
             self.acquire()
         self.assertEqual(self.repository.requests, [])
 
+    def test_owned_trust_preserves_acknowledged_result_when_cleanup_fails(self):
+        selected = select_core_storage(self.home)
+        close = type(selected).close
+
+        def failed_close(owner):
+            close(owner)
+            raise CoreStorageUnavailable("synthetic cleanup failure")
+
+        with (
+            patch(
+                "branespace.app.runtime.storage.selection.select_core_storage",
+                return_value=selected,
+            ),
+            patch.object(type(selected), "close", failed_close),
+            self.assertLogs("branespace.app.runtime.storage.selection", level="WARNING") as logs,
+        ):
+            result = trust_acquisition(
+                **(self.arguments() | {"storage_provider": None}),
+                expected_root_sha256=digest(self.repository.bootstrap),
+                fetcher_factory=test_fetcher,
+            )
+        self.assertTrue(result["changed"])
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn("synthetic", logs.output[0])
+        self.assertTrue(selected.plugin_configuration_storage().connection_owner.state().closed)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            state = read_state(session, session.registry_sources.get(self.source_id))
+        self.assertIsNotNone(state.binding_id)
+
+    def test_owned_trust_keeps_original_body_failure_when_cleanup_also_fails(self):
+        selected = select_core_storage(self.home)
+        close = type(selected).close
+
+        def failed_close(owner):
+            close(owner)
+            raise CoreStorageUnavailable("synthetic cleanup failure")
+
+        with (
+            patch(
+                "branespace.app.runtime.storage.selection.select_core_storage",
+                return_value=selected,
+            ),
+            patch.object(type(selected), "close", failed_close),
+            self.assertRaises(AcquisitionRejected) as rejected,
+        ):
+            trust_acquisition(
+                **(self.arguments() | {"storage_provider": None}),
+                expected_root_sha256="0" * 64,
+                fetcher_factory=test_fetcher,
+            )
+        self.assertIn(
+            "Selected storage cleanup could not be confirmed.", rejected.exception.__notes__
+        )
+        self.assertTrue(selected.plugin_configuration_storage().connection_owner.state().closed)
+
     def test_untrusted_origin_denied_before_storage_or_network(self):
         with patch(
-            "branespace.app.services.extensions.registry_acquisition.commands.plugin_configuration_storage"
+            "branespace.app.services.extensions.registry_acquisition.commands.plugin_configuration_storage_scope"
         ) as storage:
             with self.assertRaises(CommandPolicyDenied):
                 acquire_plugin(

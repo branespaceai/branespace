@@ -36,6 +36,7 @@ from branespace.data_layer.sqlite.extensions.runtime.store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     pending_computer_approval_matches_root,
 )
@@ -84,7 +85,7 @@ class _SQLiteSequentialInspectionRowsReader:
         move_chunk_validator: Callable[..., None] | None = None,
     ) -> SQLiteSequentialInspectionRows | None:
         """Read within a caller-owned transaction; the caller translates errors."""
-        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+        if not isinstance(native_sqlite_connection(connection), sqlite3.Connection) or not connection.in_transaction:
             raise SQLiteSequentialInspectionReadError(
                 "sequential inspection requires an active caller transaction."
             )

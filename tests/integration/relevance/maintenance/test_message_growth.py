@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.contracts import (
@@ -27,9 +27,9 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.relevance.maintenance.test_generation_currentness import (
-    _Context,
     _create_coordination,
     _MountedRuntime,
+    _ordinary_planner,
     _ordinary_prepared,
 )
 from tests.integration.relevance.maintenance.test_service import _MaintenanceHarness, _receipt
@@ -58,8 +58,7 @@ class MessageGrowthWorkerTests(unittest.TestCase):
         object.__setattr__(
             self.prepared, "source", SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID)
         )
-        self.planner = MagicMock(_storage=harness._storage)
-        self.planner.revalidate_prepared.return_value = self.prepared
+        self.planner = _ordinary_planner(harness._storage, self.prepared)
         self.invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
@@ -105,11 +104,6 @@ class MessageGrowthWorkerTests(unittest.TestCase):
         )
         prefix = "branespace.app.services.relevance.maintenance.worker_protocol."
         with (
-            patch(prefix + "prepare_relevance_provider_database_binding", return_value=object()),
-            patch(prefix + "open_relevance_provider_database_controller", return_value=object()),
-            patch(
-                prefix + "_seal_relevance_host_projection_worker_context", return_value=_Context()
-            ),
             patch(prefix + "require_relevance_host_projection_maintenance_authorization"),
         ):
             return self.invoker.invoke(

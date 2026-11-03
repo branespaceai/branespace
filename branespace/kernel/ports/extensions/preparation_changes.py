@@ -31,6 +31,18 @@ class ProfilePreparationChangeQuery(Protocol):
 
 @runtime_checkable
 class ProfilePreparationChangeReader(Protocol):
+    def observe_phase(self, acquire, *, cursor=None) -> object:
+        """Validate supplied current facts from one trusted adapter acquisition.
+
+        Only a closed host data-layer owner may supply this callable. The reader
+        checks captured storage pins and the cursor before releasing its result.
+        """
+        ...
+
+    def observe_current(self, *, cursor=None) -> object:
+        """Fresh committed storage/runtime observation; never adopt a history."""
+        ...
+
     def read(
         self,
         *,

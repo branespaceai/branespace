@@ -1,6 +1,6 @@
 """Startup Oracle composition, initialization and readiness; ordinary reads never do DDL."""
 
-from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.connection import OracleConnectionOwner, open_connection
 from branespace.data_layer.oracle.database.migrations import require_migration_history
 from branespace.data_layer.oracle.database.schema import initialize_oracle_core
 from branespace.data_layer.oracle.runtime.identity import inspect_core_identity
@@ -41,7 +41,7 @@ class OracleCoreStorageBootstrap:
 def compose_core_storage(context):
     from functools import partial
 
-    from branespace.data_layer.oracle.agents.composition.session import (
+    from branespace.data_layer.oracle.agents.composition.provider import (
         OracleConversationProofProvider,
     )
     from branespace.data_layer.oracle.agents.memory.native_provisioning import (
@@ -79,6 +79,9 @@ def compose_core_storage(context):
     target = OracleCoreDestination.from_bytes(context.destination)
     vault, revision = (context.credentials, context.revision)
     runtime, operator = (target.runtime(vault), target.operator(vault))
+    connections = OracleConnectionOwner(
+        runtime, expected_revision=revision, expected_history=context.history
+    )
     bootstrap = OraclePersonalCoreStorageBootstrap(
         operator, runtime, expected_history=context.history
     )
@@ -87,8 +90,10 @@ def compose_core_storage(context):
         revision.identity.store_id,
         expected_revision=revision,
         expected_history=context.history,
+        connection_owner=connections,
     )
     return CoreStorageServices(
+        close=connections.close,
         bootstrap=bootstrap,
         conversations=provider,
         configuration=OraclePluginConfigurationProofProvider(
@@ -96,18 +101,21 @@ def compose_core_storage(context):
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            connection_owner=connections,
         ),
         statistics=OracleNativeStatsRepository(
             runtime,
             expected_identity=revision.identity,
             expected_revision=revision,
             expected_history=context.history,
+            connection_owner=connections,
         ),
         browser_bindings=OracleLocalShellBrowserBindingStore(
             runtime,
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            connection_owner=connections,
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         require_revision=partial(bootstrap.require_revision, revision),
@@ -136,7 +144,7 @@ def compose_core_storage(context):
 def compose_managed_core_storage(context):
     from functools import partial
 
-    from branespace.data_layer.oracle.agents.composition.session import (
+    from branespace.data_layer.oracle.agents.composition.provider import (
         OracleConversationProofProvider,
     )
     from branespace.data_layer.oracle.database.destination import OracleCoreDestination
@@ -156,13 +164,18 @@ def compose_managed_core_storage(context):
         raise CoreStorageUnavailable("Managed database connections require verified TLS.")
     revision, history = (context.revision, context.history)
     runtime, operator = (target.runtime(context.credentials), target.operator(context.credentials))
+    connections = OracleConnectionOwner(
+        runtime, expected_revision=revision, expected_history=history
+    )
     return ManagedCoreStorageServices(
+        close=connections.close,
         bootstrap=OracleCoreStorageBootstrap(operator),
         runtime=OracleConversationProofProvider(
             runtime,
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=history,
+            connection_owner=connections,
         ),
         operator=OracleConversationProofProvider(
             operator,

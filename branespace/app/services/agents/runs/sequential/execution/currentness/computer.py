@@ -190,6 +190,7 @@ class SequentialFixtureComputerCurrentnessProof:
         host_generation_id: str,
         output_flow_id: str,
         cancellation_active_operation_id: str | None = None,
+        runtime_observation=None,
     ) -> SequentialExecutionCurrentnessResult:
         if (
             binding is not self._binding
@@ -239,6 +240,7 @@ class SequentialFixtureComputerCurrentnessProof:
                 run_id=run_id,
                 owned_active_operation_id=cancellation_active_operation_id,
                 enforce_shared_quarantine=(cancellation_active_operation_id is not None),
+                runtime_observation=runtime_observation,
             )
 
     def inspect_initial_computer_currentness(
@@ -339,6 +341,7 @@ class SequentialFixtureComputerCurrentnessProof:
         run_id: str | None = None,
         owned_active_operation_id: str | None = None,
         enforce_shared_quarantine: bool,
+        runtime_observation=None,
     ) -> SequentialExecutionCurrentnessResult:
         prepared: PreparedComputerResource | None = None
         try:
@@ -356,6 +359,9 @@ class SequentialFixtureComputerCurrentnessProof:
                         mounted_runtime=self._mounted_runtime,
                         selected_plugin_ids=(self._direct_binding.provider_plugin_id,),
                         require_unchanged_activation_namespace=True,
+                        **({} if runtime_observation is None else {
+                            "runtime_observation": runtime_observation,
+                        }),
                     )
                 except _MountedRuntimeNamespaceChanged:
                     # A changed namespace can introduce provider collisions;
@@ -895,3 +901,11 @@ def _canonical_source_roots(value: Any) -> tuple[Path, ...]:
     if len(roots) != len(set(roots)):
         raise ValueError
     return roots
+
+
+_CURRENTNESS_INSPECTION_IMPLEMENTATIONS = tuple(
+    (name, getattr(SequentialComputerCurrentnessProof, name)) for name in (
+        "inspect_fixture_computer_currentness", "_inspect_mounted_resource",
+        "_prepare_mounted_resource", "_quarantine_snapshot",
+    )
+)

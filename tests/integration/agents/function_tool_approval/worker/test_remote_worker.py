@@ -81,7 +81,7 @@ def handle(request, context):
     transcript = None
     for _ in range(5):
         model = context.invoke_bound_tool_model_inference(
-            layout=base, generation={}, transcript=transcript)
+            layout=(*context.conversation_history_handles, *base), generation={}, transcript=transcript)
         transcript = model.transcript
         response = model.result
         if type(response) is ModelAssistantOutput:
@@ -191,7 +191,7 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
             model_scope=h.scope,
             require_current=h.admission.require_current,
             utc_now=lambda: h.now,
-            storage=h.storage,
+            storage=h.run_storage,
             expected_history=h.history,
         )
         self.addCleanup(self.journal.close)
@@ -424,7 +424,7 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
         self.assertEqual(seen, [])
         moves = self.h.store.list_moves_for_run(self.h.run.id)
         self.assertEqual(len(moves), 3)
-        record = self.journal._store.get(moves[1].payload["invocation_id"])
+        record = self.journal._read_record(moves[1].payload["invocation_id"])
         self.assertIsNone(record.dispatch)
         self.assertIsNotNone(record.settlement)
         self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
@@ -448,7 +448,7 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
         self.assertIs(moves[1].state, MoveState.RUNNING)
         self.assertIs(self.h.store.get_run(self.h.run.id).state, RunState.RUNNING)
         self.assertIs(self.h.store.get_job(self.h.job.id).state, JobState.RUNNING)
-        record = self.journal._store.get(moves[1].payload["invocation_id"])
+        record = self.journal._read_record(moves[1].payload["invocation_id"])
         self.assertIsNotNone(record.dispatch)
         self.assertIsNone(record.settlement)
         self.assertEqual(len(self.h.requests()), 1)

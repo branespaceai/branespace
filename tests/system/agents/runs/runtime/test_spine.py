@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -47,6 +48,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
@@ -176,7 +178,54 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 handler_source=source,
             ) as arranged,
         ):
-            result = SequentialAgentRunCoordinator().execute(arranged.custody)
+            owners, readings, observer_errors = set(), [], []
+            runtime = arranged.mounted_runtime.loading_result_for_host(
+                app_home=arranged.app_home, source_roots=(arranged.source_root,)
+            )
+            handler_codes = {}
+            for item in runtime.provider_handlers:
+                handler = item.handler
+                while hasattr(handler, "__wrapped__"):
+                    handler = handler.__wrapped__
+                handler_codes[handler.__code__] = item.capability_name
+            lease = ConnectionOwner.lease
+
+            @contextmanager
+            def observe_lease(owner, *args, **kwargs):
+                owners.add(owner)
+                with lease(owner, *args, **kwargs) as borrowed:
+                    yield borrowed
+
+            def observe(label):
+                try:
+                    readings.append((label, sum(owner.state().active for owner in owners)))
+                except Exception as error:
+                    observer_errors.append(type(error).__name__)
+
+            def profile(frame, event, _argument):
+                if event == "call" and frame.f_code in handler_codes:
+                    observe(handler_codes[frame.f_code])
+
+            execute = type(arranged.worker).execute
+
+            def observed_execute(worker, **kwargs):
+                observe("worker.execute")
+                return execute(worker, **kwargs)
+
+            self.assertIsNone(sys.getprofile())
+            with (
+                patch.object(ConnectionOwner, "lease", observe_lease),
+                patch.object(type(arranged.worker), "execute", observed_execute),
+            ):
+                try:
+                    sys.setprofile(profile)
+                    result = SequentialAgentRunCoordinator().execute(arranged.custody)
+                finally:
+                    sys.setprofile(None)
+            self.assertEqual(observer_errors, [])
+            self.assertEqual(
+                readings, [("worker.execute", 0), ("model.infer", 0), ("model.infer", 0)]
+            )
 
             self.assertEqual(result.state, "succeeded")
             self.assertEqual(result.response["move_count"], 2)

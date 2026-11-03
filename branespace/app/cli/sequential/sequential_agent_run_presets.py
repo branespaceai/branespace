@@ -79,10 +79,11 @@ def _add_actor_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--actor-id", default="local.node.operator")
 
 
-def run_list(args: argparse.Namespace) -> int:
+def run_list(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = list_sequential_agent_run_composition_presets(
             home=args.home,
+            storage_provider=storage_provider,
             limit=parse_positive_cli_int("limit", args.limit, max_value=100),
             after_preset_id=args.after_preset_id,
         )
@@ -101,10 +102,12 @@ def run_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_show(args: argparse.Namespace) -> int:
+
+def run_show(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = get_sequential_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
         )
     except (SequentialAgentRunCompositionPresetQueryError, ValueError) as exc:
@@ -113,10 +116,12 @@ def run_show(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_delete(args: argparse.Namespace) -> int:
+
+def run_delete(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = delete_sequential_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -128,10 +133,12 @@ def run_delete(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_set_default(args: argparse.Namespace) -> int:
+
+def run_set_default(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = set_default_sequential_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             preset_id=args.preset_id,
             expected_revision=args.expected_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -144,10 +151,12 @@ def run_set_default(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_clear_default(args: argparse.Namespace) -> int:
+
+def run_clear_default(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = clear_default_sequential_agent_run_composition_preset(
             home=args.home,
+            storage_provider=storage_provider,
             expected_preset_id=args.expected_preset_id,
             expected_preset_revision=args.expected_preset_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -158,6 +167,7 @@ def run_clear_default(args: argparse.Namespace) -> int:
     print(f"changed: {'yes' if result.changed else 'no'}")
     _print_default(result.default)
     return 0
+
 
 
 def _print_mutation(result) -> None:

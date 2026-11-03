@@ -325,6 +325,62 @@ class QueueHttpContract:
         denied, _ = self.enqueue(subject="bob")
         self.assertEqual(denied.status_code, 404, denied.text)
 
+    def test_enqueue_duplicate_list_and_detail_preserve_one_exact_input(self):
+        with self.operator_provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.local_identity.read(), self.operator)
+        first, body = self.enqueue()
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertFalse(first.json()["duplicate"])
+        duplicate = self.client.post(self.path, headers=self.auth(node=True), json=body)
+        self.assertEqual(duplicate.status_code, 200, duplicate.text)
+        self.assertTrue(duplicate.json()["duplicate"])
+        self.assertEqual(duplicate.json()["input"], first.json()["input"])
+        listing = self.client.get(self.path, headers=self.auth())
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual([item["input_id"] for item in listing.json()["inputs"]], [body["input_id"]])
+        self.assertNotIn(body["text_blocks"][0], listing.text)
+        detail = self.client.get(self.path + "/" + body["input_id"], headers=self.auth())
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["command"]["text_blocks"], body["text_blocks"])
+
+    def test_listing_reconciles_completed_input_and_keeps_actual_surviving_facts(self):
+        first, completed = self.enqueue()
+        second, surviving = self.enqueue(text="surviving private command")
+        self.assertEqual((first.status_code, second.status_code), (200, 200))
+        self.assertEqual(self.control().status_code, 200)
+        accepted = self.promote(completed["input_id"], control_revision=1)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        receipt = accepted.json()["accepted"]
+        self.terminal(receipt["turn_id"], "completed", assignment=receipt["assignment"])
+        listing = self.client.get(self.path, headers=self.auth())
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertIsNone(listing.json()["active_turn_id"])
+        self.assertEqual(
+            [(row["input_id"], row["state"], row["revision"]) for row in listing.json()["inputs"]],
+            [(surviving["input_id"], "pending", 1)],
+        )
+        detail = self.client.get(self.path + "/" + completed["input_id"], headers=self.auth())
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["input"]["state"], "completed")
+        self.assertEqual(
+            detail.json()["input"]["revision"], accepted.json()["input"]["revision"] + 1
+        )
+
+    def test_listing_keeps_the_exact_updated_held_revision_after_unknown_turn(self):
+        _, body = self.enqueue()
+        self.assertEqual(self.control().status_code, 200)
+        accepted = self.promote(body["input_id"], control_revision=1)
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        receipt = accepted.json()["accepted"]
+        self.terminal(receipt["turn_id"], "outcome_unknown", assignment=receipt["assignment"])
+        listing = self.client.get(self.path, headers=self.auth())
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertTrue(listing.json()["control"]["paused"])
+        self.assertEqual(
+            [(row["input_id"], row["state"], row["revision"]) for row in listing.json()["inputs"]],
+            [(body["input_id"], "held", accepted.json()["input"]["revision"] + 1)],
+        )
+
     def test_edit_reorder_idempotent_enqueue_and_exact_revisions(self):
         first, body = self.enqueue()
         second, other = self.enqueue(text="second")

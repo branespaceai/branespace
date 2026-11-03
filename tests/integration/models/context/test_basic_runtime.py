@@ -166,6 +166,7 @@ class BasicContextRuntimeTests(unittest.TestCase):
             install_enable_activate_plugin(home, AGENT_PLUGIN_ID, plugins)
             grant_model_authority(home, plugins)
             runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
+            self.addCleanup(runtime.close)
             storage = runtime._publication_metadata.storage_provider
             preset = create_agent_run_composition_preset(
                 home=home,

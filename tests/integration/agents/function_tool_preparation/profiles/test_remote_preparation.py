@@ -6,7 +6,7 @@ import asyncio
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -27,7 +27,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.governance.connections import create_connection
+from branespace.app.services.governance.connections import create_connection, disable_connection
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
@@ -40,6 +40,7 @@ from branespace.app.services.governance.connections.catalog.bindings import (
 )
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
+    RemoteCatalogDiscoveryConflict,
     RemoteCatalogDiscoveryUnavailable,
     RemoteCatalogReadinessExpired,
 )
@@ -141,7 +142,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                 host_generation_id=self.generation,
             )
         self.authority = RemoteCatalogAuthority(
-            storage_provider=sqlite_storage_provider(harness.home),
+            storage_provider=runtime._publication_metadata.storage_provider,
             home=harness.home,
             plugin_source_roots=(harness.root,),
             mounted_runtime=harness.mounted,
@@ -162,7 +163,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         self.http = self.gateway["http"]
         source_kind = "static_bearer" if static_bearer else "public"
         connection = create_connection(
-            storage_provider=sqlite_storage_provider(harness.home),
+            storage_provider=runtime._publication_metadata.storage_provider,
             home=harness.home,
             plugin_source_roots=(harness.root,),
             connection_type_id="ai.branespace.integration.mcp." + source_kind,
@@ -258,6 +259,172 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         return fixture.FunctionToolProfilePreparationTests.arguments(self, self.harness) | {
             "remote_catalog": self.catalog
         }
+
+    def test_live_binding_returns_revision_from_one_completed_canonical_read(self):
+        calls = []
+        original = SQLiteCatalogOperationStore.require_observation_current
+
+        def read(store, expected):
+            revision = original(store, expected)
+            calls.append(revision)
+            return revision
+
+        with patch.object(SQLiteCatalogOperationStore, "require_observation_current", read):
+            item, revision = self.catalog._binding_observation(self.observation.operation_id)
+        self.assertIs(item.result, self.observation)
+        self.assertEqual(calls, [revision])
+        self.assertEqual(self.authority._provider.connection_owner.state().active, 0)
+
+    def test_saved_binding_reuses_preliminary_selection_and_checks_each_tool(self):
+        options = self.authority._options
+        with patch.object(options, "read_selection", wraps=options.read_selection) as read:
+            prepared = prepare_remote_function_tools(
+                catalog=self.catalog,
+                bindings=self.harness.preset.document.function_tool_bindings,
+                home=self.harness.home,
+                roots=(self.harness.root,),
+                mounted=self.harness.mounted,
+            )
+        self.assertEqual(len(prepared), 2)
+        self.assertEqual(read.call_count, 1)
+        self.assertIsNotNone(read.call_args.kwargs["_storage_session"])
+        self.assertEqual(self.authority._provider.connection_owner.state().active, 0)
+
+    def _change_saved_source_after_materialization(self, *, revoke):
+        capture = self.authority._options._capture
+        changed = False
+        completed = []
+
+        def materialize(*args, **kwargs):
+            nonlocal changed
+            result = capture(*args, **kwargs)
+            if not changed:
+                changed = True
+                if revoke:
+                    catalog_grant_command(
+                        self.authority,
+                        action="revoke",
+                        authority_requirement_id=self.command["authority_requirement_id"],
+                    )
+                else:
+                    disable_connection(
+                        storage_provider=self.authority._provider,
+                        home=self.harness.home,
+                        connection_id=self.connection.connection_id,
+                        command_origin="local.cli",
+                    )
+                completed.append(True)
+            return result
+
+        with (
+            patch.object(self.authority._options, "_capture", materialize),
+            patch("socket.getaddrinfo", side_effect=AssertionError("Preparation rediscovered")),
+            nullcontext() if revoke else self.assertRaises(RemoteFunctionToolUnavailable),
+        ):
+            prepared = prepare_remote_function_tools(
+                catalog=self.catalog,
+                bindings=self.harness.preset.document.function_tool_bindings,
+                home=self.harness.home,
+                roots=(self.harness.root,),
+                mounted=self.harness.mounted,
+            )
+            self.assertEqual(len(prepared), 2)
+        self.assertTrue(changed)
+        self.assertEqual(completed, [True])
+        self.assertEqual(self.authority._provider.connection_owner.state().active, 0)
+
+    def test_saved_definitions_do_not_require_or_restore_discovery_grant(self):
+        self._change_saved_source_after_materialization(revoke=True)
+        with (
+            fault_server(self.http, lambda body, _: reply(body, {"tools": []})) as seen,
+            self.assertRaises(RemoteCatalogDiscoveryConflict),
+        ):
+            self.catalog.discover(**self.command)
+        self.assertEqual(seen, [])
+
+    def test_saved_binding_rechecks_disconnect_after_runtime_materialization(self):
+        self._change_saved_source_after_materialization(revoke=False)
+
+    def test_catalog_dispatch_has_no_selected_storage_lease(self):
+        samples = []
+
+        def respond(body, _):
+            samples.append(self.authority._provider.connection_owner.state().active)
+            return reply(body, {"tools": [tool("first"), tool("second")]})
+
+        with fault_server(self.http, respond):
+            result = self.catalog.discover(**self.command)
+        self.assertEqual(result.status, "observed")
+        self.assertEqual(samples, [0])
+
+    def test_saved_binding_rechecks_dynamic_source_after_materialization(self):
+        from branespace.app.services.governance.connections.catalog.sources import (
+            create_custom_remote_source,
+            disable_custom_remote_source,
+        )
+        from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
+
+        runtime = self.harness.mounted.loading_result_for_host(
+            app_home=self.harness.home, source_roots=(self.harness.root,)
+        )
+        facet = next(
+            facet
+            for owner in runtime.function_tool_contributions
+            for facet in owner.remote_sources
+            if facet.payload["authentication_class"] == "none"
+        )
+        base = dict(
+            storage_provider=self.authority._provider,
+            home=self.harness.home,
+            command_origin="local.cli",
+        )
+        source = create_custom_remote_source(
+            **base,
+            plugin_source_roots=(self.harness.root,),
+            connection_id=self.connection.connection_id,
+            content={key: value for key, value in facet.payload.items() if key != "source_id"}
+            | {"schema_id": CUSTOM_REMOTE_SOURCE_SCHEMA_ID},
+        )
+        query = dict(source_id=source.source_brane_id, connection_id=source.connection_id)
+        options = self.authority.client_options(**query)
+        save_client_selection(self.authority, query=query, options=options)
+        inspected = self.authority.inspect_saved(**query)
+        catalog_grant_command(
+            self.authority,
+            action="authorize",
+            authority_requirement_id=inspected.authority_requirement_id,
+        )
+        with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool("dynamic")]})):
+            result = self.catalog.discover(
+                authority_requirement_id=inspected.authority_requirement_id,
+                command_origin="local.cli",
+            )
+        self.assertEqual(result.status, "observed")
+        item, revision = self.catalog._binding_observation(result.operation_id)
+        snapshot = item.requirement.saved_selection.payload["remote_client_options_snapshot_id"]
+        current = self.catalog._saved_binding_observation_at(revision, snapshot)
+        self.assertEqual(current.selection.source_binding, source.binding)
+        capture, changed = self.authority._options._capture, []
+
+        def disable(*args, **kwargs):
+            result = capture(*args, **kwargs)
+            changed.append(
+                disable_custom_remote_source(
+                    **base,
+                    source_brane_id=source.source_brane_id,
+                    expected_revision=source.revision,
+                )
+            )
+            return result
+
+        with (
+            patch.object(self.authority._options, "_capture", disable),
+            self.assertRaises(RemoteCatalogDiscoveryUnavailable),
+        ):
+            self.catalog._saved_binding_observation_at(revision, snapshot)
+        self.assertEqual(len(changed), 1)
+        self.assertEqual(changed[0].state, "disabled")
+        self.assertEqual(self.authority._provider.connection_owner.state().active, 0)
 
     def test_mixed_profile_retains_exact_reordered_remote_tools_without_new_effects(self):
         harness = self.harness

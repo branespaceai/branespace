@@ -28,18 +28,84 @@ export function OperationalStatus(props: {
   const [messages, setMessages] = createSignal<ReadonlyMap<string, string>>(new Map());
   const [toast, setToast] = createSignal<string>();
   const [dialogToastMount, setDialogToastMount] = createSignal<HTMLElement>();
+  const [dismissed, setDismissed] = createSignal<ReadonlyMap<string, number>>(new Map());
+  const [showDismissed, setShowDismissed] = createSignal(false);
+  const [dismissReview, setDismissReview] = createSignal<ReadonlyMap<string, number>>();
+  const [readingWarnings, setReadingWarnings] = createSignal(false);
+  const [dismissError, setDismissError] = createSignal<string>();
   let toastMount: HTMLDivElement | undefined;
   const announced = new Set<string>();
   let sequence = 0;
   let authorityRevision = 0;
   let controller: AbortController | undefined;
+  let dismissController: AbortController | undefined;
   let disposed = false;
+  // A paged dismissal review can observe a newer revision than the visible list.
+  const isDismissed = (failure: OperationalFailure) => (dismissed().get(failure.id) ?? 0) >= failure.revision;
+  const visibleFailures = createMemo(() => snapshot()?.failures.filter(failure => showDismissed() || !isDismissed(failure)) ?? []);
   const label = createMemo(() => {
     if (loading() && snapshot() === undefined) return "Checking status";
     if (unavailable()) return "Status unavailable";
     const current = snapshot();
     return current?.mode === "normal" ? "Normal" : `Alternate · ${current?.unresolvedCount ?? 0}`;
   });
+
+  function dismissWarning(failure: OperationalFailure): void {
+    setDismissed(current => new Map(current).set(failure.id, failure.revision));
+  }
+
+  function restoreWarning(failure: OperationalFailure): void {
+    setDismissed(current => { const next = new Map(current); next.delete(failure.id); return next; });
+  }
+
+  function cancelDismissReview(): void {
+    dismissController?.abort();
+    dismissController = undefined;
+    setReadingWarnings(false);
+    setDismissReview(undefined);
+  }
+
+  function closeStatus(): void {
+    cancelDismissReview();
+    setOpen(false);
+  }
+
+  async function reviewDismissAll(): Promise<void> {
+    const operations = props.operations;
+    if (operations === undefined || readingWarnings()) return;
+    const request = new AbortController();
+    dismissController = request;
+    setReadingWarnings(true);
+    setDismissError(undefined);
+    const captured = new Map<string, number>();
+    const cursors = new Set<string>();
+    let after: string | undefined;
+    try {
+      do {
+        const page = await operations.readOperationalStatus(after, request.signal);
+        if (disposed || request.signal.aborted || operations !== props.operations) return;
+        for (const failure of page.failures) captured.set(failure.id, failure.revision);
+        after = page.nextCursor ?? undefined;
+        if (after !== undefined && cursors.has(after)) throw new Error("Repeated status page");
+        if (after !== undefined) cursors.add(after);
+      } while (after !== undefined);
+      setDismissReview(captured);
+    } catch {
+      if (!disposed && !request.signal.aborted && operations === props.operations) {
+        setDismissError("All warnings could not be read. Nothing was dismissed. Try again, or dismiss individual warnings shown below.");
+      }
+    } finally {
+      if (dismissController === request) { dismissController = undefined; setReadingWarnings(false); }
+    }
+  }
+
+  function confirmDismissAll(): void {
+    const captured = dismissReview();
+    if (captured === undefined) return;
+    setDismissed(current => new Map([...current, ...captured]));
+    setShowDismissed(false);
+    setDismissReview(undefined);
+  }
 
   async function refresh(after?: string): Promise<void> {
     const operations = props.operations;
@@ -75,7 +141,7 @@ export function OperationalStatus(props: {
     const operations = props.operations;
     if (operations === undefined || unavailable() || !action.available) return;
     if (action.kind !== "command") {
-      setOpen(false);
+      closeStatus();
       queueMicrotask(() => props.onOpenPlugin(failure.pluginId, action.kind as "plugin" | "settings"));
       return;
     }
@@ -131,6 +197,8 @@ export function OperationalStatus(props: {
   createEffect(() => {
     const operations = props.operations;
     authorityRevision += 1;
+    cancelDismissReview();
+    setDismissError(undefined);
     setUnavailable(true);
     void operations; // This effect follows command-authority availability only.
     void refresh(undefined);
@@ -149,7 +217,7 @@ export function OperationalStatus(props: {
       window.clearInterval(timer);
     });
   });
-  onCleanup(() => { disposed = true; sequence += 1; controller?.abort(); });
+  onCleanup(() => { disposed = true; sequence += 1; controller?.abort(); dismissController?.abort(); });
 
   return (
     <>
@@ -167,7 +235,7 @@ export function OperationalStatus(props: {
             snapshot()?.mode === "normal" ? "No unresolved observed failures." :
               "Some operations need attention. Unaffected features remain available."}
           closeLabel="Close operational status"
-          onClose={() => setOpen(false)}
+          onClose={closeStatus}
         >
           <div class="operational-status-panel" aria-busy={loading()}>
             <div class="operational-toast-mount" ref={setDialogToastMount} />
@@ -175,13 +243,36 @@ export function OperationalStatus(props: {
               <p role="alert">Status unavailable. Continue using unaffected features.</p>
               <Show when={snapshot()}>{(last) => <p>Last known status · {formatObservationTime(last().observedAt)} · stale</p>}</Show>
             </Show>
-            <For each={snapshot()?.failures}>{(failure) => (
-              <FailureRow failure={failure} operations={props.operations} unavailable={unavailable()}
-                busy={busy().has(failure.id)} message={messages().get(failure.id)}
-                requesting={busy().get(failure.id)?.inFlight ?? false}
-                onAction={(action) => void recover(failure, action)}
-                onCheckRecovery={() => void checkRecovery(failure)} />
-            )}</For>
+            <div class="operational-toolbar">
+              <p>Dismissed warnings stay unresolved. Updated warnings appear again.</p>
+              <div class="operational-actions">
+                <Show when={dismissed().size > 0}>
+                  <Button variant="secondary" aria-pressed={showDismissed()} onClick={() => setShowDismissed(value => !value)}>
+                    {showDismissed() ? "Hide dismissed" : "Show dismissed"}
+                  </Button>
+                </Show>
+                <Button variant="secondary" disabled={readingWarnings() || props.operations === undefined || snapshot()?.unresolvedCount === 0}
+                  onClick={() => void reviewDismissAll()}>{readingWarnings() ? "Reading warnings…" : "Dismiss all"}</Button>
+              </div>
+            </div>
+            <Show when={dismissError()}>{message => <p role="alert">{message()}</p>}</Show>
+            <Show when={visibleFailures().length > 0} fallback={<Show when={!loading() && snapshot()}>
+              <p>{snapshot()?.failures.length ? "All warnings on this page are dismissed. They remain unresolved." : "No warnings on this page."}</p>
+            </Show>}>
+              <div class="system-inventory__scroll" tabIndex={0} aria-label="Operational warnings table">
+                <table class="system-inventory__table operational-table" aria-label="Operational warnings">
+                  <thead><tr><th scope="col">Issue</th><th scope="col">Source</th><th scope="col">State</th><th scope="col">Last changed</th><th scope="col">Actions</th></tr></thead>
+                  <tbody><For each={visibleFailures()}>{(failure) => (
+                    <FailureRow failure={failure} operations={props.operations} unavailable={unavailable()}
+                      busy={busy().has(failure.id)} message={messages().get(failure.id)} dismissed={isDismissed(failure)}
+                      requesting={busy().get(failure.id)?.inFlight ?? false}
+                      onAction={(action) => void recover(failure, action)}
+                      onCheckRecovery={() => void checkRecovery(failure)}
+                      onDismiss={() => dismissWarning(failure)} onRestore={() => restoreWarning(failure)} />
+                  )}</For></tbody>
+                </table>
+              </div>
+            </Show>
             <div class="operational-actions">
               <Show when={cursor() !== undefined}>
                 <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void refresh(undefined)}>First page</Button>
@@ -190,11 +281,23 @@ export function OperationalStatus(props: {
                 <Button variant="secondary" type="button" class="system-action" disabled={loading() || unavailable()} onClick={() => void refresh(next())}>More failures</Button>
               )}</Show>
               <Button variant="secondary" type="button" class="system-action" disabled={loading()} onClick={() => void refresh(cursor())}>Refresh status</Button>
-              <Button variant="secondary" type="button" class="system-action" onClick={() => setOpen(false)}>Continue</Button>
+              <Button variant="secondary" type="button" class="system-action" onClick={closeStatus}>Continue</Button>
             </div>
           </div>
         </SystemAgendaDialog>
       </Show>
+      <Show when={open() && dismissReview()}>{captured => (
+        <SystemAgendaDialog title="Dismiss all warnings?" size="small"
+          description={`Hide ${captured().size} ${captured().size === 1 ? "warning" : "warnings"} in this tab until it is reloaded.`}
+          closeLabel="Cancel dismissing warnings" onClose={() => setDismissReview(undefined)}>
+          <p>The issues remain unresolved and Operational status will not change. No operation will be retried.</p>
+          <p>You can show dismissed warnings again. New or changed warnings will remain visible.</p>
+          <div class="operational-actions">
+            <Button variant="secondary" onClick={() => setDismissReview(undefined)}>Cancel</Button>
+            <Button variant="primary" onClick={confirmDismissAll}>Dismiss warnings</Button>
+          </div>
+        </SystemAgendaDialog>
+      )}</Show>
       <div class="operational-toast-mount" ref={(element) => { toastMount = element; }} />
       <Show when={toast()}>{(message) => (
         <Portal mount={open() ? dialogToastMount() : toastMount}>

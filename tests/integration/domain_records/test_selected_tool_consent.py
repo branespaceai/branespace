@@ -406,11 +406,11 @@ class SelectedConsentContract(SelectedRecordToolFixture):
     def test_cli_lists_and_revokes_owned_consent_with_fresh_native_sessions(self):
         record = self.grant()
         common = ["--home", str(self.home), "--profile", self.preset.preset_id]
-        selected = SimpleNamespace(conversation_storage=self.reopen)
+        selected = SimpleNamespace(conversation_storage=self.reopen, close=lambda: None)
         with (
             patch("branespace.app.cli.main.select_core_storage", return_value=selected),
             patch(
-                "branespace.app.cli.commands.agentic.agent_tools.select_core_storage",
+                "branespace.app.cli.commands.agentic.agent_tool_consents.select_core_storage",
                 return_value=selected,
             ),
         ):

@@ -1,12 +1,10 @@
 """Personal selected SQLServer backup through real native export and host archive custody."""
 
 import hashlib
-import tempfile
 import time
 import unittest
 import zipfile
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -58,12 +56,15 @@ class SQLServerPersonalBackupTests(PhysicalArtifactBackupContract, unittest.Test
     artifact_binds = ("%(1)s", "%(2)s", "%(3)s")
 
     def setUp(self):
-        from tests.support.substrate.sqlserver import provision_recovery_workspace
+        from tests.support.substrate.sqlserver import (
+            private_archive_directory,
+            provision_recovery_workspace,
+        )
 
         self.native = initialize_fixture(self, initialize=False)
         self.operator, self.runtime = self.native.owner, self.native.runtime
         provision_recovery_workspace(self, self.native)
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = private_archive_directory(self)
         self.home = ensure_home(self.root / "home")
         self.target = SQLServerCoreDestination(
             host=self.operator.host,
@@ -74,7 +75,8 @@ class SQLServerPersonalBackupTests(PhysicalArtifactBackupContract, unittest.Test
             runtime_secret_ref="env:TEST_RUNTIME",
             operator_secret_ref="env:TEST_OPERATOR",
             database=self.operator.database,
-            tls_server_name="localhost",
+            transport="local-tcp" if self.operator.local_tcp else "tls",
+            tls_server_name="" if self.operator.local_tcp else "localhost",
             backup_local_directory=str(self.operator.backup_media.local_directory)
             if self.operator.backup_media
             else "",

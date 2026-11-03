@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,7 +56,9 @@ PROOF = (FailureEvidence("event", "proof-a"),)
 
 class OperationalStorageContract:
     def setUp(self):
-        self.session = self.enterContext(self.provider.session())
+        self._session_lease = ExitStack()
+        self.addCleanup(self._session_lease.close)
+        self.session = self._session_lease.enter_context(self.provider.session())
         self.service, self.transactions, self.store = service_for_session(self.session)
 
     def events(self):
@@ -250,7 +252,7 @@ class OperationalStorageContract:
         self.assertEqual(len(self.events()), 2)
 
     def test_foreign_operational_participant_is_rejected(self):
-        with self.provider.session() as foreign:
+        with self.provider.session(readonly=True) as foreign:
             original = self.session.operational_failures
             self.session.operational_failures = foreign.operational_failures
             try:
@@ -262,6 +264,8 @@ class OperationalStorageContract:
                 self.session.operational_failures = original
 
     def test_runtime_reporter_uses_selected_storage_and_exact_prior_proof(self):
+        # The reporter owns its own writer; this test does not use the fixture's.
+        self._session_lease.close()
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         release = SimpleNamespace(
             runtime_artifact_revision="sha256:" + "a" * 64, manifest_digest=None
@@ -295,6 +299,7 @@ class OperationalStorageContract:
         self.assertFalse((home / "data").exists())
 
     def test_successful_runtime_load_cannot_clear_newer_or_unknown_failure(self):
+        self._session_lease.close()
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         release = SimpleNamespace(
             runtime_artifact_revision="sha256:" + "a" * 64, manifest_digest=None
@@ -334,7 +339,9 @@ class SQLiteOperationalStorageTests(OperationalStorageContract, unittest.TestCas
     def setUp(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(home)
-        self.provider = select_core_storage(home).conversation_storage()
+        selected = select_core_storage(home)
+        self.addCleanup(selected.close)
+        self.provider = selected.conversation_storage()
         super().setUp()
 
 
@@ -345,9 +352,9 @@ class SQLiteOperationalStorageTests(OperationalStorageContract, unittest.TestCas
 )
 class PostgreSQLOperationalStorageTests(OperationalStorageContract, unittest.TestCase):
     def setUp(self):
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination
         from branespace.data_layer.postgresql.database.schema import initialize_conversation_proof
 

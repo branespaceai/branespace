@@ -1,0 +1,162 @@
+"""One bounded native query for the selected Job, Run, delegation and Move prefix."""
+
+from contextlib import closing
+from importlib import import_module
+
+from branespace.data_layer.transactions.query_parts import cursor_records, statement
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunMovePrefixSummary
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+_FIELDS = {
+    "job": ("id", "job_type", "state", "payload_json", "created_at", "updated_at"),
+    "run": ("id", "job_id", "state", "created_at", "updated_at"),
+    "move": (
+        "id", "run_id", "sequence", "move_type", "state", "payload_json", "created_at", "updated_at",
+    ),
+    "delegation": (
+        "schema_id", "schema_version", "delegation_id", "challenge_id", "invocation_id", "job_id",
+        "run_id", "delegation_scope_json", "delegation_scope_digest", "state", "revision",
+        "allowance_reserved", "next_allowance_ordinal", "active_operation_id", "state_changed_at",
+        "terminal_at", "terminal_reason",
+    ),
+    "prefix": ("delegation_id", "run_id", "move_count", "last_move_id", "last_move_state"),
+}
+
+
+def _parts(request, dialect, *, include_moves=True):
+    def table(name):
+        return "[__core__].[" + name + "]" if dialect == "sqlserver" else name
+
+    def bind(name):
+        return ":" + name if dialect in ("sqlite", "oracle") else f"%({name})s"
+
+    selectors = (
+        ("job", "jobs", "id", "job_id", request.job_id),
+        ("run", "runs", "id", "run_id", request.run_id),
+        ("delegation", "agent_run_sequential_delegations", "delegation_id", "delegation_id",
+         request.delegation_id),
+    )
+    if include_moves:
+        selectors += (
+            ("prefix", "agent_run_sequential_move_prefixes", "run_id", "prefix_run_id", request.run_id),
+            ("move", "moves", "run_id", "moves_run_id", request.run_id),
+        )
+    result = []
+    for kind, source, key, selector, value in selectors:
+        name, parameter = "currentness_" + kind, "currentness_" + selector
+        query = "SELECT * FROM " + table(source) + " WHERE " + key + "=" + bind(parameter)
+        if kind == "move":
+            query += " ORDER BY sequence"
+            if dialect == "sqlserver":
+                query += f" OFFSET 0 ROWS FETCH NEXT {request.prefix_read_limit} ROWS ONLY"
+            elif dialect == "oracle":
+                query += f" FETCH FIRST {request.prefix_read_limit} ROWS ONLY"
+            else:
+                query += f" LIMIT {request.prefix_read_limit}"
+        identity = "id" if kind in ("job", "run", "move") else key
+        position = "sequence" if kind == "move" else "0"
+        result.append((
+            [name + " AS (" + query + ")"],
+            [f"SELECT '{name}' AS record_role,{identity} AS record_key,"
+             f"{position} AS record_position FROM {name}"],
+            [f"v.{field} AS {name}_{field}" for field in _FIELDS[kind]],
+            [f"LEFT JOIN {name} v ON k.record_role='{name}' AND v.{identity}=k.record_key"],
+            {parameter: value},
+        ))
+    # SQLite/PostgreSQL/MySQL compose owners in one SELECT and require distinct
+    # aliases. Oracle/SQL Server keep independent owner branches for native LOBs.
+    return tuple(
+        (ctes, keys, [field.replace("v.", f"p{i}.") for field in fields],
+         [join.replace(" v ", f" p{i} ").replace("v.", f"p{i}.") for join in joins], parameters)
+        for i, (ctes, keys, fields, joins, parameters) in enumerate(result)
+    )
+
+
+def _read(connection, query, parameters, *, dialect, bound):
+    if dialect in ("sqlite", "postgresql"):
+        with closing(connection.execute(query, parameters)) as cursor:
+            result = cursor_records(cursor, bound + 1)
+    else:
+        native = import_module(f"branespace.data_layer.{dialect}.database.statements")
+        options = {} if dialect != "oracle" else {"clob_parameters": tuple(
+            key for key, value in parameters.items()
+            if type(value) is str and len(value.encode("utf-8")) > 4000
+        )}
+        with closing(native.iter_rows(connection, query, parameters, **options)) as rows:
+            records = []
+            for row in rows:
+                records.append(row)
+                if len(records) > bound:
+                    break
+            result = tuple(records)
+    if len(result) > bound:
+        raise TransactionScopeError("Selected Run facts exceed the captured prefix bound.")
+    return result
+
+
+def acquire_parents(session, request, *, dialect):
+    return _acquire_parents(session, request, dialect=dialect, include_moves=True)
+
+
+def acquire_invocation_parents(session, request, *, dialect):
+    return _acquire_parents(session, request, dialect=dialect, include_moves=False)[:3]
+
+
+def _acquire_parents(session, request, *, dialect, include_moves):
+    session.require_coherent_read()
+    bound = request.prefix_read_limit + 4 if include_moves else 3
+    query, parameters = statement(
+        _parts(request, dialect, include_moves=include_moves), dialect=dialect, maximum_rows=bound,
+    )
+    records = _read(session._connection, query, parameters, dialect=dialect, bound=bound)
+    return decode_parents(records, request, dialect=dialect, include_moves=include_moves)
+
+
+def decode_parents(records, request, *, dialect, include_moves):
+    """Use the same native decoders for standalone and composed acquisitions."""
+    grouped = {kind: [] for kind in _FIELDS}
+    for record in records:
+        kind = record["record_role"].removeprefix("currentness_")
+        if kind not in grouped:
+            raise TransactionScopeError("Selected Run facts have an unexpected owner.")
+        value = {field: record[f"currentness_{kind}_{field}"] for field in _FIELDS[kind]}
+        key = value["id" if kind in ("job", "run", "move") else (
+            "delegation_id" if kind == "delegation" else "run_id"
+        )]
+        if record["record_key"] != key or record["record_position"] != (
+            value["sequence"] if kind == "move" else 0
+        ):
+            raise TransactionScopeError("Selected Run facts have inconsistent coordinates.")
+        grouped[kind].append(value)
+    if any(len(grouped[kind]) > 1 for kind in ("job", "run", "delegation", "prefix")):
+        raise TransactionScopeError("Selected Run facts have ambiguous parents.")
+    if dialect == "sqlite":
+        from branespace.data_layer.sqlite.agents.delegations.store import _record_from_row
+        from branespace.data_layer.sqlite.extensions.runtime.store import (
+            job_from_row,
+            move_from_row,
+            run_from_row,
+        )
+    else:
+        runtime = import_module(f"branespace.data_layer.{dialect}.extensions.runtime")
+        delegations = import_module(f"branespace.data_layer.{dialect}.sequential.delegations")
+        job_from_row, run_from_row, move_from_row = runtime._job, runtime._run, runtime._move
+        _record_from_row = delegations._record_from_row
+    decoded = {
+        kind: None if not grouped[kind] else decode(grouped[kind][0])
+        for kind, decode in (
+            ("job", job_from_row), ("run", run_from_row), ("delegation", _record_from_row),
+        )
+    }
+    moves = tuple(move_from_row(row) for row in sorted(grouped["move"], key=lambda row: row["sequence"]))
+    if include_moves and len(moves) > request.prefix_read_limit:
+        raise TransactionScopeError("Selected Run Move prefix is unbounded.")
+    prefix = None
+    if grouped["prefix"]:
+        row = grouped["prefix"][0]
+        state = row["last_move_state"]
+        prefix = SequentialRunMovePrefixSummary(
+            **{**row, "last_move_state": None if state is None else MoveState(state)}
+        )
+    return decoded["job"], decoded["run"], decoded["delegation"], moves, prefix

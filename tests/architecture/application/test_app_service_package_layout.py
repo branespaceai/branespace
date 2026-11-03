@@ -102,8 +102,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/agents/routing"): {
                 "__init__.py",
                 "catalog_readiness.py",
+                "context.py",
                 "inspection.py",
                 "invocation.py",
+                "layout.py",
                 "setup.py",
                 "storage.py",
                 "submission_context.py",
@@ -118,6 +120,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "reviews.py",
                 "service.py",
             },
+            Path("app/services/governance/connection_context"): {
+                "__init__.py",
+                "dtos.py",
+                "queries.py",
+                "compaction.py",
+                "native_model.py",
+            },
+            Path("app/services/models/runtime_setup"): {"__init__.py", "service.py", "values.py"},
             Path("app/services/agents/debugging"): {
                 "attribution.py",
                 "capture.py",
@@ -728,6 +738,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "function_tool_context.py",
                 "artifact_graph.py",
                 "preset_selection.py",
+                "selection.py",
             },
             "runtime": {
                 "__init__.py",

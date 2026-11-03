@@ -14,7 +14,10 @@ from branespace.app.services.agents.sessions.lifecycle.private_storage import (
 )
 from branespace.app.services.agents.sessions.personal.artifacts import require_private_attachments
 from branespace.app.services.governance.identity.enrolled_nodes import registry_for_session
-from branespace.app.services.governance.managed_access.admission import execute_managed_human
+from branespace.app.services.governance.managed_access.admission import (
+    execute_managed_conversation,
+    execute_managed_human,
+)
 from branespace.app.services.governance.managed_access.config import ManagedAuthenticationError
 from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialError,
@@ -32,6 +35,7 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     require_uuid,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    ACTIVE_INPUT_STATES,
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
     PendingInput,
@@ -52,6 +56,7 @@ from branespace.kernel.domain.substrate.json_values import (
     to_json_compatible,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.agents.pending_inputs import PendingInputInspection
 from branespace.kernel.ports.governance.managed_access import (
     MANAGED_CONTEXTUAL_INPUT_CONTRACT,
     MANAGED_INPUT_CONTRACT,
@@ -174,14 +179,15 @@ class ManagedInputApplication:
         if contract not in (MANAGED_INPUT_CONTRACT, MANAGED_CONTEXTUAL_INPUT_CONTRACT):
             raise ManagedEndpointError("upgrade_required")
 
-        def run(session, scope, membership, proof):
+        def run(session, scope, membership, proof, conversation=None):
             require_uuid(conversation_id)
-            conversation = get_private_conversation_in_transaction(
-                session=session,
-                transaction_scope=scope,
-                principal_scope=membership.principal_scope,
-                conversation_id=conversation_id,
-            )
+            if conversation is None:
+                conversation = get_private_conversation_in_transaction(
+                    session=session,
+                    transaction_scope=scope,
+                    principal_scope=membership.principal_scope,
+                    conversation_id=conversation_id,
+                )
             if conversation is None:
                 raise ManagedEndpointError("not_found")
             if action is not None:
@@ -197,6 +203,12 @@ class ManagedInputApplication:
             return operation(session, scope, membership, proof)
 
         try:
+            if type(self) is ManagedInputApplication and self.clock is time.time:
+                return execute_managed_conversation(
+                    storage=self.storage, namespace=self.namespace,
+                    authentication=self.authentication, expected_contract=contract,
+                    conversation_id=conversation_id, operation=run, **authority,
+                )
             return execute_managed_human(
                 storage=self.storage,
                 namespace=self.namespace,
@@ -247,17 +259,17 @@ class ManagedInputApplication:
 
     def _fact(self, session, scope, conversation_id, input_id):
         require_uuid(input_id)
-        fact = session.pending_inputs.get(conversation_id, input_id, scope=scope)
-        capture = session.pending_inputs.get_capture(conversation_id, input_id, scope=scope)
-        if fact is None:
+        inspected = session.pending_inputs.inspect(conversation_id, input_id, scope=scope)
+        if inspected is None:
             raise ManagedEndpointError("not_found")
-        if capture is None:
-            raise ManagedEndpointError("unavailable")
-        return fact, capture
+        return inspected.input, inspected.capture
+
 
     def list(self, *, conversation_id, **authority):
         def read(session, scope, _membership, _proof):
-            self._reconcile(session, scope, conversation_id, self._authority(_membership, _proof))
+            _latest, values = self._reconcile(
+                session, scope, conversation_id, self._authority(_membership, _proof)
+            )
             from branespace.app.services.agents.runs.managed.turns import require_managed_turn_facts
             from branespace.kernel.domain.agents.runs.managed_execution import ManagedAgentRunOrigin
 
@@ -276,13 +288,9 @@ class ManagedInputApplication:
                     ),
                     node_id=origin.node_id,
                 )
-            values = session.pending_inputs.list_active(conversation_id, scope=scope)
             if len(values) > MAX_PENDING_INPUTS:
                 raise ManagedEndpointError("unavailable")
-            items = []
-            for fact in values:
-                _, capture = self._fact(session, scope, conversation_id, fact.record.input_id)
-                items.append(_metadata(fact, capture))
+            items = [_metadata(item.input, item.capture) for item in values]
             return {
                 "control": _control(session.pending_inputs.control(conversation_id, scope=scope)),
                 "inputs": items,
@@ -290,6 +298,7 @@ class ManagedInputApplication:
             }
 
         return self._execute(conversation_id=conversation_id, operation=read, **authority)
+
 
     def detail(self, *, conversation_id, input_id, **authority):
         def read(session, scope, _membership, _proof):
@@ -526,7 +535,7 @@ class ManagedInputApplication:
 
     def control(self, *, conversation_id, payload, node_authorization=None, **authority):
         def control(session, scope, membership, proof):
-            latest = self._reconcile(
+            latest, _active = self._reconcile(
                 session, scope, conversation_id, self._authority(membership, proof)
             )
             if type(payload) is not dict or type(payload.get("paused")) is not bool:
@@ -600,15 +609,18 @@ class ManagedInputApplication:
             ):
                 self._pause(session, scope, conversation_id, authority.principal_scope)
 
-        for fact in session.pending_inputs.list_active(conversation_id, scope=scope):
+        settled = []
+        for inspected in session.pending_inputs.list_active_inspections(conversation_id, scope=scope):
+            fact, capture = inspected.input, inspected.capture
             if fact.record.state != "running":
+                settled.append(inspected)
                 continue
-            _, capture = self._fact(session, scope, conversation_id, fact.record.input_id)
             turn = require_managed_input_turn(session, fact, capture)
             if turn.state not in {"completed", "failed", "cancelled", "outcome_unknown"}:
+                settled.append(inspected)
                 continue
             succeeded = turn.state == "completed"
-            session.pending_inputs.update(
+            updated = session.pending_inputs.update(
                 fact.record.advance(
                     state="completed" if succeeded else "held",
                     reason=None if succeeded else "turn_" + turn.state,
@@ -618,7 +630,10 @@ class ManagedInputApplication:
             )
             if not succeeded:
                 self._pause(session, scope, conversation_id, authority.principal_scope)
-        return latest
+            if updated.record.state in ACTIVE_INPUT_STATES:
+                settled.append(PendingInputInspection(updated, capture))
+        return latest, tuple(settled)
+
 
     @staticmethod
     def _pause(session, scope, conversation_id, principal_scope):

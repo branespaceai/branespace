@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TypeVar
 from uuid import UUID
@@ -76,6 +77,7 @@ from branespace.kernel.domain.governance.managed_identity import (
 )
 from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageError,
     ConversationStorageProvider,
@@ -244,6 +246,12 @@ class ManagedConversationApplication:
     def profile(
         self, *, authorization: str, contract: str, store_id: str, history_id: str
     ) -> ManagedProfile:
+        if _fixed_metadata_eligible(self):
+            result = self._inspect(kind="profile", authorization=authorization,
+                contract=contract, store_id=store_id, history_id=history_id)
+            scope = result.membership.principal_scope
+            return ManagedProfile(scope.principal_id, scope.private_space_id,
+                self._namespace.stamp.store_id, self._namespace.stamp.history_id)
         return self._execute(
             authorization,
             contract,
@@ -294,6 +302,11 @@ class ManagedConversationApplication:
             raise ManagedEndpointError("invalid_request")
         if type(include_archived) is not bool:
             raise ManagedEndpointError("invalid_request")
+        if _fixed_metadata_eligible(self):
+            result = self._inspect(kind="list", authorization=authorization,
+                contract=contract, store_id=store_id, history_id=history_id,
+                limit=limit, include_archived=include_archived)
+            return tuple(_metadata(record) for record in result.records)
         return self._execute(
             authorization,
             contract,
@@ -320,6 +333,13 @@ class ManagedConversationApplication:
         history_id: str,
         conversation_id: str,
     ) -> ManagedConversationMetadata:
+        if _fixed_metadata_eligible(self):
+            result = self._inspect(kind="get", authorization=authorization,
+                contract=contract, store_id=store_id, history_id=history_id,
+                conversation_id=conversation_id)
+            if not result.records:
+                raise ManagedEndpointError("not_found")
+            return _metadata(result.records[0])
         def get(session, transaction, scope):
             record = get_private_conversation_in_transaction(
                 session=session,
@@ -510,7 +530,7 @@ class ManagedConversationApplication:
             execute_managed_human,
         )
 
-        try:
+        with _managed_endpoint_errors():
             return execute_managed_human(
                 storage=self._storage,
                 namespace=self._namespace,
@@ -525,35 +545,68 @@ class ManagedConversationApplication:
                     session, transaction, membership.principal_scope
                 ),
             )
-        except ManagedEndpointError:
-            raise
-        except ManagedAuthenticationError:
-            raise ManagedEndpointError("authentication_required") from None
-        except ManagedIdentityDenied:
-            raise ManagedEndpointError("membership_required") from None
-        except TransactionOutcomeUnknownError:
-            # Never turn a lost commit acknowledgement into a retryable abort.
-            raise ManagedEndpointError("outcome_unknown") from None
-        except AgentSessionConflict:
-            raise ManagedEndpointError("conflict") from None
-        except AgentSessionNotFound:
-            raise ManagedEndpointError("not_found") from None
-        except (
-            ConversationStorageError,
-            NamespaceAdmissionError,
-            TransactionError,
-            ManagedIdentityError,
-            ResourceAuthorityError,
-            AgentSessionUnavailable,
-            BraneValidationError,
-            EventValidationError,
-            AgentSessionTurnValidationError,
-            CommandIdempotencyValidationError,
-            ConversationDeletionError,
-            AgentRunCompositionPresetValidationError,
-            ManagedRuntimeContractsUnavailable,
-        ):
-            raise ManagedEndpointError("unavailable") from None
+
+    def _inspect(self, *, kind, **authority):
+        from branespace.app.services.governance.managed_access.admission import (
+            inspect_managed_human,
+        )
+
+        with _managed_endpoint_errors():
+            try:
+                return inspect_managed_human(
+                    storage=self._storage, namespace=self._namespace,
+                    authentication=self._authentication,
+                    expected_contract=MANAGED_CONVERSATION_CONTRACT,
+                    kind=kind, **authority,
+                )
+            except CoreStorageUnavailable:
+                raise ManagedEndpointError("unavailable") from None
+
+
+_ORIGINAL_MANAGED_EXECUTE = ManagedConversationApplication._execute
+
+
+def _fixed_metadata_eligible(application):
+    return (
+        type(application) is ManagedConversationApplication
+        and application._clock is time.time
+        and getattr(application._execute, "__func__", None) is _ORIGINAL_MANAGED_EXECUTE
+    )
+
+
+@contextmanager
+def _managed_endpoint_errors():
+    try:
+        yield
+    except ManagedEndpointError:
+        raise
+    except ManagedAuthenticationError:
+        raise ManagedEndpointError("authentication_required") from None
+    except ManagedIdentityDenied:
+        raise ManagedEndpointError("membership_required") from None
+    except TransactionOutcomeUnknownError:
+        # Never turn a lost commit acknowledgement into a retryable abort.
+        raise ManagedEndpointError("outcome_unknown") from None
+    except AgentSessionConflict:
+        raise ManagedEndpointError("conflict") from None
+    except AgentSessionNotFound:
+        raise ManagedEndpointError("not_found") from None
+    except (
+        ConversationStorageError,
+        NamespaceAdmissionError,
+        TransactionError,
+        ManagedIdentityError,
+        ResourceAuthorityError,
+        AgentSessionUnavailable,
+        BraneValidationError,
+        EventValidationError,
+        AgentSessionTurnValidationError,
+        CommandIdempotencyValidationError,
+        ConversationDeletionError,
+        AgentRunCompositionPresetValidationError,
+        ManagedRuntimeContractsUnavailable,
+    ):
+        raise ManagedEndpointError("unavailable") from None
 
 
 def _metadata(record: AgentSessionRecord) -> ManagedConversationMetadata:

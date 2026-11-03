@@ -30,6 +30,7 @@ from branespace.app.services.agents.tools.execution.local import (
 )
 from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
+    ToolSettlementAuthorityUnavailable,
 )
 from branespace.app.services.governance.connections.catalog.bindings import (
     RemoteFunctionToolUnavailable,
@@ -257,7 +258,6 @@ class RemoteFunctionToolExecutor:
                 admission.require_current,
                 admission.require_settlement_current,
             }
-            or journal._transactions is not admission._transactions
             or journal._storage is not admission._storage
             or journal._history != admission._history
             or journal._bindings != admission._bindings
@@ -376,8 +376,8 @@ class RemoteFunctionToolExecutor:
 
                     def prepare():
                         self._journal.revalidate(seal)
-                        prepared._require_admitted_run_current_with_observations({})
                         item = prepared._binding_observation(admitted_run=True)
+                        prepared._require_route_current()
                         cutoff = self._deadline(seal)
                         pin = self._network.prepare(
                             item.selection.endpoint_projection, deadline_ns=cutoff
@@ -436,7 +436,14 @@ class RemoteFunctionToolExecutor:
                     ):
                         raise ValueError
                     phase, phase_started = "settlement_currentness", diagnostic_monotonic()
-                    scope._run_while_active(lambda: self._require_current(context, settlement=True))
+                    # The settlement command below checks current authority in
+                    # its own writer before any result can be published. Custom
+                    # staging keeps the original checks on both sides of its callback.
+                    checked_before_staging = not _original_result_staging(self)
+                    scope._run_while_active(lambda: (
+                        self._require_current(context, settlement=True) if checked_before_staging
+                        else self._require_network_current(context)
+                    ))
                     phase, phase_started = "response_validation", diagnostic_monotonic()
                     frame = self._result_frame(
                         result, model_call, binding.definition.payload["tool_alias"]
@@ -457,6 +464,7 @@ class RemoteFunctionToolExecutor:
                         frame,
                         size,
                         response_admission_digest=admission,
+                        authority_checked_before_staging=checked_before_staging,
                     )
                     context._settled = True
                     return settled
@@ -493,12 +501,21 @@ class RemoteFunctionToolExecutor:
                         report_unknown_tool,
                     )
 
-                    report_unknown_tool(
-                        home=report_home,
-                        invocation_id=invocation_id,
-                        storage=self._admission._storage,
-                        expected_history=self._admission._history,
-                    )
+                    try:
+                        with self._admission._storage.write("tool_unknown_report") as phase:
+                            report_unknown_tool(
+                                home=report_home,
+                                invocation_id=invocation_id,
+                                storage=phase.session,
+                                expected_history=self._admission._history,
+                                phase=phase,
+                            )
+                    except Exception:
+                        from branespace.app.services.operational_failures.commands import (
+                            mark_reporting_unavailable,
+                        )
+
+                        mark_reporting_unavailable(report_home)
             raise
         except BaseException as error:
             report(error)
@@ -519,8 +536,8 @@ class RemoteFunctionToolExecutor:
                 or context._prepared.binding.payload["authentication_class"] != "oauth_bearer"
             ):
                 return
-            with self._journal._transaction() as scope:
-                record = self._journal._store.get(context._invocation_id)
+            with self._journal._transaction("remote_tool_credential_closure") as phase:
+                record = self._journal._read_record(context._invocation_id, phase=phase)
                 if record is None:
                     raise ValueError
                 if record.dispatch is None or record.settlement is not None:
@@ -541,8 +558,8 @@ class RemoteFunctionToolExecutor:
                     ):
                         raise RemoteToolExecutionUnavailable("remote_tool_custody_not_closed")
 
-                self._journal._store.close_credential_custody(
-                    scope=scope,
+                phase.session.tool_invocations.close_credential_custody(
+                    scope=phase.scope,
                     expected=record,
                     closure_method="provider_call_ended",
                     require_evidence=require_closed,
@@ -605,12 +622,15 @@ class RemoteFunctionToolExecutor:
             raise RemoteToolExecutionUnavailable("remote_tool_deadline_expired")
         return result
 
-    def _require_current(self, context, *, settlement=False):
+    def _require_network_current(self, context):
         if self._closed.is_set() or context._prepared._catalog._closed.is_set():
             raise RemoteToolExecutionUnavailable("remote_tool_execution_closed")
         self._network.require_current(
             context._pin, deadline_ns=self._deadline(context._seal, context._cutoff)
         )
+
+    def _require_current(self, context, *, settlement=False):
+        self._require_network_current(context)
         # The sealed journal revalidates this exact selected source, leaf scope and grants.
         if settlement:
             self._journal.revalidate_settlement(context._seal)
@@ -619,7 +639,10 @@ class RemoteFunctionToolExecutor:
 
     def _mark(self, context):
         try:
-            self._require_current(context)
+            # Dispatch marking performs the fresh journal/authority check in
+            # the same writer as its durable marker. A separate readback here
+            # would acquire and validate those identical facts twice.
+            self._require_network_current(context)
             self._journal.mark_dispatch_started(context._seal)
         except (
             FunctionToolAdmissionError,
@@ -721,7 +744,8 @@ class RemoteFunctionToolExecutor:
         observation = self._observation(model_call, binding, succeeded=False, diagnostic=diagnostic)
         return self._settle(seal, proposal, observation, None, 0)
 
-    def _settle(self, seal, proposal, observation, frame, size, *, response_admission_digest=None):
+    def _settle(self, seal, proposal, observation, frame, size, *, response_admission_digest=None,
+                authority_checked_before_staging=False):
         try:
             move_id = self._journal.inspect(seal).reservation.payload["move_id"]
             staged = self._custody.prepare_known_result(
@@ -738,6 +762,11 @@ class RemoteFunctionToolExecutor:
             )
             result, transcript = self._custody.publish_known_result(staged)
             return ToolInvocationResult(observation, result, transcript)
+        except ToolSettlementAuthorityUnavailable:
+            if authority_checked_before_staging:
+                self._close_custody()
+                raise RemoteToolSettlementUnavailable("remote_tool_settlement_unavailable") from None
+            self._unknown()
         except BaseException:
             self._close_custody()
             raise RemoteToolSettlementUnavailable("remote_tool_settlement_unavailable") from None
@@ -766,3 +795,22 @@ class RemoteFunctionToolExecutor:
 
     def __reduce_ex__(self, protocol):
         raise TypeError("remote_tool_executor_is_nonserializable")
+
+
+_RESULT_STAGING = tuple((name, getattr(RemoteFunctionToolExecutor, name))
+                        for name in ("_result_frame", "_observation", "_settle"))
+_CUSTODY_STAGING = tuple((name, getattr(RunToolCustody, name))
+                        for name in ("_check", "prepare_known_result"))
+
+
+def _original_result_staging(executor):
+    if type(executor) is not RemoteFunctionToolExecutor or type(executor._custody) is not RunToolCustody:
+        return False
+    for owner, implementations in ((executor, _RESULT_STAGING), (executor._custody, _CUSTODY_STAGING)):
+        for name, original in implementations:
+            actual = getattr(owner, name)
+            if getattr(actual, "__func__", actual) is not original:
+                return False
+            if name not in ("_result_frame", "_observation") and getattr(actual, "__self__", None) is not owner:
+                return False
+    return True

@@ -1,5 +1,9 @@
 """Native, bounded-cursor inventories for canonical personal worker custody."""
 
+from branespace.data_layer.agent_custody.turns.candidates import (
+    conversation_candidate_query,
+    conversation_inventory_query,
+)
 from branespace.data_layer.oracle.database.statements import iter_rows, row, rows
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 
@@ -25,7 +29,18 @@ def facts(connection, turn_id, before_sequence):
     )
 
 
-def active_candidates(connection):
+def active_candidates(connection, *, conversation_id=None):
+    if conversation_id is not None:
+        return iter_rows(
+            connection,
+            conversation_candidate_query(
+                turn_key=_TURN_KEY,
+                conversation_key="JSON_VALUE(payload_json, '$.conversation_id' RETURNING VARCHAR2(36) NULL ON ERROR)",
+                conversation_bind=":conversation_id",
+                ordering="candidates.turn_id COLLATE BINARY NULLS FIRST",
+            ),
+            {"conversation_id": conversation_id},
+        )
     return iter_rows(
         connection,
         f"WITH facts AS (SELECT events.*, {_TURN_KEY} AS candidate_turn_id, "
@@ -70,42 +85,8 @@ def idle_candidates(connection):
 def conversation_candidates(
     connection, conversation_id, *, after_sequence, before_sequence, limit, terminal
 ):
-    latest = (
-        " AND (a.turn_id IS NULL OR EXISTS (SELECT 1 FROM facts z WHERE z.turn_id=a.turn_id "
-        "AND z.fact_rank=1 AND z.event_type IN ('kernel.conversation.turn.completed',"
-        "'kernel.conversation.turn.failed','kernel.conversation.turn.cancelled')))"
-        if terminal
-        else ""
+    query, parameters = conversation_inventory_query(
+        conversation_id, dialect="oracle", after_sequence=after_sequence,
+        before_sequence=before_sequence, limit=limit, terminal=terminal,
     )
-    projected = " AND state IN ('completed','failed','cancelled')" if terminal else ""
-    return rows(
-        connection,
-        f"WITH facts AS (SELECT {_TURN_KEY} AS turn_id,sequence,event_type, "
-        f"ROW_NUMBER() OVER (PARTITION BY {_TURN_KEY} ORDER BY sequence DESC) AS fact_rank "
-        f"FROM events WHERE event_type IN ({_TYPE_LIST}) "
-        "AND JSON_EXISTS(payload_json, '$?(@.conversation_id.type() == \"string\" && @.conversation_id == $identity)' "
-        'PASSING :conversation_id AS "identity")), '
-        "candidates AS (SELECT a.turn_id,a.sequence AS accepted_sequence FROM facts a "
-        "WHERE a.event_type='kernel.conversation.turn.accepted'"
-        + latest
-        + " UNION SELECT turn_id,COALESCE((SELECT MIN(sequence) FROM facts "
-        "WHERE facts.turn_id=conversation_agent_turns.turn_id "
-        "AND event_type='kernel.conversation.turn.accepted'),accepted_event_sequence) "
-        "FROM conversation_agent_turns WHERE conversation_id=:conversation_id"
-        + projected
-        + "), inventory AS (SELECT turn_id,MIN(accepted_sequence) AS accepted_sequence "
-        "FROM candidates GROUP BY turn_id) "
-        "SELECT turn_id FROM inventory WHERE turn_id IS NULL OR "
-        "((:after_sequence IS NULL OR accepted_sequence>:after_sequence) "
-        "AND (:before_sequence IS NULL OR accepted_sequence<:before_sequence)) "
-        "ORDER BY CASE WHEN turn_id IS NULL THEN 0 ELSE 1 END,accepted_sequence "
-        + ("DESC" if terminal else "ASC")
-        + " FETCH FIRST :limit ROWS ONLY",
-        _KINDS
-        | {
-            "conversation_id": conversation_id,
-            "after_sequence": after_sequence,
-            "before_sequence": before_sequence,
-            "limit": limit,
-        },
-    )
+    return rows(connection, query, parameters)

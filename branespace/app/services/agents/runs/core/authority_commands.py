@@ -62,6 +62,7 @@ from .bindings import (
 )
 from .dtos import (
     AgentRunAuthorityCommandResult,
+    _authority_review,
     _AuthorityRequirement,
     _AuthoritySelection,
     _DerivedAgentRunModelAuthority,
@@ -379,6 +380,22 @@ def read_required_from_store(store, derived):
     return records
 
 
+def read_required_with_review(store, derived):
+    states = tuple(
+        store.get_current_with_event_revision(
+            caller_plugin_id=requirement.caller_plugin_id,
+            capability_name=requirement.capability_name,
+            risk_class=requirement.risk_class,
+            authority_scope_schema_id=requirement.scope_schema_id,
+            authority_scope_digest=requirement.scope_digest,
+        )
+        for requirement in derived.requirements
+    )
+    records = tuple(record for record, _ in states)
+    validate_record_scopes(records, requirements=derived.requirements)
+    return records, _authority_review(derived, states)
+
+
 def read_required_snapshot(derived, *, runtime_snapshot, storage_provider):
     with runtime_authority_snapshot(
         home=derived.app_home,
@@ -484,7 +501,11 @@ def with_compaction_authority(
             ),
         )
     )
-    return replace(derived, requirements=(*derived.requirements, *extra))
+    return replace(
+        derived,
+        requirements=(*derived.requirements, *extra),
+        compaction_configuration_revision=compact.configuration_revision,
+    )
 
 
 def derived_from_prepared(

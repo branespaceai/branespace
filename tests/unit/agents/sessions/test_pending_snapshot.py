@@ -1,0 +1,152 @@
+"""Queue reconciliation observes immutable state before materializing command content."""
+
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.app.services.agents.sessions.personal import operations
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    PendingInput,
+    PendingInputConflict,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionRecord
+from branespace.kernel.ports.agents.personal_pending_inputs import (
+    PersonalQueueControl,
+    PersonalQueueSnapshotFacts,
+)
+
+
+class PendingSnapshotTests(unittest.TestCase):
+    def test_idle_worker_hints_do_not_suppress_positive_authority_failure(self):
+        provider = SimpleNamespace(
+            pending_input_work_available=Mock(return_value=False),
+            queued_turn_work_available=Mock(return_value=False),
+        )
+        execution = SimpleNamespace(provider=provider)
+        pending = PendingInputs("unused", execution=execution)
+        turns = SimpleNamespace(_execution=execution)
+        with (
+            patch.object(pending, "sessions", side_effect=RuntimeError("full authority")) as sessions,
+            patch.object(operations, "claim_next_turn", side_effect=RuntimeError("full authority")) as claim,
+        ):
+            self.assertEqual(pending.poll_sessions(), ())
+            self.assertIsNone(operations.poll_next_turn(turns, generation_id="inert"))
+            sessions.assert_not_called()
+            claim.assert_not_called()
+            provider.pending_input_work_available.return_value = True
+            provider.queued_turn_work_available.return_value = True
+            with self.assertRaisesRegex(RuntimeError, "full authority"):
+                pending.poll_sessions()
+            with self.assertRaisesRegex(RuntimeError, "full authority"):
+                operations.poll_next_turn(turns, generation_id="inert")
+        pending.close()
+        with self.assertRaisesRegex(PendingInputConflict, "closed"):
+            pending.poll_sessions()
+
+    def facts(self, state="completed", *, mode="queue", input_state="running"):
+        session_id, turn_id = str(uuid4()), str(uuid4())
+        record = PendingInput(
+            str(uuid4()),
+            session_id,
+            mode,
+            3,
+            input_state,
+            1,
+            "a" * 64,
+            "b" * 64,
+            target_turn_id=turn_id if mode == "steer" else None,
+            turn_id=turn_id if input_state in {"running", "applied"} else None,
+        )
+        session = AgentSessionRecord(
+            session_id,
+            str(uuid4()),
+            "now",
+            "now",
+            1,
+            latest_turn_id=turn_id,
+            latest_turn_state=state,
+        )
+        return PersonalQueueSnapshotFacts(
+            session,
+            (record,),
+            PersonalQueueControl(session_id, 0, False, None),
+            None,
+            ((turn_id, SimpleNamespace(state=state)),),
+        )
+
+    def test_terminal_reconciliation_preserves_unknown_and_late_steering(self):
+        for state in ("completed", "failed", "cancelled", "outcome_unknown"):
+            with self.subTest(state=state):
+                facts = self.facts(state)
+                records, changes, pause = PendingInputs._reconciliation(facts)
+                self.assertEqual(records, facts.inputs)
+                self.assertEqual(
+                    changes,
+                    [
+                        (
+                            facts.inputs[0],
+                            dict(
+                                state="completed" if state == "completed" else "held",
+                                reason=None if state == "completed" else "turn_" + state,
+                            ),
+                        )
+                    ],
+                )
+                self.assertEqual(pause is None, state == "completed")
+                steering = self.facts(state, mode="steer", input_state="pending")
+                self.assertEqual(
+                    PendingInputs._reconciliation(steering)[1],
+                    [(steering.inputs[0], dict(state="held", reason="update_not_delivered"))],
+                )
+
+    def test_completed_input_is_reconciled_before_its_command_is_loaded(self):
+        observed = self.facts()
+        final = replace(observed, inputs=(), turns=())
+        store = SimpleNamespace(
+            snapshot_facts=Mock(side_effect=[observed, observed, final]),
+            advance=Mock(),
+            set_control=Mock(),
+        )
+        phases = []
+
+        @contextmanager
+        def transaction(*, readonly=False):
+            phases.append(readonly)
+            yield SimpleNamespace(session=SimpleNamespace(structured_content=None)), store
+
+        inputs = object.__new__(PendingInputs)
+        inputs.content_transaction = transaction
+        inputs.command = Mock(side_effect=AssertionError("Old command must not be read"))
+        self.assertEqual(inputs.snapshot(observed.session.conversation_id)["items"], [])
+        self.assertEqual(phases, [True, False])
+        store.advance.assert_called_once_with(observed.inputs[0], state="completed", reason=None)
+        inputs.command.assert_not_called()
+
+    def test_writer_rederives_the_readonly_observation(self):
+        observed = self.facts("cancelled")
+        fresh = replace(
+            observed,
+            inputs=(),
+            control=replace(
+                observed.control, revision=2, reviewed_turn_id=observed.session.latest_turn_id
+            ),
+        )
+        store = SimpleNamespace(
+            snapshot_facts=Mock(side_effect=[observed, fresh]), advance=Mock(), set_control=Mock()
+        )
+
+        @contextmanager
+        def transaction(*, readonly=False):
+            yield SimpleNamespace(session=SimpleNamespace(structured_content=None)), store
+
+        inputs = object.__new__(PendingInputs)
+        inputs.content_transaction = transaction
+        result = inputs.snapshot(observed.session.conversation_id)
+        self.assertEqual(result["control"], fresh.control.payload())
+        self.assertEqual(result["items"], [])
+        store.advance.assert_not_called()
+        store.set_control.assert_not_called()

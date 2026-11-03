@@ -34,6 +34,13 @@ FINGERPRINT = "sha256:" + "c" * 64
 PUBLIC_KEY_SENTINEL = "PUBLIC-KEY-MATERIAL-MUST-NOT-APPEAR"
 
 
+def unknown_for_selection(*, storage_provider, **_kwargs):
+    raise PluginRegistrySourceCommandOutcomeUnknown(
+        "transaction outcome is unknown; inspect authoritative state.",
+        storage_provider=storage_provider,
+    )
+
+
 class PluginRegistryCliTests(LocalCliTestCase):
     def test_acquisition_commands_pass_the_sensitive_leaf_gate_with_exact_arguments(self):
         for leaf, operation, extra in (
@@ -258,9 +265,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
         with (
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.create_plugin_registry_source",
-                side_effect=PluginRegistrySourceCommandOutcomeUnknown(
-                    "transaction outcome is unknown; inspect authoritative state."
-                ),
+                side_effect=unknown_for_selection,
             ) as ambiguous_create,
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.list_plugin_registry_sources",
@@ -330,9 +335,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
         with (
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.replace_plugin_registry_source",
-                side_effect=PluginRegistrySourceCommandOutcomeUnknown(
-                    "transaction outcome is unknown; inspect authoritative state."
-                ),
+                side_effect=unknown_for_selection,
             ),
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.get_plugin_registry_source",
@@ -390,9 +393,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
         with (
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.delete_plugin_registry_source",
-                side_effect=PluginRegistrySourceCommandOutcomeUnknown(
-                    "transaction outcome is unknown; inspect authoritative state."
-                ),
+                side_effect=unknown_for_selection,
             ) as ambiguous_delete,
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.get_plugin_registry_source",

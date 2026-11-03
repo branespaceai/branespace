@@ -4,7 +4,7 @@ import asyncio
 
 from branespace.app.services.governance.identity.local_nodes import read_active_local_node_binding
 from branespace.app.services.governance.identity.settlement import ManagedUpdateCustody
-from branespace.app.services.governance.identity.storage import select_origin_storage
+from branespace.app.services.governance.identity.storage import capture_origin_storage
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnAttachment
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
@@ -27,7 +27,6 @@ class AppManagedConversationEndpoint:
         storage_provider=None,
     ):
         self._home, self._origin, self._sessions = home, shell_origin, sessions
-        self._storage_provider = select_origin_storage(home, storage_provider)
         self._mounted, self._roots = mounted_runtime, tuple(plugin_source_roots)
         self._vault = default_secret_vault_registry() if vault is None else vault
         self._tasks = set()
@@ -36,6 +35,7 @@ class AppManagedConversationEndpoint:
         self._updates = ManagedUpdateCustody(
             busy=lambda: bool(self._tasks), closing=lambda: self._closed
         )
+        self._storage_provider, self._owned_storage = capture_origin_storage(home, storage_provider)
 
     def pause_for_update(self) -> object:
         return self._updates.pause_for_update()
@@ -342,3 +342,6 @@ class AppManagedConversationEndpoint:
         if self._tasks:
             await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
         await self._updates.close()
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+            self._owned_storage = None

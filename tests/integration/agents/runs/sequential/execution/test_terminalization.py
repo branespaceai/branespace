@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import RLock, get_ident
@@ -22,6 +22,7 @@ from branespace.app.runtime.agent_worker.session import (
     launch_agent_run_sequential_worker,
 )
 from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
@@ -137,8 +138,8 @@ from tests.support.computer.resources.descriptors import _descriptor
 
 class SequentialAgentTerminalizationTests(unittest.TestCase):
     def test_clean_worker_success_atomically_closes_the_aggregate(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = _arrange_clean_worker(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = _arrange_clean_worker(Path(temporary), resources=resources)
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 terminalizer = _terminalizer(connection, _NoopTerminalFence())
 
@@ -295,8 +296,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
             )
 
     def test_native_tool_failed_tail_maps_its_trace_without_becoming_retryable(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            _, _, claim = _arrange_initialized(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            _, _, claim = _arrange_initialized(Path(temporary), resources=resources)
         completed = _completed_record(
             sequence=1,
             role=SequentialMoveRole.IMAGE_GENERATION,
@@ -353,8 +354,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
     def test_expiry_then_revocation_then_cancellation_has_one_legal_revision_history(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            _, _, claim = _arrange_initialized(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            _, _, claim = _arrange_initialized(Path(temporary), resources=resources)
         expired = expire_sequential_run_delegation_at_access(
             claim.delegation,
             expected_revision=claim.delegation.revision,
@@ -385,8 +386,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
         )
 
     def test_exhausted_delegation_cannot_claim_an_extra_expiry_revision(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            _, _, claim = _arrange_initialized(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            _, _, claim = _arrange_initialized(Path(temporary), resources=resources)
         completed_count = claim.delegation.scope.allowance_total
         cleared = claim.delegation
         for ordinal in range(1, completed_count + 1):
@@ -445,9 +446,9 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
             )
 
     def test_launch_cleanup_is_recipe_bound_and_failure_closes_atomically(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             root = Path(temporary)
-            app_home, recipe, claim = _arrange_initialized(root)
+            app_home, recipe, claim = _arrange_initialized(root, resources=resources)
             with (
                 patch.object(worker_module, "_seal_launch", side_effect=ValueError),
                 self.assertRaises(AgentRunSequentialWorkerLaunchFailedError) as raised,
@@ -515,8 +516,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 )
 
     def test_cancellation_revocation_custody_waits_and_cas_loser_never_signals(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = _arrange_clean_worker(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = _arrange_clean_worker(Path(temporary), resources=resources)
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 fence = _NoopCancellationFence()
                 owner = _CancellationOwner(
@@ -576,8 +577,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 self.assertEqual((owner.revoke_count, owner.terminate_count), (1, 1))
 
     def test_cancelled_readback_uses_the_pre_revocation_admission_revision(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            _, _, claim = _arrange_initialized(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            _, _, claim = _arrange_initialized(Path(temporary), resources=resources)
             metadata = validate_sequential_agent_run_job_metadata(claim.job.payload)
             revoked = revoke_sequential_run_delegation(
                 claim.delegation,
@@ -651,8 +652,8 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 )
 
     def test_terminal_currentness_is_reason_and_launch_phase_exact(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            _, _, claim = _arrange_initialized(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            _, _, claim = _arrange_initialized(Path(temporary), resources=resources)
             phase = SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION
             regular = object.__new__(SequentialAgentExecutionCurrentnessCustody)
             prelaunch = object.__new__(SequentialAgentPrelaunchFailureCurrentnessCustody)
@@ -791,7 +792,9 @@ def _completed_record(
     )
 
 
-def _arrange_initialized(root: Path) -> tuple[Path, AgentRunSequentialWorkerLaunchRecipe, Any]:
+def _arrange_initialized(
+    root: Path, *, resources: ExitStack
+) -> tuple[Path, AgentRunSequentialWorkerLaunchRecipe, Any]:
     app_home, recipe = stage_sequential_worker_recipe(
         root,
         {
@@ -813,13 +816,16 @@ def _arrange_initialized(root: Path) -> tuple[Path, AgentRunSequentialWorkerLaun
             "agent_runtime_artifact_revision": recipe.runtime_artifact_revision,
         }
     )
-    initialized = _initialize(app_home, binding=SequentialAgentRunBinding(payload))
+    provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+    initialized = _initialize(
+        app_home, binding=SequentialAgentRunBinding(payload), storage_provider=provider
+    )
     assert initialized.custody is not None
     return app_home, recipe, initialized.custody.claim_for_worker_launch()
 
 
-def _arrange_clean_worker(root: Path) -> _Arranged:
-    app_home, recipe, claim = _arrange_initialized(root)
+def _arrange_clean_worker(root: Path, *, resources: ExitStack) -> _Arranged:
+    app_home, recipe, claim = _arrange_initialized(root, resources=resources)
     session_id = str(uuid4())
     session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
     semantic_input = AgentRunSequentialWorkerSemanticInput(

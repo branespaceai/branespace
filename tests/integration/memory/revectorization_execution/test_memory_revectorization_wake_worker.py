@@ -26,7 +26,7 @@ from branespace.app.services.memory.revectorizations.execution.wake_worker impor
     MemoryRevectorizationWakeWorker,
     MemoryRevectorizationWakeWorkerUnavailable,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

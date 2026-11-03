@@ -4,11 +4,21 @@ from __future__ import annotations
 
 from psycopg import Connection
 
+from branespace.data_layer.agent_custody.inputs.context_operations import (
+    context_operation_parameters,
+)
+from branespace.data_layer.agent_custody.turns.submission_sources import (
+    read_first_submission_content,
+)
 from branespace.data_layer.postgresql.governance.identity.resource_ownership import (
     PostgreSQLResourceOwnershipStore,
 )
 from branespace.data_layer.postgresql.runtime.exclusions import excluded_conversation_ids
-from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
+from branespace.data_layer.postgresql.runtime.history import (
+    PostgreSQLHistoryReader,
+    history_snapshot,
+)
+from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
@@ -17,10 +27,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_timestamp,
     validate_uuid,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
+from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
 from branespace.kernel.domain.substrate.events import require_non_empty
 
-_SELECT = """
+_SESSION_COLUMNS = """
 SELECT
     b.id AS conversation_id,
     b.source_event_id AS source_event_id,
@@ -67,11 +77,22 @@ SELECT
     s.archived AS archived,
     s.revision AS session_revision,
     s.latest_event_id AS metadata_event_id,
-    s.latest_event_sequence AS metadata_event_sequence
+    s.latest_event_sequence AS metadata_event_sequence"""
+_SESSION_FROM = """
 FROM branes AS b
-JOIN conversation_agent_sessions AS s ON s.conversation_id = b.id
+JOIN conversation_agent_sessions AS s ON s.conversation_id = b.id"""
+_SESSION_WHERE = """
 WHERE b.brane_type = 'core.conversation'
 """
+
+_SELECT = _SESSION_COLUMNS + _SESSION_FROM + _SESSION_WHERE
+_PRIVATE_SELECT = (
+    _SESSION_COLUMNS
+    + ", own.ownership_relation_id AS owner_relation_id, own.source_event_id AS owner_event_id"
+    + _SESSION_FROM
+    + "\nJOIN resource_ownerships own ON own.resource_id = b.id"
+    + _SESSION_WHERE
+)
 
 
 class PostgreSQLConversationMetadataStore:
@@ -84,6 +105,58 @@ class PostgreSQLConversationMetadataStore:
         self._connection = connection
         self._transactions = transactions
         self._ownership = ownership
+
+    def read_first_submission_content(self, principal_scope, *, conversation_ids, max_bytes):
+        with history_snapshot(self._connection):
+            return read_first_submission_content(
+                dialect="postgresql",
+                read=lambda statement, values: self._connection.execute(
+                    statement, values
+                ).fetchall(),
+                event=_event,
+                history=PostgreSQLHistoryReader(self._connection, self._transactions),
+                ownership=self._ownership,
+                principal_scope=principal_scope,
+                conversation_ids=conversation_ids,
+                excluded=excluded_conversation_ids(self._connection, self._transactions),
+                max_bytes=max_bytes,
+            )
+
+    def read_context_operation_candidates(self, **values):
+        parameters = context_operation_parameters(**values)
+        fields = (
+            ("conversation_id", "context_conversation"),
+            ("model_target.provider_id", "context_provider"),
+            ("model_target.connection_id", "context_connection"),
+            ("model_target.model_id", "context_model"),
+            ("model_target.revision", "context_revision"),
+            ("compaction_provider_id", "context_compactor"),
+            ("compaction_revision", "context_compaction_revision"),
+            ("profile_revision", "context_profile"),
+        )
+        predicates = ["event_type='kernel.context.operation.started'"]
+        for path, name in fields:
+            selector = "payload_json::jsonb #> '{" + path.replace(".", ",") + "}'"
+            predicates.append(
+                f"md5(COALESCE(({selector})::text,'null'))="
+                f"md5(COALESCE(to_jsonb(%({name})s::text)::text,'null'))"
+            )
+            if parameters[name] is None:
+                predicates.append(f"({selector} IS NULL OR jsonb_typeof({selector})='null')")
+            else:
+                scalar = "payload_json::jsonb #>> '{" + path.replace(".", ",") + "}'"
+                predicates.append(
+                    f"jsonb_typeof({selector})='string' AND ({scalar}) COLLATE \"C\"=%({name})s"
+                )
+        if parameters["context_before"] is not None:
+            predicates.append("sequence < %(context_before)s")
+        records = self._connection.execute(
+            "SELECT sequence,id,event_type,actor_id,source,payload_json,created_at FROM events WHERE "
+            + " AND ".join(predicates)
+            + " ORDER BY sequence DESC LIMIT %(context_limit)s",
+            parameters,
+        ).fetchall()
+        return tuple(_event(record) for record in records)
 
     def corpus_revision_watermarks(
         self, *, event_types, feedback_event_type, projection_job_type
@@ -254,18 +327,19 @@ class PostgreSQLConversationMetadataStore:
     def get_private_session(
         self, conversation_id: str, principal_scope: PrincipalScope
     ) -> AgentSessionRecord | None:
-        self._ownership.require_private_scope(principal_scope)
-        if conversation_id in excluded_conversation_ids(self._connection, self._transactions):
-            return None
-        row = self._connection.execute(
-            _SELECT + _OWNERSHIP_PREDICATE + " AND b.id = %s",
-            (
-                principal_scope.principal_id,
-                principal_scope.private_space_id,
-                validate_uuid("conversation_id", conversation_id),
-            ),
-        ).fetchone()
-        return None if row is None else self._private_record(row, principal_scope)
+        with history_snapshot(self._connection):
+            self._ownership.require_private_scope(principal_scope)
+            if conversation_id in excluded_conversation_ids(self._connection, self._transactions):
+                return None
+            row = self._connection.execute(
+                _PRIVATE_SELECT + _OWNERSHIP_PREDICATE + " AND b.id = %s",
+                (
+                    principal_scope.principal_id,
+                    principal_scope.private_space_id,
+                    validate_uuid("conversation_id", conversation_id),
+                ),
+            ).fetchone()
+            return None if row is None else self._private_record(row, principal_scope)
 
     def list_private_sessions(
         self,
@@ -275,37 +349,65 @@ class PostgreSQLConversationMetadataStore:
         include_archived: bool = False,
         order_by: str = "updated_desc",
     ) -> tuple[AgentSessionRecord, ...]:
-        self._ownership.require_private_scope(principal_scope)
-        if type(limit) is not int or not 1 <= limit <= 101:
-            raise AgentSessionTurnValidationError("session limit is invalid.")
-        if type(include_archived) is not bool:
-            raise AgentSessionTurnValidationError("include_archived is invalid.")
-        excluded = excluded_conversation_ids(self._connection, self._transactions)
-        orders = {
-            "updated_desc": 'updated_at COLLATE "C" DESC, conversation_id COLLATE "C" DESC',
-            "created_asc": 'b.created_at COLLATE "C" ASC, b.id COLLATE "C" ASC',
-        }
-        if not isinstance(order_by, str) or order_by not in orders:
-            raise AgentSessionTurnValidationError("session order is invalid.")
-        rows = self._connection.execute(
-            _SELECT
-            + _OWNERSHIP_PREDICATE
-            + " AND b.id <> ALL(%s)"
-            + ("" if include_archived else _CANONICAL_UNARCHIVED)
-            + f" ORDER BY {orders[order_by]} LIMIT %s",
-            (principal_scope.principal_id, principal_scope.private_space_id, list(excluded), limit),
-        ).fetchall()
-        return tuple(self._private_record(row, principal_scope) for row in rows)
+        with history_snapshot(self._connection):
+            self._ownership.require_private_scope(principal_scope)
+            if type(limit) is not int or not 1 <= limit <= 101:
+                raise AgentSessionTurnValidationError("session limit is invalid.")
+            if type(include_archived) is not bool:
+                raise AgentSessionTurnValidationError("include_archived is invalid.")
+            excluded = excluded_conversation_ids(self._connection, self._transactions)
+            orders = {
+                "updated_desc": 'visible.updated_at COLLATE "C" DESC, visible.conversation_id COLLATE "C" DESC',
+                "created_asc": 'visible.created_at COLLATE "C" ASC, visible.conversation_id COLLATE "C" ASC',
+            }
+            if not isinstance(order_by, str) or order_by not in orders:
+                raise AgentSessionTurnValidationError("session order is invalid.")
+            rows = self._connection.execute(
+                "SELECT visible.* FROM ("
+                + _PRIVATE_SELECT
+                + _OWNERSHIP_PREDICATE
+                + " AND b.id <> ALL(%s)"
+                + ("" if include_archived else _CANONICAL_UNARCHIVED)
+                + f") visible ORDER BY {orders[order_by]} LIMIT %s",
+                (
+                    principal_scope.principal_id,
+                    principal_scope.private_space_id,
+                    list(excluded),
+                    limit,
+                ),
+            ).fetchall()
+            self._ownership._require_ownership_facts(
+                tuple(self._ownership_record(row, principal_scope) for row in rows)
+            )
+            return tuple(self._session_record(row) for row in rows)
 
-    def _private_record(self, row, principal_scope: PrincipalScope) -> AgentSessionRecord:
-        if self._ownership.get_owned(row["conversation_id"], principal_scope) is None:
-            raise ResourceAuthorityError("Conversation ownership is unavailable.")
-        return _record(row)
+    def _private_record(self, row, principal_scope):
+        self._ownership._require_ownership_fact(self._ownership_record(row, principal_scope))
+        return self._session_record(row)
+
+    @staticmethod
+    def _ownership_record(row, principal_scope):
+        return ResourceOwnership(
+            resource_id=row["conversation_id"],
+            principal_id=principal_scope.principal_id,
+            private_space_id=principal_scope.private_space_id,
+            ownership_relation_id=row["owner_relation_id"],
+            source_event_id=row["owner_event_id"],
+        )
+
+    @staticmethod
+    def _session_record(row):
+        return _record(
+            {
+                key: row[key]
+                for key in dict(row)
+                if key not in {"owner_relation_id", "owner_event_id"}
+            }
+        )
 
 
 _OWNERSHIP_PREDICATE = """
- AND EXISTS (SELECT 1 FROM resource_ownerships own
-    WHERE own.resource_id = b.id AND own.principal_id = %s AND own.private_space_id = %s)
+ AND own.principal_id = %s AND own.private_space_id = %s
 """
 
 

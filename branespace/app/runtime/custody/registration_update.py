@@ -23,7 +23,7 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, parse
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import selected_core_binding
 from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
@@ -224,12 +224,19 @@ def _read(paths: ServicePaths):
 
 def registration_update_pending(paths: ServicePaths) -> bool:
     """Read-only startup fence, including a lost selection-write acknowledgement."""
+    from .homebrew.checkpoint import handoff_pending
+
+    if handoff_pending(paths):
+        return True
     value = _read(paths)
     return value is not None and value["phase"] != "completed"
 
 
 def require_no_registration_update(paths: ServicePaths) -> None:
     """Ordinary desktop operations cannot supersede an unfinished owning update."""
+    from .homebrew.checkpoint import require_no_handoff
+
+    require_no_handoff(paths)
     if registration_update_pending(paths):
         raise DesktopServiceError("update_incomplete")
 
@@ -331,7 +338,7 @@ def publish_registration_update(
     )
     if (
         capture_settled_binding(home) != plan.storage_after
-        or select_core_storage(home, vault=vault).binding != plan.storage_after
+        or selected_core_binding(home, vault=vault) != plan.storage_after
     ):
         raise DesktopServiceError("storage_selection_changed")
     snapshot.require_current()
@@ -469,7 +476,7 @@ def complete_windows_stopped_registration_update(
             or {key: current[key] for key in evidence} != evidence
             or state["state"] not in ("stopped", "needs_attention")
             or capture_settled_binding(home) != plan.storage_after
-            or select_core_storage(home).binding != plan.storage_after
+            or selected_core_binding(home) != plan.storage_after
         ):
             raise DesktopServiceError("update_registration_changed")
         WindowsUserTask(paths).require_retirement_ready(plan.after)
@@ -515,7 +522,7 @@ def _publish_package_registration_update(snapshot, plan, custody, require_comple
         or current["phase"] not in ("selected", "completed")
         or {key: current[key] for key in evidence} != evidence
         or capture_settled_binding(home) != plan.storage_after
-        or select_core_storage(home, vault=vault).binding != plan.storage_after
+        or selected_core_binding(home, vault=vault) != plan.storage_after
     ):
         raise DesktopServiceError("update_registration_changed")
     before = SharedPackageRegistration.for_selection(paths, plan.before)
@@ -600,7 +607,7 @@ def complete_stopped_registration_update(
                 or {key: current[key] for key in evidence} != evidence
                 or read_state(paths)["state"] not in ("stopped", "needs_attention")
                 or capture_settled_binding(home) != plan.storage_after
-                or select_core_storage(home, vault=vault).binding != plan.storage_after
+                or selected_core_binding(home, vault=vault) != plan.storage_after
             ):
                 raise DesktopServiceError("update_registration_changed")
             application_guard.require_completed()

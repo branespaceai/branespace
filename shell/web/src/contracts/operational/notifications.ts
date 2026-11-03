@@ -46,7 +46,17 @@ export interface BackgroundWorkPage {
 }
 
 export interface NotificationOperations {
-  listNotifications(options?: { limit?: 1 | 50; before?: string; includeDismissed?: boolean; signal?: AbortSignal }): Promise<NotificationPage>;
+  listNotifications(options?: { limit?: 1 | 50; before?: string; includeDismissed?: boolean; attention?: "unread" | "dismissed"; signal?: AbortSignal }): Promise<NotificationPage>;
   changeNotificationAttention(id: string, action: "read" | "dismiss", signal?: AbortSignal): Promise<LocalNotification>;
+  changeNotificationAttentionBatch(options: { action: "read" | "dismiss"; throughRevision: number; before?: string; signal?: AbortSignal }): Promise<NotificationAttentionBatch>;
   listBackgroundWork(options?: { cursor?: string; signal?: AbortSignal }): Promise<BackgroundWorkPage>;
+}
+
+export interface NotificationAttentionBatch {
+  readonly action: "read" | "dismiss";
+  readonly throughRevision: number;
+  readonly changedCount: number;
+  readonly unreadCount: number;
+  readonly revision: number;
+  readonly nextCursor: string | null;
 }

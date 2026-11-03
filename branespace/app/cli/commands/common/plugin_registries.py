@@ -148,10 +148,11 @@ def register_plugin_registry_parsers(
         command.set_defaults(func=run_registry_acquisition)
 
 
-def run_plugin_registries_list(args: argparse.Namespace) -> int:
+def run_plugin_registries_list(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = list_plugin_registry_sources(
             home=args.home,
+            storage_provider=storage_provider,
             recommendation=plugin_registry_source_recommendation_from_environment(os.environ),
         )
     except (PluginRegistrySourceQueryError, ValueError) as exc:
@@ -160,10 +161,11 @@ def run_plugin_registries_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugin_registries_inspect(args: argparse.Namespace) -> int:
+def run_plugin_registries_inspect(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = get_plugin_registry_source(
             home=args.home,
+            storage_provider=storage_provider,
             source_id=args.source_id,
         )
     except (PluginRegistrySourceQueryError, ValueError) as exc:
@@ -185,10 +187,11 @@ def run_plugin_registries_probe(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugin_registries_add(args: argparse.Namespace) -> int:
+def run_plugin_registries_add(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = create_plugin_registry_source(
             home=args.home,
+            storage_provider=storage_provider,
             kind=args.kind,
             base_url=args.base_url,
             display_name=args.display_name,
@@ -211,10 +214,11 @@ def run_plugin_registries_add(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugin_registries_replace(args: argparse.Namespace) -> int:
+def run_plugin_registries_replace(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = replace_plugin_registry_source(
             home=args.home,
+            storage_provider=storage_provider,
             source_id=args.source_id,
             expected_revision=args.expected_revision,
             display_name=args.display_name,
@@ -235,10 +239,11 @@ def run_plugin_registries_replace(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugin_registries_delete(args: argparse.Namespace) -> int:
+def run_plugin_registries_delete(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = delete_plugin_registry_source(
             home=args.home,
+            storage_provider=storage_provider,
             source_id=args.source_id,
             expected_revision=args.expected_revision,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -256,10 +261,11 @@ def run_plugin_registries_delete(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugin_registries_catalog(args: argparse.Namespace) -> int:
+def run_plugin_registries_catalog(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = list_plugin_registry_catalog(
             home=args.home,
+            storage_provider=storage_provider,
             source_id=args.source_id,
             q=args.query,
             page=parse_positive_cli_int("page", args.page),
@@ -284,6 +290,13 @@ def _reconcile_outcome_unknown(
     source_id: str | None = None,
 ) -> int:
     code = _print_failure(label, error)
+    if error.storage_provider is None:
+        print(
+            "The original storage selection is no longer available. "
+            "Inspect the original operation before retrying.",
+            file=sys.stderr,
+        )
+        return code
     try:
         if source_id is None:
             result = list_plugin_registry_sources(
@@ -498,7 +511,7 @@ def _parse_cli_int(label: str, value: str) -> int:
         raise ValueError(f"{label} must be an integer.") from exc
 
 
-def run_registry_acquisition(args: argparse.Namespace) -> int:
+def run_registry_acquisition(args: argparse.Namespace, *, storage_provider=None) -> int:
     import json
 
     from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
@@ -519,6 +532,7 @@ def run_registry_acquisition(args: argparse.Namespace) -> int:
         }
         values = {
             "home": args.home,
+            "storage_provider": storage_provider,
             "source_id": args.source_id,
             "expected_revision": args.expected_revision,
             "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
@@ -547,3 +561,14 @@ def run_registry_acquisition(args: argparse.Namespace) -> int:
         )
     print(json.dumps(result, sort_keys=True))
     return 0
+
+
+STORAGE_COMMANDS = (
+    run_plugin_registries_list,
+    run_plugin_registries_inspect,
+    run_plugin_registries_add,
+    run_plugin_registries_replace,
+    run_plugin_registries_delete,
+    run_plugin_registries_catalog,
+    run_registry_acquisition,
+)

@@ -7,6 +7,7 @@ from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.connections import (
+    ConnectionDefaultRecord,
     ConnectionRecord,
     ConnectionStatus,
     ConnectionValidationError,
@@ -160,6 +161,23 @@ def resolve_global_default_connection_in_session(
             reason=str(exc),
         )
 
+    return project_global_default_connection(
+        app_home=app_home,
+        default=default,
+        record=record,
+        resolved=resolved,
+    )
+
+
+def project_global_default_connection(
+    *,
+    app_home: Path,
+    default: ConnectionDefaultRecord,
+    record: ConnectionRecord | None,
+    resolved: ResolvedConnectionType,
+) -> ConnectionDefaultResolutionResult:
+    """Validate a supplied default and exact activated contract without storage."""
+    connection_type_id = default.connection_type_id
     if record is None:
         return unavailable_default_result(
             app_home=app_home,

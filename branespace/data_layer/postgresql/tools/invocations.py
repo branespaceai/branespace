@@ -10,6 +10,10 @@ from typing import Any
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import (
+    read_invocation_dependencies,
+    read_invocation_rows,
+)
 from branespace.data_layer.postgresql.extensions.runtime import PostgreSQLRuntimeStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.substrate.graph import (
@@ -17,12 +21,15 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLRelationStore,
 )
 from branespace.data_layer.postgresql.tools.approvals import (
+    PostgreSQLRememberedToolApprovalStore,
+    PostgreSQLToolDelegationStore,
     PostgreSQLToolOperationApprovalStore,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -78,6 +85,13 @@ class PostgreSQLToolInvocationStore:
         self._approvals = PostgreSQLToolOperationApprovalStore(
             connection, transactions=transactions
         )
+
+    def apply_command(self, command, *, scope):
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            apply_invocation_command,
+        )
+
+        return apply_invocation_command(self, command, scope=scope, dialect="postgresql")
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with (
@@ -189,16 +203,26 @@ class PostgreSQLToolInvocationStore:
     ) -> ToolInvocationRecord | None:
         require_correlation_id(invocation_id)
         # Fixed predicates admit the native partial lineage index.
-        rows = self._connection.execute(
+        lineage_sql = (
             """SELECT id, event_type, payload_json FROM events WHERE source = 'kernel.agent_tools'
-               AND event_type IN (
-                   'kernel.agent_tool.invocation.reserved',
-                   'kernel.agent_tool.invocation.dispatch_started',
-                   'kernel.agent_tool.invocation.settled'
-               ) AND (payload_json::jsonb ->> 'invocation_id') = %s
-               ORDER BY sequence LIMIT 4""",
-            (invocation_id,),
-        ).fetchall()
+            AND event_type IN (
+            'kernel.agent_tool.invocation.reserved',
+            'kernel.agent_tool.invocation.dispatch_started',
+            'kernel.agent_tool.invocation.settled'
+            ) AND (payload_json::jsonb ->> 'invocation_id') = %s
+            ORDER BY sequence LIMIT 4"""
+        )
+        acquired = read_invocation_rows(
+            self, invocation_id, dialect="postgresql", implementations=_READBACK_READERS,
+            lineage_sql=lineage_sql,
+        )
+        if acquired is None:
+            rows = self._connection.execute(
+                lineage_sql,
+                (invocation_id,),
+            ).fetchall()
+        else:
+            rows = acquired["invocation"]
         if not rows:
             return None
         if len(rows) > 3 or rows[0]["event_type"] != TOOL_INVOCATION_RESERVED_EVENT:
@@ -230,8 +254,14 @@ class PostgreSQLToolInvocationStore:
                 settlement_id = row["id"]
             else:
                 raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
-        brane = self._branes.get_brane(invocation_id)
-        relation = self._relations.get_relation(invocation_id)
+        dependencies = read_invocation_dependencies(
+            self, reservation, dialect="postgresql", implementations=_READBACK_READERS, groups=acquired,
+        )
+        if dependencies is None:
+            brane = self._branes.get_brane(invocation_id)
+            relation = self._relations.get_relation(invocation_id)
+        else:
+            brane, relation, consumed_approval, move = dependencies
         if (
             brane is None
             or brane.brane_type != TOOL_INVOCATION_RESERVATION_SCHEMA_ID
@@ -246,9 +276,12 @@ class PostgreSQLToolInvocationStore:
         consumed = approval.transition(
             "consumed", expected_revision=2, now=reservation.payload["issued_at"]
         )
-        if self._approvals.get_by_id(approval.payload["approval_id"]) != consumed:
+        if dependencies is None:
+            consumed_approval = self._approvals.get_by_id(approval.payload["approval_id"])
+        if consumed_approval != consumed:
             raise ToolInvocationPersistenceError("tool_invocation_approval_missing")
-        move = self._runtime.get_move(reservation.payload["move_id"])
+        if dependencies is None:
+            move = self._runtime.get_move(reservation.payload["move_id"])
         if (
             move is None
             or move.run_id != approval.payload["run_id"]
@@ -691,6 +724,16 @@ class PostgreSQLToolInvocationStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary():
             self._connection.execute("SAVEPOINT agent_tool_invocation_mutation")
             try:
@@ -725,3 +768,11 @@ def _participants(
             1,
         )
     )
+
+
+_READBACK_READERS = graph_reader_implementations(
+    PostgreSQLToolInvocationStore, PostgreSQLToolOperationApprovalStore, PostgreSQLBraneStore,
+    PostgreSQLBraneStore, PostgreSQLRelationStore, PostgreSQLRuntimeStore,
+    PostgreSQLToolDelegationStore, PostgreSQLRememberedToolApprovalStore,
+    PostgreSQLEventStore, PostgreSQLBraneStore, PostgreSQLEventStore, PostgreSQLBraneStore,
+)

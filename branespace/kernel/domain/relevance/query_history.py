@@ -19,6 +19,19 @@ QUERY_OPERATION_BRANE = "kernel.relevance.query_operation.v1"
 _RECORD_FIELDS = {field.name for field in fields(RelevanceQueryOperationRecord)}
 
 
+def query_identity_matches(expected, current) -> bool:
+    """Retained audit custody survives state changes, never coordinate changes."""
+    return current is not None and all(
+        getattr(expected, field) == getattr(current, field)
+        for field in (
+            "operation_id", "operation_nonce", "operation_kind", "runtime_generation",
+            "route_key_digest", "operation_route_digest", "source_plugin_id",
+            "provider_plugin_id", "authority_id", "caller_plugin_id", "purpose_id",
+            "focus_digest", "focus_session_id", "created_at",
+        )
+    )
+
+
 def query_fact_payload(record: RelevanceQueryOperationRecord, previous_event_id: str | None):
     return {
         "schema_version": 1,

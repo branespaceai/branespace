@@ -1,8 +1,10 @@
-"""Closed recovery retains retirement history without resurrecting native objects."""
+"""Actual replacement preserves binding retirement and shared native object custody."""
 
 import unittest
+from dataclasses import replace
 from importlib import import_module
 
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.relevance.native_vectors import test_cleanup as cleanup_tests
 from tests.integration.relevance.native_vectors.fixture import NativeMessageVectorFixture
 from tests.integration.relevance.native_vectors.test_cleanup import NativeCleanupContract
@@ -15,10 +17,15 @@ class CleanupRecoveryContract:
     fixture = NativeMessageVectorFixture.fixture
     prepared_request = NativeMessageVectorFixture.prepared_request
     populated = NativeMessageVectorFixture.populated
+    reserve_apply = NativeMessageVectorFixture.reserve_apply
     publish = NativeMessageVectorFixture.publish
+    complete_apply = NativeMessageVectorFixture.complete_apply
     promote_native_fixture = NativeMessageVectorFixture.promote_native_fixture
+    successor = NativeMessageVectorFixture.successor
+    seed = NativeMessageVectorFixture.seed
     retired_native = NativeCleanupContract.retired_native
-    drop_fault = NativeCleanupContract.drop_fault
+    retirement_fault = NativeCleanupContract.retirement_fault
+    binding_inventory = NativeCleanupContract.binding_inventory
 
     def arrange_retirement(self):
         provisioners = import_module(self.engine_module + ".models.native_vector_provisioning")
@@ -27,42 +34,92 @@ class CleanupRecoveryContract:
         self.provisioner = getattr(provisioners, self.provisioner_name)(
             self.operator, self.runtime, self.revision
         )
-        return self.retired_native()
+        request, retirement, frozen, _abandonment, vectors = self.retired_native()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            base = session.relevance_projections.get(frozen.authorization.base_generation.job_id)
+        base_request = replace(
+            request,
+            job_id=base.job_id,
+            authorization_digest=base.authorization_digest,
+            acquisition_generation=base.acquisition_generation,
+        )
+        return request, retirement, vectors, base_request
 
-    def test_retired_native_layout_stays_absent_after_actual_replacement(self):
-        request, retirement, *_ = self.arrange_retirement()
-        receipt = self.provisioner.retire_message_layout(retirement)
-        retained = self.steps(request)
-        self.begin_recovery()
-        artifact = self.capture()
-        manifest = self.manifest()
-        self.assertEqual(len(manifest), 1)
-        self.assertFalse(manifest[0]["present"])
-        self.restore(artifact)
-        self.assertEqual(self.native_manifest(), manifest)
-        self.assertEqual(self.steps(request), retained)
+    def retained_retirement(self, request):
+        module = import_module(self.engine_module + ".models.native_vector_provisioning")
+        marker = "%s" if self.engine_module.endswith("postgresql") else ":1"
+        statement = (
+            "SELECT r.job_id,r.request_digest,r.completion_event_id,e.event_type,"
+            "e.source,e.actor_id,e.payload_json FROM relevance_native_binding_retirements r "
+            "JOIN events e ON e.id=r.completion_event_id WHERE r.job_id=" + marker
+        )
+        with module.open_connection(self.owner) as connection:
+            if self.engine_module.endswith("postgresql"):
+                result = connection.execute(statement, (request.job_id,)).fetchall()
+            else:
+                result = module.read_rows(connection, statement, (request.job_id,))
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["event_type"], "kernel.storage.native_vector_binding.retired.v1")
+        return result[0]
+
+    def verify_replacement(self, request, base_request, receipt, original_rows, vectors):
+        retained = self.retained_retirement(request)
+        self.assertEqual(retained["completion_event_id"], receipt.completion_event_id)
+        retired_binding = self.binding_inventory(request)
+        base_binding = self.binding_inventory(base_request)
+        self.assertFalse(retired_binding[0]["ready"])
+        self.assertTrue(base_binding[0]["ready"])
+        self.assertEqual(len(base_binding[1]), len(vectors))
         self.assertEqual(
-            next(item for item in retained if item["step"] == "retire")["completion_event_id"],
-            receipt.completion_event_id,
+            retired_binding[1],
+            tuple(row for row in original_rows if row[0] != vectors[0].message_id),
         )
-
-    def test_lost_retirement_reply_stays_unsettled_after_actual_replacement(self):
-        request, retirement, *_ = self.arrange_retirement()
-        with (
-            self.drop_fault(after=True),
-            self.assertRaisesRegex(RuntimeError, "Synthetic lost DROP"),
-        ):
-            self.provisioner.retire_message_layout(retirement)
-        retained = self.steps(request)
-        self.assertIsNone(
-            next(item for item in retained if item["step"] == "retire")["completion_event_id"]
-        )
+        steps = self.steps(request), self.steps(base_request)
+        manifest = self.native_manifest()
+        self.assertEqual(len(manifest), 2)
+        self.assertTrue(all(item["present"] and item["indexed"] for item in manifest))
         self.begin_recovery()
         artifact = self.capture()
-        self.assertFalse(self.manifest()[0]["present"])
+        self.assertEqual(self.manifest(), manifest)
         self.restore(artifact)
-        self.assertEqual(self.steps(request), retained)
-        self.assertFalse(self.native_manifest()[0]["present"])
+        # Restoration retains historical receipts exactly; it does not grant
+        # the old personal provisioner authority in the replacement history.
+        self.assertEqual(self.native_manifest(), manifest)
+        self.assertEqual(self.binding_inventory(request), retired_binding)
+        self.assertEqual(self.binding_inventory(base_request), base_binding)
+        self.assertEqual((self.steps(request), self.steps(base_request)), steps)
+        self.assertEqual(self.retained_retirement(request), retained)
+
+    def test_retired_binding_and_shared_objects_survive_actual_replacement(self):
+        request, retirement, vectors, base_request = self.arrange_retirement()
+        original_rows = self.binding_inventory(request)[1]
+        base_binding = self.binding_inventory(base_request)
+        manifest = self.native_manifest()
+        receipt = self.provisioner.retire_message_binding(retirement)
+        self.assertEqual(self.native_manifest(), manifest)
+        self.assertEqual(self.binding_inventory(base_request), base_binding)
+        with self.retirement_fault(refuse=True) as calls:
+            self.assertEqual(self.provisioner.retire_message_binding(retirement), receipt)
+        self.assertEqual(calls, [])
+        self.verify_replacement(request, base_request, receipt, original_rows, vectors)
+
+    def test_lost_retirement_reply_keeps_durable_completion_across_actual_replacement(self):
+        request, retirement, vectors, base_request = self.arrange_retirement()
+        original_rows = self.binding_inventory(request)[1]
+        with (
+            self.retirement_fault(after=True) as calls,
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+        ):
+            self.provisioner.retire_message_binding(retirement)
+        self.assertEqual(calls, ["native_commit"])
+        state = self.provisioner.inspect_message_retirement(retirement)
+        self.assertFalse(state.binding_present)
+        self.assertTrue(state.completion_event_id)
+        with self.retirement_fault(refuse=True) as calls:
+            receipt = self.provisioner.retire_message_binding(retirement, reconcile_only=True)
+        self.assertEqual(calls, [])
+        self.assertEqual(receipt.completion_event_id, state.completion_event_id)
+        self.verify_replacement(request, base_request, receipt, original_rows, vectors)
 
 
 class PostgreSQLNativeCleanupRecoveryTests(

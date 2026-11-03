@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import (
+    Relation,
+    RelationParticipant,
+    RelationTargetType,
+)
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.notifications import (
     DISMISSED,
@@ -16,12 +21,15 @@ from branespace.kernel.domain.substrate.notifications import (
     PUBLISHED,
     READ,
     Notification,
+    NotificationAttentionBatch,
+    NotificationAttentionInvalidRequest,
     NotificationConflict,
     NotificationDraft,
     NotificationEvidence,
     NotificationNotFound,
     NotificationPage,
     identity,
+    validate_attention_batch,
 )
 from branespace.kernel.ports.substrate.branes import BraneStore
 from branespace.kernel.ports.substrate.events import EventAppender
@@ -63,6 +71,56 @@ class NotificationService:
     ) -> Notification:
         return self._attention(notification_id, DISMISSED, scope=scope, actor_id=actor_id)
 
+    def change_attention_batch(
+        self,
+        *,
+        action: str,
+        through_revision: int,
+        before: str | None = None,
+        scope: TransactionScope,
+        actor_id: str = NOTIFICATION_SCOPE,
+    ) -> NotificationAttentionBatch:
+        """Change one validated page in the caller's single transaction."""
+        validate_attention_batch(action, through_revision, before)
+        self.transactions.require_active(scope)
+        if actor_id != NOTIFICATION_SCOPE:
+            raise ValueError("notification attention belongs to the local operator")
+        cursor = before
+        if cursor is None and through_revision < 2**53 - 1:
+            cursor = str(through_revision + 1)
+        # The repository validates readiness and every returned notice before
+        # this method writes. No caller may supply or retain a trusted page.
+        page = self.store.list_page(limit=50, before=cursor)
+        if through_revision > page.revision:
+            raise NotificationAttentionInvalidRequest(
+                "notification revision is not current history"
+            )
+        event_type = READ if action == "read" else DISMISSED
+        changed = 0
+        for current in page.items:
+            if (
+                current.published_sequence > through_revision
+                or current.is_dismissed
+                or (event_type == READ and current.is_read)
+            ):
+                continue
+            self.transactions.require_active(scope)
+            # put() still matches this change against its exact current
+            # projection and canonical event. The page's evidence is never a
+            # substitute for that per-item write check.
+            self._record(event_type, current.draft, current, actor_id=actor_id)
+            changed += 1
+        self.transactions.require_active(scope)
+        current = self.store.list_page(limit=1)
+        return NotificationAttentionBatch(
+            action,
+            through_revision,
+            changed,
+            current.unread_count,
+            current.revision,
+            page.next_cursor,
+        )
+
     def _attention(self, notification_id, event_type, *, scope, actor_id):
         self.transactions.require_active(scope)
         if actor_id != NOTIFICATION_SCOPE:
@@ -98,9 +156,19 @@ class NotificationService:
         return self.store.unread_count()
 
     def list_page(
-        self, *, limit: int = 50, before: str | None = None, include_dismissed: bool = False
+        self,
+        *,
+        limit: int = 50,
+        before: str | None = None,
+        include_dismissed: bool = False,
+        attention_filter: str | None = None,
     ) -> NotificationPage:
-        return self.store.list_page(limit=limit, before=before, include_dismissed=include_dismissed)
+        return self.store.list_page(
+            limit=limit,
+            before=before,
+            include_dismissed=include_dismissed,
+            attention_filter=attention_filter,
+        )
 
 
 def notification_from_event(event: Event, current: Notification | None) -> Notification:
@@ -177,11 +245,18 @@ def project_notification_links(notice, branes: BraneStore, relations: RelationSt
             _require_evidence_relation(notice, current_relation, relation_id, participants)
 
 
-def require_notification_evidence(notice: Notification, relations: RelationStore) -> None:
+def require_notification_evidence(
+    notice: Notification, relations: RelationStore | Mapping[str, Relation]
+) -> None:
     """Inspect only this notice's bounded links; a read never repairs missing evidence."""
     for relation_id, participants in notification_evidence_links(notice):
         _require_evidence_relation(
-            notice, relations.get_relation(relation_id), relation_id, participants
+            notice,
+            relations.get(relation_id)
+            if isinstance(relations, Mapping)
+            else relations.get_relation(relation_id),
+            relation_id,
+            participants,
         )
 
 

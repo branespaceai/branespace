@@ -485,7 +485,9 @@ def register_admin_parsers(
     connections_inspect_parser.set_defaults(func=run_connections_inspect)
 
 
-def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
+def plugin_source_roots_from_args(
+    args: argparse.Namespace, *, storage_provider=None
+) -> tuple[Path, ...]:
     roots = tuple(args.plugin_source_roots or ())
     from branespace.bootstrap.home.paths import resolve_home
 
@@ -493,13 +495,14 @@ def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
     if not (home / "data" / "registry-acquisition").exists():
         return roots
     from branespace.app.services.extensions.management.persistence.storage import (
-        plugin_configuration_storage,
+        plugin_configuration_storage_scope,
     )
     from branespace.app.services.extensions.registry_acquisition.sources import (
         acquired_source_roots,
     )
 
-    return acquired_source_roots(home, roots, storage_provider=plugin_configuration_storage(home))
+    with plugin_configuration_storage_scope(home, storage_provider) as provider:
+        return tuple(acquired_source_roots(home, roots, storage_provider=provider))
 
 
 def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:

@@ -1,0 +1,632 @@
+"""Writer-local Context equality evidence keeps native custody and selection."""
+
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.data_layer.transactions import observations as read
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.transactions import (
+    CoreWriterReadObservation,
+    TransactionError,
+    TransactionScopeError,
+)
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.native import test_history as history_fixture
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+
+
+class ContextSourceObservationContract:
+    def test_admitted_writer_uses_its_history_when_caller_pin_is_optional(self):
+        provider = self.provider()
+        if self.dialect != "sqlite":
+            from tests.integration.relevance.storage.fixture import (
+                select_initialized_native_provider,
+            )
+
+            provider = select_initialized_native_provider(
+                self, provider, engine=self.dialect, identity=self.identity,
+            )
+            # A retained owner pins history itself and cannot be unpinned by a
+            # caller. Exercise optional history on a separately admitted lease.
+            if self.dialect == "sqlserver":
+                from branespace.data_layer.sqlserver.transactions.ownership import (
+                    SQLServerRuntimeConnections,
+                )
+
+                connections = SQLServerRuntimeConnections(
+                    provider.destination, retain=False, expected_revision=provider.expected_revision,
+                )
+                self.addCleanup(connections.close)
+                provider = replace(provider, connections=connections)
+            else:
+                slot = {"postgresql": "connection_owner", "mysql": "resources",
+                        "oracle": "connection_owner"}[self.dialect]
+                provider = replace(provider, **{slot: None})
+        provider = replace(provider, expected_history=None)
+        with (provider.phase_session() as owner,
+              owner.admitted_readback_transaction() as (session, scope, history)):
+            self.assertIsNone(session._expected_history)
+            phase = session.transactions._storage_phase
+            initial, admission = phase._initial, phase.observation
+            first = session.observe_core_writer_reads(scope=scope)
+            self.assertEqual(first.history, history)
+            self.assertEqual(first.revision, session._expected_revision)
+            self.assertEqual(first, session.observe_core_writer_reads(scope=scope))
+            self.assertIs(phase._initial, initial)
+            self.assertIs(phase.observation, admission)
+            self.assertIsNone(session._expected_history)
+
+        acquire, reached = read.read_serialized_clock, []
+
+        with (self.assertRaises((TransactionError, ConversationStorageError)),
+              provider.phase_session() as owner,
+              owner.admitted_readback_transaction() as (session, scope, history)):
+            def substitute_pin(*args, **kwargs):
+                result = acquire(*args, **kwargs)
+                reached.append(True)
+                session._expected_history = history
+                return result
+
+            try:
+                with patch.object(read, "read_serialized_clock", substitute_pin):
+                    session.observe_core_writer_reads(scope=scope)
+            finally:
+                session._expected_history = None
+        self.assertEqual(reached, [True])
+
+    def test_writer_read_observation_accepts_only_pristine_admitted_phase(self):
+        provider = self.selected_provider()
+        with (provider.phase_session() as owner,
+              owner.admitted_readback_transaction() as (session, scope, history)):
+            phase = session.transactions._storage_phase
+            initial = phase._accepted
+            with patch.object(phase, "_observe", wraps=phase._observe) as native:
+                first = session.observe_core_writer_reads(scope=scope)
+                self.assertEqual(native.call_count, 2)
+                self.assertEqual(first, session.observe_core_writer_reads(scope=scope))
+                self.assertEqual(native.call_count, 4)
+            self.assertEqual(first.history, history)
+            self.assertIs(phase._accepted, initial)
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None:
+            self.assertTrue(cleanup.confirmed)
+
+        class Refused(Exception):
+            pass
+
+        with (self.assertRaises(Refused), provider.phase_session() as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            session.events.append(event_type="fixture.context.phase", actor_id=None,
+                                  source="fixture.context", payload={})
+            with self.assertRaises(TransactionScopeError):
+                session.observe_core_writer_reads(scope=scope)
+            raise Refused
+
+    def test_writer_read_observation_rejects_rolled_back_acquisition_write(self):
+        provider = self.selected_provider()
+        acquire, reached = read.read_serialized_clock, []
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            head = session.events.head_sequence()
+
+        def mutated(session, *, scope, **options):
+            result = acquire(session, scope=scope, **options)
+            reached.append(True)
+            phase = session.transactions._storage_phase
+            accepted = phase._accepted
+            connection = session._connection
+            if self.dialect in {"sqlite", "postgresql"}:
+                def execute(sql):
+                    connection.execute(sql).close()
+            else:
+                from importlib import import_module
+
+                statements = import_module(
+                    f"branespace.data_layer.{self.dialect}.database.statements")
+
+                def execute(sql):
+                    statements.execute(connection, sql)
+            if self.dialect == "sqlserver":
+                execute("SAVE TRANSACTION fixture_clock")
+            else:
+                execute("SAVEPOINT fixture_clock")
+            session.events.append(
+                event_type="fixture.context_source_rollback",
+                source="fixture", actor_id=None, payload={},
+            )
+            if self.dialect == "sqlserver":
+                execute("ROLLBACK TRANSACTION fixture_clock")
+            elif self.dialect == "oracle":
+                execute("ROLLBACK TO fixture_clock")
+            else:
+                execute("ROLLBACK TO SAVEPOINT fixture_clock")
+                execute("RELEASE SAVEPOINT fixture_clock")
+            self.assertEqual(session.events.head_sequence(), head)
+            self.assertEqual(acquire(session, scope=scope, **options)[1], result[1])
+            self.assertIs(phase._accepted, accepted)
+            return result
+
+        with (self.assertRaises(TransactionScopeError), provider.phase_session() as owner,
+              owner.admitted_readback_transaction() as (session, scope, _),
+              patch.object(read, "read_serialized_clock", mutated)):
+            session.observe_core_writer_reads(scope=scope)
+        self.assertEqual(reached, [True])
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.head_sequence(), head)
+
+
+    def test_writer_read_observation_binds_original_phase_and_admission(self):
+        provider = self.selected_provider()
+        acquire = read.read_serialized_clock
+        for attribute in ("observation", "_initial", "session"):
+            with (self.subTest(attribute=attribute), provider.phase_session() as owner,
+                  owner.admitted_readback_transaction() as (session, scope, _)):
+                phase = session.transactions._storage_phase
+                original = getattr(phase, attribute)
+
+                def replaced(*args, original=original, attribute=attribute, phase=phase, **kwargs):
+                    result = acquire(*args, **kwargs)
+                    value = (replace(original) if attribute == "observation" else
+                             tuple(list(original)) if attribute == "_initial" else object())
+                    setattr(phase, attribute, value)
+                    return result
+
+                try:
+                    with (patch.object(read, "read_serialized_clock", replaced),
+                          self.assertRaises(TransactionScopeError)):
+                        session.observe_core_writer_reads(scope=scope)
+                finally:
+                    setattr(phase, attribute, original)
+
+    def selected_provider(self):
+        history = self.enroll()
+        provider = self.provider(history)
+        if self.dialect != "sqlite":
+            from tests.integration.relevance.storage.fixture import (
+                select_initialized_native_provider,
+            )
+
+            provider = select_initialized_native_provider(
+                self, provider, engine=self.dialect, identity=history.identity,
+            )
+        return provider
+
+    def local_message_sources(self):
+        from branespace.app.services.agents.conversations.messages.message_graph import (
+            prepare_text_blocks_content,
+            record_message_graph_in_current_transaction,
+        )
+        from branespace.app.services.models.context.journal import ContextJournal
+        from branespace.app.services.models.context.sources import ConversationContextOwner
+        from branespace.bootstrap.home.paths import ensure_home
+        from branespace.kernel.domain.agents.presets.composition_presets import (
+            AgentRunCompositionPresetDocument,
+            new_preset_id,
+        )
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+            AgentSessionTurnSelection,
+        )
+        from branespace.kernel.domain.model_context.compaction import ContextSourceSpan
+        from branespace.kernel.services.branes.service import BraneRegistryService
+        from branespace.kernel.services.composition_presets.agent_run import (
+            AgentRunCompositionPresetService,
+        )
+        from tests.integration.agents.runs.sequential.storage.turn_binding_fixture import (
+            create_turn,
+        )
+
+        provider = self.selected_provider()
+        fields = dict(agent_provider_id="agent.provider", agent_provider_plugin_id="agent.plugin",
+                      model_provider_id="model.provider", model_provider_plugin_id="model.plugin",
+                      model_id="model-x")
+        document = AgentRunCompositionPresetDocument(display_name="Context source proof", **fields)
+        with provider.session() as session:
+            record = AgentRunCompositionPresetService(
+                presets=session.presets, events=session.events, transactions=session,
+            ).create(preset_id=new_preset_id(), document=document, timestamp="2026-10-25T10:00:00.000Z",
+                     command_origin="local.cli", actor_id="local.node.operator").record
+        home = ensure_home(Path(self.enterContext(TemporaryDirectory())) / "home")
+        fixture = SimpleNamespace(provider=provider, home=home)
+        selection = AgentSessionTurnSelection(record.preset_id, record.revision,
+                                              document.display_name, **fields)
+        turn = create_turn(fixture, selection, AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+                           ("first source",))
+        content = prepare_text_blocks_content(("second source",))
+        with provider.session() as session, session.transaction() as scope:
+            registry = BraneRegistryService(branes=session.branes, relations=session.relations,
+                                            events=session.events, transactions=session.transactions)
+            message = record_message_graph_in_current_transaction(
+                registry=registry, scope=scope, conversation_id=turn.conversation_id,
+                content=content, content_store=session.structured_content, actor_id="local.node.operator",
+            )
+        owner = ConversationContextOwner(provider, fixture.principal, turn, turn.claimed_generation_id)
+        journal = ContextJournal(storage_provider=provider, principal=fixture.principal,
+                                 conversation_id=turn.conversation_id, operation_id=str(uuid4()),
+                                 actor_id="local.node.operator", require_current=lambda: None)
+        return owner, journal, (
+            ContextSourceSpan(turn.submitted_message_id, turn.submitted_content_object_id, 0, 12),
+            ContextSourceSpan(message.message_id, content.object_id.value, 0, 13),
+        )
+
+    def test_message_source_loop_reuses_only_the_exact_common_owner(self):
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+
+        owner, journal, sources = self.local_message_sources()
+        with journal.provider.session() as session, session.transaction() as scope:
+            with (
+                patch.object(session, "observe_core_writer_reads",
+                             wraps=session.observe_core_writer_reads) as observations,
+                patch.object(session.personal_turns, "get", wraps=session.personal_turns.get) as turns,
+            ):
+                self.assertTrue(try_validate_message_sources(
+                    journal, session, scope, sources, owner.validate_source))
+            self.assertEqual(observations.call_count, 2)
+            self.assertEqual(turns.call_count, 1)
+            # The existing public scalar validator still performs both halves.
+            for source in sources:
+                owner.validate_source(session, scope, source)
+
+    def test_message_source_loop_denies_substitution_and_keeps_unknown_fallback(self):
+        from branespace.app.services.models.context.journal import _brane
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        owner, journal, sources = self.local_message_sources()
+        with journal.provider.session() as session, session.transaction() as scope:
+            with patch.object(session, "observe_core_writer_reads", side_effect=AssertionError):
+                self.assertFalse(try_validate_message_sources(
+                    journal, session, scope, sources, lambda *_: None))
+            with self.assertRaises(ContextBudgetError):
+                try_validate_message_sources(journal, session, scope,
+                    (sources[0], replace(sources[1], source_id=str(uuid4()))), owner.validate_source)
+            other = _brane(session, scope, journal.principal, "fixture.other", "local.node.operator")
+            with patch.object(session.structured_content, "read", side_effect=AssertionError):
+                self.assertFalse(try_validate_message_sources(journal, session, scope,
+                    (replace(sources[0], source_id=other), sources[1]), owner.validate_source))
+            original, claimed = session.structured_content.read, owner.claimed
+
+            def substituted(*args, **kwargs):
+                value = original(*args, **kwargs)
+                object.__setattr__(owner, "claimed", replace(claimed))
+                return value
+
+            try:
+                with (
+                    patch.object(session.structured_content, "read", substituted),
+                    self.assertRaises(ContextBudgetError),
+                ):
+                    try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+            finally:
+                object.__setattr__(owner, "claimed", claimed)
+
+    def test_publication_restarts_observation_for_each_loop_and_deferred_text(self):
+        from hashlib import sha256
+
+        from branespace.app.services.models.context import journal as journals
+        from branespace.app.services.models.context.readback import read_generation
+        from branespace.kernel.domain.model_context.budgets import (
+            ContextBudgetPolicy,
+            ModelContextFacts,
+            ModelContextTarget,
+            resolve_context_budget,
+        )
+        from branespace.kernel.domain.model_context.compaction import (
+            CompactionProgress,
+            ContextTextReference,
+            ContextUnit,
+            SummaryDerivation,
+        )
+        from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
+
+        owner, _, sources = self.local_message_sources()
+        target = ModelContextTarget("model.provider", "connection", "model-x", "release")
+        budget = resolve_context_budget(target, ModelContextFacts("facts", 32000),
+            ContextBudgetPolicy("settings", 32000, 4000, 10, 70,
+                                preparation_source_bytes=1_048_576, output_reserve_percent=50))
+        journal = journals.ContextJournal.begin(
+            storage_provider=owner.storage_provider, principal=owner.principal,
+            conversation_id=owner.conversation_id, actor_id="local.node.operator",
+            require_current=lambda: None, model_target=target,
+            compaction_provider_id="compaction.provider",
+            profile_revision=owner.claimed.selection.preset_revision,
+            turn_id=owner.claimed.turn_id, process_generation=owner.generation_id,
+        )
+        journal.record_progress(CompactionProgress(
+            journal.operation_id, "measuring", input_tokens=100, count_kind="measured"))
+        with journal.provider.session() as session:
+            session_type = type(session)
+        original_observe = session_type.observe_core_writer_reads
+        observations, callbacks = [], []
+
+        def observed(session, **values):
+            result = original_observe(session, **values)
+            observations.append(result)
+            return result
+
+        def summary(number):
+            text = f"Summary {number}."
+
+            def deferred():
+                callbacks.append((number, len(observations)))
+                return text
+
+            reference = ContextTextReference(len(text), len(text), sha256(text.encode()).hexdigest(),
+                                             deferred)
+            return ContextUnit(f"summary-{number}", reference, "summary", sources, True, False)
+
+        originals = tuple(ContextUnit(f"source-{index}", text, "user", (source,), True, True)
+                          for index, (source, text) in enumerate(zip(
+                              sources, ("first source", "second source"), strict=True)))
+        summaries = (summary(1), summary(2))
+        with (
+            patch.object(journals, "_validate_sources", journals._validate_sources_observed),
+            patch.object(session_type, "observe_core_writer_reads", observed),
+        ):
+            publication = journal.publish(
+                summaries, tuple(SummaryDerivation(item, originals) for item in summaries),
+                ModelRequestMeasurement("a" * 64, 30, "measured", "fixture"), budget=budget,
+                validate_source=owner.validate_source,
+                require_authority=lambda session, **options: owner.require_in_session(session, **options),
+            )
+        self.assertEqual(len(observations), 8)
+        for index in range(0, 8, 2):
+            self.assertEqual(observations[index], observations[index + 1])
+            if index:
+                self.assertNotEqual(observations[index - 1], observations[index])
+        self.assertEqual(callbacks, [(1, 2), (2, 4), (1, 6), (2, 8)])
+        actual_generation, units, _ = read_generation(journal, read_source=owner.read_source)
+        self.assertEqual(actual_generation, publication.generation_id)
+        self.assertEqual(tuple(unit.materialized_text for unit in units), ("Summary 1.", "Summary 2."))
+        self.assertTrue(all(unit.sources == sources for unit in units))
+        self.assertEqual(journal.read_status().phase, "completed")
+
+    def test_source_observation_binds_exact_writer_and_tracks_owned_writes(self):
+        provider = self.selected_provider()
+        with provider.session() as session:
+            with session.transaction() as scope:
+                first = session.observe_core_writer_reads(scope=scope)
+                self.assertIs(type(first), CoreWriterReadObservation)
+                self.assertEqual(first, session.observe_core_writer_reads(scope=scope))
+                session.events.append_in_current_transaction(
+                    scope=scope, event_type="fixture.context_source", source="fixture",
+                    actor_id=None, payload={},
+                )
+                after = session.observe_core_writer_reads(scope=scope)
+                self.assertNotEqual(first, after)
+                self.assertEqual(after, session.observe_core_writer_reads(scope=scope))
+                original = session._expected_history
+                session._expected_history = replace(original)
+                try:
+                    self.assertNotEqual(after, session.observe_core_writer_reads(scope=scope))
+                finally:
+                    session._expected_history = original
+            with self.assertRaises(TransactionScopeError):
+                session.observe_core_writer_reads(scope=scope)
+            with session.transaction() as later:
+                self.assertNotEqual(after, session.observe_core_writer_reads(scope=later))
+
+    def test_source_observation_rejects_acquisition_mutation_and_pin_substitution(self):
+        provider = self.selected_provider()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            head = session.events.head_sequence()
+        original = read.read_serialized_clock
+        for fault in ("write", "history", "connection"):
+            reached = []
+
+            def changed(session, *, fault=fault, reached=reached, **options):
+                result = original(session, **options)
+                reached.append(True)
+                if fault == "write":
+                    session.events.append_in_current_transaction(
+                        scope=options["scope"], event_type="fixture.context_source_unowned",
+                        source="fixture", actor_id=None, payload={},
+                    )
+                elif fault == "history":
+                    session._expected_history = replace(session._expected_history)
+                else:
+                    session._connection = object()
+                return result
+
+            with (
+                self.subTest(fault=fault),
+                self.assertRaises((TransactionError, ConversationStorageError)),
+                provider.session() as session,
+                session.transaction() as scope,
+                patch.object(read, "read_serialized_clock", changed),
+            ):
+                connection, history = session._connection, session._expected_history
+                try:
+                    session.observe_core_writer_reads(scope=scope)
+                finally:
+                    session._connection, session._expected_history = connection, history
+            self.assertEqual(reached, [True])
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertEqual(session.events.head_sequence(), head)
+
+    def test_source_observation_requires_selection_and_original_mysql_isolation(self):
+        provider = self.selected_provider()
+        with provider.session() as session, session.transaction() as scope:
+            history, revision = session._expected_history, session._expected_revision
+            for attribute in ("_expected_history", "_expected_revision"):
+                with self.subTest(attribute=attribute):
+                    setattr(session, attribute, None)
+                    try:
+                        with self.assertRaises(TransactionScopeError):
+                            session.observe_core_writer_reads(scope=scope)
+                    finally:
+                        session._expected_history, session._expected_revision = history, revision
+            if self.dialect == "mysql":
+                initial = scope.native_observation
+                scope.native_observation = replace(initial, isolation="READ-COMMITTED")
+                try:
+                    with self.assertRaises(TransactionScopeError):
+                        session.observe_core_writer_reads(scope=scope)
+                finally:
+                    scope.native_observation = initial
+            session.observe_core_writer_reads(scope=scope)
+
+
+class SQLiteContextSourceObservationTests(ContextSourceObservationContract, unittest.TestCase):
+    dialect = "sqlite"
+    setUp = history_fixture.SQLiteStorageHistoryTests.setUp
+    enroll = history_fixture.SQLiteStorageHistoryTests.enroll
+    provider = history_fixture.SQLiteStorageHistoryTests.provider
+
+    def test_message_graph_batch_preserves_positions_and_bounded_body_reads(self):
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+
+        owner, journal, sources = self.local_message_sources()
+        spans = (sources[0], replace(sources[0], start=3, end=7), sources[1], sources[0])
+        with journal.provider.session() as session, session.transaction() as scope:
+            with (
+                patch.object(session.relations, "read_matches",
+                             wraps=session.relations.read_matches) as graphs,
+                patch.object(session.events, "get_events", wraps=session.events.get_events) as events,
+                patch.object(session.structured_content, "read",
+                             wraps=session.structured_content.read) as bodies,
+            ):
+                self.assertTrue(try_validate_message_sources(
+                    journal, session, scope, spans, owner.validate_source))
+            self.assertEqual(graphs.call_count, 1)
+            self.assertEqual(len(graphs.call_args.args[0]), 2 * len(spans))
+            self.assertEqual(events.call_count, 1)
+            self.assertEqual(len(events.call_args.args[0]), 3 * len(spans))
+            self.assertEqual(bodies.call_count, len(spans))
+            self.assertTrue(all(call.kwargs["max_bytes"] > 0 for call in bodies.call_args_list))
+            self.assertEqual(tuple(owner.read_source(session, source) for source in spans),
+                             ("first source", "st s", "second source", "first source"))
+
+    def test_message_graph_batch_rejects_every_second_parent_before_body(self):
+        from branespace.app.services.agents.conversations.messages.storage import (
+            create_owned_conversation,
+            registry_for,
+        )
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+        from branespace.kernel.domain.substrate.branes import RelationParticipant
+
+        owner, journal, sources = self.local_message_sources()
+        for other_parent in (False, True):
+            with (self.subTest(other_parent=other_parent), self.assertRaises(ContextBudgetError),
+                  journal.provider.session() as session, session.transaction() as scope):
+                parent_id = (create_owned_conversation(session, scope, actor_id="local.node.operator").id
+                             if other_parent else owner.conversation_id)
+                registry_for(session).create_relation_in_current_transaction(
+                    scope=scope, relation_type="core.conversation.has_message",
+                    participants=(RelationParticipant("conversation", "brane", parent_id, 1),
+                                  RelationParticipant("message", "brane", sources[0].source_id, 2)),
+                    actor_id="local.node.operator",
+                )
+                with patch.object(session.structured_content, "read", side_effect=AssertionError):
+                    try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+
+    def test_message_graph_batch_rejects_misalignment_and_bad_provenance_before_body(self):
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+        from branespace.kernel.domain.governance.identity import ResourceAuthorityError
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        owner, journal, sources = self.local_message_sources()
+        with journal.provider.session() as session, session.transaction() as scope:
+            original = session.relations.read_matches
+
+            def malformed(selectors, fault):
+                rows = original(selectors)
+                if fault == "short":
+                    return rows[:-1]
+                relation = rows[0][0]
+                if fault == "wrong_source":
+                    relation = replace(relation, source_event_id=str(uuid4()))
+                else:
+                    relation = replace(relation, participants=tuple(
+                        replace(participant, position=index + 1)
+                        for index, participant in enumerate(reversed(relation.participants))
+                    ))
+                return ((relation,), *rows[1:])
+
+            for fault in ("short", "wrong_source", "reordered"):
+                with (self.subTest(fault=fault),
+                      patch.object(session.relations, "read_matches",
+                                   side_effect=lambda selectors, fault=fault: malformed(selectors, fault)),
+                      patch.object(session.structured_content, "read", side_effect=AssertionError),
+                      self.assertRaises((ContextBudgetError, ResourceAuthorityError))):
+                    try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+            events = session.events.get_events
+            for fault in ("short", "missing", "wrong_event"):
+                def malformed_events(identities, fault=fault):
+                    values = events(identities)
+                    if fault == "short":
+                        return values[:-1]
+                    # The first body must wait for its own canonical message creation.
+                    position = 2 * len(sources)
+                    replacement = None if fault == "missing" else replace(
+                        values[position], event_type="fixture.unrelated")
+                    return (*values[:position], replacement, *values[position + 1:])
+
+                with (self.subTest(fault=fault),
+                      patch.object(session.events, "get_events", malformed_events),
+                      patch.object(session.structured_content, "read", side_effect=AssertionError),
+                      self.assertRaises((ContextBudgetError, ResourceAuthorityError))):
+                    try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+
+    def test_message_graph_batch_keeps_exact_source_identity_and_content_validation(self):
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+
+        owner, journal, sources = self.local_message_sources()
+        with journal.provider.session() as session, session.transaction() as scope:
+            get_brane = session.branes.get_brane
+
+            def wrong_message(identity):
+                return get_brane(sources[1].source_id if identity == sources[0].source_id else identity)
+
+            with (patch.object(session.branes, "get_brane", wrong_message),
+                  patch.object(session.structured_content, "read", side_effect=AssertionError),
+                  self.assertRaises(ContextBudgetError)):
+                try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+            for changed in (replace(sources[0], source_revision=sources[1].source_revision),
+                            replace(sources[0], end=999)):
+                with self.assertRaises(ContextBudgetError):
+                    try_validate_message_sources(journal, session, scope, (changed, sources[1]),
+                                                 owner.validate_source)
+            with (patch.object(session.structured_content, "read", return_value=None),
+                  self.assertRaises(ContextBudgetError)):
+                try_validate_message_sources(journal, session, scope, sources, owner.validate_source)
+
+    def test_unpinned_context_owner_keeps_the_original_message_loop(self):
+        from branespace.app.services.models.context.sources import try_validate_message_sources
+
+        selected_owner, journal, sources = self.local_message_sources()
+        # Removing only revision is a valid ordinary owner. Dropping this
+        # already-enrolled fixture's history would fail original admission.
+        provider = replace(selected_owner.storage_provider, expected_revision=None)
+        owner = replace(selected_owner, storage_provider=provider)
+        journal.provider = provider
+        with provider.session() as session, session.transaction() as scope:
+            with patch.object(session, "observe_core_writer_reads", side_effect=AssertionError):
+                self.assertFalse(try_validate_message_sources(
+                    journal, session, scope, sources, owner.validate_source))
+            for source in sources:
+                owner.validate_source(session, scope, source)
+
+
+class PostgreSQLContextSourceObservationTests(ContextSourceObservationContract, PostgreSQLRestoreFixture):
+    dialect = "postgresql"
+
+
+class MySQLContextSourceObservationTests(ContextSourceObservationContract, MySQLRestoreFixture):
+    dialect = "mysql"
+
+
+class OracleContextSourceObservationTests(ContextSourceObservationContract, OracleRestoreFixture):
+    dialect = "oracle"
+
+
+class SQLServerContextSourceObservationTests(ContextSourceObservationContract, SQLServerRestoreFixture):
+    dialect = "sqlserver"

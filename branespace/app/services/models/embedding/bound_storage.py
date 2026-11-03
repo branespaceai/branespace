@@ -1,6 +1,8 @@
 """Persistence captured by the published runtime for one bound embedding child."""
 
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
@@ -15,7 +17,76 @@ from branespace.kernel.domain.models.model_embedding import (
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
-from .bound_types import _CurrentEmbeddingChildState, _PresealedModelEmbeddingChild
+from .bound_types import (
+    _CurrentEmbeddingChild,
+    _CurrentEmbeddingChildState,
+    _PresealedModelEmbeddingChild,
+)
+
+
+def revalidate_owned_embedding_inputs(*, home, roots, child, previous, parent, mounted):
+    """One parent-owned observation supplies route, Job and exact child authority.
+
+    Model metadata was resolved and sealed by this invocation before its started
+    fact. Retain that definition, as other scoped embedding owners already do;
+    re-read its publication and permissions together at each dispatch boundary.
+    No metadata callback, credential access or model call runs in this snapshot.
+    """
+    from .bindings import (
+        _ProfileScopedModelEmbeddingBindingCurrentness,
+        _revalidate_profile_scoped_model_embedding_operation_binding,
+    )
+
+    try:
+        seal, runtime = previous._binding_seal, previous.runtime
+        if (
+            type(seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
+            or previous._child is not child
+            or seal.binding != child.binding
+            or type(parent) is not _EmbeddingParentRead
+            or seal._route._publication is None
+            or seal._route._metadata_observation.cursor is None
+            or (
+                mounted is not None
+                and mounted.loading_result_for_host(app_home=home, source_roots=roots)
+                is not runtime
+            )
+        ):
+            raise ValueError("Embedding input owner changed.")
+        preparation = parent.prepare()
+        if preparation is not None:
+            return _CurrentEmbeddingChild(
+                _CurrentEmbeddingChildState.DENIED
+                if preparation == "authority_denied"
+                else _CurrentEmbeddingChildState.UNAVAILABLE
+            )
+        with (
+            seal._route._publication._currentness_read_scope(),
+            parent.acquire() as (session, state),
+        ):
+            _revalidate_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=roots,
+                runtime_snapshot=runtime,
+                seal=seal,
+                storage_session=session,
+            )
+            seal._route._metadata_observation.require_current(session, seal._route)
+            result = (
+                _exact_grant_state(
+                    app_home=home, child=child, runtime_snapshot=runtime, _session=session
+                )
+                if state is None
+                else _CurrentEmbeddingChildState.DENIED
+                if state == "authority_denied"
+                else _CurrentEmbeddingChildState.UNAVAILABLE
+            )
+        return (
+            previous
+            if result is _CurrentEmbeddingChildState.READY
+            else _CurrentEmbeddingChild(result)
+        )
+    except Exception:
+        return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
 
 
 def embedding_storage_binding(home, runtime_snapshot):
@@ -32,26 +103,23 @@ def embedding_storage_binding(home, runtime_snapshot):
     return publication.storage_provider, publication.history
 
 
-@contextmanager
-def embedding_fact_storage(home, runtime_snapshot, *, wait_for_locks=True):
-    provider, history = embedding_storage_binding(home, runtime_snapshot)
-    with provider.session(wait_for_locks=wait_for_locks) as session:
-
-        def require_current(scope=None):
-            if scope is not None:
-                session.require_participants(scope)
-            session.history.require_current(history, scope=scope)
-
-        yield session, require_current
-
-
-def read_exact_embedding_grant(*, app_home, caller_plugin_id, scope, runtime_snapshot):
+def read_exact_embedding_grant(
+    *, app_home, caller_plugin_id, scope, runtime_snapshot, _session=None
+):
     provider, history = embedding_storage_binding(app_home, runtime_snapshot)
-    with provider.session(readonly=True) as session, session.read_snapshot():
+    with (
+        provider.phase_session(readonly=True, expected_history=history)
+        if _session is None
+        else nullcontext() as owner,
+        owner.admitted_read() if _session is None else nullcontext((_session, None)) as (
+            session,
+            _,
+        ),
+    ):
         # The bound executor validates its exact route before/after this read.
         # Pin fresh grants to its history, independently of other plugin lanes.
         session.require_coherent_read()
-        session.history.require_current(history)
+        session.require_observed_history(history)
         record, _revision = session.scoped_permissions.get_current_with_event_revision(
             caller_plugin_id=caller_plugin_id,
             capability_name=MODEL_EMBED_CAPABILITY_NAME,
@@ -59,7 +127,64 @@ def read_exact_embedding_grant(*, app_home, caller_plugin_id, scope, runtime_sna
             authority_scope_schema_id=scope.schema_id,
             authority_scope_digest=scope.digest,
         )
+    if _session is None:
+        cleanup = getattr(session, "_fact_cleanup_receipt", None)
+        if cleanup is not None and cleanup.confirmed is not True:
+            raise ValueError("Embedding authority read cleanup is unconfirmed.")
     return record
+
+
+@dataclass(frozen=True, slots=True)
+class _EmbeddingParentRead:
+    """Application-owned parent facts joined to the child's exact grant read.
+
+    The acquisition is a host read context, never a provider callback. It yields
+    the selected coherent session and the parent's existing admission result.
+    It must close before metadata, vault, provider or dispatch-bookkeeping calls.
+    No result is retained for a later invocation or effect boundary.
+    """
+
+    acquire: Callable[[], AbstractContextManager]
+    before_read: Callable[[], str | None] | None = None
+
+    def prepare(self):
+        # This callback may run arbitrary enclosing-flow preparation. It must
+        # run before publication locks and before the closed host read begins.
+        return None if self.before_read is None else self.before_read()
+
+    def __call__(self):
+        preparation = self.prepare()
+        if preparation is not None:
+            return preparation
+        with self.acquire() as (_, state):
+            result = state
+        return result
+
+    def read_child(self, *, app_home, child, runtime_snapshot):
+        try:
+            preparation = self.prepare()
+            if preparation is not None:
+                return (
+                    _CurrentEmbeddingChildState.DENIED
+                    if preparation == "authority_denied"
+                    else _CurrentEmbeddingChildState.UNAVAILABLE
+                )
+            with self.acquire() as (session, state):
+                result = (
+                    _exact_grant_state(
+                        app_home=app_home,
+                        child=child,
+                        runtime_snapshot=runtime_snapshot,
+                        _session=session,
+                    )
+                    if state is None
+                    else _CurrentEmbeddingChildState.DENIED
+                    if state == "authority_denied"
+                    else _CurrentEmbeddingChildState.UNAVAILABLE
+                )
+            return result
+        except Exception:
+            return _CurrentEmbeddingChildState.UNAVAILABLE
 
 
 def record_bound_embedding_trace(prepared, result):
@@ -74,20 +199,19 @@ def record_bound_embedding_trace(prepared, result):
 
     if result.capability_name != MODEL_EMBED_CAPABILITY_NAME or result.request_envelope is None:
         raise ValueError("Bound embedding trace authority is unavailable.")
+    provider, history = embedding_storage_binding(result.app_home, prepared.runtime_loading_result)
     with (
-        embedding_fact_storage(
-            result.app_home, prepared.runtime_loading_result, wait_for_locks=False
-        ) as (session, require_current),
-        session.transaction() as scope,
+        provider.phase_session(wait_for_locks=False, expected_history=history) as owner,
+        owner.admitted_transaction() as (session, scope, _),
     ):
-        require_current(scope)
-        session.events.append(
+        session.require_participants(scope)
+        session.events.append_in_current_transaction(
+            scope=scope,
             event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
             actor_id=result.caller_plugin_id,
             source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
             payload=trace_payload_from_result(result),
         )
-        require_current(scope)
 
 
 def _exact_grant_state(
@@ -95,6 +219,7 @@ def _exact_grant_state(
     app_home: Path,
     child: _PresealedModelEmbeddingChild,
     runtime_snapshot: PluginRuntimeLoadingResult,
+    _session=None,
 ) -> _CurrentEmbeddingChildState:
     try:
         record = read_exact_embedding_grant(
@@ -102,6 +227,7 @@ def _exact_grant_state(
             caller_plugin_id=child.binding.caller_plugin_id,
             scope=child.authority_scope,
             runtime_snapshot=runtime_snapshot,
+            **({} if _session is None else {"_session": _session}),
         )
     except Exception:
         return _CurrentEmbeddingChildState.UNAVAILABLE

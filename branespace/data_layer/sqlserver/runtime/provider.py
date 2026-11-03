@@ -4,6 +4,10 @@ from branespace.data_layer.sqlserver.database.connection import open_connection
 from branespace.data_layer.sqlserver.database.migrations import require_migration_history
 from branespace.data_layer.sqlserver.database.schema import initialize_sqlserver_core
 from branespace.data_layer.sqlserver.runtime.identity import inspect_core_identity
+from branespace.data_layer.sqlserver.transactions.ownership import (
+    SQLServerRuntimeConnections,
+    close_owners,
+)
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
@@ -73,6 +77,9 @@ def compose_core_storage(context):
     target = SQLServerCoreDestination.from_bytes(context.destination)
     vault, revision = (context.credentials, context.revision)
     runtime, operator = (target.runtime(vault), target.operator(vault))
+    connections = SQLServerRuntimeConnections(
+        runtime, expected_revision=revision, expected_history=context.history
+    )
     bootstrap = SQLServerPersonalCoreStorageBootstrap(
         operator, runtime, expected_history=context.history
     )
@@ -81,6 +88,7 @@ def compose_core_storage(context):
         revision.identity.store_id,
         expected_revision=revision,
         expected_history=context.history,
+        connections=connections,
     )
     return CoreStorageServices(
         bootstrap=bootstrap,
@@ -90,18 +98,21 @@ def compose_core_storage(context):
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            connections=connections,
         ),
         statistics=SQLServerNativeStatsRepository(
             runtime,
             expected_identity=revision.identity,
             expected_revision=revision,
             expected_history=context.history,
+            connections=connections,
         ),
         browser_bindings=SQLServerLocalShellBrowserBindingStore(
             runtime,
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=context.history,
+            connections=connections,
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         require_revision=partial(bootstrap.require_revision, revision),
@@ -118,6 +129,7 @@ def compose_core_storage(context):
             operator, runtime, revision, expected_history=context.history
         ),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
+        close=connections.close,
     )
 
 
@@ -148,6 +160,12 @@ def compose_managed_core_storage(context):
         raise CoreStorageUnavailable("Managed database connections require verified TLS.")
     revision, history = (context.revision, context.history)
     runtime, operator = (target.runtime(context.credentials), target.operator(context.credentials))
+    connections = SQLServerRuntimeConnections(
+        runtime, expected_revision=revision, expected_history=context.history
+    )
+    operator_connections = SQLServerRuntimeConnections(
+        operator, retain=False, expected_revision=revision, expected_history=history
+    )
     return ManagedCoreStorageServices(
         bootstrap=SQLServerCoreStorageBootstrap(operator),
         runtime=SQLServerConversationProofProvider(
@@ -155,12 +173,14 @@ def compose_managed_core_storage(context):
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=history,
+            connections=connections,
         ),
         operator=SQLServerConversationProofProvider(
             operator,
             revision.identity.store_id,
             expected_revision=revision,
             expected_history=history,
+            connections=operator_connections,
         ),
         namespace=SQLServerManagedNamespace(
             operator,
@@ -178,4 +198,5 @@ def compose_managed_core_storage(context):
         ),
         probe_initialization=partial(probe_initialization_credentials, operator, runtime),
         location=f"{target.host}:{target.port}/{target.database}/{target.namespace}",
+        close=partial(close_owners, connections, operator_connections),
     )

@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
@@ -37,6 +39,108 @@ from tests.integration.substrate.operational.test_http_operational import (
     _client,
 )
 from tests.support.substrate.home import sqlite_storage_provider
+
+
+def verify_selected_operational_read_phase(case, provider, home):
+    """The ordinary application reader uses the same selected facts on every engine."""
+    from branespace.app.services.governance.identity.local import (
+        initialize_local_identity_in_session,
+    )
+    from branespace.app.services.operational_failures.storage import operational_storage
+
+    with provider.session() as session, session.transaction() as scope:
+        identity = initialize_local_identity_in_session(session, scope=scope)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        history = session.history.current()
+    endpoint = AppOperationalEndpoint(
+        storage_provider=provider, app_home=home, expected_history=history
+    )
+    case.assertEqual(endpoint.status()["failures"], [])
+    with operational_storage(
+        provider=provider, readonly=True, expected_history=history
+    ) as owner, owner.snapshot():
+        source = owner.relevance_storage().source
+        case.assertEqual(source.history, history)
+        case.assertEqual(source.principal.principal_id, identity.principal_id)
+        case.assertEqual(source.principal.private_space_id, identity.private_space_id)
+    observation = FailureObservation(
+        "read-phase-problem", "fixture.plugin", "plugin.runtime.load", "fixture-scope",
+        "plugin_unavailable", (FailureEvidence("object", "fixture-fact"),),
+    )
+    with provider.session() as session:
+        service, transactions, _ = service_for_session(session, expected_history=history)
+        with transactions.transaction() as scope:
+            failure = service.observe_failure(observation, scope=scope)
+    for _ in range(2):
+        result = endpoint.status()
+        case.assertEqual(result["unresolved_count"], 1)
+        case.assertEqual(result["failures"][0]["id"], failure.failure_id)
+        case.assertEqual(len(endpoint.history(failure_id=failure.failure_id)["items"]), 1)
+    with provider.session() as session:
+        service, transactions, _ = service_for_session(session, expected_history=history)
+        with transactions.transaction() as scope:
+            service.resolve_failure(
+                failure_id=failure.failure_id, expected_revision=failure.revision,
+                evidence=(FailureEvidence("event", "fixture-proof"),), scope=scope,
+            )
+    case.assertEqual(endpoint.status()["unresolved_count"], 0)
+    case.assertEqual(len(endpoint.history(failure_id=failure.failure_id)["items"]), 2)
+
+
+def verify_operational_readiness_rows(case, provider):
+    """Owned reads reuse detached raw rows; every consumer still rejects corruption."""
+    from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        history = session.history.current()
+    with (
+        provider.phase_session(readonly=True, expected_history=history) as owner,
+        owner.admitted_read() as (session, _),
+    ):
+        store = session.operational_failures
+        with patch.object(store, "_read_projection_row", wraps=store._read_projection_row) as read:
+            detached = store._read_ready_projection()
+            detached["active_count"] = 999
+            store.require_ready()
+            case.assertEqual(store.active_count(), 0)
+            case.assertEqual(store.list_active(), ())
+            case.assertEqual(read.call_count, 1)
+            foreign = type(store)(object(), store._transactions)
+            with case.assertRaises(TransactionScopeError):
+                foreign.require_ready()
+            case.assertEqual(read.call_count, 1)
+    with (
+        provider.phase_session(readonly=False, expected_history=history) as owner,
+        owner.admitted_transaction() as (session, _, _),
+    ):
+        store = session.operational_failures
+        with patch.object(store, "_read_projection_row", wraps=store._read_projection_row) as read:
+            store.require_ready()
+            case.assertEqual(store.active_count(), 0)
+            case.assertEqual(read.call_count, 2)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        store = session.operational_failures
+        with patch.object(store, "_read_projection_row", wraps=store._read_projection_row) as read:
+            store.require_ready()
+            case.assertEqual(store.active_count(), 0)
+            case.assertEqual(read.call_count, 2)
+    # A later canonical head without its projection must never reuse healthy
+    # readiness from the earlier phase, or turn a cached raw row into approval.
+    with provider.session() as session, session.transaction() as scope:
+        session.events.append_in_current_transaction(
+            scope=scope, event_type="fixture.readiness_corruption",
+            source="kernel.operational_failures", actor_id=None, payload={},
+        )
+    with (
+        provider.phase_session(readonly=True, expected_history=history) as owner,
+        owner.admitted_read() as (session, _),
+    ):
+        store = session.operational_failures
+        with patch.object(store, "_read_projection_row", wraps=store._read_projection_row) as read:
+            for consume in (store.require_ready, store.active_count, store.list_active):
+                with case.assertRaises(OperationalStatusUnavailable):
+                    consume()
+            case.assertEqual(read.call_count, 1)
 
 
 class OperationalStatusTests(unittest.TestCase):
@@ -151,6 +255,80 @@ class OperationalStatusTests(unittest.TestCase):
                 )
         self.assertEqual(endpoint.status()["mode"], "normal")
         self.assertEqual(self.endpoint().status()["unresolved_count"], 0)
+
+    def test_reporting_revision_change_withholds_the_read_status(self):
+        endpoint = self.endpoint()
+        revisions = iter((1, 2))
+        endpoint._reporting_complete = lambda: next(revisions)
+        with self.assertRaises(OperationalStatusUnavailable):
+            endpoint.status()
+
+    def test_status_shares_lifecycle_facts_only_within_each_page_read(self):
+        from branespace.app.server.features.operational_status import composition
+        from branespace.app.services.operational_failures.storage import OperationalStorage
+
+        lifecycle = SQLitePluginLifecycleStore(self.connection)
+        for plugin_id in ("example.plugin", "other.plugin"):
+            lifecycle.install(
+                plugin_id=plugin_id, name=plugin_id, version="1.0.0",
+                source_root="/fixture", manifest_path="/fixture/plugin.json",
+            )
+            lifecycle.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+        for index, plugin_id in enumerate(("example.plugin", "example.plugin", "other.plugin")):
+            self.observe(replace(
+                self.observation, plugin_id=plugin_id, problem_key=f"problem-{index}",
+                actions=(replace(self.action, plugin_id=plugin_id),),
+            ))
+        endpoint = self.endpoint()
+        endpoint.mounted = SimpleNamespace(loading_result=SimpleNamespace(
+            active_capabilities=SimpleNamespace(has_plugin=lambda _: True),
+            _publication_metadata=SimpleNamespace(history=endpoint._history),
+        ))
+        get, current = SQLitePluginLifecycleStore.get, OperationalStorage.require_runtime_history
+        records, current_calls = [], []
+
+        def capture(store, plugin_id):
+            record = get(store, plugin_id)
+            records.append((plugin_id, record, repr(record)))
+            return record
+
+        def require_current(owner, mounted):
+            current_calls.append(mounted)
+            return current(owner, mounted)
+
+        with (
+            patch.object(SQLitePluginLifecycleStore, "get", new=capture),
+            patch.object(OperationalStorage, "require_runtime_history", new=require_current),
+            patch.object(
+                composition, "_binding_unavailable", wraps=composition._binding_unavailable
+            ) as bindings,
+        ):
+            for page in range(2):
+                self.assertEqual(endpoint.status()["unresolved_count"], 3)
+                self.assertCountEqual(
+                    [key for key, _, _ in records[page * 2 :]],
+                    ["example.plugin", "other.plugin"],
+                )
+                self.assertEqual(bindings.call_count, (page + 1) * 3)
+                self.assertEqual(len(current_calls), (page + 1) * 3)
+        for plugin_id, record, before in records:
+            self.assertEqual(repr(record), before)
+            self.assertEqual(record, get(lifecycle, plugin_id))
+
+    def test_lazy_relevance_binding_cannot_adopt_another_private_owner(self):
+        from branespace.app.services.operational_failures.storage import operational_storage
+
+        endpoint = self.endpoint()
+        with operational_storage(
+            provider=self.provider, readonly=True, expected_history=endpoint._history
+        ) as owner, owner.snapshot():
+            identity = owner.session.local_identity.read()
+            changed = replace(identity, principal_id=str(uuid4()))
+            with (
+                patch.object(owner.session.local_identity, "read", return_value=changed),
+                self.assertRaises(OperationalStatusUnavailable),
+            ):
+                owner.relevance_storage()
 
     def test_refresh_and_history_are_readonly_and_skip_startup_audit_and_recovery(self):
         failure = self.observe()

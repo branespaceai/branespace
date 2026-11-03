@@ -54,6 +54,7 @@ class FunctionToolScopedGrantResponse(BaseModel):
         "web.search.authority_scope.v1",
         "model.infer.authority_scope.v1",
         "model.embed.authority_scope.v1",
+        "context.compact.authority_scope.v1",
     ]
     authority_scope_digest: Digest
 
@@ -64,6 +65,8 @@ class FunctionToolGrantRequirementResponse(BaseModel):
     role: Literal[
         "model_tools",
         "conversation_context",
+        "context_compaction",
+        "compaction_summary",
         "agent_use",
         "leaf_effect",
         "native_image_generation",
@@ -111,6 +114,26 @@ class FunctionToolGrantRequirementResponse(BaseModel):
                 or self.authentication_class is not None
             ):
                 raise ValueError("Model grant role is inconsistent.")
+        elif self.role in {"context_compaction", "compaction_summary"}:
+            retention = self.role == "context_compaction"
+            if (
+                self.grant.capability_name != ("context.compact" if retention else "model.infer")
+                or scope
+                != (
+                    "context.compact.authority_scope.v1"
+                    if retention
+                    else "model.infer.authority_scope.v1"
+                )
+                or self.grant.risk_class != "high"
+                or self.tool_binding_id is not None
+                or self.operation_approval_class is not None
+                or self.authentication_class is not None
+                or self.effect_class
+                != ("private_context_retention" if retention else "model_inference")
+                or retention
+                and self.data_egress_class != "none"
+            ):
+                raise ValueError("Compaction grant role is inconsistent.")
         elif self.role in {"native_image_generation", "native_web_search"}:
             capability, expected_scope, effect = (
                 ("image.generate", "image.generate.authority_scope.v2", "image_generation")
@@ -196,7 +219,7 @@ class FunctionToolGrantReviewResponse(BaseModel):
     preset_id: PresetId
     preset_revision: PresetRevision
     binding_digest: Digest
-    requirements: list[FunctionToolGrantRequirementResponse] = Field(min_length=2, max_length=70)
+    requirements: list[FunctionToolGrantRequirementResponse] = Field(min_length=2, max_length=72)
     expires_in_seconds: int = Field(ge=0, le=60)
     presenter_session_id: OpaqueId
     computer_selection_id: Digest
@@ -221,7 +244,7 @@ class FunctionToolGrantReviewResponse(BaseModel):
         if any(
             item.grant.caller_plugin_id != caller
             for item in requirements
-            if item.role not in memory_roles
+            if item.role not in memory_roles and item.role != "compaction_summary"
         ):
             raise ValueError("Grant caller changed.")
         if memories and (
@@ -237,9 +260,25 @@ class FunctionToolGrantReviewResponse(BaseModel):
             second.grant.risk_class,
         ):
             raise ValueError("Model grant pair is inconsistent.")
+        compaction = [
+            item
+            for item in requirements
+            if item.role in {"context_compaction", "compaction_summary"}
+        ]
+        if compaction and (
+            len(compaction) != 2
+            or compaction != requirements[2:4]
+            or [item.role for item in compaction] != ["context_compaction", "compaction_summary"]
+            or compaction[1].destination != first.destination
+            or compaction[1].data_egress_class != first.data_egress_class
+        ):
+            raise ValueError("Compaction grant pair is inconsistent.")
+        role_offset = 2 + len(compaction)
         bindings = []
-        tools = [item for item in requirements[2:] if item.role in {"agent_use", "leaf_effect"}]
-        natives = requirements[2 + len(tools) :]
+        tools = [
+            item for item in requirements[role_offset:] if item.role in {"agent_use", "leaf_effect"}
+        ]
+        natives = requirements[role_offset + len(tools) :]
         native_order = [
             "native_image_generation",
             "native_web_search",
@@ -248,7 +287,7 @@ class FunctionToolGrantReviewResponse(BaseModel):
         ]
         roles = [item.role for item in natives]
         if (
-            tools + natives != requirements[2:]
+            tools + natives != requirements[role_offset:]
             or len(tools) % 2
             or roles != [role for role in native_order if role in roles]
         ):

@@ -22,32 +22,35 @@ from tests.support.models.embedding_provider import (
     FIXTURE_PROVIDER_ID,
     ModelEmbeddingProviderFixture,
 )
+from tests.support.models.event_command_faults import canonical_event_fault
 
 
 def grant_embedding_authority(fixture: ModelEmbeddingProviderFixture):
-    return grant_model_embedding_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        provider_id=FIXTURE_PROVIDER_ID,
-        model_id=FIXTURE_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        actor_id="test-user",
-    )
+    with select_core_storage(fixture.app_home) as selected:
+        return grant_model_embedding_authority(
+            storage_provider=selected.conversation_storage(),
+            home=fixture.app_home,
+            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID,
+            model_id=FIXTURE_MODEL_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(fixture.plugin_source_root,),
+            actor_id="test-user",
+        )
 
 
 def revoke_embedding_authority(fixture: ModelEmbeddingProviderFixture):
-    return revoke_model_embedding_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        provider_id=FIXTURE_PROVIDER_ID,
-        model_id=FIXTURE_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        actor_id="test-user",
-    )
+    with select_core_storage(fixture.app_home) as selected:
+        return revoke_model_embedding_authority(
+            storage_provider=selected.conversation_storage(),
+            home=fixture.app_home,
+            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID,
+            model_id=FIXTURE_MODEL_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(fixture.plugin_source_root,),
+            actor_id="test-user",
+        )
 
 
 def all_events(fixture: ModelEmbeddingProviderFixture):
@@ -84,10 +87,26 @@ class EmbeddingFactFaultProvider:
     def __getattr__(self, name):
         return getattr(self.provider, name)
 
+    def append_canonical_event(self, command, *, wait_for_locks=True):
+        if not self.enabled or command.event_type != self.event_type:
+            return self.provider.append_canonical_event(command, wait_for_locks=wait_for_locks)
+        with canonical_event_fault(self.phase):
+            return self.provider.append_canonical_event(command, wait_for_locks=wait_for_locks)
+
     @contextmanager
     def session(self, **options):
+        with self.provider.session(**options) as session, self._faults(session):
+            yield session
+
+    @contextmanager
+    def phase_session(self, **options):
+        with self.provider.phase_session(**options) as owner, self._faults(owner._session):
+            yield owner
+
+    @contextmanager
+    def _faults(self, session):
         written = False
-        with self.provider.session(**options) as session, ExitStack() as patches:
+        with ExitStack() as patches:
             if self.enabled:
                 append, read = session.events.append, session.events.get_event
 

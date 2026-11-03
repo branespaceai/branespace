@@ -62,7 +62,11 @@ def activate_with_maintenance(args):
 
 def _activate_with_maintenance(*, home, plugin_id, plugin_source_roots, command_origin):
     from branespace.app.runtime.custody.record_activation import complete_record_activation
-    from branespace.app.runtime.storage.selection import select_core_storage
+    from branespace.app.runtime.storage.selection import (
+        close_selected_storage,
+        report_storage_cleanup_failure,
+        select_core_storage,
+    )
     from branespace.bootstrap.home.paths import resolve_home
     from branespace.bootstrap.storage.runtime import personal_storage_runtime
     from branespace.kernel.services.extensions.plugins.activation import (
@@ -74,13 +78,24 @@ def _activate_with_maintenance(*, home, plugin_id, plugin_source_roots, command_
     # The first failure is an inspectable preparation requirement, not success.
     with personal_storage_runtime(home):
         selected = select_core_storage(home)
-        result = activate_plugin(
-            home=home,
-            plugin_id=plugin_id,
-            plugin_source_roots=plugin_source_roots,
-            command_origin=command_origin,
-            storage_provider=selected.conversation_storage(),
-        )
+        try:
+            result = activate_plugin(
+                home=home,
+                plugin_id=plugin_id,
+                plugin_source_roots=plugin_source_roots,
+                command_origin=command_origin,
+                storage_provider=selected.conversation_storage(),
+            )
+        except BaseException as error:
+            close_selected_storage(selected, error=error)
+            raise
+        try:
+            selected.close()
+        except BaseException:
+            if result.event_appended or result.already_activated:
+                report_storage_cleanup_failure()
+                return result
+            raise
     if result.failure_code == ACTIVATION_RECORD_SCHEMA_REQUIRED:
         result = complete_record_activation(
             home=home, plugin_source_roots=plugin_source_roots, result=result

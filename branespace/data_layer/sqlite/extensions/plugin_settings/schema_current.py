@@ -6,13 +6,8 @@ from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSchemaArtifact,
-)
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )
 from branespace.kernel.ports.extensions.plugin_settings import (
     PluginSettingsSchemaActivationResolver,
@@ -35,16 +30,12 @@ class SQLitePluginSettingsSchemaCurrentReader:
         if not self._connection.in_transaction:
             return None
         try:
-            lifecycle_records = SQLitePluginLifecycleStore(self._connection).list_records()
-            activation_events = SQLiteEventStore(self._connection).list_events_by_type(
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                )
-            )
+            facts = SQLitePluginLifecycleStore(self._connection).current_activation_facts()
             return self._resolver(
-                lifecycle_records=lifecycle_records,
-                activation_events=activation_events,
+                lifecycle_records=tuple(item.lifecycle for item in facts),
+                activation_events=tuple(
+                    item.activation_event for item in facts if item.activation_event is not None
+                ),
             )
         except Exception:
             return None

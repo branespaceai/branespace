@@ -1,0 +1,82 @@
+"""Acquire every Run-to-turn identity source in one bounded native statement."""
+
+from contextlib import closing
+from importlib import import_module
+
+from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
+    validate_uuid,
+)
+
+
+def run_turn_sources(*, dialect, job_id, run_id):
+    if dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
+        raise ValueError("Unsupported Run-to-turn adapter.")
+    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
+        lambda name: f"%({name})s"
+    )
+
+    def table(name):
+        return "[__core__].[" + name + "]" if dialect == "sqlserver" else name
+
+    def limited(query):
+        if dialect == "sqlserver":
+            return query.replace("SELECT DISTINCT ", "SELECT DISTINCT TOP (2) ", 1)
+        return query + (" FETCH FIRST 2 ROWS ONLY" if dialect == "oracle" else " LIMIT 2")
+
+    parameters = {"rt_job": validate_uuid("job_id", job_id), "rt_run": validate_uuid("run_id", run_id),
+                  "rt_relation": CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE}
+    parameters.update({f"rt_kind{i}": kind for i, kind in enumerate(TURN_EVENT_TYPES)})
+    kinds = ",".join(bind(f"rt_kind{i}") for i in range(len(TURN_EVENT_TYPES)))
+    queries = [limited(f"SELECT DISTINCT turn_id FROM {table('conversation_agent_turns')} "
+                       f"WHERE job_id={bind('rt_job')} OR run_id={bind('rt_run')}")]
+    for field, parameter in (("job_id", "rt_job"), ("run_id", "rt_run")):
+        if dialect == "sqlite":
+            identity = "json_extract(payload_json,'$.turn_id')"
+            predicate = f"json_extract(payload_json,'$.{field}')={bind(parameter)}"
+        elif dialect == "postgresql":
+            identity = "(payload_json::jsonb->>'turn_id') COLLATE \"C\""
+            expression = f"(payload_json::jsonb->>'{field}')"
+            indexed = expression + (' COLLATE "C"' if field == "job_id" else "")
+            predicate = (f"{indexed}={bind(parameter)} AND "
+                         f"jsonb_typeof(payload_json::jsonb->'{field}')='string' AND "
+                         f"{expression} COLLATE \"C\"={bind(parameter)}")
+        else:
+            native = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
+            identity, predicate = native.identity_key("turn_id"), native.identity_match(field, parameter)
+        queries.append(limited(f"SELECT DISTINCT {identity} AS turn_id FROM {table('events')} "
+                               f"WHERE {predicate} AND event_type IN ({kinds})"))
+    queries.append(limited(
+        f"SELECT DISTINCT turn.target_id AS turn_id FROM {table('relations')} relation "
+        f"JOIN {table('relation_participants')} turn ON turn.relation_id=relation.id "
+        f"JOIN {table('relation_participants')} target ON target.relation_id=relation.id "
+        f"WHERE relation.relation_type={bind('rt_relation')} AND turn.role='turn' "
+        "AND turn.target_type='brane' AND "
+        f"((target.role='job' AND target.target_type='job' AND target.target_id={bind('rt_job')}) "
+        f"OR (target.role='run' AND target.target_type='run' AND target.target_id={bind('rt_run')}))"
+    ))
+    ctes = [f"run_turn_source{i} AS ({query})" for i, query in enumerate(queries)]
+    return ctes, parameters
+
+
+def run_turn_query(*, dialect, job_id, run_id):
+    ctes, parameters = run_turn_sources(dialect=dialect, job_id=job_id, run_id=run_id)
+    return ("WITH " + ",".join(ctes) + " " + " UNION ALL ".join(
+        f"SELECT turn_id FROM run_turn_source{i}" for i in range(len(ctes))
+    )), parameters
+
+
+def read_run_turn_id(connection, *, dialect, job_id, run_id):
+    sql, parameters = run_turn_query(dialect=dialect, job_id=job_id, run_id=run_id)
+    if dialect in ("sqlite", "postgresql"):
+        with closing(connection.execute(sql, parameters)) as cursor:
+            rows = cursor.fetchall()
+    else:
+        rows = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
+            connection, sql, parameters,
+        )
+    identities = {row["turn_id"] for row in rows}
+    if len(identities) > 1:
+        raise ValueError("function_tool_turn_join_not_unique")
+    return None if not identities else validate_uuid("turn_id", identities.pop())

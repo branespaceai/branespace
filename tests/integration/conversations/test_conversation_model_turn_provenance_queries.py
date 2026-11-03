@@ -12,7 +12,7 @@ from branespace.app.services.agents.conversations import (
     run_conversation_model_turn,
 )
 from branespace.app.services.agents.conversations.messages.queries import MAX_CONVERSATION_LIMIT
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path

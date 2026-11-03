@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import replace
 from threading import RLock, get_ident
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SequentialMoveEffect,
@@ -31,6 +32,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .callback_adr121 import (
     SequentialADR121MemoryRecallOwner,
@@ -208,6 +210,7 @@ class SequentialMemoryRecallFacts:
         "_owner_thread_id",
         "_relation",
         "_terminal_event",
+        "_storage",
     )
 
     def __init__(
@@ -215,12 +218,16 @@ class SequentialMemoryRecallFacts:
         *,
         identity: SequentialMemoryRecallIdentity,
         owner: SequentialBoundMemoryRecallOwner,
-        ledger: SequentialMemoryRecallFactLedger,
+        ledger: SequentialMemoryRecallFactLedger | None = None,
+        storage: RunStorage | None = None,
     ) -> None:
         if type(identity) is not SequentialMemoryRecallIdentity:
             raise TypeError("identity must be a SequentialMemoryRecallIdentity.")
-        if owner is None or ledger is None:
+        if owner is None or (storage is None and ledger is None):
             raise TypeError("bound Recall facts require owner and ledger.")
+        if storage is not None and (type(storage) is not RunStorage or ledger is not None):
+            raise TypeError("bound Recall facts require one logical storage owner.")
+        self._storage = storage
         self._identity = identity
         self._owner = owner
         self._ledger = ledger
@@ -231,6 +238,25 @@ class SequentialMemoryRecallFacts:
         self._terminal_event: Event | None = None
         self._relation: Relation | None = None
         self._lock = RLock()
+
+    def _phase_ledger(self, storage_phase, *, scope=None):
+        if self._storage is None:
+            if storage_phase is not None:
+                raise ValueError("Legacy Memory facts cannot receive a Run storage phase.")
+            return self._ledger
+        self._storage.require_phase(storage_phase, scope=scope)
+        session = storage_phase.session
+        return SequentialMemoryRecallFactLedgerAdapter(
+            transactions=session.transactions,
+            events=session.events,
+            relation_writer=BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            ),
+            relation_store=session.relations,
+        )
 
     @property
     def operation_id(self) -> str:
@@ -263,7 +289,9 @@ class SequentialMemoryRecallFacts:
         scope: TransactionScope,
         move: Move,
         callback_ordinal: int,
+        storage_phase=None,
     ) -> SequentialMoveIntentEvidence:
+        ledger = self._phase_ledger(storage_phase, scope=scope)
         self._require_thread()
         _require_running_memory_move(move, self._identity, callback_ordinal)
         with self._lock:
@@ -274,7 +302,7 @@ class SequentialMemoryRecallFacts:
             )
             self._require_intent_draft(draft)
             self._operation_id = draft.payload["operation_id"]
-            event = self._ledger.append_intent_in_current_transaction(
+            event = ledger.append_intent_in_current_transaction(
                 scope=scope,
                 actor_id=draft.actor_id,
                 payload=draft.payload,
@@ -297,7 +325,9 @@ class SequentialMemoryRecallFacts:
         *,
         move: Move,
         evidence: SequentialMoveIntentEvidence,
+        storage_phase=None,
     ) -> None:
+        ledger = self._phase_ledger(storage_phase)
         self._require_thread()
         _require_running_memory_move(move, self._identity, evidence_move_ordinal=move.sequence)
         with self._lock:
@@ -308,7 +338,7 @@ class SequentialMemoryRecallFacts:
                 or evidence.supporting_event_ids
             ):
                 raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-            readback = self._ledger.get_event(event.id)
+            readback = ledger.get_event(event.id)
             _require_exact_event(readback, event)
             _require_memory_event(
                 readback,
@@ -324,7 +354,9 @@ class SequentialMemoryRecallFacts:
         move: Move,
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
+        storage_phase=None,
     ) -> SequentialMoveTerminalEvidence:
+        ledger = self._phase_ledger(storage_phase, scope=scope)
         self._require_thread()
         _require_running_memory_move(move, self._identity, evidence_move_ordinal=move.sequence)
         with self._lock:
@@ -345,7 +377,7 @@ class SequentialMemoryRecallFacts:
             terminal_event: Event | None = None
             relation: Relation | None = None
             if result.outcome_payload is not None:
-                terminal_event = self._ledger.append_outcome_in_current_transaction(
+                terminal_event = ledger.append_outcome_in_current_transaction(
                     scope=scope,
                     actor_id=draft.actor_id,
                     payload=result.outcome_payload,
@@ -364,7 +396,7 @@ class SequentialMemoryRecallFacts:
                     intent_event_id=intent_event.id,
                     outcome_event_id=terminal_event.id,
                 )
-                relation = self._ledger.create_relation_in_current_transaction(
+                relation = ledger.create_relation_in_current_transaction(
                     scope=scope,
                     relation_type=SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
                     participants=participants,
@@ -386,7 +418,9 @@ class SequentialMemoryRecallFacts:
         intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
+        storage_phase=None,
     ) -> None:
+        ledger = self._phase_ledger(storage_phase)
         self._require_thread()
         if (
             type(effect) is not SequentialMoveEffect
@@ -408,7 +442,7 @@ class SequentialMemoryRecallFacts:
             if terminal.terminal_event_ids != expected_terminal_ids:
                 raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
             if terminal_event is not None:
-                readback_event = self._ledger.get_event(terminal_event.id)
+                readback_event = ledger.get_event(terminal_event.id)
                 _require_exact_event(readback_event, terminal_event)
                 assert result.outcome_payload is not None
                 _require_memory_event(
@@ -420,7 +454,7 @@ class SequentialMemoryRecallFacts:
             if effect.terminal_state is MoveState.COMPLETED:
                 if relation is None or terminal.relation_id != relation.id:
                     raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-                readback_relation = self._ledger.get_relation(relation.id)
+                readback_relation = ledger.get_relation(relation.id)
                 _require_exact_relation(readback_relation, relation)
                 _require_memory_relation(
                     readback_relation,
@@ -622,13 +656,18 @@ class SequentialMemoryRecallCallback:
         if identity is None or worker_generation_id is None:
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
         try:
-            revision = session.require_callback_delegation_revision(
-                run_id=identity.run_id,
-                delegation_id=identity.delegation_id,
-                delegation_scope_digest=identity.delegation_scope_digest,
-                binding_digest=identity.binding_digest,
-                worker_generation_id=worker_generation_id,
-            )
+            with (
+                nullcontext(None) if facts._storage is None
+                else facts._storage.read("memory.callback.delegation")
+            ) as storage_phase:
+                revision = session.require_callback_delegation_revision(
+                    run_id=identity.run_id,
+                    delegation_id=identity.delegation_id,
+                    delegation_scope_digest=identity.delegation_scope_digest,
+                    binding_digest=identity.binding_digest,
+                    worker_generation_id=worker_generation_id,
+                    **({} if storage_phase is None else {"storage_phase": storage_phase}),
+                )
             identity = facts._bind_delegation_revision(revision)
             move_metadata = identity.move_metadata()
         except Exception:

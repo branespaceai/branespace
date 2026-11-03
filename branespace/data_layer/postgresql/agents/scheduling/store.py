@@ -92,6 +92,22 @@ class PostgreSQLScheduleStore:
             raise ScheduleConflict("Schedule canonical authority is invalid.")
         return event
 
+    def read_claim_facts(self, request, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_reads import read_claim
+
+        return read_claim(self, request, scope=scope, engine="postgresql")
+
+    def apply_claim(self, facts, plan, *, scope):
+        from branespace.data_layer.agent_custody.scheduling.claim_writes import apply_claim
+
+        return apply_claim(self, facts, plan, scope=scope, engine="postgresql")
+
+    def read_collection(self, request):
+        from branespace.data_layer.agent_custody.scheduling.collection import read_collection
+
+        with self._snapshot():
+            return read_collection(self, request, "postgresql")
+
     def definition(self, definition_id):
         identity(definition_id)
         with self._snapshot():
@@ -208,10 +224,9 @@ class PostgreSQLScheduleStore:
         with self._snapshot():
             row = self.db.execute(f"SELECT * FROM {table} WHERE {key} = %s", (value_id,)).fetchone()
             latest = self.db.execute(
-                f"""SELECT id FROM events WHERE event_type = %s
-                AND (payload_json::jsonb->>'{key}') COLLATE \"C\" = %s
-                ORDER BY sequence DESC LIMIT 1""",
-                (SOURCE + "." + kind, value_id),
+                "SELECT latest_event_id AS id FROM scheduled_current_events WHERE kind=%s "
+                "AND record_key=sha256(convert_to('1:'||%s,'UTF8')) AND record_id=%s COLLATE \"C\"",
+                (kind, value_id, value_id),
             ).fetchone()
             brane = self._branes.get_brane(value_id)
             if row is None and latest is None and brane is None:
@@ -270,27 +285,39 @@ class PostgreSQLScheduleStore:
             else (key, order_key, "state")
         )
         columns = ", ".join(
-            f"(payload_json::jsonb->>'{field}') COLLATE \"C\" AS {field}" for field in fields
+            f"record_id AS {field}"
+            if field == key
+            else f"ordering AS {field}"
+            if field == order_key
+            else field
+            for field in fields
         )
-        query = f"""WITH ranked AS (
-            SELECT {columns},
-                ROW_NUMBER() OVER (PARTITION BY (payload_json::jsonb->>'{key}') COLLATE \"C\"
-                    ORDER BY sequence DESC) AS rank
-            FROM events WHERE event_type = %s
+        # Adapter-owned closed predicates get permissive, bounded index keys;
+        # full original values and comparisons remain decisive.
+        prefix = (
+            predicate.replace("state", "left(state,64)")
+            .replace(order_key, f"left({order_key},64)")
+            .replace("turn_id =", "left(turn_id,36) =")
+        )
+        query = f"""WITH canonical AS (
+            SELECT {columns} FROM scheduled_current_events WHERE kind=%s
         ), candidates AS (
-            SELECT {", ".join(fields)} FROM ranked WHERE rank = 1
-            UNION SELECT {", ".join(fields)} FROM {table}
+            SELECT {", ".join(fields)} FROM canonical WHERE ({prefix}) AND ({predicate})
+            UNION SELECT {", ".join(fields)} FROM {table} WHERE {predicate}
         ) SELECT {key} AS identity, MIN({order_key}) AS ordering FROM candidates
-        WHERE {predicate} GROUP BY {key}
-        ORDER BY ordering {direction} NULLS FIRST, {key} COLLATE \"C\""""
-        values = (SOURCE + "." + kind, *args)
+        GROUP BY {key}
+        ORDER BY ordering {direction} NULLS FIRST, {key} COLLATE "C"
+        """
+        values = (kind, *args, *args, *args)
         if limit is not None:
             query += " LIMIT %s"
             values += (limit,)
         with closing(self.db.execute(query, values)) as cursor:
             yield from cursor
 
-    def list(self):
+    def list(self, *, due_at=None):
+        if due_at is not None:
+            utc_time(due_at)
         with self._snapshot():
             rows = tuple(
                 self._inventory(
@@ -298,8 +325,10 @@ class PostgreSQLScheduleStore:
                     key="schedule_id",
                     table="scheduled_tasks",
                     order_key="next_at",
-                    predicate="state != 'deleted'",
-                    args=(),
+                    predicate=(
+                        "state != 'deleted'" if due_at is None else "state='active' AND next_at<=%s"
+                    ),
+                    args=() if due_at is None else (due_at,),
                     limit=MAX_SCHEDULES + 1,
                 )
             )

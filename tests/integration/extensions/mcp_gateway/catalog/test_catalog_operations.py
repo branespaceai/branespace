@@ -9,7 +9,10 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.governance.connections import create_connection, update_connection
 from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
@@ -34,8 +37,8 @@ from branespace.kernel.domain.tools.remote.operations import CatalogOperationRec
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import (
     catalog_grant_command,
-    load_gateway,
     save_client_selection,
+    stage_gateway,
 )
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -47,14 +50,19 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.temp.name).resolve()
-        cls.runtime, _ = load_gateway(cls.root, include_sources=True, include_catalog_caller=True)
-        cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
+        cls.home, plugins = stage_gateway(
+            cls.root, include_sources=True, include_catalog_caller=True
+        )
+        cls.roots = (plugins,)
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
 
     def setUp(self):
+        # Each mounted runtime owns its loading result until stop. Reusing a
+        # previous case's closed owner must not authorize another mount.
+        self.runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
         self.mounted = mount_plugin_runtime(
             home=self.home, loading_result=self.runtime, source_roots=self.roots
         )
@@ -417,12 +425,17 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             original = events.list_events_by_type(
                 event_types=("kernel.agent_tool.catalog.dispatch_started",)
             )[-1]
-            events.append(
-                event_type=original.event_type,
-                source=original.source,
-                actor_id=None,
-                payload=original.payload,
-            )
+            # Simulate canonical corruption outside the normal current-state
+            # projector, which now rejects the repeated transition on append.
+            with patch(
+                "branespace.data_layer.sqlite.substrate.events.store.project_resource_event"
+            ):
+                events.append(
+                    event_type=original.event_type,
+                    source=original.source,
+                    actor_id=None,
+                    payload=original.payload,
+                )
             database.commit()
         with self.assertRaises(CatalogPersistenceUnavailable):
             self.read()

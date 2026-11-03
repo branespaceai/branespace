@@ -9,6 +9,10 @@ from dataclasses import asdict
 
 from pymysql import Error
 
+from branespace.data_layer.agent_custody.graph_sets.catalogs import (
+    read_catalog_batch,
+    read_historical_catalog,
+)
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
 from branespace.data_layer.mysql.database.statements import row as native_row
@@ -23,6 +27,10 @@ from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore, 
 from branespace.data_layer.mysql.tools.recipient_acceptance import MySQLRecipientAcceptanceStore
 from branespace.data_layer.mysql.tools.remote_sources import MySQLRemoteSourceStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    read_graph_observation,
+)
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -77,7 +85,7 @@ class MySQLCatalogOperationStore:
         return self.get_many((operation_id,))[0]
 
     def get_many(self, operation_ids: tuple[str, ...]) -> tuple[CatalogOperation | None, ...]:
-        """One snapshot, five set reads; preserve caller order and repeated identities.
+        """One snapshot, one set acquisition; preserve caller order and repeated identities.
 
         This validates historical facts and projections, without current authority,
         credential custody, caches or an engine-specific adjacency projection.
@@ -89,9 +97,18 @@ class MySQLCatalogOperationStore:
         if not operation_ids:
             return ()
         with self._read_snapshot():
-            return self._get_batch_snapshot(operation_ids)
+            return read_graph_observation(
+                self, operation_ids, lambda: self._get_batch_snapshot(operation_ids),
+                participant="catalog_operations", implementations=_GRAPH_READERS,
+            )
 
     def _get_batch_snapshot(self, identities):
+        result = read_catalog_batch(self, identities, dialect="mysql")
+        if result is not NotImplemented:
+            return result
+        return self._get_large_batch_snapshot(identities)
+
+    def _get_large_batch_snapshot(self, identities):
         requested = list(dict.fromkeys(identities))
         rows = native_rows(
             self._connection,
@@ -221,7 +238,8 @@ class MySQLCatalogOperationStore:
         """Resolve one exact canonical observation; never reconstruct its contents."""
         with self._read_snapshot():
             current = self.historical_observation_at(revision)
-            if self.require_observation_current(current) != revision:
+            current_revision, _ = self._require_loaded_observation_current(current)
+            if current_revision != revision:
                 raise ValueError
             return current
 
@@ -230,6 +248,12 @@ class MySQLCatalogOperationStore:
         with self._read_snapshot():
             if type(revision) is not int or not 0 < revision < 2**63:
                 raise ValueError
+            result = read_historical_catalog(
+                self, revision, dialect="mysql", implementations=_GRAPH_READERS,
+                event_decoder=_event,
+            )
+            if result is not NotImplemented:
+                return result
             row = native_row(
                 self._connection, "SELECT * FROM events WHERE sequence = %(1)s", (revision,)
             )
@@ -308,7 +332,7 @@ class MySQLCatalogOperationStore:
         """
         with self._read_snapshot():
             original = self.historical_observation_at(revision)
-            original_revision, authorization = self._require_observation_current(original)
+            original_revision, authorization = self._require_loaded_observation_current(original)
             if original_revision != revision:
                 raise ValueError
             value = original.record.payload
@@ -399,7 +423,18 @@ class MySQLCatalogOperationStore:
         return revision
 
     def _require_observation_current(self, expected: CatalogOperation):
-        """A later observed mismatch permanently invalidates this observation.
+        """A detached expected operation needs its own fresh canonical read."""
+        with self._read_snapshot():
+            if type(expected) is not CatalogOperation or expected.state != "observed":
+                raise ValueError
+            if self.get(expected.record.payload["operation_id"]) != expected:
+                raise ValueError
+            return self._require_loaded_observation_current(expected)
+
+    def _require_loaded_observation_current(self, expected: CatalogOperation):
+        """Check currentness after canonical loading in this same snapshot.
+
+        A later observed mismatch permanently invalidates this observation.
 
         Compare the same source/client/connection across operation identities,
         including observations by another host owner. A later change back does
@@ -411,8 +446,6 @@ class MySQLCatalogOperationStore:
                 raise ValueError
             value = expected.record.payload
             authorization = self._require_recipient(expected.record, observation=True)
-            if self.get(value["operation_id"]) != expected:
-                raise ValueError
             own = native_row(
                 self._connection,
                 (
@@ -817,3 +850,8 @@ class MySQLCatalogOperationStore:
 
 def _brane(row):
     return Brane(**row)
+
+
+_GRAPH_READERS = graph_reader_implementations(
+    MySQLCatalogOperationStore, MySQLEventStore, MySQLBraneStore, MySQLRelationStore,
+)

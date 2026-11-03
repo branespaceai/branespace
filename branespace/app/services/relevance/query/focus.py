@@ -20,6 +20,10 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.relevance.relevance_queries import (
+    RelevanceCompletedFocusFacts,
+    RelevanceCompletedFocusRequest,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionError
 
 RELEVANCE_COMPLETED_FOCUS_DIGEST_PROTOCOL = "branespace.relevance_query.completed_focus_digest.v1"
@@ -68,24 +72,11 @@ def read_completed_relevance_focus(
     """Seal all retained message membership without loading its text into a request."""
 
     try:
-        with (
-            relevance_source_storage(
-                provider=storage_provider,
-                readonly=True,
-                expected_history=expected_history,
-            ) as owner,
-            owner.snapshot(),
-        ):
-            owner.require_owned_conversation(focus_session_id)
-            count, revision = owner.messages.focus_revision(focus_session_id)
-            if count == 0:
-                raise ValueError("conversation has no eligible messages")
-            feedback_revision = owner.feedback.context_revision(
-                actor_id="local.node.operator",
-                authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
-                brane_id=focus_session_id,
-                kind=CONTEXT_USEFULNESS,
-            )
+        count, revision, feedback_revision = _read_focus_values(
+            storage_provider, expected_history, focus_session_id,
+        )
+        if count == 0:
+            raise ValueError("conversation has no eligible messages")
         content_digest = _canonical_digest(
             {
                 "protocol": "branespace.relevance_query.retained_message_focus.v1",
@@ -123,6 +114,44 @@ def read_completed_relevance_focus(
         ValueError,
     ) as exc:
         raise RelevanceCompletedFocusUnavailable("conversation focus is unavailable") from exc
+
+
+def _read_focus_values(storage_provider, expected_history, focus_session_id):
+    return _closed_focus_values(storage_provider, expected_history, focus_session_id)
+
+
+def _generic_focus_values(storage_provider, expected_history, focus_session_id):
+    with (
+        relevance_source_storage(
+            provider=storage_provider,
+            readonly=True,
+            expected_history=expected_history,
+        ) as owner,
+        owner.snapshot(),
+    ):
+        owner.require_owned_conversation(focus_session_id)
+        count, revision = owner.messages.focus_revision(focus_session_id)
+        feedback_revision = owner.feedback.context_revision(
+            actor_id="local.node.operator",
+            authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
+            brane_id=focus_session_id,
+            kind=CONTEXT_USEFULNESS,
+        )
+    return count, revision, feedback_revision
+
+
+def _closed_focus_values(storage_provider, expected_history, focus_session_id):
+    # Initial/unpinned compatibility callers and restored history retain the
+    # original reader. This choice happens before any fixed acquisition.
+    if (expected_history is None
+            or expected_history.history_id != expected_history.identity.history_id):
+        return _generic_focus_values(storage_provider, expected_history, focus_session_id)
+    request = RelevanceCompletedFocusRequest(expected_history, focus_session_id)
+    facts = storage_provider.relevance_completed_focus_facts(request)
+    if type(facts) is not RelevanceCompletedFocusFacts or facts.request != request:
+        raise CoreStorageUnavailable("Completed focus facts differ from the selected request.")
+    facts.__post_init__()
+    return facts.message_count, facts.message_revision, facts.feedback_revision
 
 
 def validate_relevance_focus_inputs(

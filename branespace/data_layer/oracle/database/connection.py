@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
 import ssl
 import stat
-import sys
-import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import Lock
+from threading import get_ident
 
 import oracledb
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.transactions.leased_handles import (
+    LeaseConnection,
+    LeaseHandleCleanupError,
+)
 from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
@@ -162,18 +165,27 @@ _STRUCTURED_CONTENT_TABLES = frozenset(
 )
 _MESSAGE_VECTOR_TABLES = frozenset(
     (
+        "RELEVANCE_ARTIFACT_SCOPES",
+        "RELEVANCE_ARTIFACT_GENERATIONS",
+        "RELEVANCE_BASE_INHERITANCES",
+        "RELEVANCE_VECTOR_ARTIFACTS",
+        "RELEVANCE_VECTOR_PAYLOADS",
+        "RELEVANCE_ARTIFACT_TERMS",
+        "RELEVANCE_VECTOR_MEMBERSHIPS",
+        "RELEVANCE_VECTOR_CHANGES",
+        "RELEVANCE_VECTOR_BATCH_COMPLETIONS",
+        "RELEVANCE_NATIVE_VECTOR_SLOTS",
+        "RELEVANCE_NATIVE_VECTOR_SLOT_STATE",
+        "RELEVANCE_NATIVE_VECTOR_BINDINGS",
+        "RELEVANCE_NATIVE_BINDING_RETIREMENTS",
         "RELEVANCE_NATIVE_VECTOR_STEPS",
         "RELEVANCE_NATIVE_VECTOR_LAYOUTS",
         "RELEVANCE_VECTOR_SPACES",
         "RELEVANCE_VECTOR_GENERATIONS",
         "RELEVANCE_VECTOR_MESSAGE_VERSIONS",
-        "RELEVANCE_MESSAGE_VECTORS",
         "RELEVANCE_VECTOR_FACETS",
         "RELEVANCE_VECTOR_GENERATION_FACETS",
         "RELEVANCE_VECTOR_RECORD_VERSIONS",
-        "RELEVANCE_RECORD_VECTORS",
-        "RELEVANCE_RECORD_LEXICAL_TERMS",
-        "RELEVANCE_MESSAGE_LEXICAL_TERMS",
         "RELEVANCE_PROJECTION_OPERATION_JOURNAL",
         "RELEVANCE_PROJECTION_GENERATIONS",
         "RELEVANCE_PROJECTION_RETIREMENTS",
@@ -205,7 +217,36 @@ _SUBSTRATE_TABLES = (
     | _STRUCTURED_CONTENT_TABLES
     | _MESSAGE_VECTOR_TABLES
     | _MEMORY_CORPUS_TABLES
-) | _RECORD_FIELD_TABLES
+    | _RECORD_FIELD_TABLES
+    | {"EXTERNAL_AUTHORIZATION_REGISTRATION_SELECTION_SLOTS", "OAUTH_RECIPIENT_REJECTIONS"}
+    | {
+        "OAUTH_CEREMONY_APPROVALS",
+        "OAUTH_CEREMONY_CUSTODY",
+        "OAUTH_CEREMONY_DISCONNECTS",
+        "OAUTH_CEREMONY_EFFECTS",
+        "OAUTH_CEREMONY_HEADS",
+        "OAUTH_CEREMONY_OPERATIONS",
+        "OAUTH_CEREMONY_PROJECTION_STATE",
+        "OAUTH_CEREMONY_QUARANTINES",
+        "OAUTH_CEREMONY_VALIDATIONS",
+        "OAUTH_RESOURCE_USE_CURRENT",
+        "OAUTH_RESOURCE_USE_BINDINGS",
+        "OAUTH_RESOURCE_USE_PROJECTION_STATE",
+        "OAUTH_RESOURCE_USE_GLOBAL",
+        "ROUTING_PROFILE_HEADS",
+        "ROUTING_PROFILE_PROJECTION_STATE",
+        "ROUTING_PROFILE_GLOBAL",
+        "CORE_SCHEMA_CURRENT",
+        "CONVERSATION_RELEVANCE_STATE",
+        "LOCAL_IDENTITY_FACT_STATE",
+        "SCOPED_GRANT_FACT_STATE",
+        "SCOPED_GRANT_INVALID_STATE",
+        "SETTINGS_FACT_STATE",
+        "SCHEDULED_CURRENT_EVENTS",
+        "CONVERSATION_INTAKE_HEADS",
+        "NOTIFICATION_PROJECTION_STATE",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,156 +334,355 @@ def _tls_context(destination: OracleDestination) -> ssl.SSLContext | None:
     return context
 
 
-class _ReadPoolConnection(oracledb.Connection):
-    """Only the adapter may release a clean lease; close always discards it.
-
-    In particular, failed DBMS_LOCK cleanup must terminate the native session,
-    not return its surviving session lock to another caller.
-    """
-
-    def __init__(self, *args, pool=None, **kwargs):
-        super().__init__(*args, pool=pool, **kwargs)
-        self._owner_pool = pool
-        self._lease_ended = False
-
-    def close(self):
-        if not self._lease_ended:
-            self._owner_pool.drop(self)
-            self._lease_ended = True
+@dataclass(frozen=True, slots=True, repr=False)
+class _OracleBinding:
+    key: tuple
+    parameters: dict = field(compare=False)
 
 
-def _close_orphaned_read_pool(pool):
-    try:
-        pool.close(force=True)
-    except BaseException:
-        # Finalizer failures cannot expose native connection details or claim
-        # that cleanup succeeded. Explicit owner close remains inspectable.
-        with suppress(BaseException):
-            logging.getLogger(__name__).warning(
-                "Oracle idle read pool cleanup could not be confirmed."
-            )
-
-
-class OracleReadConnectionPool:
-    """Lazy, provider-owned read connections; no process-global cache or I/O at construction.
-
-    Every acquisition resolves credentials and validates TLS inputs again. A
-    changed credential/trust binding replaces an idle pool, never an active lease.
-    Source, history and permission checks are performed by the ordinary adapter
-    session after acquisition. A pool is never an admission decision.
-    """
-
-    def __init__(self):
-        self._lock = Lock()
-        self._pool = self._key = self._finalizer = None
-        self._leased = 0
-        self._closed = self._failed = False
-
-    def acquire(self, parameters):
-        context = parameters["ssl_context"]
-        trust = (
-            None
-            if context is None
-            else (
-                context.minimum_version,
-                context.maximum_version,
-                context.verify_mode,
-                context.check_hostname,
-                tuple(
-                    sorted(
-                        hashlib.sha256(cert).digest()
-                        for cert in context.get_ca_certs(binary_form=True)
-                    )
-                ),
-            )
-        )
-        key = (
+def _resolve_binding(destination, selection=()):
+    context = _tls_context(destination)
+    password = destination.password()
+    if type(password) is not str or not password or "\x00" in password:
+        raise ConversationStorageError("Oracle credential is unavailable.")
+    parameters = dict(
+        host=destination.host,
+        port=destination.port,
+        service_name=destination.service_name or None,
+        sid=destination.sid or None,
+        user=(destination.proxy_user + "[" + destination.user + "]")
+        if destination.proxy_user
+        else destination.user,
+        password=password,
+        protocol="tcp" if destination.local_tcp else "tcps",
+        ssl_context=context,
+        ssl_server_dn_match=True,
+        tcp_connect_timeout=5,
+        retry_count=0,
+    )
+    trust = (
+        None
+        if context is None
+        else (
+            context.minimum_version,
+            context.maximum_version,
+            context.verify_mode,
+            context.check_hostname,
             tuple(
                 sorted(
-                    (name, value)
-                    for name, value in parameters.items()
-                    if name not in ("password", "ssl_context")
+                    hashlib.sha256(cert).digest() for cert in context.get_ca_certs(binary_form=True)
                 )
             ),
-            hashlib.sha256(parameters["password"].encode("utf-8")).digest(),
-            trust,
         )
-        with self._lock:
-            if self._closed or self._failed:
-                raise ConversationStorageError("Oracle read connection owner is unavailable.")
-            if self._pool is not None and key != self._key:
-                if self._leased:
-                    raise ConversationStorageError("Oracle connection binding changed during use.")
-                self._pool.close()
-                self._finalizer.detach()
-                self._pool = self._key = self._finalizer = None
-            if self._pool is None:
-                self._pool = oracledb.create_pool(
-                    **parameters,
-                    min=0,
-                    max=4,
-                    increment=1,
-                    getmode=oracledb.POOL_GETMODE_TIMEDWAIT,
-                    wait_timeout=2000,
-                    timeout=60,
-                    max_lifetime_session=300,
-                    ping_interval=30,
-                    connectiontype=_ReadPoolConnection,
-                )
-                self._key = key
-                # A live session retains its provider and this owner. Finalization
-                # only closes abandoned idle ownership; explicit close is preferred.
-                self._finalizer = weakref.finalize(self, _close_orphaned_read_pool, self._pool)
-            pool = self._pool
-            self._leased += 1
+    )
+    key = (
+        destination.namespace,
+        selection,
+        tuple(
+            sorted(
+                (name, value)
+                for name, value in parameters.items()
+                if name not in ("password", "ssl_context")
+            )
+        ),
+        hashlib.sha256(password.encode("utf-8")).digest(),
+        trust,
+    )
+    return _OracleBinding(key, parameters)
+
+
+class OracleConnectionOwner:
+    """One lazy selected-runtime owner; every borrower renews private binding and guards."""
+
+    def __init__(self, destination, *, expected_revision=None, expected_history=None):
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+
+        if type(destination) is not OracleDestination:
+            raise TypeError("Oracle physical resources require an exact destination.")
+        self.destination = destination
+        self._revision, self._history = expected_revision, expected_history
+        self._profile = (
+            "oracle.operator" if destination.user == destination.namespace else "oracle.runtime"
+        )
+        self._closed_natives = set()
+        self._owner = ConnectionOwner(
+            binding=lambda: _resolve_binding(destination, (expected_revision, expected_history)),
+            opener=self._open_transport,
+        )
+        self.fact_retention = self._owner.fact_retention
+        self._structural_profile = None
+        self._prepared_tables = None
+        self._preparation = {}
+        self._owner._structural_profile_owner = self
+
+    def require_selection(self, destination, revision, history):
+        if (
+            destination is not self.destination
+            or self._revision is not None
+            and revision != self._revision
+            or self._history is not None
+            and history != self._history
+        ):
+            raise ConversationStorageError("Oracle physical resources belong to another binding.")
+
+    @contextmanager
+    def _open_transport(self, profile, binding):
         try:
-            return pool.acquire()
+            connection = oracledb.connect(**binding.parameters)
+        except oracledb.Error:
+            raise ConversationStorageError("Oracle storage is unavailable.") from None
+        try:
+            yield connection
+        finally:
+            if id(connection) in self._closed_natives:
+                self._closed_natives.remove(id(connection))
+            else:
+                connection.close()
+
+    def _close_native(self, native):
+        native.close()
+        self._closed_natives.add(id(native))
+
+    @contextmanager
+    def lease(self, *, readonly, confirmation=False, nonblocking=False):
+        candidate = state = None
+        try:
+            with self._owner.lease(
+                self._profile, readonly=readonly, confirmation=confirmation, nonblocking=nonblocking
+            ) as lease:
+                state = self._prepare_owned(lease)
+                if state is None:
+                    _prepare_connection(lease.connection, self.destination, required_tables=_SUBSTRATE_TABLES)
+                completed = False
+                try:
+                    yield lease
+                    completed = True
+                finally:
+                    if state is not None:
+                        state["active"] = False
+                        self._preparation.pop(lease)
+                        closed = id(state["native"]) in self._closed_natives
+                        try:
+                            if not closed:
+                                _release_preparation(state["native"], state["keys"])
+                            if state["joined"]:
+                                raise ConversationStorageError("Oracle preparation join escaped its owner.")
+                            if completed and not closed and lease._reusable and not lease.discarded:
+                                candidate = state["cache_key"]
+                        except BaseException:
+                            # Preserve any acknowledged writer result. The existing
+                            # provider cleanup receipt withholds successful release.
+                            self._structural_profile = None
+                            lease.cleanup_failed()
+            # Native return has completed. Failed return or explicit disposal cannot
+            # publish table-presence evidence for a later checkout.
+            if state is not None:
+                self._prepared_tables = candidate if not self.state().cleanup_failures else None
+        except oracledb.Error:
+            self._prepared_tables = self._structural_profile = None
+            raise ConversationStorageError("Oracle storage is unavailable.") from None
         except BaseException:
-            with self._lock:
-                self._leased -= 1
+            self._prepared_tables = self._structural_profile = None
             raise
 
-    def finish(self, connection, *, reuse):
+    def finish(self, lease, transactions):
+        """Attest only an acknowledged clean UOW; caught uncertain outcomes discard."""
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+
+        previous, self._structural_profile = self._structural_profile, None
+        if type(transactions) is not OracleUnitOfWork:
+            lease.cleanup_failed()
+            return False
+        observed = transactions._connection
+        if observed is not lease.connection and not (
+            type(observed) is LeaseConnection and observed._lease is lease
+        ):
+            lease.cleanup_failed()
+            return False
+        discarded = type(observed) is LeaseConnection and observed.discarded
+        if id(lease.connection) in self._closed_natives:
+            # An explicit borrower close cannot attest its prior transaction state.
+            return False
+        if transactions._uncertain or transactions._observation_retired:
+            lease.discard()
+            return False
         try:
-            if connection._owner_pool is not self._pool:
-                raise ConversationStorageError("Oracle read lease belongs to another owner.")
-            if not connection._lease_ended:
-                if (
-                    reuse
-                    and not connection.autocommit
-                    and not connection.transaction_in_progress
-                    and connection.is_healthy()
-                ):
-                    # ConnectionPool.release calls connection.close. Our close
-                    # deliberately discards, so invoke the public base method
-                    # only after this clean-lease proof to return it to its pool.
-                    oracledb.Connection.close(connection)
-                    connection._lease_ended = True
-                else:
-                    connection.close()
+            connection = lease.connection
+            if (
+                transactions._scope is not None
+                or transactions._reading
+                or transactions._storage_phase is not None
+                or connection.autocommit
+                or connection.transaction_in_progress
+                or not connection.is_healthy()
+            ):
+                lease.cleanup_failed()
+                return False
+            key = getattr(transactions, "_vector_query_lock_key", None)
+            if key is not None:
+                from branespace.data_layer.oracle.database.locks import _call
+
+                # The facade has already revoked repositories and closed every
+                # retained cursor. Keep shared slot custody until that cleanup
+                # and the read-only transaction are known to have settled.
+                if type(key) is not int or not 0 <= key < 2**30 or _call(connection, "release", key, 4) != 0:
+                    lease.cleanup_failed()
+                    return False
+                transactions._vector_query_lock_key = None
+            if discarded:
+                # Temporary native resources forbid reuse, but a settled transaction
+                # and acknowledged physical close still certify complete cleanup.
+                self._close_native(connection)
+                return True
+            lease.mark_reusable()
+            self._structural_profile = transactions._structural_profile_candidate or previous
+            return True
         except BaseException:
-            with self._lock:
-                self._failed = True
-            raise
-        finally:
-            with self._lock:
-                self._leased -= 1
+            # A reset/health failure cannot rewrite an acknowledged COMMIT.
+            lease.cleanup_failed()
+            return False
+
+    def state(self):
+        return self._owner.state()
 
     def close(self):
-        with self._lock:
-            if self._leased:
-                raise ConversationStorageError("Oracle read sessions are still active.")
-            if self._pool is not None:
-                self._pool.close()
-                self._finalizer.detach()
-                self._pool = self._key = self._finalizer = None
-            self._closed = True
+        self._prepared_tables = None
+        self._structural_profile = None
+        self._owner.close()
+
+
+    def _prepare_owned(self, lease):
+        """Audit table presence at one exact selected structural generation."""
+        from branespace.data_layer.oracle.database.locks import _lock_id
+        from branespace.data_layer.oracle.runtime.provider_selection import (
+            require_current_session_admission,
+        )
+        from branespace.data_layer.transactions.schema_current import COLUMNS
+
+        destination, connection = self.destination, lease.connection
+        if (self._revision is None or self._history is None or destination.proxy_user
+                or destination.user == destination.namespace):
+            return None
+        if connection.transaction_in_progress:
+            raise ConversationStorageError("Oracle preparation requires an idle native connection.")
+        connection.call_timeout = 5000
+        connection.autocommit = False
+        keys = tuple(_lock_id(destination.namespace, purpose)
+                     for purpose in ("initialization", "managed:barrier"))
+        held = ()
+        try:
+            with connection.cursor() as cursor:
+                status = {name: cursor.var(int) for name in ("init_status", "managed_status")}
+                numeric = {"singleton", "format_version", "revision", "complete", "migration_count"}
+                head = {name: cursor.var(int if name in numeric else str, size=4096) for name in COLUMNS}
+                context = {name: cursor.var(str, size=4096)
+                           for name in ("principal", "selected_schema", "current_user", "proxy")}
+                roles = cursor.var(oracledb.DB_TYPE_CLOB)
+                sql = (
+                    "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_COMP=BINARY NLS_SORT=BINARY "
+                    "NLS_NUMERIC_CHARACTERS=''.,'' CURRENT_SCHEMA=\"" + destination.namespace + "\"'; "
+                    ":init_status:=SYS.DBMS_LOCK.REQUEST(id=>:init_key,lockmode=>4,"
+                    "timeout=>0,release_on_commit=>FALSE); "
+                    "IF :init_status=0 THEN :managed_status:=SYS.DBMS_LOCK.REQUEST(id=>:managed_key,"
+                    "lockmode=>4,timeout=>0,release_on_commit=>FALSE); "
+                    "ELSE :managed_status:=-1; END IF; "
+                    "IF :init_status=0 AND :managed_status=0 THEN "
+                    "SELECT SYS_CONTEXT('USERENV','SESSION_USER'),SYS_CONTEXT('USERENV','CURRENT_SCHEMA'),"
+                    "SYS_CONTEXT('USERENV','CURRENT_USER'),SYS_CONTEXT('USERENV','PROXY_USER'),"
+                    "(SELECT JSON_ARRAYAGG(role ORDER BY role RETURNING CLOB) FROM session_roles) "
+                    "INTO :principal,:selected_schema,:current_user,:proxy,:roles FROM dual; "
+                    "SELECT " + ','.join(COLUMNS) + " INTO " + ','.join(':' + name for name in COLUMNS)
+                    + ' FROM "' + destination.namespace + '".core_schema_current; END IF; END;'
+                )
+                try:
+                    cursor.execute(sql, status | head | context | {
+                        "roles": roles, "init_key": keys[0], "managed_key": keys[1],
+                    })
+                finally:
+                    held = tuple(key for name, key in zip(status, keys, strict=True)
+                                 if status[name].getvalue() == 0)
+                if held != keys:
+                    raise ConversationStorageError("Oracle preparation exclusion is unavailable.")
+                observed_head = tuple((name, head[name].getvalue()) for name in COLUMNS)
+                role_value = roles.getvalue()
+                enabled_roles = json.loads(role_value.read()) if role_value is not None else []
+                observed_context = tuple(value.getvalue() for value in context.values())
+            if (observed_context != (destination.user, destination.namespace, destination.user, None)
+                    or type(enabled_roles) is not list
+                    or any(type(role) is not str or not role for role in enabled_roles)
+                    or enabled_roles != sorted(set(enabled_roles))):
+                raise ConversationStorageError("Oracle preparation identity is unavailable.")
+            cache_key = (self._revision, self._history, observed_context, tuple(enabled_roles), observed_head)
+            if cache_key != self._prepared_tables:
+                present = {record["table_name"] for record in rows(
+                    connection, "SELECT table_name FROM all_tables WHERE owner=:owner",
+                    {"owner": destination.namespace},
+                )}
+                if not present >= _SUBSTRATE_TABLES:
+                    raise ConversationStorageError("Selected Oracle substrate is incomplete.")
+                # A new cache key must pass the complete existing canonical decoder,
+                # including every schema-head field, terminal migration and history.
+                # Session custody survives the validator's read rollback. Ordinary
+                # consumers retain their own current admission and authority checks.
+                require_current_session_admission(
+                    connection, expected_store_id=self._revision.identity.store_id,
+                    expected_revision=self._revision, expected_history=self._history,
+                )
+            state = dict(lease=lease, native=connection, thread=get_ident(), keys=keys,
+                         active=True, joined=set(), cache_key=cache_key)
+            self._preparation[lease] = state
+            return state
+        except BaseException:
+            self._prepared_tables = None
+            try:
+                _release_preparation(connection, held)
+            except BaseException:
+                lease.cleanup_failed()
+            lease.discard()
+            raise
+
+
+def require_connection_owner(owner, destination, revision=None, history=None):
+    if type(owner) is not OracleConnectionOwner:
+        raise ConversationStorageError("Oracle physical resources belong to another binding.")
+    owner.require_selection(destination, revision, history)
+    return owner
+
+
+def _prepare_connection(connection, destination, *, required_tables):
+    connection.call_timeout = 5000
+    if destination.proxy_user and row(
+        connection,
+        "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
+        "SYS_CONTEXT('USERENV','PROXY_USER') AS proxy FROM dual",
+    ) != {"principal": destination.user, "proxy": destination.proxy_user}:
+        raise ConversationStorageError("Oracle recovery proxy identity differs.")
+    connection.autocommit = False
+    execute(
+        connection,
+        "ALTER SESSION SET NLS_COMP=BINARY NLS_SORT=BINARY "
+        "NLS_NUMERIC_CHARACTERS='.,' "
+        f'CURRENT_SCHEMA="{destination.namespace}"',
+    )
+    selected = row(connection, "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS name FROM dual")
+    if selected["name"] != destination.namespace:
+        raise ConversationStorageError("Selected Oracle namespace is unavailable.")
+    present = {
+        record["table_name"]
+        for record in rows(
+            connection,
+            "SELECT table_name FROM all_tables WHERE owner=:owner",
+            {"owner": destination.namespace},
+        )
+    }
+    if required_tables is not None and not present >= required_tables:
+        raise ConversationStorageError("Selected Oracle substrate is incomplete.")
 
 
 @dataclass(slots=True)
 class OracleCleanupReceipt:
     confirmed: bool = False
-    reusable: bool = False
+    transactions: object = None
 
 
 @contextmanager
@@ -452,7 +692,12 @@ def open_connection(
     cleanup_receipt: OracleCleanupReceipt | None = None,
     namespace_required: bool = True,
     maintenance: bool = False,
-    read_pool: OracleReadConnectionPool | None = None,
+    connection_owner: OracleConnectionOwner | None = None,
+    readonly: bool = False,
+    confirmation: bool = False,
+    nonblocking: bool = False,
+    expected_revision=None,
+    expected_history=None,
 ) -> Iterator[oracledb.Connection]:
     if (
         type(namespace_required) is not bool
@@ -460,88 +705,68 @@ def open_connection(
         or (maintenance and not namespace_required)
     ):
         raise ConversationStorageError("Oracle maintenance namespace option is invalid.")
+    if connection_owner is not None:
+        owner = require_connection_owner(
+            connection_owner, destination, expected_revision, expected_history
+        )
+        if not namespace_required or maintenance or cleanup_receipt is None:
+            raise ConversationStorageError("Oracle ordinary lease requires cleanup custody.")
+        cleanup_receipt.confirmed = False
+        cleanup_receipt.transactions = None
+        with owner.lease(
+            readonly=readonly, confirmation=confirmation, nonblocking=nonblocking
+        ) as lease:
+            borrowed = LeaseConnection(
+                lease, on_close=owner._close_native, escape_methods=("createlob", "gettype")
+            )
+            # An already handled caller exception is not a failure of this
+            # borrower; only completion of this yield can attest its cleanup.
+            completed = False
+            try:
+                yield borrowed
+                completed = True
+            finally:
+                try:
+                    borrowed.retire()
+                except LeaseHandleCleanupError:
+                    pass  # Cursor cleanup has already latched the physical owner failure.
+                except BaseException:
+                    lease.cleanup_failed()
+                transactions = cleanup_receipt.transactions
+                if transactions is not None:
+                    if completed:
+                        cleanup_receipt.confirmed = owner.finish(lease, transactions)
+                    transactions._retire_observation()
+        if owner.state().cleanup_failures:
+            cleanup_receipt.confirmed = False
+        return
     # Maintenance must read the owned original substrate before applying its
     # exact pending migrations; candidate-only tables do not exist yet.
     required_tables = _LEGACY_SUBSTRATE_TABLES if maintenance else _SUBSTRATE_TABLES
-    if read_pool is not None and (
-        type(read_pool) is not OracleReadConnectionPool
-        or destination.user == destination.namespace
-        or not namespace_required
-        or maintenance
-        or cleanup_receipt is None
-    ):
-        raise ConversationStorageError("Oracle read pooling requires an exact runtime lease.")
     if cleanup_receipt is not None:
-        cleanup_receipt.confirmed = cleanup_receipt.reusable = False
+        cleanup_receipt.confirmed = False
+        cleanup_receipt.transactions = None
     connection = None
+    primary = None
     try:
-        context = _tls_context(destination)
-        password = destination.password()
-        if type(password) is not str or not password or "\x00" in password:
-            raise ConversationStorageError("Oracle credential is unavailable.")
-        parameters = dict(
-            host=destination.host,
-            port=destination.port,
-            service_name=destination.service_name or None,
-            sid=destination.sid or None,
-            user=(destination.proxy_user + "[" + destination.user + "]")
-            if destination.proxy_user
-            else destination.user,
-            password=password,
-            protocol="tcp" if destination.local_tcp else "tcps",
-            ssl_context=context,
-            ssl_server_dn_match=True,
-            tcp_connect_timeout=5,
-            retry_count=0,
-        )
-        connection = (
-            oracledb.connect(**parameters) if read_pool is None else read_pool.acquire(parameters)
-        )
-        connection.call_timeout = 5000
-        if destination.proxy_user and row(
+        binding = _resolve_binding(destination)
+        connection = oracledb.connect(**binding.parameters)
+        _prepare_connection(
             connection,
-            "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
-            "SYS_CONTEXT('USERENV','PROXY_USER') AS proxy FROM dual",
-        ) != {"principal": destination.user, "proxy": destination.proxy_user}:
-            raise ConversationStorageError("Oracle recovery proxy identity differs.")
-        connection.autocommit = False
-        # No driver-global defaults, current-schema discovery or string DSNs.
-        # Reset and verify these settings for every acquired native lease.
-        execute(connection, "ALTER SESSION SET NLS_COMP=BINARY")
-        execute(connection, "ALTER SESSION SET NLS_SORT=BINARY")
-        execute(connection, "ALTER SESSION SET NLS_NUMERIC_CHARACTERS='.,'")
-        execute(connection, f'ALTER SESSION SET CURRENT_SCHEMA="{destination.namespace}"')
-        selected = row(
-            connection, "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS name FROM dual"
+            destination,
+            required_tables=required_tables if namespace_required else None,
         )
-        if selected["name"] != destination.namespace:
-            raise ConversationStorageError("Selected Oracle namespace is unavailable.")
-        present = {
-            record["table_name"]
-            for record in rows(
-                connection,
-                "SELECT table_name FROM all_tables WHERE owner=:owner",
-                {"owner": destination.namespace},
-            )
-        }
-        # CURRENT_SCHEMA alone also permits public-synonym resolution. Require
-        # actual owned tables before any unqualified store query can execute.
-        if namespace_required and not present >= required_tables:
-            raise ConversationStorageError("Selected Oracle substrate is incomplete.")
         yield connection
     except oracledb.Error:
-        raise ConversationStorageError("Oracle storage is unavailable.") from None
+        primary = ConversationStorageError("Oracle storage is unavailable.")
+        raise primary from None
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        primary = sys.exception()
         if connection is not None:
             try:
-                if read_pool is None:
-                    connection.close()
-                else:
-                    read_pool.finish(
-                        connection,
-                        reuse=primary is None and cleanup_receipt.reusable,
-                    )
+                connection.close()
                 if cleanup_receipt is not None:
                     cleanup_receipt.confirmed = True
             except BaseException as error:
@@ -556,3 +781,16 @@ def open_connection(
                         logging.getLogger(__name__).warning(
                             "Oracle connection cleanup could not be confirmed."
                         )
+
+
+def _release_preparation(connection, keys):
+    """Acknowledge each release, with one submission and original reverse order."""
+    if not keys:
+        return
+    with connection.cursor() as cursor:
+        outputs = {f"r{index}": cursor.var(int) for index in range(len(keys))}
+        cursor.execute("BEGIN " + ''.join(
+            f":r{index}:=SYS.DBMS_LOCK.RELEASE(id=>:k{index});" for index in range(len(keys))
+        ) + " END;", outputs | {f"k{index}": key for index, key in enumerate(reversed(keys))})
+        if any(value.getvalue() != 0 for value in outputs.values()):
+            raise ConversationStorageError("Oracle preparation release is unconfirmed.")

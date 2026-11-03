@@ -7,13 +7,16 @@ from branespace.app.services.operational_failures.commands import (
     service_for_session,
 )
 from branespace.app.services.relevance.sources.storage import (
+    relevance_source_read,
     relevance_source_storage,
     require_relevance_storage_provider,
     runtime_relevance_storage_binding,
 )
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
+from branespace.kernel.domain.relevance.query_history import query_identity_matches
 from branespace.kernel.domain.relevance.query_operations import RelevanceQueryOperationKind
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 
 
 class ReceiptIdentityUnavailable(ValueError):
@@ -21,25 +24,7 @@ class ReceiptIdentityUnavailable(ValueError):
 
 
 def require_same_operation(operation, current) -> None:
-    if current is None or any(
-        getattr(operation, field) != getattr(current, field)
-        for field in (
-            "operation_id",
-            "operation_nonce",
-            "operation_kind",
-            "runtime_generation",
-            "route_key_digest",
-            "operation_route_digest",
-            "source_plugin_id",
-            "provider_plugin_id",
-            "authority_id",
-            "caller_plugin_id",
-            "purpose_id",
-            "focus_digest",
-            "focus_session_id",
-            "created_at",
-        )
-    ):
+    if not query_identity_matches(operation, current):
         raise ReceiptIdentityUnavailable("Query receipt identity is unavailable.")
     if (
         operation.authority_scope_digest is not None
@@ -128,6 +113,13 @@ def _session_query_grants(session, key):
 def query_grant_revision(owner, grant, *, storage=None):
     """Current canonical occurrence, including equal-value revoke/regrant cycles."""
     if storage is None:
+        if (type(getattr(owner, "_storage_history", None)) is CoreHistoryAdmission
+                and type(getattr(owner, "_storage_principal", None)) is PrincipalScope):
+            from .query_reads import RelevanceQueryGrantReads
+
+            reads = RelevanceQueryGrantReads(owner)
+            with reads.scope():
+                return reads.closed_revision(grant)
         with query_storage(owner, readonly=True) as storage, storage.snapshot():
             return query_grant_revision(owner, grant, storage=storage)
     if storage.session is None:
@@ -142,3 +134,22 @@ def query_grant_revision(owner, grant, *, storage=None):
         and record.to_grant() == grant
         else None
     )
+
+
+@contextmanager
+def query_storage_read(owner):
+    """Compose one read with the original selected history and private owner.
+
+    The caller's complete snapshot lives inside this admission. No observation
+    or permission answer survives the native owner's release.
+    """
+    require_retained_query_selection(owner)
+    provider = require_relevance_storage_provider(owner._storage_provider)
+    history, principal = owner._storage_history, owner._storage_principal
+    with relevance_source_read(provider=provider, expected_history=history) as source:
+        storage = QueryStorage(source, principal=principal)
+        with storage.snapshot():
+            yield storage
+    if (owner._storage_provider is not provider or owner._storage_history != history
+            or owner._storage_principal != principal):
+        raise CoreStorageUnavailable("Query read changed its selected owner.")

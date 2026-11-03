@@ -10,7 +10,10 @@ from unittest.mock import patch
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from tests.integration.substrate.restore.native.fixture import HistorySessionContract
+from tests.integration.conversations.test_private_conversation_storage import (
+    ResourceOwnershipEvidenceContract,
+)
+from tests.integration.substrate.restore.contracts.sessions import HistorySessionContract
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 
 
@@ -73,13 +76,15 @@ class OraclePersonalSetupTests(unittest.TestCase):
                         created.append(name)
                         cursor.execute(f"GRANT CREATE SESSION TO {name}")
                     cursor.execute(
-                        f"GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, CREATE VIEW TO {owner_name}"
+                        "GRANT CREATE TABLE, CREATE TRIGGER, CREATE SEQUENCE, "
+                        f"CREATE VIEW, CREATE PROCEDURE TO {owner_name}"
                     )
                 container = os.environ["BRANESPACE_TEST_ORACLE_SYSDBA_CONTAINER"]
                 result = subprocess.run(
                     ["docker", "exec", "-i", container, "sqlplus", "-s", "/", "as", "sysdba"],
                     input="whenever sqlerror exit failure\nalter session set container=FREEPDB1;\n"
                     + "\n".join(f"GRANT EXECUTE ON SYS.DBMS_LOCK TO {name};" for name in created)
+                    + f"\nGRANT EXECUTE ON SYS.DBMS_CRYPTO TO {owner_name};"
                     + "\nexit\n",
                     text=True,
                     capture_output=True,
@@ -412,3 +417,340 @@ class OracleNativeRecoveryTests(OracleRestoreFixture):
             execute(connection, "CREATE TABLE unrelated_data (id NUMBER PRIMARY KEY)")
             with self.assertRaises(CoreStorageUnavailable):
                 require_catalog(connection)
+
+
+class OracleResourceOwnershipTests(ResourceOwnershipEvidenceContract, OracleRestoreFixture):
+    pass
+
+
+class OracleNotificationProjectionTests(OracleRestoreFixture):
+    @staticmethod
+    def draft(key):
+        from branespace.kernel.domain.substrate.notifications import NotificationDraft
+
+        return NotificationDraft(
+            source_kind="kernel",
+            source_id="notification.native",
+            source_key=key,
+            title="Native notice",
+            body="Unicode σχήμα.",
+            severity="info",
+            evidence=(),
+        )
+
+    @staticmethod
+    def service(session):
+        from branespace.kernel.services.status.notifications import NotificationService
+
+        return NotificationService(
+            session.notifications, session.events, session.branes, session.relations, session
+        )
+
+    def test_actual_ports_physical_counts_and_runtime_protection(self):
+        from oracledb import Error
+
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import execute, row, rows
+        from branespace.kernel.domain.substrate.notifications import NotificationsUnavailable
+        from tests.integration.substrate.status.notification_projection import (
+            verify_notification_projection,
+        )
+
+        provider = self.provider()
+        verify_notification_projection(
+            self,
+            provider,
+            lambda session, statement: execute(session._connection, statement),
+            lambda session, statement: rows(session._connection, statement),
+            (Error,),
+        )
+        with open_connection(self.operator) as connection:
+            physical = row(connection, "SELECT * FROM notification_projection_state")
+            execute(connection, "DELETE FROM notification_projection_state")
+            connection.commit()
+            try:
+                with (
+                    provider.session(readonly=True) as session,
+                    session.read_snapshot(),
+                    self.assertRaises(NotificationsUnavailable),
+                ):
+                    session.notifications.list_page()
+                with self.assertRaises(Error):
+                    execute(connection, "UPDATE notification_attention SET revision=revision")
+                connection.rollback()
+            finally:
+                execute(
+                    connection,
+                    "INSERT INTO notification_projection_state VALUES(:1,:2,:3,:4,:5)",
+                    tuple(
+                        physical[name]
+                        for name in (
+                            "singleton",
+                            "actual_notices",
+                            "actual_attention",
+                            "actual_inbox",
+                            "actual_unread",
+                        )
+                    ),
+                )
+                connection.commit()
+
+    def test_dismissed_history_does_not_expand_current_page_work(self):
+        from branespace.data_layer.oracle.database.statements import row
+        from branespace.data_layer.oracle.substrate import notifications
+
+        metrics = []
+        with self.native.admin() as observer, observer.cursor() as cursor:
+
+            def counter(sid):
+                cursor.execute(
+                    "SELECT s.value FROM v$sesstat s JOIN v$statname n "
+                    "ON n.statistic#=s.statistic# WHERE s.sid=:sid "
+                    "AND n.name='session logical reads'",
+                    {"sid": sid},
+                )
+                values = cursor.fetchall()
+                self.assertEqual(len(values), 1)
+                return values[0][0]
+
+            with self.provider().session() as session:
+                selected = self.service(session)
+                prior = 0
+                for count in (0, 32, 512):
+                    with session.transaction() as scope:
+                        for index in range(prior, count):
+                            notice = selected.publish(self.draft(str(index)), scope=scope)
+                            selected.dismiss(notice.notification_id, scope=scope)
+                    prior = count
+                    with session.read_snapshot():
+                        sid = int(
+                            row(
+                                session._connection,
+                                "SELECT SYS_CONTEXT('USERENV','SID') AS sid FROM dual",
+                            )["sid"]
+                        )
+                        before = counter(sid)
+                        with (
+                            patch.object(
+                                notifications, "native_row", wraps=notifications.native_row
+                            ) as one,
+                            patch.object(
+                                notifications, "native_rows", wraps=notifications.native_rows
+                            ) as many,
+                        ):
+                            self.assertEqual(selected.list_page(limit=1).items, ())
+                            self.assertEqual(
+                                selected.list_page(limit=1, attention_filter="unread").items, ()
+                            )
+                        metrics.append(
+                            {
+                                "dismissed": count,
+                                "logical_reads": counter(sid) - before,
+                                "application_selects": one.call_count + many.call_count,
+                            }
+                        )
+                with session.transaction() as scope:
+                    visible = selected.publish(self.draft("visible"), scope=scope)
+                with session.read_snapshot():
+                    before = counter(sid)
+                    self.assertEqual(selected.list_page(limit=1).items, (visible,))
+                    occupied = counter(sid) - before
+        print({"notification_page_work": metrics, "occupied_page_reads": occupied})
+        self.assertTrue(all(sample["application_selects"] == 4 for sample in metrics), metrics)
+        self.assertLessEqual(
+            max(sample["logical_reads"] for sample in metrics),
+            metrics[0]["logical_reads"] + 64,
+            metrics,
+        )
+        self.assertLessEqual(occupied, 64)
+
+    def test_prior_schema_backfill_preserves_exact_order(self):
+        import json
+        from uuid import uuid4
+
+        from oracledb import DB_TYPE_CLOB
+
+        from branespace.data_layer.oracle.database import connection as connections
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.locks import session_lock
+        from branespace.data_layer.oracle.database.migrations import (
+            load_migrations,
+            run_forward_migrations,
+        )
+        from branespace.data_layer.oracle.database.records import insert
+        from branespace.data_layer.oracle.database.schema import _claim
+        from branespace.data_layer.oracle.database.statements import execute, row
+        from branespace.data_layer.oracle.substrate.notifications import (
+            OracleNotificationRepository,
+        )
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+        from branespace.kernel.domain.substrate.notifications import (
+            NOTIFICATION_BRANE_TYPE,
+            NOTIFICATION_SCOPE,
+            NOTIFICATION_SOURCE,
+            PUBLISHED,
+        )
+        from tests.support.substrate.oracle_identity import initialize_fixture
+
+        native = initialize_fixture(self, initialize=False)
+        migrations = load_migrations()
+        previous = tuple(item for item in migrations if item.version < "0032.")
+        with (
+            open_connection(native.owner, namespace_required=False) as connection,
+            session_lock(connection, native.owner.namespace, "initialization") as custody,
+        ):
+            _claim(connection, native.identity, previous)
+            with patch.object(
+                connections,
+                "_SUBSTRATE_TABLES",
+                connections._SUBSTRATE_TABLES - {"NOTIFICATION_PROJECTION_STATE"},
+            ):
+                run_forward_migrations(
+                    connection, require_custody=custody.require_held, migrations=previous
+                )
+            identities = []
+            transactions = OracleUnitOfWork(connection)
+            with transactions.transaction():
+                for key in ("first", "second", "third"):
+                    draft = self.draft(key)
+                    event_id = str(uuid4())
+                    insert(
+                        connection,
+                        "events",
+                        {
+                            "id": event_id,
+                            "event_type": PUBLISHED,
+                            "actor_id": draft.source_id,
+                            "source": NOTIFICATION_SOURCE,
+                            "payload_json": json.dumps(
+                                {
+                                    "schema_version": 1,
+                                    "notification_id": draft.notification_id,
+                                    "scope": NOTIFICATION_SCOPE,
+                                    "revision": 1,
+                                    "notice": draft.payload(),
+                                }
+                            ),
+                        },
+                    )
+                    sequence = row(
+                        connection, "SELECT sequence FROM events WHERE id=:1", (event_id,)
+                    )["sequence"]
+                    insert(
+                        connection,
+                        "branes",
+                        {
+                            "id": draft.notification_id,
+                            "brane_type": NOTIFICATION_BRANE_TYPE,
+                            "source_event_id": event_id,
+                        },
+                    )
+                    insert(
+                        connection,
+                        "notifications",
+                        {
+                            "notification_id": draft.notification_id,
+                            "source_kind": draft.source_kind,
+                            "source_id": draft.source_id,
+                            "source_key": draft.source_key,
+                            "source_scope": connection.createlob(DB_TYPE_CLOB, draft.source_scope),
+                            "release_id": connection.createlob(DB_TYPE_CLOB, draft.release_id),
+                            "title": draft.title,
+                            "body": connection.createlob(DB_TYPE_CLOB, draft.body),
+                            "severity": draft.severity,
+                            "evidence_json": "[]",
+                            "published_event_sequence": sequence,
+                        },
+                    )
+                    execute(
+                        connection,
+                        "INSERT INTO notification_attention"
+                        "(notification_id,recipient_scope,revision,last_event_sequence) VALUES(:1,:2,1,:3)",
+                        (draft.notification_id, NOTIFICATION_SCOPE, sequence),
+                    )
+                    identities.append(draft.notification_id)
+                execute(
+                    connection,
+                    "UPDATE notification_projection SET event_sequence=:1,"
+                    "notice_count=3,inbox_count=3,unread_count=3",
+                    (sequence,),
+                )
+            run_forward_migrations(connection, require_custody=custody.require_held)
+            repository = OracleNotificationRepository(connection, transactions)
+            self.assertEqual(
+                [item.notification_id for item in repository.list_page().items],
+                list(reversed(identities)),
+            )
+            self.assertEqual(
+                row(connection, "SELECT * FROM notification_projection_state"),
+                dict(
+                    singleton=1,
+                    actual_notices=3,
+                    actual_attention=3,
+                    actual_inbox=3,
+                    actual_unread=3,
+                ),
+            )
+
+    def test_native_archive_restores_state_and_trigger_only_authority(self):
+        from oracledb import Error
+
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.database.statements import execute, rows
+        from branespace.data_layer.oracle.runtime.archive import export_core, prepare_replacement
+        from tests.integration.substrate.status.notification_projection import (
+            verify_notification_projection,
+        )
+
+        history = self.enroll()
+        provider = self.provider(history)
+        verify_notification_projection(
+            self,
+            provider,
+            lambda session, sql: execute(session._connection, sql),
+            lambda session, sql: rows(session._connection, sql),
+            (Error,),
+        )
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            before = session.notifications.list_page(include_dismissed=True)
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "notifications.archive"
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot(timeout=300) as snapshot,
+        ):
+            artifact = export_core(snapshot, archive)
+        with open_connection(self.operator) as connection:
+            execute(connection, "DELETE FROM notification_attention")
+            execute(connection, "DELETE FROM notifications")
+            connection.commit()
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+            backup_event_id=artifact.fingerprint.event_id,
+            backup_event_sequence=artifact.fingerprint.event_sequence,
+        )
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with prepare_replacement(
+                lease,
+                archive_path=archive,
+                expected_archive_digest=artifact.archive_digest,
+                expected_fingerprint=artifact.fingerprint,
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                current = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, current)
+        with self.provider(current).session() as session:
+            self.assertEqual(session.notifications.list_page(include_dismissed=True), before)
+            with self.assertRaises(Error), session.transaction():
+                execute(
+                    session._connection, "UPDATE notification_projection_state SET actual_notices=0"
+                )
+            with session.transaction() as scope:
+                self.service(session).publish(self.draft("after-restoration"), scope=scope)
+            self.assertEqual(session.notifications.unread_count(), before.unread_count + 1)
+        with self.assertRaises(CoreStorageUnavailable), provider.session():
+            self.fail("The prior history remained admitted after replacement.")

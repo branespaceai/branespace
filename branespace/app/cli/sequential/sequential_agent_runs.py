@@ -21,6 +21,8 @@ from branespace.app.cli.sequential.function_tool_inspection import (
 from branespace.app.cli.sequential.sequential_agent_run_runtime import (
     invoke_local_cli_sequential_agent_run,
 )
+from branespace.app.cli.storage.lifetime import run_storage_command
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core import (
     AgentRunInspectionDispatchReason,
     AgentRunInspectionProfileKind,
@@ -290,14 +292,16 @@ def register_sequential_agent_run_parsers(
     function_tool_inspect.set_defaults(func=run_function_tool_inspect)
 
 
-def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
+def run_agent_runs_sequential_invoke(args: argparse.Namespace, *, selected_storage=None) -> int:
     """Run one trusted local sequential agent invocation in the foreground."""
 
     if hasattr(args, "response_construction") or hasattr(
         args,
         "response_operator_provider_ids",
     ):
-        return _run_agent_runs_sequential_response_construction(args)
+        return _run_agent_runs_sequential_response_construction(
+            args, selected_storage=selected_storage
+        )
 
     try:
         request_text = _read_bounded_utf8_stdin()
@@ -314,6 +318,7 @@ def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
             home=args.home,
             plugin_source_roots=tuple(args.plugin_source_roots or ()),
             prepare_request_for_resource=prepare_request_for_resource,
+            selected_storage=selected_storage,
         )
         if type(result) is not AgentRunSequentialCommandResult:
             raise ValueError("sequential agent Run result is unavailable.")
@@ -328,7 +333,9 @@ def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
     return 0 if result.state is AgentRunSequentialCommandResultState.SUCCEEDED else 1
 
 
-def _run_agent_runs_sequential_response_construction(args: argparse.Namespace) -> int:
+def _run_agent_runs_sequential_response_construction(
+    args: argparse.Namespace, *, selected_storage=None
+) -> int:
     try:
         selection = sequential_agent_run_response_construction_selection_from_args(args)
         if selection is None:
@@ -351,6 +358,7 @@ def _run_agent_runs_sequential_response_construction(args: argparse.Namespace) -
             home=args.home,
             plugin_source_roots=tuple(args.plugin_source_roots or ()),
             prepare_request_for_resource=prepare_request_for_resource,
+            selected_storage=selected_storage,
             selection=selection,
             output_stream=getattr(sys.stdout, "buffer", None),
             diagnostic_stream=sys.stderr,
@@ -406,12 +414,22 @@ def _read_bounded_utf8_stdin() -> str:
     return request_bytes.decode("utf-8", errors="strict")
 
 
-def run_agent_runs_sequential_approve(args: argparse.Namespace) -> int:
+def run_agent_runs_sequential_approve(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return run_storage_command(
+        args,
+        _run_agent_runs_sequential_approve,
+        selector=select_core_storage,
+        selected_storage=selected_storage,
+    )
+
+
+def _run_agent_runs_sequential_approve(args, *, selected_storage):
     """Approve one packet through the service-owned controlling terminal."""
 
     try:
         result = approve_sequential_run_challenge_from_local_controlling_terminal(
             home=args.home,
+            storage_provider=selected_storage.conversation_storage(),
         )
         if type(result) is not SequentialRunApprovalDecisionResult:
             raise ValueError("sequential Run approval result is unavailable.")

@@ -330,7 +330,7 @@ class SQLitePersonalBackupTests(unittest.TestCase):
     def test_deletion_exclusions_survive_history_publication_and_later_capture(self):
         from uuid import uuid4
 
-        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+        from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
             SQLiteConversationStorageProvider,
         )
         from branespace.data_layer.sqlite.database.manager import connect_existing_database

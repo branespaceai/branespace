@@ -62,6 +62,8 @@ def _sequential(
         model_provider_id="ai.branespace.provider.openai.default",
         model_provider_plugin_id="ai.branespace.provider.openai",
         model_id="gpt-5.6-terra",
+        compaction_provider_id=None,
+        compaction_provider_plugin_id=None,
         memory_mode="bound",
         memory_plugin_id="ai.branespace.memory.local_vector",
         memory_recall_provider_id="ai.branespace.memory.local_vector.recall",

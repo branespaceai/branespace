@@ -8,6 +8,7 @@ from inspect import getattr_static
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.storage.selection import SelectedCoreStorage, close_selected_storage
 from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
@@ -133,6 +134,20 @@ class PluginRuntimeLoadingResult:
     _publication_metadata: RuntimePublicationMetadata | None = field(
         default=None, repr=False, compare=False
     )
+
+    _owned_storage: SelectedCoreStorage | None = field(default=None, repr=False, compare=False)
+
+    def close(self) -> None:
+        """Release only storage selected by this loading result, after its users settle."""
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        if self._owned_storage is not None:
+            close_selected_storage(self._owned_storage, error=error)
 
     @property
     def _published_source_discovery(self):

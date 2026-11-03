@@ -787,6 +787,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             }:
                 continue  # Explicit personal/managed/setup composition roots.
             for name in imported_module_names(path):
+                if relative.as_posix() == "app/runtime/storage/package_manifest.py" and name in {
+                    "branespace.data_layer.native_files",
+                    "branespace.data_layer.native_files.resources",
+                }:
+                    continue  # Inert package resource addressing, not a Core database consumer.
                 if name.startswith("branespace.data_layer") and not any(
                     name == owner or name.startswith(owner + ".") for owner in separate_storage
                 ):

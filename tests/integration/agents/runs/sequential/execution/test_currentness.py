@@ -17,6 +17,7 @@ from unittest.mock import patch
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialComputerOperationPreparation,
     SequentialRunComputerResourcePreparation,
@@ -700,6 +701,8 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
         loading = _loading_result(facet)
         stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
         with (
+            closing(fixture.runtime),
+            select_core_storage(fixture.app_home) as selected_storage,
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
@@ -747,6 +750,7 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
             )
             computer_resource = prepare_sequential_run_computer_resource(
                 app_home=fixture.app_home,
+                storage_provider=selected_storage.conversation_storage(),
                 catalog=mounted.computer_resources,
                 prepared_resource=prepared,
                 presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
@@ -765,6 +769,7 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
             )
             initialized = _initialize_sequential_agent_session_for_test_fixture(
                 app_home=fixture.app_home,
+                storage_provider=selected_storage.conversation_storage(),
                 initiator=initiator,
                 binding=binding,
                 authority_scope=authority,

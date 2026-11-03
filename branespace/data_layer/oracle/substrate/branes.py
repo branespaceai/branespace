@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from oracledb import Connection
 
-from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.database.statements import execute_returning, row, rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.kernel.domain.substrate.branes import Brane, BraneValidationError, require_non_empty
+from branespace.kernel.domain.substrate.branes import Brane, require_non_empty
 from branespace.kernel.ports.substrate.branes import BraneReadError
 
 
@@ -36,16 +36,14 @@ class OracleBraneStore:
             "brane_type": require_non_empty("brane_type", brane_type),
             "source_event_id": require_non_empty("source_event_id", source_event_id),
         }
-        execute(
+        returned = execute_returning(
             self._connection,
             "INSERT INTO branes (id, brane_type, source_event_id) "
-            "VALUES (:id, :brane_type, :source_event_id)",
+            "VALUES (:id, :brane_type, :source_event_id) RETURNING created_at INTO :returned_created_at",
             parameters,
+            outputs=(("returned_created_at", str),),
         )
-        result = self.get_brane(brane_id)
-        if result is None:
-            raise BraneValidationError("brane was not persisted.")
-        return result
+        return Brane(**parameters, created_at=returned["returned_created_at"])
 
     def get_brane(self, brane_id: str) -> Brane | None:
         record = row(

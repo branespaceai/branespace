@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -73,6 +74,10 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
+from ..maintenance.authorization import (
+    MaintenanceAuthorizationRead,
+    confirm_maintenance_authorization,
+)
 from ..maintenance.authorization_ceremony import (
     RelevanceMaintenanceAuthorizationCeremony,
 )
@@ -98,7 +103,7 @@ from ..maintenance.runtime import (
     RelevanceHostProjectionMaintenanceRuntime,
     create_relevance_host_projection_maintenance_runtime,
 )
-from ..persistence.projections import RelevanceProjectionStorage
+from ..persistence.projections import ProjectionStorageSession, RelevanceProjectionStorage
 from ..query.authorization import RelevanceAuthorizationCeremony
 from ..query.local_execution import (
     RelevanceHostLocalExecutionUnavailable,
@@ -110,7 +115,14 @@ from ..sources.routes import ActivatedRelevanceSource, SealedRelevanceRoute
 from .context import RelevanceQueryLocalExecutionBinding
 from .embedding_authority import require_embedding_grant
 from .embedding_plans import ProjectionEmbeddingPlanBindings
-from .planner_facts import read_planner_configuration
+from .planner_facts import (
+    planner_configuration,
+    prepare_provider_plan_request,
+    provider_plan,
+    read_planner_configuration,
+    require_configuration_embedding_grant,
+    revalidate_retained_provider_plan,
+)
 from .projection_compatibility import (
     compatible_projection_binding,
     compatible_promoted_selection,
@@ -223,6 +235,11 @@ class _ProductionRelevanceResolver:
         self._native_vector_layouts = native_vector_layouts
         self._embedding_bindings = ProjectionEmbeddingPlanBindings()
 
+    @contextmanager
+    def planning_scope(self):
+        with self._embedding_bindings.scope(reuse_prepared=True):
+            yield
+
     def resolve_embedding_preplan(
         self,
         *,
@@ -232,7 +249,8 @@ class _ProductionRelevanceResolver:
         generation: int,
         reuse_record: RelevanceHostProjectionCoordinationRecord | None = None,
         reuse_source_proof: RelevancePromotedSourceCompatibility | None = None,
-    ) -> RelevanceHostProjectionEmbeddingPreplan:
+        configuration=None,
+    ) -> RelevanceHostProjectionEmbeddingPreplan | None:
         """Select and preseal one embedding target without reading source rows."""
 
         try:
@@ -244,8 +262,9 @@ class _ProductionRelevanceResolver:
                 generation=generation,
                 reuse_record=reuse_record,
                 reuse_source_proof=reuse_source_proof,
+                configuration=configuration,
             )
-            return self._embedding_preplan(selected)
+            return None if selected is None else self._embedding_preplan(selected)
         except RelevanceHostProjectionMaintenanceUnavailable:
             raise
         except Exception:
@@ -262,45 +281,30 @@ class _ProductionRelevanceResolver:
         source_coordinate: RelevanceHostLocalSourceCoordinate,
         generation: int,
         embedding_preplan: RelevanceHostProjectionEmbeddingPreplan,
-        require_maintenance_authorization: Callable[[], None],
+        require_maintenance_authorization: Callable[
+            [ProjectionStorageSession | None], MaintenanceAuthorizationRead | None
+        ],
     ) -> RelevanceHostProjectionProviderPlan:
         try:
             if source.source_plugin_id != sealed_route.dataset.source_plugin_id:
                 raise ValueError
-            selected = self._revalidate_embedding_preplan(
+            selected, request, authorization_read = prepare_provider_plan_request(
+                self,
+                source=source,
+                activated_records=activated_records,
                 sealed_route=sealed_route,
                 source_coordinate=source_coordinate,
                 generation=generation,
                 embedding_preplan=embedding_preplan,
+                require_maintenance_authorization=require_maintenance_authorization,
             )
-            require_maintenance_authorization()
-            source_item_upper_bound = self._source_item_upper_bound(
-                source=source,
-                activated_records=activated_records,
-                source_coordinate=source_coordinate,
+            confirm_maintenance_authorization(
+                authorization_read, lambda: require_maintenance_authorization(None)
             )
-            require_maintenance_authorization()
-            request = self._ranking_request(
-                phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-                sealed_route=sealed_route,
-                source_coordinate=source_coordinate,
-                generation=generation,
-                selected=selected,
-                source_item_upper_bound=source_item_upper_bound,
+            descriptor = self._embedding_bindings.describe_ranking(
+                resolver=self, facts=selected.facts, request=request
             )
-            response = self._invoke_planner(selected.facts.planner, request)
-            descriptor = response.ranking_descriptor
-            if type(descriptor) is not RelevanceHostProjectionRankingDescriptor:
-                raise ValueError
-            return RelevanceHostProjectionProviderPlan(
-                activated_provider=selected.facts.activated_provider,
-                ranking_descriptor=descriptor,
-                embedding_target_digest=selected.target.digest,
-                embedding_binding_digest=selected.binding.digest,
-                document_embedding_child=embedding_preplan.document_embedding_child,
-                compatible_promoted_generation=selected.compatible_promoted_generation,
-                promoted_source_compatibility=selected.promoted_source_compatibility,
-            )
+            return provider_plan(selected, embedding_preplan, descriptor)
         except RelevanceHostProjectionMaintenanceUnavailable:
             raise
         except DomainRecordCorpusAdvanced as error:
@@ -311,6 +315,22 @@ class _ProductionRelevanceResolver:
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "production relevance provider plan is unavailable"
             ) from None
+
+    def revalidate_provider_plan(
+        self,
+        *,
+        read_authorization,
+        require_maintenance_authorization,
+        current_request=None,
+        consume_retained=None,
+    ):
+        return revalidate_retained_provider_plan(
+            self,
+            read_authorization=read_authorization,
+            require_maintenance_authorization=require_maintenance_authorization,
+            current_request=current_request,
+            consume_retained=consume_retained,
+        )
 
     def resolve_query_binding(
         self,
@@ -383,10 +403,10 @@ class _ProductionRelevanceResolver:
         source: ActivatedRelevanceSource,
         activated_records: tuple[ActivatedDomainRecordType, ...],
         source_coordinate: RelevanceHostLocalSourceCoordinate,
+        storage: ProjectionStorageSession,
     ) -> int:
         if is_message_source(source):
-            with self._storage.open(readonly=True) as storage, storage.snapshot():
-                return storage.source.messages.count() * len(source.semantic_facets)
+            return storage.source.messages.count() * len(source.semantic_facets)
         if (
             type(source) is not ActivatedRelevanceSource
             or type(activated_records) is not tuple
@@ -410,14 +430,11 @@ class _ProductionRelevanceResolver:
             identity = (record.declaration.record_type_id, record.declaration_digest)
             multiplicities[identity] = multiplicities.get(identity, 0) + 1
         identities = tuple(sorted(multiplicities))
-        with self._storage.open(readonly=True) as storage, storage.snapshot():
-            active_record_counts = (
-                storage.source.domain_records.count_active_records_for_declarations(
-                    declaring_plugin_id=source.source_plugin_id,
-                    declaration_identities=identities,
-                    expected_corpus_revision=source_coordinate.corpus_revision,
-                )
-            )
+        active_record_counts = storage.source.domain_records.count_active_records_for_declarations(
+            declaring_plugin_id=source.source_plugin_id,
+            declaration_identities=identities,
+            expected_corpus_revision=source_coordinate.corpus_revision,
+        )
         upper_bound = sum(
             count * multiplicities[identity]
             for identity, count in zip(identities, active_record_counts, strict=True)
@@ -434,16 +451,30 @@ class _ProductionRelevanceResolver:
         generation: int,
         reuse_record: RelevanceHostProjectionCoordinationRecord | None = None,
         reuse_source_proof: RelevancePromotedSourceCompatibility | None = None,
-    ) -> _SelectedEmbedding:
-        facts = self._current_planner_facts(sealed_route)
-        request = self._base_request(
-            phase=RelevanceHostProjectionPlannerPhase.SELECT_EMBEDDING_TARGET,
-            sealed_route=sealed_route,
-            source_coordinate=source_coordinate,
-            generation=generation,
-            facts=facts,
-            eligible_embedding_targets=facts.eligible_targets,
-        )
+        configuration=None,
+    ) -> _SelectedEmbedding | None:
+        retained_only = configuration is not None
+        with (
+            planner_configuration(self) if configuration is None else nullcontext(configuration)
+        ) as configuration:
+            facts = self._current_planner_facts(sealed_route, configuration=configuration)
+            request = self._base_request(
+                phase=RelevanceHostProjectionPlannerPhase.SELECT_EMBEDDING_TARGET,
+                sealed_route=sealed_route,
+                source_coordinate=source_coordinate,
+                generation=generation,
+                facts=facts,
+                eligible_embedding_targets=facts.eligible_targets,
+            )
+            if reuse_record is None and reuse_source_proof is None:
+                retained = self._embedding_bindings.resolve_selection(
+                    resolver=self, facts=facts, request=request, configuration=configuration
+                )
+                if retained is not None:
+                    return retained
+            if retained_only:
+                return None
+            self._embedding_bindings.prepare_resolution(configuration)
         selection = self._invoke_planner(facts.planner, request)
         target = selection.selected_embedding_target
         resolution = self._embedding_bindings.resolve(resolver=self, facts=facts, target=target)
@@ -469,13 +500,19 @@ class _ProductionRelevanceResolver:
             reuse_record=reuse_record,
             reuse_source_proof=reuse_source_proof,
         )
-        require_embedding_grant(
-            binding_digest=selected.binding.digest,
-            caller_plugin_id=facts.activated_provider.plugin_id,
-            authority_scope=selected.authority_scope,
-            compatible_promoted_generation=selected.compatible_promoted_generation,
-            storage=self._storage,
-        )
+        with self._embedding_bindings.observe_binding(
+            resolver=self, facts=facts, target=target, resolution=resolution
+        ) as storage:
+            require_embedding_grant(
+                binding_digest=selected.binding.digest,
+                caller_plugin_id=facts.activated_provider.plugin_id,
+                authority_scope=selected.authority_scope,
+                compatible_promoted_generation=selected.compatible_promoted_generation,
+                storage=self._storage,
+                selected=storage,
+            )
+        if reuse_record is None and reuse_source_proof is None:
+            self._embedding_bindings.retain_selection(request, selected)
         return selected
 
     @staticmethod
@@ -503,28 +540,57 @@ class _ProductionRelevanceResolver:
         source_coordinate: RelevanceHostLocalSourceCoordinate,
         generation: int,
         embedding_preplan: RelevanceHostProjectionEmbeddingPreplan,
-    ) -> _SelectedEmbedding:
-        """Revalidate, but never repeat or substitute, the target selection."""
+        configuration=None,
+    ) -> _SelectedEmbedding | None:
+        """Revalidate without substitution; supplied observations cannot call providers."""
 
         if type(embedding_preplan) is not RelevanceHostProjectionEmbeddingPreplan:
             raise ValueError
-        facts = self._current_planner_facts(sealed_route)
-        request = self._base_request(
-            phase=RelevanceHostProjectionPlannerPhase.SELECT_EMBEDDING_TARGET,
-            sealed_route=sealed_route,
-            source_coordinate=source_coordinate,
-            generation=generation,
-            facts=facts,
-            eligible_embedding_targets=facts.eligible_targets,
-        )
         target = embedding_preplan.selected_embedding_target
-        if (
-            request.planning_key_digest != embedding_preplan.planning_key_digest
-            or facts.activated_provider != embedding_preplan.activated_provider
-            or target not in facts.eligible_targets
-        ):
-            raise ValueError
-        resolution = self._embedding_bindings.resolve(resolver=self, facts=facts, target=target)
+        child = embedding_preplan.document_embedding_child
+        retained_only = configuration is not None
+        with (
+            planner_configuration(self) if configuration is None else nullcontext(configuration)
+        ) as configuration:
+            facts = self._current_planner_facts(sealed_route, configuration=configuration)
+            request = self._base_request(
+                phase=RelevanceHostProjectionPlannerPhase.SELECT_EMBEDDING_TARGET,
+                sealed_route=sealed_route,
+                source_coordinate=source_coordinate,
+                generation=generation,
+                facts=facts,
+                eligible_embedding_targets=facts.eligible_targets,
+            )
+            if (
+                request.planning_key_digest != embedding_preplan.planning_key_digest
+                or facts.activated_provider != embedding_preplan.activated_provider
+                or target not in facts.eligible_targets
+            ):
+                raise ValueError
+            resolution = self._embedding_bindings.resolve_retained(
+                resolver=self, facts=facts, target=target, configuration=configuration
+            )
+            if retained_only and (
+                resolution is None or embedding_preplan.compatible_promoted_generation is not None
+            ):
+                return None
+            grant_checked = (
+                resolution is not None and embedding_preplan.compatible_promoted_generation is None
+            )
+            if grant_checked:
+                require_configuration_embedding_grant(
+                    binding_digest=child.binding.digest,
+                    caller_plugin_id=facts.activated_provider.plugin_id,
+                    authority_scope=child.authority_scope,
+                    storage=self._storage,
+                    configuration=configuration,
+                )
+            if resolution is None:
+                self._embedding_bindings.prepare_resolution(configuration)
+        if resolution is None:
+            # Model metadata may invoke a provider; it must run after the
+            # selected snapshot closes. This path performs its own fresh checks.
+            resolution = self._embedding_bindings.resolve(resolver=self, facts=facts, target=target)
         binding = self._require_binding_matches_target(
             resolution,
             target=target,
@@ -540,7 +606,6 @@ class _ProductionRelevanceResolver:
                 ),
             ).binding
         authority_scope = _scope_from_binding(binding)
-        child = embedding_preplan.document_embedding_child
         if (
             binding != child.binding
             or binding.payload != child.binding.payload
@@ -548,13 +613,18 @@ class _ProductionRelevanceResolver:
             or authority_scope != child.authority_scope
         ):
             raise ValueError
-        require_embedding_grant(
-            binding_digest=binding.digest,
-            caller_plugin_id=facts.activated_provider.plugin_id,
-            authority_scope=authority_scope,
-            compatible_promoted_generation=embedding_preplan.compatible_promoted_generation,
-            storage=self._storage,
-        )
+        if not grant_checked:
+            with self._embedding_bindings.observe_binding(
+                resolver=self, facts=facts, target=target, resolution=resolution
+            ) as storage:
+                require_embedding_grant(
+                    binding_digest=binding.digest,
+                    caller_plugin_id=facts.activated_provider.plugin_id,
+                    authority_scope=authority_scope,
+                    compatible_promoted_generation=embedding_preplan.compatible_promoted_generation,
+                    storage=self._storage,
+                    selected=storage,
+                )
         return _SelectedEmbedding(
             facts=facts,
             planning_key_digest=request.planning_key_digest,
@@ -576,6 +646,7 @@ class _ProductionRelevanceResolver:
         selected: _SelectedEmbedding,
         source_item_upper_bound: int | None = None,
         expected_descriptor: RelevanceHostProjectionRankingDescriptor | None = None,
+        storage: ProjectionStorageSession | None = None,
     ) -> RelevanceHostProjectionPlannerRequest:
         # Read inert capabilities from the exact mounted storage publication.
         # No second database selection, DDL credential or native session enters
@@ -588,7 +659,12 @@ class _ProductionRelevanceResolver:
             and source_coordinate.facet_set.source_plugin_id == MESSAGE_SOURCE_PLUGIN_ID
             and supports_message_text_layout(source_coordinate.facet_set)
         ):
-            with self._storage.open(readonly=True) as storage, storage.snapshot():
+            if storage is None:
+                with self._storage.read() as selected_storage:
+                    capabilities = (
+                        selected_storage.source.session.message_vectors.native_index_capabilities()
+                    )
+            else:
                 capabilities = storage.source.session.message_vectors.native_index_capabilities()
         if (
             type(capabilities) is not tuple
@@ -660,6 +736,8 @@ class _ProductionRelevanceResolver:
     def _current_planner_facts(
         self,
         sealed_route: SealedRelevanceRoute,
+        *,
+        configuration=None,
     ) -> _CurrentPlannerFacts:
         runtime_snapshot = self._mounted_runtime.loading_result_for_host(
             app_home=self._app_home,
@@ -671,7 +749,7 @@ class _ProductionRelevanceResolver:
         ):
             raise ValueError
         activated_provider, artifact, snapshot = read_planner_configuration(
-            self, sealed_route, runtime_snapshot
+            self, sealed_route, runtime_snapshot, configuration=configuration
         )
         planner = self._planner_facet(
             sealed_route,
@@ -878,11 +956,13 @@ def create_production_relevance_composition(
         mounted_runtime=mounted_runtime,
         resolve_embedding_preplan=resolver.resolve_embedding_preplan,
         complete_provider_plan=resolver.complete_provider_plan,
+        revalidate_provider_plan=resolver.revalidate_provider_plan,
         vault=vault,
         native_vector_layouts=native_vector_layouts,
         poll_interval_seconds=poll_interval_seconds,
         max_attempts_per_cycle=max_attempts_per_cycle,
-        provider_planning_scope=resolver._embedding_bindings.scope,
+        provider_planning_scope=resolver.planning_scope,
+        projection_storage=resolver._storage,
     )
     query_service = ProductionRelevanceQueryService(
         app_home=home,
@@ -901,6 +981,8 @@ def create_production_relevance_composition(
             mounted_runtime=mounted_runtime,
             resolve_embedding_preplan=resolver.resolve_embedding_preplan,
             complete_provider_plan=resolver.complete_provider_plan,
+            revalidate_provider_plan=resolver.revalidate_provider_plan,
+            projection_storage=resolver._storage,
         ),
     )
     return ProductionRelevanceComposition(

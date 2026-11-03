@@ -34,16 +34,13 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     resolve_activated_connection_type_in_session,
     validate_connection_settings_against_schema,
 )
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-)
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
     connection_binding_digest,
     validate_connection_id,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
 )
@@ -53,6 +50,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_STEWARD_PLUGIN_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
+    OAuthClientRegistration,
     canonical_oauth_endpoint,
     oauth_resource_matches_endpoint,
 )
@@ -162,6 +160,8 @@ def resolve_oauth_source_origin(
     connection_id=None,
     consumer_class="remote_mcp",
     _source_observation=None,
+    _current_inputs=None,
+    _observed_history=None,
 ):
     """Shared registration/selection admission; mutating callers hold the local writer."""
     if database is not None:
@@ -176,10 +176,14 @@ def resolve_oauth_source_origin(
     if revision is not None:
         if type(revision) is not int or not 1 <= revision < 2**63:
             raise OAuthSourceUnavailable
-        sources = storage_session.remote_sources
-        source = sources.get(source_id)
+        source = (
+            storage_session.remote_sources.get(source_id)
+            if _current_inputs is None
+            else _current_inputs.source
+        )
         if (
-            source is None
+            type(source) is not CustomRemoteSource
+            or source.source_brane_id != source_id
             or source.state != "active"
             or source.revision != revision
             or connection_id is not None
@@ -187,9 +191,26 @@ def resolve_oauth_source_origin(
         ):
             raise OAuthSourceUnavailable
         connection_id = source.connection_id
+    elif _current_inputs is not None and _current_inputs.source is not None:
+        raise OAuthSourceUnavailable
     validate_connection_id(connection_id)
-    connections = storage_session.connections
-    connection, connection_revision = connections.get_active_with_event_revision(connection_id)
+    if _current_inputs is None:
+        connection, connection_revision = (
+            storage_session.connections.get_active_with_event_revision(connection_id)
+        )
+    else:
+        connection, connection_revision = (
+            _current_inputs.connection,
+            _current_inputs.connection_revision,
+        )
+    if (
+        type(connection) is not ConnectionRecord
+        or connection.connection_id != connection_id
+        or connection.status is not ConnectionStatus.ACTIVE
+        or type(connection_revision) is not int
+        or not 1 <= connection_revision < 2**63
+    ):
+        raise OAuthSourceUnavailable
     declaration = (
         resolve_activated_connection_type_in_session(
             home,
@@ -209,6 +230,7 @@ def resolve_oauth_source_origin(
         database=database,
         _source_observation=_source_observation,
         storage_session=storage_session,
+        _observed_history=_observed_history,
     )
     if consumer_class == "typed_capability":
         source, projection = _typed_source(
@@ -387,6 +409,8 @@ def resolve_oauth_source_registration(
     connection_id=None,
     consumer_class="remote_mcp",
     _source_observation=None,
+    _current_inputs=None,
+    _observed_history=None,
 ):
     """Shared live registration ancestry for explicit selection and discovery.
 
@@ -404,6 +428,8 @@ def resolve_oauth_source_registration(
         connection_id=connection_id,
         consumer_class=consumer_class,
         _source_observation=_source_observation,
+        _current_inputs=_current_inputs,
+        _observed_history=_observed_history,
     )
     if type(origin.source) in (ResolvedRemoteToolSource, ResolvedOAuthTypedSource):
         return origin, _plugin_registration(
@@ -413,15 +439,24 @@ def resolve_oauth_source_registration(
             origin=origin,
             callback_uri=callback_uri,
             observation=_source_observation,
+            _current_inputs=_current_inputs,
         )
-    registration = _registration_store(database, storage_session).get_current(
-        value_digest(
-            "connection.authorization.oauth.client_registration.slot.v1",
-            {"origin_class": "local_operator", "remote_source_brane_id": source_id},
-        )
+    slot = value_digest(
+        "connection.authorization.oauth.client_registration.slot.v1",
+        {"origin_class": "local_operator", "remote_source_brane_id": source_id},
+    )
+    registration = (
+        _registration_store(database, storage_session).get_current(slot)
+        if _current_inputs is None
+        else _current_inputs.registration
     )
     if registration is None:
         raise OAuthSourceRegistrationRequired
+    if (
+        type(registration) is not OAuthClientRegistration
+        or registration.payload["slot_digest"] != slot
+    ):
+        raise OAuthSourceUnavailable
     value, source = registration.payload, origin.source.content.payload
     provenance = value["origin"]
     if (
@@ -482,7 +517,14 @@ def _registration_manifest(
 
 
 def _plugin_registration(
-    *, database, roots, origin, callback_uri, observation=None, storage_session
+    *,
+    database,
+    roots,
+    origin,
+    callback_uri,
+    observation=None,
+    storage_session,
+    _current_inputs=None,
 ):
     source = origin.source
     manifest = _registration_manifest(
@@ -516,11 +558,15 @@ def _plugin_registration(
     ):
         raise OAuthSourceUnavailable
     # The source commits only inert declaration provenance, never the derived catalog record.
-    registration = _registration_store(database, storage_session).get_current(
-        plugin_registration_slot(manifest, declaration)
+    slot = plugin_registration_slot(manifest, declaration)
+    registration = (
+        _registration_store(database, storage_session).get_current(slot)
+        if _current_inputs is None
+        else _current_inputs.registration
     )
     if (
-        registration is None
+        type(registration) is not OAuthClientRegistration
+        or registration.payload["slot_digest"] != slot
         or registration
         != registration_from_declaration(
             manifest,
@@ -570,6 +616,7 @@ def current_oauth_profile(
     database=None,
     _source_observation=None,
     storage_session,
+    _observed_history=None,
 ):
     """Join the mounted declaration to canonical activation; callers hold the writer for mutations."""
     try:
@@ -582,7 +629,17 @@ def current_oauth_profile(
         metadata = runtime._publication_metadata
         if metadata is None or metadata.history is None:
             raise OAuthSourceUnavailable
-        storage_session.history.require_current(metadata.history)
+        if storage_session is None:
+            if (
+                _source_observation is None
+                or type(_observed_history) is not CoreHistoryAdmission
+                or _observed_history != metadata.history
+            ):
+                raise OAuthSourceUnavailable
+        else:
+            if _observed_history is not None:
+                raise OAuthSourceUnavailable
+            storage_session.require_observed_history(metadata.history)
         profile = require_current_authorization_profile(
             runtime,
             profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
@@ -595,13 +652,11 @@ def current_oauth_profile(
                 database=database,
                 storage_session=storage_session,
             )
+            facts = storage_session.lifecycle.current_activation_facts(
+                plugin_ids=(OAUTH_STEWARD_PLUGIN_ID,)
+            )
             statuses = activation_statuses_from_events(
-                storage_session.events.list_events_by_type(
-                    event_types=(
-                        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                    )
-                )
+                item.activation_event for item in facts if item.activation_event is not None
             )
             error = None
             if (

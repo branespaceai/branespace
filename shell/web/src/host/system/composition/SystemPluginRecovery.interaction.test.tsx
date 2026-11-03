@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import type { PluginRegistryOperations, PluginRegistrySource } from "../../../contracts/plugins/pluginRegistry";
 import { SystemPluginsPanel } from "../plugins/SystemPluginsPanel";
+import { ManagedRuntimeReconciliationPendingError } from "../../../bridge/governance/authority/stableShellAuthority";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
+import type { ManagedRuntimeReconciler, PluginLifecycleMutationResult, PluginLifecycleOperations } from "../../../contracts/plugins/pluginLifecycle";
+import { fetchPluginInventory } from "../../../bridge/plugins/pluginSystemClient";
+import { SystemSurface } from "./SystemSurface";
+import { COMPUTER_SELECTION_ID, DIGEST, PLUGIN_ID, activeDisposers, clickButton, deferred, fetchMock, jsonResponse, lifecycleOperations, readProjection, setupSystemSurfaceFixtures, waitFor } from "./systemSurfaceFixtures";
 
 let dispose: (() => void) | undefined;
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
@@ -189,3 +195,157 @@ function button(root: ParentNode, label: string): HTMLButtonElement {
   if (!found) throw new Error(`Missing button: ${label}`);
   return found;
 }
+
+describe("Reviewed plugin batches and recovery", () => {
+  setupSystemSurfaceFixtures();
+
+  test.each(["complete", "pending", "source_changed", "batch_drift", "stale_generation", "runtime_not_started", "read_failed", "rejected"])("reviews one exact batch across reconnects and defers setup until runtime recovery (%s)", async (mode) => {
+    const needsRecovery = !["complete", "batch_drift", "rejected"].includes(mode);
+    let generation = 1;
+    const generationId = () => `10000000-0000-4000-8000-${String(generation).padStart(12, "0")}`;
+    let entries: PluginLifecycleProjection[] = [true, false].map((active, index) => ({
+      pluginId: `${PLUGIN_ID}.p${index}`, name: `Batch plugin ${index}`, version: "2.0.0",
+      sourceDiscovered: true, sourceVersion: "2.0.0", sourceManifestDigest: DIGEST,
+      installed: true, lifecycleVersion: "1.0.0", lifecycleState: active ? "enabled" : "disabled",
+      enabled: active, activated: false, installedReleaseActivated: active, runtimeLoaded: false, runtimeReconciliationRequired: false,
+      preflightState: "eligible", preflightBlockers: [], runtimeState: "skipped_not_activated", runtimeDetail: null,
+    }));
+    fetchMock.mockImplementation(async (input) => {
+      const path = String(input);
+      const base = readProjection(path);
+      if (!base || typeof base !== "object") return jsonResponse(base);
+      if (path === "/api/v1/plugins") return jsonResponse({ ...base, source_discovered_count: 2, lifecycle_record_count: 2,
+        entries: entries.map((p) => ({ plugin_id: p.pluginId, name: p.name, version: p.sourceVersion, manifest_path: "/not-rendered/plugin.json",
+          source_discovered: true, source_version: p.sourceVersion, source_manifest_digest: p.sourceManifestDigest,
+          installed: true, lifecycle_version: p.lifecycleVersion, lifecycle_state: p.lifecycleState, enabled: p.enabled,
+          activated: p.activated, installed_release_activated: p.installedReleaseActivated,
+          runtime_loaded: p.runtimeLoaded, runtime_reconciliation_required: false })) });
+      if (path === "/api/v1/plugins/preflight") return jsonResponse({ ...base, source_discovered_count: 2, lifecycle_record_count: 2,
+        eligible_count: entries.filter((p) => p.enabled).length, blocked_count: 0, skipped_count: entries.filter((p) => !p.enabled).length,
+        entries: entries.map((p) => ({ plugin_id: p.pluginId, name: p.name, lifecycle_state: p.lifecycleState,
+          lifecycle_version: p.lifecycleVersion, preflight_state: p.enabled ? "eligible" : "skipped", manifest_version: p.enabled ? p.sourceVersion : null,
+          manifest_path: p.enabled ? "/not-rendered/plugin.json" : null, blockers: [] })) });
+      if (path === "/api/v1/plugins/runtime") return jsonResponse({ ...base, runtime_generation_id: generationId(),
+        loaded_plugin_count: entries.filter((p) => p.activated).length,
+        skipped_not_activated_count: entries.filter((p) => !p.activated).length,
+        active_provider_count: 0, provider_handler_count: 0, active_providers: [],
+        activated_plugin_count: entries.filter((p) => p.activated).length,
+        activated_plugins: entries.filter((p) => p.activated).map((p) => ({ plugin_id: p.pluginId,
+          manifest_digest: p.sourceManifestDigest, runtime_artifact_revision: COMPUTER_SELECTION_ID })),
+        plugin_results: entries.map((p) => ({ plugin_id: p.pluginId, state: p.runtimeState, detail: "", provider_ids: [], provider_handler_ids: [] })) });
+      return jsonResponse(base);
+    });
+    expect((await fetchPluginInventory()).entries).toHaveLength(2);
+    const operations = lifecycleOperations({});
+    const [available, setAvailable] = createSignal<PluginLifecycleOperations | undefined>(operations);
+    const pending = deferred<void>();
+    const onSettled = vi.fn(), onVerified = vi.fn();
+    const onFinishSetup = vi.fn();
+    const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
+      if (request.kind === "verification") {
+        expect(await request.verify({ inspectPluginInventory: fetchPluginInventory }, generationId(), undefined)).toBe(true);
+        setAvailable(operations);
+        return { result: undefined, responseLost: true, resolution: "verified" };
+      }
+      const { operation, options: { plugin } } = request;
+      setAvailable(undefined);
+      if (reconcile.mock.calls.length === 1) await pending.promise;
+      if (mode === "rejected" && reconcile.mock.calls.length === 2) {
+        setAvailable(operations);
+        throw new ApiClientError("The reviewed plugin update was rejected.", "http", 422);
+      }
+      generation += 1;
+      entries = entries.map((p) => p.pluginId !== plugin.pluginId ? p : { ...p,
+        lifecycleVersion: "2.0.0", lifecycleState: operation === "install" ? "installed" : "enabled",
+        enabled: operation !== "install", activated: operation === "activate", installedReleaseActivated: operation === "activate", runtimeLoaded: operation === "activate",
+        runtimeState: operation === "activate" ? "loaded" : "skipped_not_activated" });
+      const result: PluginLifecycleMutationResult = { operation, pluginId: plugin.pluginId, version: "2.0.0",
+        state: operation === "install" ? "installed" : "enabled", activated: operation === "activate" ? true : null,
+        alreadyApplied: false, manifestDigest: DIGEST, runtimeArtifactRevision: operation === "activate" ? COMPUTER_SELECTION_ID : null,
+        runtimeReconciliation: "managed_reconnect", failureCode: null, failureDetail: null };
+      if (needsRecovery && reconcile.mock.calls.length === 2) {
+        if (mode !== "pending") {
+          entries = entries.map((p) => p.pluginId === plugin.pluginId ? { ...p, sourceVersion: "3.0.0" } : p);
+          const reader = { inspectPluginInventory: async () => ({ ...await fetchPluginInventory(), runtimeStarted: mode !== "runtime_not_started" }) };
+          expect(await request.verify(reader, mode === "stale_generation" ? "stale-generation" : generationId(), result)).toBe(false);
+          if (mode === "read_failed") {
+            await expect(request.verify({ inspectPluginInventory: async () => { throw new Error("Read failed"); } }, generationId(), result)).rejects.toThrow("Read failed");
+          }
+          if (mode !== "source_changed") entries = entries.map((p) => p.pluginId === plugin.pluginId ? { ...p, sourceVersion: "2.0.0" } : p);
+        }
+        throw new ManagedRuntimeReconciliationPendingError("Replacement is not verified yet");
+      }
+      if (mode === "batch_drift") entries = entries.map((p) => p.pluginId !== plugin.pluginId ? { ...p, sourceVersion: "3.0.0" } : p);
+      expect(await request.verify({ inspectPluginInventory: fetchPluginInventory }, generationId(), result)).toBe(true);
+      setAvailable(operations);
+      return { result, responseLost: false, resolution: "verified" };
+    });
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <SystemSurface pluginLifecycle={available()} pluginSettings={undefined}
+      reconcileManagedRuntime={reconcile} onPluginChangesSettled={onSettled} onPluginChangeVerified={onVerified}
+      pendingUpdateSetup onResumeUpdateSetup={onFinishSetup} />, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    clickButton(host, "Plugins");
+    await waitFor(() => host.textContent?.includes("Batch plugin 0"));
+    clickButton(host, "Update all (2)");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("v1.0.0 → v2.0.0");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Restore active state");
+    expect(reconcile).not.toHaveBeenCalled();
+    clickButton(document, "Update 2 plugins");
+    await waitFor(() => reconcile.mock.calls.length === 1);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Installing reviewed release");
+    expect(onSettled).not.toHaveBeenCalled();
+    pending.resolve();
+    if (mode === "rejected") {
+      await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes("The reviewed plugin update was rejected."));
+      clickButton(document.querySelector('[role="dialog"]')!, "Review plugin");
+      await waitFor(() => document.querySelector(".plugin-detail-dialog")?.textContent?.includes("Batch plugin 1"));
+      expect(onSettled).not.toHaveBeenCalled();
+      expect(onVerified).toHaveBeenCalledExactlyOnceWith(`${PLUGIN_ID}.p0`);
+      expect(reconcile).toHaveBeenCalledTimes(2);
+      return;
+    }
+    if (mode === "batch_drift") {
+      await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes("A reviewed plugin release or its saved state changed"));
+      expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("completed for");
+      expect(reconcile).toHaveBeenCalledOnce();
+      return;
+    }
+    if (needsRecovery) {
+      const message = mode === "source_changed" ? "The plugin source changed during this update" : "The replacement plugin runtime is not ready yet";
+      await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes(message));
+      expect(onSettled).not.toHaveBeenCalled();
+      expect(onVerified).toHaveBeenCalledExactlyOnceWith(`${PLUGIN_ID}.p0`);
+      const dialog = document.querySelector('[role="dialog"]')!;
+      expect(dialog.textContent).toContain("Remaining updates are stopped. No command was retried.");
+      if (mode === "source_changed") {
+        expect([...dialog.querySelectorAll("button")].some((button) => button.textContent === "Retry runtime verification")).toBe(false);
+        clickButton(dialog, "Review plugin");
+        expect(reconcile.mock.calls.map(([request]) => request.kind)).toEqual(["mutation", "mutation"]);
+        return;
+      }
+      clickButton(dialog, "Retry runtime verification");
+      await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes("Operation verified · review remaining steps"));
+      expect(onSettled).not.toHaveBeenCalled();
+      clickButton(document, "Done");
+      await waitFor(() => onSettled.mock.calls.length === 1);
+      expect(reconcile.mock.calls.map(([request]) => request.kind === "mutation" ? request.operation : request.kind))
+        .toEqual(["install", "install", "verification"]);
+      expect(onSettled).toHaveBeenCalledExactlyOnceWith([`${PLUGIN_ID}.p0`, `${PLUGIN_ID}.p1`]);
+      return;
+    }
+    await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes("All reviewed updates are verified"));
+    expect(reconcile.mock.calls.map(([request]) => request.kind === "mutation" ? [request.options.plugin.pluginId, request.operation] : "unexpected")).toEqual([
+      [`${PLUGIN_ID}.p0`, "install"], [`${PLUGIN_ID}.p1`, "install"], [`${PLUGIN_ID}.p0`, "enable"], [`${PLUGIN_ID}.p0`, "activate"],
+    ]);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Updated · disabled");
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(new Set(onVerified.mock.calls.map(([id]) => id))).toEqual(new Set([`${PLUGIN_ID}.p0`, `${PLUGIN_ID}.p1`]));
+    clickButton(document, "Done");
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith([`${PLUGIN_ID}.p0`, `${PLUGIN_ID}.p1`]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    clickButton(host, "Resume update setup");
+    expect(onFinishSetup).toHaveBeenCalledOnce();
+  });
+
+});

@@ -42,7 +42,33 @@ class SQLitePluginSettingsStore:
         self._connection = connection
 
     def get(self, *, plugin_id: str) -> PluginSettingsSnapshot | None:
+        from branespace.data_layer.transactions.fact_readers import read_retained_settings
+
         normalized_plugin_id = _validate_plugin_id(plugin_id)
+        return read_retained_settings(
+            self,
+            normalized_plugin_id,
+            read_head=lambda: self._head(normalized_plugin_id),
+            read=lambda: self._read(normalized_plugin_id),
+        )
+
+    def _head(self, plugin_id):
+        row = self._connection.execute(
+            "SELECT (SELECT revision FROM settings_fact_state "
+            "WHERE scope_type=? AND scope_id=? AND setting_key=?) AS revision, "
+            "EXISTS(SELECT 1 FROM settings WHERE scope_type=? AND scope_id=? AND key=?) "
+            "AS source_present",
+            (PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY) * 2,
+        ).fetchone()
+        if (
+            row is None
+            or type(row["source_present"]) is not int
+            or row["source_present"] not in (0, 1)
+        ):
+            raise PluginSettingsStorageError("plugin settings head is unavailable.")
+        return row["revision"], bool(row["source_present"])
+
+    def _read(self, normalized_plugin_id):
         row = self._connection.execute(
             """
             SELECT scope_id, value_json, created_at, updated_at

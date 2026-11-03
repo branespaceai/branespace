@@ -83,10 +83,9 @@ class MountedCurrentnessNamespaceTests(unittest.TestCase):
             patch.object(currentness, "discover_source_plugins", return_value=self.discovery)
         )
         self.enterContext(
-            patch.object(currentness, "lifecycle_records_for_home", return_value=((), None))
-        )
-        self.enterContext(
-            patch.object(currentness, "activation_statuses_for_home", return_value=((), None))
+            patch.object(
+                currentness, "configuration_facts_for_home", return_value=(((), None), ((), None))
+            )
         )
         self.enterContext(
             patch.object(currentness, "discover_activation_manifest_candidates", return_value=())

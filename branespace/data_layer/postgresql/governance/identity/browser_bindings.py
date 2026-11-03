@@ -10,12 +10,16 @@ from uuid import RFC_4122, UUID
 from psycopg import Connection, Error
 
 from branespace.data_layer.postgresql.database.connection import (
+    PostgreSQLCleanupReceipt,
     PostgreSQLDestination,
-    open_connection,
+    runtime_connection,
 )
 from branespace.data_layer.postgresql.database.schema import inspect_conversation_proof
 from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryReader
-from branespace.data_layer.postgresql.runtime.provider_selection import require_selected_revision
+from branespace.data_layer.postgresql.runtime.provider_selection import (
+    require_current_session_admission,
+    require_selected_revision,
+)
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
 from branespace.data_layer.postgresql.substrate.graph import PostgreSQLBraneStore
@@ -45,6 +49,7 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingQuotaExceededError,
     BindingStoreError,
     LocalShellBrowserBindingMutation,
+    canonical_binding_is_active,
 )
 
 _COLUMNS = """
@@ -64,6 +69,7 @@ class PostgreSQLLocalShellBrowserBindingStore:
         *,
         expected_revision=None,
         expected_history=None,
+        connection_owner=None,
     ) -> None:
         try:
             identity = UUID(expected_store_id) if type(expected_store_id) is str else None
@@ -72,6 +78,7 @@ class PostgreSQLLocalShellBrowserBindingStore:
         if identity is None or str(identity) != expected_store_id or identity.variant != RFC_4122:
             raise ValueError("An exact Core store identity is required.")
         self._destination = destination
+        self._connection_owner = connection_owner
         self._expected_store_id = expected_store_id
         self._expected_revision = expected_revision
         self._expected_history = expected_history
@@ -79,26 +86,45 @@ class PostgreSQLLocalShellBrowserBindingStore:
     @contextmanager
     def _session(self, *, readonly=False):
         try:
-            with open_connection(self._destination, readonly=readonly) as connection:
+            cleanup = PostgreSQLCleanupReceipt()
+            with runtime_connection(
+                self._destination,
+                readonly=readonly,
+                connection_owner=self._connection_owner,
+                expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+                cleanup_receipt=cleanup,
+            ) as connection:
                 transactions = PostgreSQLUnitOfWork(connection)
+                cleanup.retirement = transactions.retire
                 with (
-                    postgresql_read_snapshot(connection)
+                    postgresql_read_snapshot(connection, transactions=transactions)
                     if readonly
                     else transactions.transaction() as scope
                 ):
-                    inspect_conversation_proof(
-                        connection, expected_store_id=self._expected_store_id
-                    )
-                    history = PostgreSQLHistoryReader(
-                        connection, transactions, expected_store_id=self._expected_store_id
-                    ).require_current(self._expected_history, scope=scope)
+                    current_read = readonly and self._expected_revision is not None
+                    if current_read:
+                        history = require_current_session_admission(
+                            connection, expected_store_id=self._expected_store_id,
+                            expected_revision=self._expected_revision,
+                            expected_history=self._expected_history,
+                        )
+                    else:
+                        inspect_conversation_proof(
+                            connection, expected_store_id=self._expected_store_id
+                        )
+                        history = PostgreSQLHistoryReader(
+                            connection, transactions, expected_store_id=self._expected_store_id
+                        ).require_current(self._expected_history, scope=scope)
                     if history.history_id != history.identity.history_id:
                         raise BindingStoreError("Restored browser authority is not admitted.")
-                    if self._expected_revision is not None:
+                    if not current_read and self._expected_revision is not None:
                         require_selected_revision(connection, self._expected_revision)
                     yield connection, transactions
                     if not readonly:
                         transactions.require_active_for_connection(scope, connection=connection)
+            if readonly and cleanup.confirmed is not True:
+                raise BindingStoreError("Browser-binding read cleanup is unconfirmed.")
         except ValueError, CoreStorageUnavailable, ConversationStorageError:
             raise BindingStoreError("browser-binding persistence is unavailable.") from None
 
@@ -114,14 +140,7 @@ class PostgreSQLLocalShellBrowserBindingStore:
                 connection, transactions, "registration_request_id", registration_request_id
             )
 
-    def is_active(self, binding_id: str, *, installation_id: str, shell_origin: str) -> bool:
-        binding = self.get(binding_id)
-        return (
-            binding is not None
-            and binding.active
-            and binding.installation_id == installation_id
-            and binding.shell_origin == shell_origin
-        )
+    is_active = canonical_binding_is_active
 
     def list_for_installation(
         self, installation_id: str, *, limit: int = 16
@@ -304,9 +323,8 @@ def _verified_binding_by_column(connection, transactions, column, value):
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
             raise BindingProjectionError("browser-binding registration identity is invalid.")
-        canonical = _registered_candidates(
-            connection, transactions, identity_column, identity_value
-        )
+        canonical = (facts if (identity_column, identity_value) == (column, value) else
+                     _registered_candidates(connection, transactions, identity_column, identity_value))
         if len(canonical) != 1 or canonical[0] != facts[0]:
             raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
     revoked = connection.execute(
@@ -341,7 +359,8 @@ def _verified_binding_by_column(connection, transactions, column, value):
         )
     except ValueError, TypeError, KeyError:
         raise BindingProjectionError("browser-binding canonical history is invalid.") from None
-    binding = _binding_by_column(connection, "binding_id", binding_id)
+    binding = (projected if (column, value) == ("binding_id", binding_id) else
+               _binding_by_column(connection, "binding_id", binding_id))
     if (
         binding is None
         or projected != binding

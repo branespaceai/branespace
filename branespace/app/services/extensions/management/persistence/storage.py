@@ -4,7 +4,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import selected_storage_scope
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.extensions.configuration import (
@@ -14,13 +14,17 @@ from branespace.kernel.ports.extensions.configuration import (
 )
 
 
-def plugin_configuration_storage(
+@contextmanager
+def plugin_configuration_storage_scope(
     home: Path | None, provider: PluginConfigurationProvider | None = None
-) -> PluginConfigurationProvider:
+):
+    """Borrow an injected facet or own the complete standalone operation."""
     if provider is not None:
-        return provider
+        yield provider
+        return
     try:
-        return select_core_storage(resolve_home(home)).plugin_configuration_storage()
+        with selected_storage_scope(resolve_home(home)) as selected:
+            yield selected.plugin_configuration_storage()
     except CoreStorageUnavailable as exc:
         raise PluginConfigurationStorageError("Selected plugin storage is unavailable.") from exc
 

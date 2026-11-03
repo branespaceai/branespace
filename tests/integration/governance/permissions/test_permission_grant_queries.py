@@ -11,7 +11,7 @@ from branespace.app.services.extensions.runtime import load_plugin_runtime_provi
 from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
 from branespace.app.services.governance.permissions import list_permission_grants
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (

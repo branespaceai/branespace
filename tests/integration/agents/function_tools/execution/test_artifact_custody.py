@@ -13,6 +13,7 @@ from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.execution.artifact_custody import (
     ACQUIRED_ARTIFACT_RELATION,
     ARTIFACT_ACQUIRED_EVENT,
@@ -36,7 +37,7 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.plugins.lifecycle import initialized_home
-from tests.support.substrate.home import sqlite_session
+from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 DIGEST = "sha256:" + "1" * 64
 
@@ -73,6 +74,10 @@ class RunArtifactCustodyTests(unittest.TestCase):
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.storage = sqlite_session(self.connection, self.transactions)
         self.history = self.storage.history.current()
+        self.run_storage = RunStorage(
+            sqlite_storage_provider(self.home, expected_history=self.history), self.history
+        )
+        self.addCleanup(self.run_storage.close)
         self.events = SQLiteEventStore(self.connection)
         self.registry = BraneRegistryService(
             branes=SQLiteBraneStore(self.connection),
@@ -106,25 +111,27 @@ class RunArtifactCustodyTests(unittest.TestCase):
             require_current=self.require_current,
             require_acquisition=self.require_acquisition,
             require_disclosure=self.require_disclosure,
-            require_artifact_authority=lambda: private_artifact_authority(self.storage),
-            storage=self.storage,
+            require_artifact_authority=lambda phase: private_artifact_authority(phase.session),
+            storage=self.run_storage,
             expected_history=self.history,
         )
         self.addCleanup(custody.close)
         return custody
 
-    def require_current(self, scope):
-        self.transactions.require_active_for_connection(scope, connection=self.connection)
+    def require_current(self, scope, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
         if not self.current:
             raise RunArtifactCustodyUnavailable("fixture_authority_revoked")
 
-    def require_acquisition(self, scope, operation_id, source_digest, content_id, size_bytes):
-        self.require_current(scope)
+    def require_acquisition(
+        self, scope, operation_id, source_digest, content_id, size_bytes, *, phase
+    ):
+        self.require_current(scope, phase=phase)
         if (operation_id, source_digest, content_id, size_bytes) not in self.reads:
             raise RunArtifactCustodyUnavailable("fixture_acquisition_unproved")
 
-    def require_disclosure(self, scope, artifact, approval_id):
-        self.require_current(scope)
+    def require_disclosure(self, scope, artifact, approval_id, *, phase):
+        self.require_current(scope, phase=phase)
         if self.disclosures.get(artifact.artifact_version_id) != approval_id:
             raise RunArtifactCustodyUnavailable("fixture_disclosure_unproved")
 
@@ -146,8 +153,8 @@ class RunArtifactCustodyTests(unittest.TestCase):
         return approval_id
 
     def materialize(self, custody):
-        with self.transactions.transaction() as scope:
-            return custody.materialize_for_model(scope=scope)
+        with self.run_storage.write("test_materialize") as phase:
+            return custody.materialize_for_model(phase=phase, scope=phase.scope)
 
     def test_acquisition_records_private_ownership_with_its_canonical_graph(self):
         custody = self.custody()
@@ -268,10 +275,10 @@ class RunArtifactCustodyTests(unittest.TestCase):
         blocks = self.materialize(custody)
         self.disclosures.clear()
         with (
-            self.transactions.transaction() as scope,
+            self.run_storage.write("test_disclosure_revocation") as phase,
             self.assertRaisesRegex(RunArtifactCustodyUnavailable, "disclosure_unproved"),
         ):
-            custody.require_model_inputs_current(scope=scope, artifacts=blocks)
+            custody.require_model_inputs_current(phase=phase, scope=phase.scope, artifacts=blocks)
         self.assertIsNotNone(self.events.get_event(artifact.acquisition_event_id))
 
     def test_acquisition_receipt_rejects_substituted_content_or_size(self):
@@ -347,21 +354,22 @@ class RunArtifactCustodyTests(unittest.TestCase):
             self.materialize(custody)
         object_path.write_bytes(original)
         self.connection.execute("DELETE FROM relations WHERE id = ?", (artifact.relation_id,))
+        self.connection.commit()
         with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "graph_unavailable"):
             self.materialize(custody)
 
     def test_lost_publication_acknowledgement_poison_custody_and_preserves_evidence(self):
         custody = self.custody()
-        transaction = self.transactions.transaction
+        transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def lost_ack():
-            with transaction() as scope:
+        def lost_ack(manager):
+            with transaction(manager) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("injected")
 
         with (
-            patch.object(self.transactions, "transaction", lost_ack),
+            patch.object(SQLiteUnitOfWork, "transaction", lost_ack),
             self.assertRaises(TransactionCommitOutcomeUnknownError),
         ):
             self.acquire(custody)
@@ -379,16 +387,16 @@ class RunArtifactCustodyTests(unittest.TestCase):
     def test_lost_disclosure_acknowledgement_preserves_fact_but_never_releases(self):
         custody = self.custody()
         artifact = self.acquire(custody)
-        transaction = self.transactions.transaction
+        transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def lost_ack():
-            with transaction() as scope:
+        def lost_ack(manager):
+            with transaction(manager) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("injected disclosure acknowledgement loss")
 
         with (
-            patch.object(self.transactions, "transaction", lost_ack),
+            patch.object(SQLiteUnitOfWork, "transaction", lost_ack),
             self.assertRaises(TransactionCommitOutcomeUnknownError),
         ):
             self.disclose(custody, artifact)
@@ -457,7 +465,7 @@ class DynamicArtifactModelTests(unittest.TestCase):
         identity = harness.identity
         approved = {}
 
-        def require_disclosure(scope, artifact, approval_id):
+        def require_disclosure(scope, artifact, approval_id, *, phase):
             if approved.get(artifact.artifact_version_id) != approval_id:
                 raise RunArtifactCustodyUnavailable("fixture_disclosure_unproved")
 
@@ -474,11 +482,11 @@ class DynamicArtifactModelTests(unittest.TestCase):
                 actor_id=identity.agent_provider_plugin_id,
             ),
             initial_artifacts=harness.bound.artifacts,
-            require_current=harness.bound.require_current,
-            require_acquisition=lambda *_: None,
+            require_current=lambda scope, *, phase: harness.bound.require_current(phase),
+            require_acquisition=lambda *_, phase: None,
             require_disclosure=require_disclosure,
-            require_artifact_authority=lambda: private_artifact_authority(harness.storage),
-            storage=harness.storage,
+            require_artifact_authority=lambda phase: private_artifact_authority(phase.session),
+            storage=harness.run_storage,
             expected_history=harness.history,
         )
         harness.bound.bind_artifact_custody(custody)

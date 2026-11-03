@@ -473,7 +473,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(materializer.args.args, [])
         self.assertEqual(
             [argument.arg for argument in materializer.args.kwonlyargs],
-            ["branes", "relations", "objects", "conversation_id", "candidates"],
+            ["branes", "relations", "objects", "conversation_id", "candidates", "defer_bodies"],
         )
         forbidden_imports = (
             "branespace.app.services.agents.sessions.lifecycle",

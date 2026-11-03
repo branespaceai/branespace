@@ -163,7 +163,6 @@ class FunctionToolOperationApprovals:
             or (read_typed_review is not None and not callable(read_typed_review))
             or (admission._requirements is None)
             or (journal._require_current != admission.require_current)
-            or (journal._transactions is not admission._transactions)
             or (journal._storage is not admission._storage)
             or (journal._history != admission._history)
             or (journal._bindings != admission._bindings)
@@ -226,7 +225,6 @@ class FunctionToolOperationApprovals:
             self._presenter_id = self._cli_session.presenter_session_id
         if remote:
             self._presenter_id = self._remote.session.presenter_session_id
-        self._store = journal._approvals
         self._delegations = {} if delegations is None else dict(delegations)
         expected_delegations = {
             item.digest
@@ -235,15 +233,23 @@ class FunctionToolOperationApprovals:
         }
         if set(self._delegations) != expected_delegations:
             raise FunctionToolOperationApprovalUnavailable("tool_delegation_inventory_invalid")
-        for digest, publication in self._delegations.items():
-            if (
-                type(publication) is not ToolDelegationPublication
-                or publication.payload["run_id"] != admission._run_id
-                or publication.payload["agent_binding_digest"] != admission._binding.digest
-                or publication.allowance.payload["saved_profile_tool_binding_digest"] != digest
-                or self._store.delegations.get(publication.payload["allowance_id"]) != publication
-            ):
-                raise FunctionToolOperationApprovalUnavailable("tool_delegation_inventory_invalid")
+        if self._delegations:
+            with self._snapshot() as phase:
+                for digest, publication in self._delegations.items():
+                    if (
+                        type(publication) is not ToolDelegationPublication
+                        or publication.payload["run_id"] != admission._run_id
+                        or publication.payload["agent_binding_digest"] != admission._binding.digest
+                        or publication.allowance.payload["saved_profile_tool_binding_digest"]
+                        != digest
+                        or phase.session.tool_approvals.delegations.get(
+                            publication.payload["allowance_id"]
+                        )
+                        != publication
+                    ):
+                        raise FunctionToolOperationApprovalUnavailable(
+                            "tool_delegation_inventory_invalid"
+                        )
         self._thread, self._closed, self._busy = current_thread(), Event(), False
         self._pending: _Pending | None = None
         self._approved = None
@@ -322,9 +328,10 @@ class FunctionToolOperationApprovals:
             derived = delegated is not None or remembered is not None
             if delegated is not None:
                 try:
-                    self._store.delegations.request_ordinal(
-                        delegated, commitment, now=_timestamp(now)
-                    )
+                    with self._snapshot() as phase:
+                        phase.session.tool_approvals.delegations.request_ordinal(
+                            delegated, commitment, now=_timestamp(now)
+                        )
                 except AgentToolContractValidationError:
                     allowance = delegated.allowance.payload
                     reason = (
@@ -465,13 +472,14 @@ class FunctionToolOperationApprovals:
             )
             attempted = False
             try:
-                with self._journal._transaction() as scope:
-                    self._require_pending(pending, scope=scope)
+                with self._journal._transaction() as phase:
+                    scope = phase.scope
+                    self._require_pending(pending, phase=phase, scope=scope)
                     attempted = True
                     create = (
-                        self._store.create_prepared
+                        phase.session.tool_approvals.create_prepared
                         if not derived
-                        else self._store.create_delegated_approved
+                        else phase.session.tool_approvals.create_delegated_approved
                     )
                     if create(scope=scope, approval=approval) != approval:
                         raise ValueError
@@ -617,8 +625,9 @@ class FunctionToolOperationApprovals:
             raise FunctionToolAdmissionError("remembered_consent_unavailable")
         attempted = False
         try:
-            with self._journal._transaction() as scope:
-                self._require_pending(pending, scope=scope)
+            with self._journal._transaction() as phase:
+                scope = phase.scope
+                self._require_pending(pending, phase=phase, scope=scope)
                 if expected.remote:
                     if (
                         self._remote is None
@@ -629,7 +638,7 @@ class FunctionToolOperationApprovals:
                     ):
                         raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
                     proof = self._remote.decision_proof(
-                        self._admission._storage,
+                        phase.session,
                         scope,
                         approval=expected,
                     )
@@ -642,7 +651,7 @@ class FunctionToolOperationApprovals:
                 elif remote_decision is not None:
                     raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
                 attempted = True
-                result = self._store.compare_and_set(
+                result = phase.session.tool_approvals.compare_and_set(
                     scope=scope,
                     expected=expected,
                     replacement=replacement,
@@ -655,6 +664,7 @@ class FunctionToolOperationApprovals:
                     pending,
                     replacement,
                     choice=remember_scope,
+                    phase=phase,
                     scope=scope,
                     timestamp=timestamp,
                 )
@@ -663,11 +673,18 @@ class FunctionToolOperationApprovals:
                 self._uncertain()
             raise
         self._readback(replacement)
-        if (
-            remembered is not None
-            and self._store.remembered.get(remembered.payload["consent_id"]) != remembered
-        ):
-            self._uncertain()
+        if remembered is not None:
+            try:
+                with self._snapshot() as phase:
+                    if (
+                        phase.session.tool_approvals.remembered.get(
+                            remembered.payload["consent_id"]
+                        )
+                        != remembered
+                    ):
+                        raise ValueError
+            except Exception:
+                self._uncertain()
         return replacement
 
     def _terminate(self, state, diagnostic):
@@ -682,11 +699,12 @@ class FunctionToolOperationApprovals:
         )
         attempted = False
         try:
-            with self._journal._transaction() as scope:
-                self._require_history(pending, scope=scope)
+            with self._journal._transaction() as phase:
+                scope = phase.scope
+                self._require_history(pending, phase=phase, scope=scope)
                 attempted = True
                 if (
-                    self._store.compare_and_set(
+                    phase.session.tool_approvals.compare_and_set(
                         scope=scope,
                         expected=expected,
                         replacement=replacement,
@@ -733,10 +751,10 @@ class FunctionToolOperationApprovals:
             return "invalidated"
         return None
 
-    def _require_pending(self, pending, *, scope):
-        binding, _, _, _ = self._require_history(pending, scope=scope)
-        self._admission.require_current(scope, pending.review.approval)
-        require_remembered_consent(self, binding, pending.review.approval)
+    def _require_pending(self, pending, *, phase, scope):
+        binding, _, _, _ = self._require_history(pending, phase=phase, scope=scope)
+        self._admission.require_current(scope, pending.review.approval, phase=phase)
+        require_remembered_consent(self, binding, pending.review.approval, phase=phase)
         try:
             rendering = self._render(
                 binding, pending.arguments, pending.review.approval.payload["call_ordinal"]
@@ -753,7 +771,7 @@ class FunctionToolOperationApprovals:
         ):
             raise FunctionToolAdmissionError("tool_operation_review_stale")
 
-    def _require_history(self, pending, *, scope=None):
+    def _require_history(self, pending, *, phase=None, scope=None):
         binding, commitment, model_move, model_call = self._custody.require_proposal(
             pending.proposal,
             tool=pending.tool,
@@ -766,6 +784,7 @@ class FunctionToolOperationApprovals:
             model_call,
             pending.arguments,
             pending.result_limit_bytes,
+            phase=phase,
             scope=scope,
         )
         if (
@@ -779,11 +798,19 @@ class FunctionToolOperationApprovals:
         return binding, commitment, model_move, model_call
 
     def _history(
-        self, binding, model_move, model_call, arguments, result_limit_bytes, *, scope=None
+        self,
+        binding,
+        model_move,
+        model_call,
+        arguments,
+        result_limit_bytes,
+        *,
+        phase=None,
+        scope=None,
     ):
         self._journal._check()
-        with self._snapshot(scope=scope):
-            return self._journal._store.available_call_ordinal(
+        with self._snapshot(phase=phase, scope=scope) as current:
+            return current.session.tool_invocations.available_call_ordinal(
                 job_id=self._admission._job_id,
                 run_id=self._journal._run_id,
                 worker_generation=self._journal._worker_generation,
@@ -796,20 +823,18 @@ class FunctionToolOperationApprovals:
             )
 
     @contextmanager
-    def _snapshot(self, *, scope=None):
+    def _snapshot(self, *, phase=None, scope=None):
+        if phase is None and scope is not None:
+            raise FunctionToolOperationApprovalUnavailable("tool_operation_review_binding_invalid")
         storage = self._journal._storage
-        with storage.read_snapshot() if (scope is None) else nullcontext():
-            self._journal._require_storage(scope)
-            if self._store is not storage.tool_approvals:
-                raise FunctionToolOperationApprovalUnavailable(
-                    "tool_operation_review_binding_invalid"
-                )
-            yield
-            self._journal._require_storage(scope)
+        with storage.read("tool_approval_read") if phase is None else nullcontext(phase) as current:
+            self._journal._require_storage(current, scope=scope)
+            yield current
+            self._journal._require_storage(current, scope=scope)
 
     def _read_approval(self, approval_id):
-        with self._snapshot():
-            return self._store.get_by_id(approval_id)
+        with self._snapshot() as phase:
+            return phase.session.tool_approvals.get_by_id(approval_id)
 
     def _resolve_presenter(self, *, for_review=False):
         if self._remote is not None:

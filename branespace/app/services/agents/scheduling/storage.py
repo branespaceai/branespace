@@ -4,6 +4,10 @@ from contextlib import contextmanager
 
 from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
+from branespace.kernel.domain.agents.scheduling.collections import (
+    ScheduleCollectionFacts,
+    ScheduleCollectionRequest,
+)
 from branespace.kernel.domain.agents.scheduling.records import (
     Schedule,
     ScheduleConflict,
@@ -27,10 +31,19 @@ class PrivateSchedules:
         return value
 
     def definition(self, definition_id):
-        value = self.store.definition(definition_id)
-        if self.get(value["schedule_id"]) is None:
-            raise ScheduleConflict("Scheduled task authority is unavailable.")
+        value, _ = self._definition_and_schedule(definition_id)
         return value
+
+    def schedule_for_definition(self, definition_id):
+        _, schedule = self._definition_and_schedule(definition_id)
+        return schedule
+
+    def _definition_and_schedule(self, definition_id):
+        value = self.store.definition(definition_id)
+        schedule = self.get(value["schedule_id"])
+        if schedule is None:
+            raise ScheduleConflict("Scheduled task authority is unavailable.")
+        return value, schedule
 
     def save(self, schedule_id, raw, *, state, next_at, previous=None):
         if previous is not None:
@@ -61,8 +74,15 @@ class PrivateSchedules:
     def occurrence(self, occurrence_id):
         return self._owned(self.store.occurrence(occurrence_id))
 
-    def list(self):
-        return tuple(self._owned(value) for value in self.store.list())
+    def list(self, *, due_at=None):
+        return tuple(self._owned(value) for value in self.store.list(due_at=due_at))
+
+    def read_collection(self, *, due_at=None, occurrence_limit=20):
+        request = ScheduleCollectionRequest(self.context.principal_scope, due_at, occurrence_limit)
+        result = self.store.read_collection(request)
+        if type(result) is not ScheduleCollectionFacts or result.request != request:
+            raise ScheduleConflict("Schedule collection differs from its private request.")
+        return result
 
     def occurrences(self, schedule_id=None, *, active=False, limit=100, turn_id=None):
         return tuple(
@@ -119,3 +139,29 @@ def schedule_session(execution, *, readonly=False):
         else:
             context.session.require_participants(context.scope)
         yield PrivateSchedules(context)
+
+
+@contextmanager
+def claim_session(execution, *, expected_history):
+    """One admitted task writer; facts and their private custody never leave it."""
+    from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+        require_personal_scope,
+    )
+    from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+    committed = False
+    try:
+        with execution.provider.phase_session(expected_history=expected_history) as owner:
+            with owner.admitted_transaction() as (session, scope, _history):
+                principal = require_personal_scope(session)
+                session.require_participants(scope)
+                yield session.schedules, scope, principal
+            committed = True
+    except TransactionOutcomeUnknownError:
+        raise
+    except Exception:
+        if committed:
+            raise TransactionOutcomeUnknownError(
+                "Scheduled claim acknowledgement is unavailable."
+            ) from None
+        raise

@@ -415,6 +415,7 @@ def _present_and_initialize_local_cli_sequential_run_for_test_fixture(
     binding: SequentialAgentRunBinding,
     computer_policy: SequentialRunComputerPolicy,
     computer_limits: SequentialRunComputerLimits,
+    storage_provider,
 ) -> _FixtureSequentialRunInitialChallengeResult:
     """Exercise persistence/lifecycle contracts without production eligibility."""
 
@@ -427,6 +428,7 @@ def _present_and_initialize_local_cli_sequential_run_for_test_fixture(
         fixture_guard=_FIXTURE_PRESENT_GUARD,
         expected_command_origin="local.cli",
         present_with_cli=True,
+        fixture_storage_provider=storage_provider,
     )
 
 
@@ -441,6 +443,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
     expected_command_origin: str,
     present_with_cli: bool,
     on_live_custody: Callable[[], None] | None = None,
+    fixture_storage_provider=None,
 ) -> SequentialRunInitialChallengeResult | _FixtureSequentialRunInitialChallengeResult:
     """Shared ceremony mechanics behind disjoint production and fixture gates."""
 
@@ -451,6 +454,8 @@ def _present_and_initialize_local_cli_sequential_run_common(
     )
     if (
         not (production or fixture)
+        or (fixture and fixture_storage_provider is None)
+        or (production and fixture_storage_provider is not None)
         or prepared.state is not SequentialRunInitialChallengePreparationState.PREPARED
         or prepared.challenge is None
         or prepared.token_custody is None
@@ -500,7 +505,11 @@ def _present_and_initialize_local_cli_sequential_run_common(
             computer_limits=computer_limits,
             expected_command_origin=expected_command_origin,
         )
-        storage = {} if live_currentness is None else live_currentness._storage_inputs(app_home)
+        storage = (
+            {"storage_provider": fixture_storage_provider}
+            if fixture
+            else live_currentness._storage_inputs(app_home)
+        )
         if live_currentness is not None:
             live_currentness._require_exact_initial_inputs(
                 prepare_result=prepare_result,
@@ -753,6 +762,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
 
     try:
         initialized = initializer(
+            **({"storage_provider": fixture_storage_provider} if fixture else {}),
             app_home=app_home,
             initiator=initiator,
             binding=binding,

@@ -3,6 +3,11 @@
 from branespace.data_layer.sqlserver.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
+from branespace.data_layer.transactions.message_source_facts import (
+    decode_message_source_facts,
+    message_source_statement,
+    read_message_source_facts,
+)
 from branespace.kernel.domain.relevance.message_source import (
     MAX_MESSAGE_SOURCE_PAGE,
     MessageRelevanceChange,
@@ -11,25 +16,21 @@ from branespace.kernel.domain.relevance.message_source import (
 
 
 class SQLServerMessageRelevanceSource:
-    def __init__(self, connection) -> None:
+    def __init__(self, connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def current_revision(self) -> tuple[int, int]:
-        row = native_row(
-            self._connection,
-            (
-                "SELECT corpus_revision, source_event_sequence FROM "
-                "conversation_relevance_changes ORDER BY corpus_revision DESC OFFSET 0 ROWS "
-                "FETCH NEXT 1 ROWS ONLY"
-            ),
-        )
-        return (0, 0) if row is None else (row["corpus_revision"], row["source_event_sequence"])
+        facts = read_message_source_facts(self)
+        return facts.corpus_revision, facts.source_event_sequence
 
     def count(self) -> int:
-        return native_row(
-            self._connection,
-            "SELECT COUNT(*) AS total FROM conversation_relevance_messages WHERE eligible=1",
-        )["total"]
+        return read_message_source_facts(self).eligible_count
+
+    def _read_facts(self):
+        return decode_message_source_facts(
+            native_row(self._connection, message_source_statement("sqlserver"))
+        )
 
     def growth_preserves_messages(self, *, after_revision: int, minimum_revision: int) -> bool:
         """Prove bounded append-only growth, including any newer observed changes.

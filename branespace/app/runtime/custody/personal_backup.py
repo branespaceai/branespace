@@ -25,7 +25,7 @@ from branespace.app.runtime.storage.backup_archive import (
     inspect_retained_manifest,
     validate_archive_destination,
 )
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import selected_core_binding
 from branespace.app.services.backups import personal
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.bootstrap.storage.history import exclusive_history, read_history_binding
@@ -91,7 +91,7 @@ def create_backup(
         manager = management.manager(paths)
         manager.require_definition(selection)
         with personal_storage_runtime(home, require_existing=True):
-            binding = select_core_storage(home).binding
+            binding = selected_core_binding(home)
             history = read_history_binding(home, binding.identity)
             if admission_directory is None and history is None:
                 arguments["admission_directory"] = paths.directory / "recovery"
@@ -124,7 +124,7 @@ def create_backup(
             ):
                 if load(paths) != selection:
                     raise DesktopServiceError("registration_changed")
-                if select_core_storage(home).binding != binding:
+                if selected_core_binding(home) != binding:
                     raise CoreStorageUnavailable("The selected database changed before backup.")
                 manifest = personal.create_personal_backup_under_maintenance(
                     **arguments, custody=custody

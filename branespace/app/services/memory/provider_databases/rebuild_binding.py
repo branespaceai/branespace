@@ -52,7 +52,9 @@ class _RebuildView:
 class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
     _view_type = _RebuildView
 
-    def __init__(self, *, binding, storage_provider, require_authority):
+    def __init__(
+        self, *, binding, storage_provider, require_authority, require_session_authority=None
+    ):
         if type(binding) is not MemoryRebuildOperationBinding:
             raise unavailable()
         self._binding = binding
@@ -64,7 +66,10 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
         )
         self._read_batch = None
         super().__init__(
-            storage_provider=storage_provider, mode=Mode.WRITE, require_authority=require_authority
+            storage_provider=storage_provider,
+            mode=Mode.WRITE,
+            require_authority=require_authority,
+            require_session_authority=require_session_authority,
         )
 
     def _admit(self, session, action):
@@ -167,7 +172,7 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
 class MemoryRebuildOperationBinding:
     attempt: object
 
-    def open(self, prepared, *, require_authority):
+    def open(self, prepared, *, require_authority, require_session_authority=None):
         from ..revectorizations.execution.reacquisition import (
             _MemoryRevectorizationReacquiredProviderAttempt,
         )
@@ -183,4 +188,5 @@ class MemoryRebuildOperationBinding:
                 prepared._app_home, prepared._mounted_runtime.loading_result
             ),
             require_authority=require_authority,
+            require_session_authority=require_session_authority,
         ).__enter__()

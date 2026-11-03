@@ -1,6 +1,7 @@
 """Disposable stores and an inert connection-owning plugin; no credentials."""
 
 import json
+from dataclasses import replace
 
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -51,11 +52,26 @@ class RegistrationFixture:
 
     def sqlite_setup(self):
         runtime.SQLiteRuntimeStorageTests.setUp(self)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        # Match the running Core's captured storage admission. A deferred
+        # phase must not discover its own expected database identity.
+        self.reopen = lambda: replace(
+            storage.SQLiteConversationStorageTests.reopen(self),
+            expected_identity=history.identity, expected_history=history,
+        )
+        self.provider = self.reopen()
         self.arrange()
 
     def postgres_setup(self):
         storage.PostgreSQLConversationStorageTests.setUp(self)
         self.addCleanup(drop_native_namespace, self.destination)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self.reopen = lambda: replace(
+            storage.PostgreSQLConversationStorageTests.reopen(self), expected_history=history,
+        )
+        self.provider = self.reopen()
         self.arrange()
 
     def inspection(self, session):

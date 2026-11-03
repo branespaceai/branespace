@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -58,7 +59,7 @@ from .dtos import (
     PluginRegistrySourceResult,
 )
 from .recommendations import official_plugin_registry_source_recommendation
-from .storage import read_source, read_sources, source_storage
+from .storage import read_source, read_sources, source_storage_scope
 
 PROBE_PLUGIN_REGISTRY_SOURCE_COMMAND = "kernel.plugin_registry_sources.probe"
 LIST_PLUGIN_REGISTRY_CATALOG_COMMAND = "kernel.plugin_registry_sources.catalog_list"
@@ -143,23 +144,23 @@ def get_plugin_registry_source(
         source_id = validate_plugin_registry_source_id(source_id)
     except PluginRegistrySourceValidationError as exc:
         raise PluginRegistrySourceQueryError(str(exc)) from None
-    provider = _selected_storage(home, storage_provider)
-    try:
-        record = read_source(provider, source_id)
-    except (
-        PluginRegistrySourceReadError,
-        PluginRegistrySourceProjectionError,
-        PluginRegistrySourceValidationError,
-        PluginConfigurationStorageError,
-        TransactionError,
-        ValueError,
-    ):
-        raise PluginRegistrySourceQueryUnavailable(
-            "plugin registry source state is unavailable."
-        ) from None
-    if record is None:
-        raise PluginRegistrySourceQueryNotFound("plugin registry source was not found.")
-    return _with_acquisition_state(provider, record, source_result(record))
+    with _selected_storage(home, storage_provider) as provider:
+        try:
+            record = read_source(provider, source_id)
+        except (
+            PluginRegistrySourceReadError,
+            PluginRegistrySourceProjectionError,
+            PluginRegistrySourceValidationError,
+            PluginConfigurationStorageError,
+            TransactionError,
+            ValueError,
+        ):
+            raise PluginRegistrySourceQueryUnavailable(
+                "plugin registry source state is unavailable."
+            ) from None
+        if record is None:
+            raise PluginRegistrySourceQueryNotFound("plugin registry source was not found.")
+        return _with_acquisition_state(provider, record, source_result(record))
 
 
 def list_plugin_registry_sources(
@@ -168,39 +169,39 @@ def list_plugin_registry_sources(
     recommendation: PluginRegistrySourceRecommendationResult | None = None,
     storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginRegistrySourceListResult:
-    provider = _selected_storage(home, storage_provider)
-    try:
-        records = read_sources(provider, limit=MAX_ACTIVE_PLUGIN_REGISTRY_SOURCES + 1)
-    except (
-        PluginRegistrySourceReadError,
-        PluginRegistrySourceProjectionError,
-        PluginRegistrySourceValidationError,
-        PluginConfigurationStorageError,
-        TransactionError,
-        ValueError,
-    ):
-        raise PluginRegistrySourceQueryUnavailable(
-            "plugin registry source state is unavailable."
-        ) from None
-    if len(records) > MAX_ACTIVE_PLUGIN_REGISTRY_SOURCES:
-        raise PluginRegistrySourceQueryUnavailable(
-            "plugin registry source state exceeds its supported capacity."
+    with _selected_storage(home, storage_provider) as provider:
+        try:
+            records = read_sources(provider, limit=MAX_ACTIVE_PLUGIN_REGISTRY_SOURCES + 1)
+        except (
+            PluginRegistrySourceReadError,
+            PluginRegistrySourceProjectionError,
+            PluginRegistrySourceValidationError,
+            PluginConfigurationStorageError,
+            TransactionError,
+            ValueError,
+        ):
+            raise PluginRegistrySourceQueryUnavailable(
+                "plugin registry source state is unavailable."
+            ) from None
+        if len(records) > MAX_ACTIVE_PLUGIN_REGISTRY_SOURCES:
+            raise PluginRegistrySourceQueryUnavailable(
+                "plugin registry source state exceeds its supported capacity."
+            )
+        ordered = tuple(
+            sorted(
+                records,
+                key=lambda record: (record.document.priority, record.source_id),
+            )
         )
-    ordered = tuple(
-        sorted(
-            records,
-            key=lambda record: (record.document.priority, record.source_id),
+        sources = tuple(
+            _with_acquisition_state(provider, record, source_result(record)) for record in ordered
         )
-    )
-    sources = tuple(
-        _with_acquisition_state(provider, record, source_result(record)) for record in ordered
-    )
-    return PluginRegistrySourceListResult(
-        recommended=recommendation or recommend_plugin_registry_source(),
-        sources=sources,
-        acquisition_available=any(source.acquisition_available for source in sources),
-        acquisition_unavailable_reason=(PLUGIN_REGISTRY_ACQUISITION_UNAVAILABLE_REASON),
-    )
+        return PluginRegistrySourceListResult(
+            recommended=recommendation or recommend_plugin_registry_source(),
+            sources=sources,
+            acquisition_available=any(source.acquisition_available for source in sources),
+            acquisition_unavailable_reason=(PLUGIN_REGISTRY_ACQUISITION_UNAVAILABLE_REASON),
+        )
 
 
 def list_plugin_registry_catalog(
@@ -229,32 +230,32 @@ def list_plugin_registry_catalog(
         raise PluginRegistrySourceQueryError(
             "plugin registry catalog request was rejected."
         ) from None
-    provider = _selected_storage(home, storage_provider)
-    record = _active_catalog_source(provider=provider, source_id=source_id)
-    try:
-        client = _registry_client(transport)
-        discovery = client.discover(
-            record.document.base_url,
-            allow_insecure_http=record.document.allow_insecure_http,
-        )
-        _require_current_identity(record, discovery)
+    with _selected_storage(home, storage_provider) as provider:
+        record = _active_catalog_source(provider=provider, source_id=source_id)
+        try:
+            client = _registry_client(transport)
+            discovery = client.discover(
+                record.document.base_url,
+                allow_insecure_http=record.document.allow_insecure_http,
+            )
+            _require_current_identity(record, discovery)
+            _require_unchanged_source(provider, record)
+            catalog = client.list_plugins(
+                discovery,
+                q=q,
+                page=page,
+                page_size=page_size,
+            )
+        except PluginRegistrySourceIdentityMismatch:
+            raise
+        except RegistryTransportError:
+            raise PluginRegistrySourceQueryUnavailable(
+                "plugin registry catalog is unavailable."
+            ) from None
+        except RegistryClientError:
+            raise PluginRegistrySourceQueryError("plugin registry catalog was rejected.") from None
         _require_unchanged_source(provider, record)
-        catalog = client.list_plugins(
-            discovery,
-            q=q,
-            page=page,
-            page_size=page_size,
-        )
-    except PluginRegistrySourceIdentityMismatch:
-        raise
-    except RegistryTransportError:
-        raise PluginRegistrySourceQueryUnavailable(
-            "plugin registry catalog is unavailable."
-        ) from None
-    except RegistryClientError:
-        raise PluginRegistrySourceQueryError("plugin registry catalog was rejected.") from None
-    _require_unchanged_source(provider, record)
-    return _with_acquisition_state(provider, record, catalog_page_result(record, catalog))
+        return _with_acquisition_state(provider, record, catalog_page_result(record, catalog))
 
 
 def _active_catalog_source(
@@ -489,9 +490,11 @@ def _require_egress_command(
         raise PluginRegistrySourceQueryError(str(exc)) from exc
 
 
+@contextmanager
 def _selected_storage(home: Path | None, provider: PluginConfigurationProvider | None):
     try:
-        return source_storage(home, provider)
+        with source_storage_scope(home, provider) as selected:
+            yield selected
     except PluginConfigurationStorageError:
         raise PluginRegistrySourceQueryUnavailable(
             "Selected registry source storage is unavailable."

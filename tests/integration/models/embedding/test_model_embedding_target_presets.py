@@ -312,7 +312,7 @@ class SelectedEmbeddingPresetContract:
         )
         with (
             patch(
-                "branespace.app.services.models.embedding_presets.storage.select_core_storage",
+                "branespace.app.runtime.storage.selection.select_core_storage",
                 side_effect=AssertionError("selected endpoint must not reselect local storage"),
             ),
             TestClient(http.route_app(endpoint)) as client,

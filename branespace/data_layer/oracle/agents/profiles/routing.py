@@ -1,13 +1,15 @@
 """Native routing Profile receipts and exact canonical pagination."""
 
 from contextlib import closing
+from itertools import islice
 
+from branespace.data_layer.agent_custody.routing_profiles.current import RoutingCurrentProjection
 from branespace.data_layer.oracle.agents.profiles.routing_fields import RoutingProfileFields
 from branespace.data_layer.oracle.database.event_queries import identity_match
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot, decode
-from branespace.data_layer.oracle.database.statements import iter_rows
+from branespace.data_layer.oracle.database.statements import execute, iter_rows
 from branespace.data_layer.oracle.database.statements import row as native_row
-from branespace.data_layer.oracle.database.statements import rows as native_rows
+from branespace.data_layer.oracle.substrate.events import _event
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
@@ -21,28 +23,43 @@ from branespace.kernel.services.composition_presets.routing import (
     validate_routing_profile_transition,
 )
 
-_PROFILE_ID = "JSON_VALUE(payload_json,'$.profile_id' RETURNING VARCHAR2(39) NULL ON ERROR)"
-_PROFILE_KEY = (
-    "CASE WHEN JSON_EXISTS(payload_json,'$?(@.profile_id.type() == \"string\")') AND REGEXP_LIKE("
-    + _PROFILE_ID
-    + ",'^preset_[0-9a-f]{32}$','c') THEN "
-    + _PROFILE_ID
-    + " END"
-)
-
 
 class OracleRoutingProfileStore:
     def __init__(self, connection, transactions: OracleUnitOfWork):
         self._connection = connection
         self._fields = RoutingProfileFields(connection, transactions)
         self._transactions = transactions
+        self._current = RoutingCurrentProjection(
+            connection,
+            self._fields,
+            dialect="oracle",
+            read=self._read,
+            execute=self._execute,
+            event=_event,
+        )
+
+    def _read(self, statement, parameters, maximum_rows):
+        with closing(iter_rows(self._connection, statement, parameters)) as rows:
+            values = tuple(islice(rows, maximum_rows + 1))
+        if len(values) > maximum_rows:
+            raise ValueError("Routing Profile read exceeded its declared bound.")
+        return values
+
+    def _execute(self, statement, parameters):
+        return execute(self._connection, statement, parameters)
 
     def get(self, profile_id):
         validate_preset_id(profile_id)
         with authority_snapshot(self._connection, self._transactions):
+            return self._current.get(profile_id)
+
+    def audit(self, profile_id):
+        """Validate full canonical history and its current normalized projection."""
+        validate_preset_id(profile_id)
+        with authority_snapshot(self._connection, self._transactions):
             projected = self._fields.read(profile_id)
             canonical = self._canonical(profile_id)
-            if projected != canonical:
+            if projected != canonical or self._current.get(profile_id) != canonical:
                 raise ValueError("Routing Profile canonical projection disagrees.")
             return canonical
 
@@ -74,39 +91,19 @@ class OracleRoutingProfileStore:
         self._transactions.require_writable(self._connection)
         if type(record) is not RoutingProfileRecord:
             raise ValueError("Invalid routing Profile record.")
-        if self._canonical(record.profile_id) != record:
-            raise ValueError("Routing Profile projection requires its exact canonical event.")
-        event_id, _ = self.event_for_revision(record.profile_id, record.revision)
-        self._fields.save(record, event_id)
+        with (
+            authority_snapshot(self._connection, self._transactions),
+            self._transactions.savepoint(),
+        ):
+            self._current.save(record)
 
     def list_records(self, *, limit, after_profile_id=None, include_deleted=False):
-        if type(limit) is not int or not 1 <= limit <= 101 or type(include_deleted) is not bool:
-            raise ValueError("Invalid routing Profile page size.")
-        if after_profile_id is not None:
-            validate_preset_id(after_profile_id)
-        result, after = ([], after_profile_id)
         with authority_snapshot(self._connection, self._transactions):
-            while len(result) < limit:
-                candidates = native_rows(
-                    self._connection,
-                    "SELECT profile_id FROM (SELECT profile_id FROM routing_profiles UNION SELECT "
-                    + _PROFILE_KEY
-                    + " AS profile_id FROM events WHERE source=:source) WHERE profile_id IS NULL OR :after_id IS NULL"
-                    " OR profile_id>:after_id ORDER BY profile_id NULLS FIRST FETCH FIRST 101 ROWS ONLY",
-                    {"source": ROUTING_PROFILE_EVENT_SOURCE, "after_id": after},
-                )
-                if not candidates:
-                    break
-                for record in candidates:
-                    after = validate_preset_id(record["profile_id"])
-                    value = self.get(after)
-                    if value is None:
-                        raise ValueError("Routing Profile canonical inventory is invalid.")
-                    if include_deleted or value.status.value == "active":
-                        result.append(value)
-                        if len(result) == limit:
-                            break
-        return tuple(result)
+            return self._current.list_records(
+                limit=limit,
+                after_profile_id=after_profile_id,
+                include_deleted=include_deleted,
+            )
 
     def record_at_event(self, event_id):
         with authority_snapshot(self._connection, self._transactions):

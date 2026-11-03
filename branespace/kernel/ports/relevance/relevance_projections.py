@@ -336,8 +336,8 @@ class RelevanceHostProjectionCoordinationStore(Protocol):
     def get_latest_for_source(
         self,
         *,
-        source_authority_id: str,
-        source_corpus_id: str,
+        source_authority_id: str | None = None,
+        source_corpus_id: str | None = None,
         source_plugin_id: str,
     ) -> RelevanceHostProjectionCoordinationRecord | None: ...
 

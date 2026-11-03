@@ -10,14 +10,6 @@ from pathlib import Path
 
 from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.extensions.management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
-    get_plugin_settings,
-)
-from branespace.app.services.extensions.management.settings.commands import (
-    resolve_activated_plugin_settings_schema,
-)
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
@@ -38,6 +30,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
 )
+from branespace.app.services.governance.permissions.storage import permission_read_session
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryDocumentEmbeddingDependency,
@@ -82,13 +75,7 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,
 )
-from branespace.kernel.domain.extensions.plugin_settings import (
-    PluginSettingsSchemaArtifact,
-    PluginSettingsValidationError,
-    validate_plugin_settings_document,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
 )
@@ -105,6 +92,8 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginDiscovery,
     SourcePluginRecord,
 )
+
+from .settings import _revalidate_desired_embedding_settings
 
 
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
@@ -236,11 +225,15 @@ def _revalidate_memory_provider_runtime_currentness(
     runtime_snapshot: PluginRuntimeLoadingResult,
     currentness: _MemoryProviderRuntimeCurrentness,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
 ) -> _MemoryProviderRuntimeIdentity:
     identity, _, _ = _inspect_memory_provider_runtime_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=currentness,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     return identity
 
@@ -250,6 +243,8 @@ def _inspect_memory_provider_runtime_currentness(
     runtime_snapshot: PluginRuntimeLoadingResult,
     currentness: _MemoryProviderRuntimeCurrentness,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
 ) -> tuple[_MemoryProviderRuntimeIdentity, _MemorySourceEvidence, SourcePluginDiscovery]:
     """Return current inert evidence for subordinate checks in this callback-free call."""
     if (
@@ -289,6 +284,8 @@ def _inspect_memory_provider_runtime_currentness(
                 runtime_snapshot=runtime_snapshot,
                 home=currentness._app_home,
                 plugin_source_roots=currentness._source_roots,
+                storage_session=storage_session,
+                runtime_observation=runtime_observation,
             )
     except Exception:
         raise _plan_unavailable() from None
@@ -390,6 +387,8 @@ def _revalidate_memory_retention_inference_currentness(
     currentness: _MemoryRetentionInferenceCurrentness,
     _dependency_token: object | None = None,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
 ) -> None:
     if (
         type(runtime_snapshot) is not PluginRuntimeLoadingResult
@@ -403,6 +402,8 @@ def _revalidate_memory_retention_inference_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=provider_currentness,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     try:
         dependency.__post_init__()
@@ -564,11 +565,15 @@ def _memory_provider_runtime_evidence_from_currentness(
     runtime_snapshot: PluginRuntimeLoadingResult,
     currentness: _MemoryProviderRuntimeCurrentness,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
 ) -> _MemoryProviderRuntimeEvidence:
     _revalidate_memory_provider_runtime_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=currentness,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     return _snapshot_memory_provider_runtime_evidence(currentness._evidence)
 
@@ -675,6 +680,8 @@ def _profile_memory_runtime_evidence(
     caller_activation: ActivatedPluginManifestDigest,
     provider_currentness: _MemoryProviderRuntimeCurrentness,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
 ) -> _MemoryRuntimeEvidence:
     _require_current_activation_identity(
         runtime_snapshot=runtime_snapshot,
@@ -684,6 +691,8 @@ def _profile_memory_runtime_evidence(
         runtime_snapshot=runtime_snapshot,
         currentness=provider_currentness,
         _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
     return _compose_memory_runtime_evidence(
         caller_activation=caller_activation,
@@ -703,6 +712,9 @@ def _revalidate_profile_dependencies(
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
     dependency_token: tuple | None = None,
     _source_discovery: SourcePluginDiscovery | None = None,
+    storage_session=None,
+    runtime_observation=None,
+    settings_observation=None,
 ) -> None:
     if dependency_token is not None and (
         type(dependency_token) is not tuple or len(dependency_token) != 3
@@ -727,6 +739,8 @@ def _revalidate_profile_dependencies(
             currentness=retention_currentness,
             _dependency_token=None if dependency_token is None else dependency_token[1],
             _source_discovery=_source_discovery,
+            storage_session=storage_session,
+            runtime_observation=runtime_observation,
         )
     if dependency.desired_embedding_settings_revision is not None:
         _revalidate_desired_embedding_settings(
@@ -735,6 +749,8 @@ def _revalidate_profile_dependencies(
             runtime_snapshot=runtime_snapshot,
             owner_activation=owner_activation,
             dependency=dependency,
+            storage_session=storage_session,
+            settings_observation=settings_observation,
         )
     children = tuple(
         child
@@ -766,6 +782,8 @@ def _revalidate_dependencies(
     source: _MemorySourceEvidence,
     dependency: MemoryDependencyProfile,
     owner_activation: ActivatedPluginManifestDigest,
+    _before_current_facts=None,
+    _read_current_facts=None,
 ) -> None:
     if dependency.owner_activation != owner_activation:
         raise _plan_unavailable()
@@ -776,85 +794,47 @@ def _revalidate_dependencies(
             owner_activation=owner_activation,
             dependency=dependency.retention_inference,
         )
-    if dependency.desired_embedding_settings_revision is not None:
-        _revalidate_desired_embedding_settings(
-            home=home,
-            plugin_source_roots=plugin_source_roots,
-            runtime_snapshot=runtime_snapshot,
-            owner_activation=owner_activation,
-            dependency=dependency,
-        )
+
+    def before_read(session):
+        if _before_current_facts is not None:
+            _before_current_facts(session)
+        if dependency.desired_embedding_settings_revision is not None:
+            _revalidate_desired_embedding_settings(
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+                runtime_snapshot=runtime_snapshot,
+                owner_activation=owner_activation,
+                dependency=dependency,
+                storage_session=session,
+            )
+
+    has_embedding = False
     for child in (dependency.query_embedding, dependency.document_embedding):
         if child is not None:
+            has_embedding = True
             _revalidate_embedding(
                 home=home,
                 plugin_source_roots=plugin_source_roots,
                 runtime_snapshot=runtime_snapshot,
                 owner_activation=owner_activation,
                 dependency=child,
+                _before_current_read=before_read,
+                _after_current_read=_read_current_facts,
             )
 
-
-def _revalidate_desired_embedding_settings(
-    *,
-    home: Path | None,
-    plugin_source_roots: tuple[Path, ...],
-    runtime_snapshot: PluginRuntimeLoadingResult,
-    owner_activation: ActivatedPluginManifestDigest,
-    dependency: MemoryDependencyProfile,
-) -> None:
-    revision = dependency.desired_embedding_settings_revision
-    document_embedding = dependency.document_embedding
-    if type(revision) is not str or type(document_embedding) is not (
-        MemoryDocumentEmbeddingDependency
-    ):
-        raise _plan_unavailable()
-    publication = runtime_snapshot._publication_metadata
-    provider = None if publication is None else publication.storage_provider
-    artifact = resolve_activated_plugin_settings_schema(
-        home=home,
-        plugin_source_roots=plugin_source_roots,
-        plugin_id=owner_activation.plugin_id,
-        storage_provider=provider,
-    )
-    inspection = get_plugin_settings(
-        home=home,
-        plugin_id=owner_activation.plugin_id,
-        storage_provider=provider,
-    )
-    if (
-        type(inspection) is not PluginSettingsInspectResult
-        or type(inspection.snapshot) is not PluginSettingsSnapshotResult
-    ):
-        raise _plan_unavailable()
-    snapshot = inspection.snapshot
-    if (
-        type(artifact) is not PluginSettingsSchemaArtifact
-        or artifact.plugin_id != owner_activation.plugin_id
-        or artifact.manifest_digest != owner_activation.manifest_digest
-        or snapshot.plugin_id != artifact.plugin_id
-        or snapshot.plugin_version != artifact.plugin_version
-        or snapshot.manifest_digest != artifact.manifest_digest
-        or type(snapshot.revision) is not str
-        or snapshot.revision != revision
-    ):
-        raise _plan_unavailable()
-    try:
-        document = validate_plugin_settings_document(snapshot.settings, artifact.schema)
-    except PluginSettingsValidationError:
-        raise _plan_unavailable() from None
-    selectors = tuple(
-        selector
-        for selector in document.model_selectors
-        if selector.capability_name == MODEL_EMBED_CAPABILITY_NAME
-    )
-    binding = document_embedding.binding
-    if (
-        len(selectors) != 1
-        or selectors[0].provider_id != binding.provider_id
-        or selectors[0].model_id != binding.model_id
-    ):
-        raise _plan_unavailable()
+    if not has_embedding:
+        if dependency.desired_embedding_settings_revision is not None:
+            raise _plan_unavailable()
+        if _before_current_facts is not None or _read_current_facts is not None:
+            publication = runtime_snapshot._publication_metadata
+            if publication is None or publication.history is None:
+                raise _plan_unavailable()
+            with permission_read_session(
+                home, publication.storage_provider, expected_history=publication.history
+            ) as session:
+                before_read(session)
+                if _read_current_facts is not None:
+                    _read_current_facts(session)
 
 
 def _revalidate_embedding(
@@ -864,6 +844,8 @@ def _revalidate_embedding(
     runtime_snapshot: PluginRuntimeLoadingResult,
     owner_activation: ActivatedPluginManifestDigest,
     dependency: MemoryQueryEmbeddingDependency | MemoryDocumentEmbeddingDependency,
+    _before_current_read=None,
+    _after_current_read=None,
 ) -> None:
     binding = dependency.binding
     if (
@@ -878,6 +860,8 @@ def _revalidate_embedding(
         caller_plugin_id=owner_activation.plugin_id,
         provider_id=binding.provider_id,
         model_id=binding.model_id,
+        _before_current_read=_before_current_read,
+        _after_current_read=_after_current_read,
     )
     if current.vector_space_digest != binding.vector_space_digest:
         try:

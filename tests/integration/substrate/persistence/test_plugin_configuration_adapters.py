@@ -33,6 +33,7 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     validate_plugin_settings_document,
 )
 from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
     PluginLifecycleState,
@@ -67,6 +68,113 @@ ARTIFACT = PluginSettingsSchemaArtifact(
 
 
 class PluginConfigurationContract:
+    def test_current_activation_returns_latest_failure_and_exact_scope(self):
+        with self.transactions.transaction():
+            installed = self.lifecycle.install(
+                plugin_id=PLUGIN,
+                name="Fixture",
+                version="1.0.0",
+                source_root="/fixture",
+                manifest_path="/fixture/plugin.json",
+            )
+            self.assertEqual(self.lifecycle.current_activation_facts()[0].lifecycle, installed)
+            self.assertIsNone(self.lifecycle.current_activation_facts()[0].activation_event)
+            payload = dict(
+                plugin_id=PLUGIN,
+                name="Fixture",
+                version="1.0.0",
+                manifest_path="/fixture/plugin.json",
+                manifest_digest=DIGEST,
+            )
+            success = self.events.append(
+                event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id=None,
+                payload=payload,
+            )
+            self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, success)
+            failure = self.events.append(
+                event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id=None,
+                payload=payload | {"failure_code": "fixture", "failure_detail": "Fixture failure"},
+            )
+            selected = self.lifecycle.current_activation_facts(
+                plugin_ids=(PLUGIN, "ai.branespace.absent")
+            )
+            self.assertEqual(len(selected), 1)
+            self.assertEqual(selected[0].activation_event, failure)
+            self.assertEqual(self.lifecycle.current_activation_facts(plugin_ids=()), ())
+            self.assertEqual(
+                self.lifecycle.current_activation_facts(plugin_ids=("ai.branespace.absent",)), ()
+            )
+
+    def test_install_recovers_prior_canonical_activation_and_rollback_preserves_head(self):
+        payload = dict(
+            plugin_id=PLUGIN,
+            name="Fixture",
+            version="1.0.0",
+            manifest_path="/fixture/plugin.json",
+            manifest_digest=DIGEST,
+        )
+        with self.transactions.transaction():
+            event = self.events.append(
+                event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id=None,
+                payload=payload,
+            )
+            self.lifecycle.install(
+                plugin_id=PLUGIN,
+                name="Fixture",
+                version="1.0.0",
+                source_root="/fixture",
+                manifest_path="/fixture/plugin.json",
+            )
+            self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, event)
+        with self.assertRaisesRegex(RuntimeError, "rollback"), self.transactions.transaction():
+            self.events.append(
+                event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                source=PLUGIN_EVENT_SOURCE,
+                actor_id=None,
+                payload=payload,
+            )
+            raise RuntimeError("rollback")
+        self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, event)
+
+    def test_activation_projection_failure_rolls_back_event_even_if_caller_catches(self):
+        module = inspect.getmodule(type(self.events))
+        payload = dict(
+            plugin_id=PLUGIN,
+            name="Fixture",
+            version="1.0.0",
+            manifest_path="/fixture/plugin.json",
+            manifest_digest=DIGEST,
+        )
+        with self.transactions.transaction():
+            self.lifecycle.install(
+                plugin_id=PLUGIN,
+                name="Fixture",
+                version="1.0.0",
+                source_root="/fixture",
+                manifest_path="/fixture/plugin.json",
+            )
+            before = self.events.head_sequence()
+            with (
+                patch.object(
+                    module, "project_activation_event", side_effect=LookupError("fixture")
+                ),
+                self.assertRaises(LookupError),
+            ):
+                self.events.append(
+                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    source=PLUGIN_EVENT_SOURCE,
+                    actor_id=None,
+                    payload=payload,
+                )
+            self.assertEqual(self.events.head_sequence(), before)
+            self.assertIsNone(self.lifecycle.current_activation_facts()[0].activation_event)
+
     def corrupt_settings_document(self, value):
         with self.transactions.transaction():
             self.connection.execute(
@@ -717,3 +825,55 @@ def _catalog(*, version="1.0.0"):
             ),
         )
     )
+
+
+class PreparationFrontierContract:
+    """Current selected configuration ignores only proven irrelevant event suffixes."""
+
+    def test_ordinary_activity_advances_the_frontier_without_reopening_configuration(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        if type(self.provider).__module__.startswith("branespace.data_layer.postgresql"):
+            from branespace.data_layer.postgresql.database.connection import (
+                PostgreSQLConnectionOwner,
+            )
+
+            owner = PostgreSQLConnectionOwner(self.provider.destination)
+            self.addCleanup(owner.close)
+            self.provider = replace(self.provider, connection_owner=owner)
+        reader = self.reader()
+        cursor = reader.read().cursor
+        # Establish the reserved confirmation transport outside the query-work
+        # window. Each measured call still follows newly committed Run events.
+        self.assertEqual(reader.read(cursor=cursor).cursor, cursor)
+        for count in (1, 64):
+            with self.provider.session() as session, session.transaction():
+                for _ in range(count):
+                    last = session.events.append(
+                        event_type="fixture.run_activity", source="fixture", actor_id=None, payload={},
+                    )
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with (patch.object(reader, "_read_changes", side_effect=AssertionError("duplicate snapshot")),
+                  meter.enabled(), meter.measure("empty_configuration_suffix")):
+                changes = reader.read(cursor=cursor)
+            self.assertFalse(changes.invalidate_all)
+            self.assertEqual(changes.changed_keys, frozenset())
+            self.assertEqual(changes.cursor.sequence, last.sequence)
+            self.assertGreater(changes.cursor.sequence, cursor.sequence)
+            report = meter.report()
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["windows"]["empty_configuration_suffix"]["product"]["execute"], 1)
+            cursor = changes.cursor
+        with self.provider.session() as session, session.transaction():
+            self.append(session)
+        with patch.object(reader, "_read_changes", wraps=reader._read_changes) as complete:
+            changed = reader.read(cursor=cursor)
+        self.assertEqual(complete.call_count, 1)
+        self.assertFalse(changed.invalidate_all)
+        self.assertEqual(changed.changed_keys, frozenset({("plugin", "ai.fixture.plugin")}))
+        # A replaced observation hook must retain its original dispatch.
+        with patch.object(reader, "observe_current", wraps=reader.observe_current) as custom:
+            self.assertEqual(reader.read(cursor=changed.cursor).cursor, changed.cursor)
+        self.assertEqual(custom.call_count, 1)

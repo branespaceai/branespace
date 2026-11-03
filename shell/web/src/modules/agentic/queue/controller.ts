@@ -13,6 +13,9 @@ export class PromptQueueController {
   #snapshot: PendingInputSnapshot | undefined;
   #busy = false;
   #disposed = false;
+  #active = true;
+  #reading: Promise<void> | undefined;
+  #readAbort: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #abort = new AbortController();
   #pending: { command: PendingInputCommand; draft: string } | undefined;
@@ -33,10 +36,12 @@ export class PromptQueueController {
 
   constructor(private readonly options: {
     operations: PendingInputOperations; sessionId: string; elements: WorkspaceElements;
+    active?: boolean;
     capture: (text: string, signal: AbortSignal) => Promise<PendingInputCommand>;
     onAccepted: (text: string, steering: boolean) => void; onChange: () => void;
     onProgress?: () => void;
   }) {
+    this.#active = options.active ?? true;
     this.panel.className = "agentic-queue";
     this.panel.setAttribute("aria-label", "Pending prompts");
     const notice = document.createElement("div"); notice.className = "agentic-queue__notice";
@@ -52,6 +57,12 @@ export class PromptQueueController {
     options.elements.cancelTurn.before(this.steer);
     this.steer.hidden = true;
     this.panel.hidden = true;
+    const returned = () => {
+      clearTimeout(this.#timer);
+      if (this.#active && !document.hidden) void this.refresh();
+    };
+    document.addEventListener("visibilitychange", returned, { signal: this.#abort.signal });
+    window.addEventListener("focus", returned, { signal: this.#abort.signal });
     void this.refresh();
   }
   get available(): boolean { return this.#snapshot !== undefined; }
@@ -59,21 +70,37 @@ export class PromptQueueController {
   get hasWork(): boolean { return !!this.#snapshot?.items.length || this.#snapshot?.paused === true; }
   get uncertain(): boolean { return this.#pending !== undefined; }
 
-  async refresh(): Promise<void> {
+  setActive(active: boolean): void {
+    if (this.#active === active || this.#disposed) return;
+    this.#active = active;
     clearTimeout(this.#timer);
-    if (this.#disposed || this.#busy) return;
+    if (active) void this.refresh();
+  }
+  refresh(): Promise<void> {
+    clearTimeout(this.#timer);
+    if (this.#disposed || this.#busy || !this.#active || document.hidden) return Promise.resolve();
+    if (this.#reading) return this.#reading;
     const sequence = ++this.#readSequence;
+    const controller = new AbortController();
+    this.#readAbort = controller;
+    const pending = this.read(sequence, controller).finally(() => {
+      if (this.#reading === pending) { this.#reading = undefined; this.#readAbort = undefined; }
+    });
+    this.#reading = pending;
+    return pending;
+  }
+  private async read(sequence: number, controller: AbortController): Promise<void> {
     try {
       const snapshot = await this.options.operations.read({ sessionId: this.options.sessionId,
-        signal: AbortSignal.any([this.#abort.signal, AbortSignal.timeout(8_000)]) });
+        signal: AbortSignal.any([controller.signal, this.#abort.signal, AbortSignal.timeout(8_000)]) });
       if (this.#disposed || sequence !== this.#readSequence) return;
       this.apply(snapshot);
     } catch {
       if (!this.#disposed && sequence === this.#readSequence && this.hasWork)
         this.status.textContent = "Reconnecting to the queue…";
     } finally {
-      if (!this.#disposed && sequence === this.#readSequence)
-        this.#timer = setTimeout(() => void this.refresh(), 2_000);
+      if (!this.#disposed && this.#active && !document.hidden && sequence === this.#readSequence)
+        this.#timer = setTimeout(() => void this.refresh(), this.hasWork || this.uncertain ? 2_000 : 15_000);
     }
   }
   updateControls(disabled: boolean, unsentFiles = false): void {
@@ -287,6 +314,7 @@ export class PromptQueueController {
     // A read begun before this command cannot undo its acknowledged projection.
     // Pause polling while preparation/admission is in flight; refresh afterward.
     this.#readSequence++; clearTimeout(this.#timer);
+    this.#readAbort?.abort(); this.#readAbort = undefined; this.#reading = undefined;
     this.#feedback = undefined;
     this.#busy = true; this.options.onChange();
   }

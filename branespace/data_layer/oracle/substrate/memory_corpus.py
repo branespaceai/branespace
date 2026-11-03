@@ -393,17 +393,19 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
             (key, pin, after[0], after[0], after[1], limit),
         )
 
-    def _rebuild_item(self, key, memory_id):
-        return self._row(
-            (
-                "SELECT t.mutation_sequence, r.memory_id, r.revision, r.proposition_text FROM memory_corpus_items i "
-                "JOIN memory_corpus_revisions r ON r.scope_key=i.scope_key AND r.memory_id=i.memory_id AND "
-                "r.revision=i.current_revision JOIN memory_corpus_retentions t ON t.scope_key=r.scope_key AND "
-                "t.observation_id=r.observation_id WHERE i.scope_key=:1 AND NOT EXISTS(SELECT 1 FROM "
-                "memory_corpus_tombstones d WHERE d.scope_key=i.scope_key AND d.memory_id=i.memory_id) AND "
-                "i.memory_id=:2"
-            ),
-            (key, memory_id),
+    def _rebuild_items(self, key, pin, memory_ids):
+        markers = ",".join(":" + str(i) for i in range(3, len(memory_ids) + 3))
+        return self._rows(
+            "SELECT t.mutation_sequence,r.memory_id,r.revision,r.proposition_text,v.vector_data "
+            "FROM memory_corpus_items i JOIN memory_corpus_revisions r "
+            "ON r.scope_key=i.scope_key AND r.memory_id=i.memory_id AND r.revision=i.current_revision "
+            "JOIN memory_corpus_retentions t ON t.scope_key=r.scope_key AND t.observation_id=r.observation_id "
+            "LEFT JOIN memory_corpus_vectors v ON v.scope_key=i.scope_key AND v.generation_pin=:1 "
+            "AND v.memory_id=i.memory_id AND v.revision=i.current_revision "
+            "WHERE i.scope_key=:2 AND NOT EXISTS (SELECT 1 FROM memory_corpus_tombstones d "
+            "WHERE d.scope_key=i.scope_key AND d.memory_id=i.memory_id) "
+            "AND i.memory_id IN (" + markers + ")",
+            (pin, key, *memory_ids),
         )
 
     def _rebuild_last_item(self, key):
@@ -419,22 +421,16 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
             (key,),
         )
 
-    def _rebuild_vector(self, key, pin, candidate):
-        return self._row(
-            (
-                "SELECT vector_data FROM memory_corpus_vectors WHERE scope_key=:1 AND generation_pin=:2 AND "
-                "memory_id=:3 AND revision=:4"
-            ),
-            (key, pin, candidate.memory_id, candidate.revision),
-        )
-
-    def _insert_rebuild_vector(self, key, pin, candidate, raw):
+    def _insert_rebuild_vectors(self, key, pin, publications):
         self._many(
             (
                 "INSERT INTO memory_corpus_vectors(scope_key, generation_pin, memory_id, revision, vector_data) "
                 "VALUES (:1, :2, :3, :4, :5)"
             ),
-            ((key, pin, candidate.memory_id, candidate.revision, self._encode(raw)),),
+            tuple(
+                (key, pin, candidate.memory_id, candidate.revision, self._encode(raw))
+                for candidate, raw in publications
+            ),
         )
         from branespace.data_layer.oracle.agents.memory.native_publication import publish_layout
 
@@ -443,7 +439,9 @@ class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
             self._transactions,
             key=key,
             pin=pin,
-            vectors=((candidate.memory_id, candidate.revision, raw),),
+            vectors=tuple(
+                (candidate.memory_id, candidate.revision, raw) for candidate, raw in publications
+            ),
         )
 
     def _update_rebuild_checkpoint(self, job_id, state, sequence, memory_id):

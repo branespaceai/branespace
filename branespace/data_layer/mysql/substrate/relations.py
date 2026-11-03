@@ -77,9 +77,76 @@ class MySQLRelationStore:
                         "target_id": participant.target_id,
                     },
                 )
-        result = self.get_relation(relation_id)
+        # MySQL has no INSERT RETURNING: read generated metadata once, retaining
+        # the validated participants that this exact writer just persisted.
+        result = row(
+            self._connection,
+            "SELECT id, relation_type, source_event_id, created_at, weight, schema_version "
+            "FROM relations WHERE id = %(id)s",
+            {"id": parameters["id"]},
+        )
         if result is None:
             raise BraneValidationError("relation was not persisted.")
+        return Relation(**result, participants=participants)
+
+    def read_matches(self, selectors):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+
+        self._transactions.require_readable(self._connection)
+        return read_relation_matches(
+            self._connection, selectors, dialect='mysql', decode=_relation
+        )
+
+    def get_relations(self, relation_ids) -> dict[str, Relation]:
+        """Read exact graph witnesses in bounded sets within the caller's snapshot."""
+        self._transactions.require_readable(self._connection)
+        identities = tuple(
+            dict.fromkeys(require_non_empty("relation_id", value) for value in relation_ids)
+        )
+        result = {}
+        query = (
+            "SELECT r.id,r.relation_type,r.source_event_id,r.created_at,r.weight,r.schema_version,"
+            "p.role,p.target_type,p.target_id,p.position FROM relations r "
+            "LEFT JOIN relation_participants p ON p.relation_id=r.id "
+            "WHERE r.id IN ({}) ORDER BY r.id,p.position"
+        )
+        for offset in range(0, len(identities), 500):
+            batch = identities[offset : offset + 500]
+            parameters = {f"id{index}": value for index, value in enumerate(batch)}
+            placeholders = ",".join("%(" + name + ")s" for name in parameters)
+            found = rows(self._connection, query.format(placeholders), parameters)
+            grouped = {}
+            for found_row in found:
+                record, participants = grouped.setdefault(
+                    found_row["id"],
+                    (
+                        {
+                            key: found_row[key]
+                            for key in (
+                                "id",
+                                "relation_type",
+                                "source_event_id",
+                                "created_at",
+                                "weight",
+                                "schema_version",
+                            )
+                        },
+                        [],
+                    ),
+                )
+                if found_row["position"] is not None:
+                    participants.append(
+                        {
+                            key: found_row[key]
+                            for key in ("role", "target_type", "target_id", "position")
+                        }
+                    )
+            result.update(
+                {
+                    identity: _relation(record, participants)
+                    for identity, (record, participants) in grouped.items()
+                }
+            )
         return result
 
     def get_relation(self, relation_id: str) -> Relation | None:

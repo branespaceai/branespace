@@ -61,6 +61,55 @@ class RelevanceHostProjectionWorkerOperationBindingContext:
     batch_digest: str | None
     base_generation_handoff: Mapping[str, str] | None = None
 
+    @classmethod
+    def from_operation(
+        cls,
+        *,
+        record,
+        operation,
+        authority_binding_digest,
+        target_authority_id,
+        worker_facet_id,
+        base_generation_handoff,
+    ):
+        """Bind an already-observed durable operation without opening storage."""
+        return cls(
+            schema_id=RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
+            schema_version=1,
+            operation_id=operation.operation_id,
+            operation_digest=operation.digest,
+            job_id=record.job_id,
+            operation_kind=operation.operation_kind.value,
+            operation_route_digest=record.operation_route_digest,
+            maintenance_route_digest=record.maintenance_route_digest,
+            maintenance_authority_scope_digest=record.authorization.payload[
+                "maintenance_authority_scope_digest"
+            ],
+            source_authority_id=record.authorization.payload["source_authority_id"],
+            authority_binding_digest=authority_binding_digest,
+            privacy_scope_digest=record.authorization.payload["privacy_scope_digest"],
+            tenant_scope_digest=record.authorization.payload["tenant_scope_digest"],
+            target_authority_id=target_authority_id,
+            source_corpus_id=record.authorization.payload["source_corpus_id"],
+            source_plugin_id=record.authorization.payload["source_plugin_id"],
+            provider_id=record.authorization.payload["provider_id"],
+            provider_plugin_id=record.authorization.payload["provider_plugin_id"],
+            provider_runtime_artifact_digest=record.authorization.payload[
+                "provider_runtime_artifact_digest"
+            ],
+            worker_facet_id=worker_facet_id,
+            target_generation_digest=record.target_generation_digest,
+            base_generation=record.base_generation,
+            base_generation_digest=(
+                None if record.base_generation is None else record.base_generation.digest
+            ),
+            target_corpus_revision=operation.target_corpus_revision,
+            from_revision=operation.from_revision,
+            through_revision=operation.through_revision,
+            batch_digest=operation.batch_digest,
+            base_generation_handoff=base_generation_handoff,
+        )
+
     def __post_init__(self) -> None:
         if (
             self.schema_id != RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID

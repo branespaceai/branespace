@@ -1,7 +1,38 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import Protocol
+
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class CoreWriterReadObservation:
+    """Complete fixed-Core equality evidence inside one original writer.
+
+    Native custody and isolation remain independently enforced by the issuer.
+    A repeatable-read observation retains that snapshot's visibility; equality
+    is not a promise that another connection has not committed. This grants no
+    permission, authorizes no reuse by itself and attests no non-DB authority.
+    Consumers preserve their callback boundaries and independently prove exact
+    dependencies, currentness and lifetime before using any prior raw facts.
+    """
+
+    history: CoreHistoryAdmission
+    revision: CoreStorageRevision
+    committed_facts_digest: str
+
+    def __post_init__(self):
+        if (
+            type(self.history) is not CoreHistoryAdmission
+            or type(self.revision) is not CoreStorageRevision
+            or self.revision.identity != self.history.identity
+            or type(self.committed_facts_digest) is not str
+            or len(self.committed_facts_digest) != 64
+            or any(value not in "0123456789abcdef" for value in self.committed_facts_digest)
+        ):
+            raise ValueError("Core writer read observation is invalid.")
 
 
 class TransactionError(RuntimeError):
@@ -26,6 +57,14 @@ class TransactionCommitOutcomeUnknownError(TransactionOutcomeUnknownError):
 
 class TransactionRollbackOutcomeUnknownError(TransactionOutcomeUnknownError):
     """Raised when rollback after a body failure could not be confirmed."""
+
+
+class TransactionCommittedCleanupError(TransactionError):
+    """Commit was acknowledged, but scope cleanup could not be confirmed.
+
+    The mutation remains committed. Withhold continuation, retire the transport,
+    and never replay the command to compensate for failed cleanup.
+    """
 
 
 class TransactionScope:

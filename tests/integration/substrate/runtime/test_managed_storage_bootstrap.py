@@ -217,7 +217,8 @@ import sys
 from pathlib import Path
 from branespace.app.runtime.storage.managed_maintenance import inspect_managed_core_namespace
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-inspect_managed_core_namespace(Path(sys.argv[1]), vault=default_secret_vault_registry()).drain()
+with inspect_managed_core_namespace(Path(sys.argv[1]), vault=default_secret_vault_registry()) as namespace:
+    namespace.drain()
 """)
 
 
@@ -690,9 +691,9 @@ finally:
         self.cli("init")
 
     def test_retained_provider_and_cursor_reader_deny_a_new_artifact_revision(self):
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangesUnavailable,
         )
@@ -883,9 +884,9 @@ finally:
     def test_committed_captain_unlock_failure_poisoned_before_failed_discard(self):
         from psycopg import Connection
 
-        from branespace.data_layer.postgresql.agents.composition.session import (
-            PostgreSQLConversationProofProvider,
-        )
+        from branespace.data_layer.postgresql.agents.composition.provider import (
+    PostgreSQLConversationProofProvider,
+)
         from branespace.data_layer.postgresql.runtime.namespace import PostgreSQLManagedNamespace
         from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 

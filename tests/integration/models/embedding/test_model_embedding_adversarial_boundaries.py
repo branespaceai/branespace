@@ -107,7 +107,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
                         side_effect=RuntimeError(private_error),
                     )
                 else:
-                    original_read = model_embedding_commands.read_scoped_permission_grants
+                    original_read = model_embedding_commands.read_exact_embedding_grant
                     read_count = 0
 
                     def fail_second_grant_read(
@@ -124,7 +124,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
 
                     uncertainty_patch = patch.object(
                         model_embedding_commands,
-                        "read_scoped_permission_grants",
+                        "read_exact_embedding_grant",
                         side_effect=fail_second_grant_read,
                     )
 

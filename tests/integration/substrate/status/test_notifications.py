@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import tempfile
 import threading
@@ -77,6 +78,137 @@ class NotificationTests(unittest.TestCase):
     def publish(self, draft=None):
         with self.transactions.transaction() as scope:
             return self.service.publish(draft or self.draft, scope=scope)
+
+    def test_page_evidence_is_one_set_read_and_missing_evidence_still_refuses(self):
+        notices = [
+            self.publish(replace(self.draft, source_key=f"page-{index}")) for index in range(51)
+        ]
+        statements = []
+        self.connection.set_trace_callback(statements.append)
+        try:
+            page = self.service.list_page(limit=50)
+        finally:
+            self.connection.set_trace_callback(None)
+        self.assertEqual(len(page.items), 50)
+        self.assertTrue(page.has_more)
+        self.assertEqual(sum(sql.lstrip().upper().startswith("SELECT") for sql in statements), 3)
+        # Also validate the extra pagination witness, not only the visible rows.
+        self.connection.execute(
+            "DELETE FROM relation_participants WHERE target_id=?", (notices[0].notification_id,)
+        )
+        with self.assertRaises(NotificationsUnavailable):
+            self.service.list_page(limit=50)
+
+    def test_dismissed_history_does_not_increase_inbox_page_work(self):
+        samples = []
+        for target in (0, 32, 512):
+            for index in range(0 if not samples else samples[-1][0], target):
+                notice = self.publish(replace(self.draft, source_key=f"dismissed-{index}"))
+                with self.transactions.transaction() as scope:
+                    self.service.dismiss(notice.notification_id, scope=scope)
+            steps = [0]
+            statements = []
+
+            def progress(steps=steps):
+                steps[0] += 1
+                return 0
+
+            self.connection.set_progress_handler(progress, 1)
+            self.connection.set_trace_callback(statements.append)
+            try:
+                self.assertEqual(self.service.list_page(limit=1).items, ())
+                self.assertEqual(
+                    self.service.list_page(limit=1, attention_filter="unread").items, ()
+                )
+            finally:
+                self.connection.set_progress_handler(None, 0)
+                self.connection.set_trace_callback(None)
+            self.assertEqual(sum(sql.lstrip().startswith("SELECT") for sql in statements), 4)
+            samples.append((target, steps[0]))
+        self.assertLessEqual(samples[-1][1], samples[0][1] + 100, samples)
+
+    def test_native_physical_counts_and_publication_order_are_protected(self):
+        import sqlite3
+
+        from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
+
+        self.connection.set_authorizer(runtime_authorizer)
+        notice = self.publish()
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.connection.execute("UPDATE notification_projection_state SET actual_notices=0")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute("UPDATE notification_attention SET published_event_sequence=0")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute("UPDATE notifications SET published_event_sequence=0")
+        self.assertEqual(self.service.list_page().items, (notice,))
+
+    def test_update_replace_cannot_hide_an_older_attention_row(self):
+        import sqlite3
+
+        from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
+
+        older = self.publish()
+        newer = self.publish(replace(self.draft, source_key="newer"))
+        before = self.service.list_page()
+        self.assertEqual(self.connection.execute("PRAGMA recursive_triggers").fetchone()[0], 0)
+        self.connection.set_authorizer(runtime_authorizer)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                "UPDATE OR REPLACE notification_attention SET notification_id=?,"
+                "published_event_sequence=?,last_event_sequence=? WHERE notification_id=?",
+                (
+                    newer.notification_id,
+                    newer.published_sequence,
+                    newer.published_sequence,
+                    older.notification_id,
+                ),
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                "UPDATE OR REPLACE notifications SET notification_id=?,published_event_sequence=? "
+                "WHERE notification_id=?",
+                (newer.notification_id, newer.published_sequence, older.notification_id),
+            )
+        self.assertEqual(self.service.list_page(), before)
+        self.assertEqual(self.service.unread_count(), 2)
+
+    def test_forward_migration_backfills_existing_attention_without_replay(self):
+        notices = [self.publish(replace(self.draft, source_key=f"prior-{i}")) for i in range(3)]
+        with self.transactions.transaction() as scope:
+            self.service.mark_read(notices[0].notification_id, scope=scope)
+            self.service.dismiss(notices[1].notification_id, scope=scope)
+        expected = self.service.list_page(include_dismissed=True)
+        old = connect_database(self.path.parent / "prior.sqlite3")
+        self.addCleanup(old.close)
+        migrations = load_migrations()
+        run_migrations(old, [m for m in migrations if m.version < "0033"])
+        # Copy actual canonical fixture rows into the genuine previous schema.
+        # Explicit old columns omit only the newly introduced derived fields.
+        for table in (
+            "events",
+            "branes",
+            "relations",
+            "relation_participants",
+            "notifications",
+            "notification_attention",
+            "notification_projection",
+        ):
+            columns = [row["name"] for row in old.execute(f"PRAGMA table_info({table})")]
+            old.execute(f"DELETE FROM {table}")
+            source_rows = self.connection.execute(
+                f"SELECT {','.join(columns)} FROM {table}"
+            ).fetchall()
+            old.executemany(
+                f"INSERT INTO {table}({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",
+                [tuple(row) for row in source_rows],
+            )
+        run_migrations(old, migrations)
+        service, _, _ = compose(old)
+        self.assertEqual(service.list_page(include_dismissed=True), expected)
+        self.assertEqual(
+            tuple(old.execute("SELECT * FROM notification_projection_state").fetchone()),
+            (1, 3, 3, 2, 1),
+        )
 
     def test_notice_survives_reopen_and_dismissal_rebuild(self):
         notice = self.publish()
@@ -311,7 +443,70 @@ class NotificationTests(unittest.TestCase):
                 self.service.list_page(**options)
         with self.assertRaises(ValueError), self.transactions.transaction() as scope:
             self.service.mark_read(notice.notification_id, scope=scope, actor_id="browser.a")
+        for action in ("read", "dismiss"):
+            with self.subTest(action=action):
+                with self.assertRaises(TransactionScopeError):
+                    self.service.change_attention_batch(
+                        action=action, through_revision=notice.last_event_sequence, scope=None
+                    )
+                with self.transactions.transaction() as scope, self.assertRaises(ValueError):
+                    self.service.change_attention_batch(
+                        action=action,
+                        through_revision=notice.last_event_sequence,
+                        scope=scope,
+                        actor_id="browser.a",
+                    )
         self.assertEqual(self.service.unread_count(), 1)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("oracledb"), "requires the optional Oracle driver"
+    )
+    def test_oracle_empty_lobs_decode_as_empty_text_with_native_length_proof(self):
+        owner, row, notice = self.oracle_projection(body="")
+        self.assertEqual(owner._decode(row), notice)
+        for field in ("source_scope", "release_id", "body"):
+            row[field] = None
+            row[f"{field}_length"] = 0
+        # python-oracledb returns None for a non-NULL, zero-length CLOB when
+        # fetch_lobs=False. The exact native length distinguishes SQL NULL.
+        self.assertEqual(owner._decode(row), notice)
+        self.assertEqual(self.service.list_page().items, (notice,))
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("oracledb"), "requires the optional Oracle driver"
+    )
+    def test_oracle_empty_lob_conversion_preserves_null_and_canonical_mismatch_rejection(self):
+        owner, row, _ = self.oracle_projection()
+        for field in ("source_scope", "release_id", "body"):
+            for length in (None, 1):
+                with (
+                    self.subTest(field=field, length=length),
+                    self.assertRaises(NotificationsUnavailable),
+                ):
+                    owner._decode({**row, field: None, f"{field}_length": length})
+        for changed in (
+            {"body": None, "body_length": 0},
+            {"source_scope": "foreign-scope", "source_scope_length": 13},
+            {"title": None},
+        ):
+            with self.subTest(change=changed), self.assertRaises(NotificationsUnavailable):
+                owner._decode({**row, **changed})
+        without_length = {**row, "source_scope": None}
+        del without_length["source_scope_length"]
+        with self.assertRaises(NotificationsUnavailable):
+            owner._decode(without_length)
+
+    def oracle_projection(self, **changes):
+        from branespace.data_layer.oracle.substrate.notifications import (
+            OracleNotificationRepository,
+        )
+        from branespace.data_layer.sqlite.substrate.notifications.repository import _SELECT
+
+        notice = self.publish(replace(self.draft, evidence=(), **changes))
+        row = dict(self.connection.execute(_SELECT).fetchone())
+        for field in ("source_scope", "release_id", "body"):
+            row[f"{field}_length"] = len(row[field])
+        return OracleNotificationRepository(None, None), row, notice
 
 
 if __name__ == "__main__":

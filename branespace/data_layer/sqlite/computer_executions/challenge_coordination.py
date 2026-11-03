@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from uuid import RFC_4122, UUID
 
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
@@ -47,7 +48,7 @@ def active_supervised_challenge_identity_for_tuple(
     """Read the one active direct/sequential identity for an exact tuple."""
 
     if (
-        type(connection) is not sqlite3.Connection
+        type(native_sqlite_connection(connection)) is not sqlite3.Connection
         or type(authority_scope) is not str
         or not authority_scope
         or type(physical_resource_lock_id) is not str

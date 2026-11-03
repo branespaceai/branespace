@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import report_storage_cleanup_failure
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -33,7 +34,7 @@ from .promptability_queries import (
     SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME,
     inspect_system_permission_gate_promptability,
 )
-from .storage import select_permission_storage
+from .storage import permission_storage_scope
 
 RECOVERY_RECOVERED = "recovered"
 RECOVERY_NOT_RECOVERED = "not_recovered"
@@ -126,19 +127,38 @@ def _recover_system_permission_gate_prompt_after_admission(
 ) -> PermissionRecoveryCommandResult:
     if plugin_source_roots is None:
         plugin_source_roots = ()
-
+    result = None
     try:
-        provider = select_permission_storage(home, storage_provider)
+        with permission_storage_scope(home, storage_provider) as provider:
+            result = _recover_with_selected_storage(
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+                actor_id=actor_id,
+                storage_provider=provider,
+            )
     except PermissionGrantReadError:
-        # A failed selection never becomes a mutation in this attempt. Preserve
-        # the existing unavailable diagnostic response even if storage appears
-        # while that read-only diagnostic is being constructed.
+        if result is not None and result.recovery_state == RECOVERY_RECOVERED:
+            report_storage_cleanup_failure()
+            return result
+        # Failed selection/closure cannot authorize a mutation during diagnostic work.
         return not_recovered_result(
             inspect_system_permission_gate_promptability(
-                home=home, plugin_source_roots=plugin_source_roots
+                home=home,
+                plugin_source_roots=plugin_source_roots,
             ),
             actor_id=actor_id,
         )
+    return result
+
+
+def _recover_with_selected_storage(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    actor_id: str | None,
+    storage_provider=None,
+) -> PermissionRecoveryCommandResult:
+    provider = storage_provider
     promptability = inspect_system_permission_gate_promptability(
         home=home,
         plugin_source_roots=plugin_source_roots,

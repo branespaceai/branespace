@@ -140,26 +140,36 @@ class SQLiteDatabaseSessionFactory:
     """Open bounded SQLite sessions without leaking SQLite failures to callers."""
 
     path: Path
+    statement_cache: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.path, Path):
             raise TypeError("path must be a Path.")
+        if type(self.statement_cache) is not bool:
+            raise TypeError("statement_cache must be a bool.")
         object.__setattr__(self, "path", self.path.expanduser().resolve())
 
     @contextmanager
     def existing(self) -> Iterator[DatabaseConnection]:
-        yield from self._session(connect_existing_database)
+        yield from self._session(
+            lambda path: connect_existing_database(path, statement_cache=self.statement_cache)
+        )
 
     @contextmanager
     def nonblocking_existing(self) -> Iterator[DatabaseConnection]:
         """Short optional callbacks must not wait on database opening or writes."""
-        yield from self._session(lambda path: connect_existing_database(path, busy_timeout_ms=0))
+        yield from self._session(
+            lambda path: connect_existing_database(
+                path, busy_timeout_ms=0, statement_cache=self.statement_cache
+            )
+        )
 
     @contextmanager
     def readonly(self, *, wait_for_locks: bool = True) -> Iterator[DatabaseConnection]:
         yield from self._session(
             lambda path: connect_readonly_database(
-                path, busy_timeout_ms=None if wait_for_locks else 0
+                path, busy_timeout_ms=None if wait_for_locks else 0,
+                statement_cache=self.statement_cache,
             )
         )
 
@@ -238,8 +248,11 @@ def connect_database(path: Path) -> sqlite3.Connection:
 
 
 def connect_existing_database(
-    path: Path, *, busy_timeout_ms: int | None = None
+    path: Path, *, busy_timeout_ms: int | None = None, statement_cache: bool = True,
+    check_same_thread: bool = True,
 ) -> sqlite3.Connection:
+    if type(statement_cache) is not bool:
+        raise TypeError("statement_cache must be a bool.")
     if busy_timeout_ms is None:
         busy_timeout_ms = DATABASE_BUSY_TIMEOUT_MS
     if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= DATABASE_BUSY_TIMEOUT_MS:
@@ -250,6 +263,8 @@ def connect_existing_database(
         uri=True,
         isolation_level=None,
         timeout=busy_timeout_ms / 1000,
+        cached_statements=128 if statement_cache else 0,
+        check_same_thread=check_same_thread,
     )
     connection.row_factory = sqlite3.Row
     try:
@@ -261,13 +276,16 @@ def connect_existing_database(
 
 
 def connect_readonly_database(
-    path: Path, *, check_same_thread: bool = True, busy_timeout_ms: int | None = None
+    path: Path, *, check_same_thread: bool = True, busy_timeout_ms: int | None = None,
+    statement_cache: bool = True,
 ) -> sqlite3.Connection:
     """Open read-only while retaining SQLite's live-database locking.
 
     A caller disabling thread affinity must serialize use and own the close.
     """
 
+    if type(statement_cache) is not bool:
+        raise TypeError("statement_cache must be a bool.")
     if busy_timeout_ms is None:
         busy_timeout_ms = DATABASE_BUSY_TIMEOUT_MS
     if type(busy_timeout_ms) is not int or not 0 <= busy_timeout_ms <= DATABASE_BUSY_TIMEOUT_MS:
@@ -279,6 +297,7 @@ def connect_readonly_database(
         isolation_level=None,
         timeout=busy_timeout_ms / 1000,
         check_same_thread=check_same_thread,
+        cached_statements=128 if statement_cache else 0,
     )
     connection.row_factory = sqlite3.Row
     try:
@@ -429,12 +448,40 @@ def run_migrations(connection: sqlite3.Connection, migrations: Iterable[Migratio
             validate_applied_migration_matches(applied, migration)
 
     applied_count = 0
+    if any(item.version not in applied_by_version for item in ordered_migrations):
+        from branespace.data_layer.transactions.schema_maintenance import invalidate
+
+        invalidate(connection, "sqlite")
     for migration in ordered_migrations:
         if migration.version in applied_by_version:
             continue
         if apply_migration(connection, migration):
             applied_count += 1
 
+    if any(item.name.endswith("plugin_activation_current") for item in ordered_migrations):
+        from branespace.data_layer.sqlite.extensions.plugins.store import (
+            complete_activation_projection,
+        )
+
+        complete_activation_projection(connection)
+    if any(item.name.endswith("oauth_ceremony_current") for item in ordered_migrations):
+        from branespace.data_layer.authorization_journal.ceremony.projection.backfill import (
+            complete_projection,
+        )
+
+        complete_projection(connection, dialect="sqlite")
+    if any(item.name.endswith("oauth_resource_current") for item in ordered_migrations):
+        from branespace.data_layer.authorization_journal.resource.current_projection import (
+            complete_projection as complete_resource_projection,
+        )
+
+        complete_resource_projection(connection, dialect="sqlite")
+    if any(item.name.endswith("routing_profile_current") for item in ordered_migrations):
+        from branespace.data_layer.agent_custody.routing_profiles.maintenance import (
+            complete_projection as complete_routing_projection,
+        )
+
+        complete_routing_projection(connection, dialect="sqlite")
     return applied_count
 
 

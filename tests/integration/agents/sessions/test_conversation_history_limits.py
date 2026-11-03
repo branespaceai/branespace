@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import unittest
 from unittest.mock import patch
 
 from branespace.app.services.agents.sessions.context import history
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
+from branespace.data_layer.agent_custody.turns.candidates import conversation_candidate_query
 from branespace.data_layer.sqlite.agents.conversation_turns.history import (
     ConversationHistoryTurnCandidate,
     conversation_history_before,
@@ -20,6 +22,54 @@ from tests.support.substrate.oracle_turns import prepare_personal_turns
 
 
 class ConversationHistoryCoverageTests(unittest.TestCase):
+    def test_selected_candidates_include_both_witnesses_and_all_lifecycle_facts(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        self.addCleanup(connection.close)
+        connection.execute(
+            "CREATE TABLE events(id TEXT, sequence INTEGER, event_type TEXT, payload_json TEXT)"
+        )
+        connection.execute(
+            "CREATE TABLE conversation_agent_turns(turn_id TEXT, conversation_id TEXT, state TEXT)"
+        )
+        for number, (turn, conversation) in enumerate((
+            ("canonical-only", "selected"), ("canonical-only", "other"),
+            ("moved-projection", "selected"), ("moved-fact", "other"),
+            (None, "selected"), ("unrelated", "other"),
+        )):
+            connection.execute(
+                "INSERT INTO events VALUES (?, ?, ?, ?)",
+                (str(number), number, "kernel.conversation.turn.cancelled", json.dumps({
+                    "turn_id": turn, "conversation_id": conversation,
+                })),
+            )
+        connection.executemany(
+            "INSERT INTO conversation_agent_turns VALUES (?, ?, 'cancelled')",
+            (("projection-only", "selected"), ("moved-projection", "other"),
+             ("moved-fact", "selected"), ("unrelated", "other")),
+        )
+        rows = connection.execute(
+            conversation_candidate_query(
+                turn_key="json_extract(payload_json, '$.turn_id')",
+                conversation_key="json_extract(payload_json, '$.conversation_id')",
+                conversation_bind=":conversation_id", ordering="candidates.turn_id",
+                history_column=False,
+            ),
+            {"conversation_id": "selected"},
+        ).fetchall()
+        identities = {row["selected_turn_id"] for row in rows}
+        self.assertEqual(identities, {
+            "canonical-only", "projection-only", "moved-projection", "moved-fact", None,
+        })
+        self.assertEqual(
+            [row["id"] for row in rows if row["selected_turn_id"] == "canonical-only"],
+            ["0", "1"],
+        )
+        projected_only = next(row for row in rows if row["selected_turn_id"] == "projection-only")
+        self.assertEqual(projected_only["candidate_projected"], 1)
+        self.assertIsNone(projected_only["id"])
+        self.assertIsNone(next(row for row in rows if row["selected_turn_id"] is None)["id"])
+
     def test_all_pages_are_read_without_a_candidate_cutoff(self):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
@@ -152,6 +202,9 @@ class OraclePersonalTurnTests(unittest.TestCase):
     )
     test_supported_work_is_not_hidden_by_an_earlier_other_profile = (
         _shared.test_supported_work_is_not_hidden_by_an_earlier_other_profile
+    )
+    test_active_conversation_checks_only_its_canonical_candidate_set = (
+        _shared.test_active_conversation_checks_only_its_canonical_candidate_set
     )
     test_bad_dispatch_generation_rolls_back_the_actual_claim = (
         _shared.test_bad_dispatch_generation_rolls_back_the_actual_claim

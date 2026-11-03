@@ -9,6 +9,10 @@ from typing import Any
 
 from pymysql import Connection, Error
 
+from branespace.data_layer.agent_custody.tool_invocations.readback import (
+    read_invocation_dependencies,
+    read_invocation_rows,
+)
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
@@ -16,8 +20,13 @@ from branespace.data_layer.mysql.extensions.runtime import MySQLRuntimeStore
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
-from branespace.data_layer.mysql.tools.approvals import MySQLToolOperationApprovalStore
+from branespace.data_layer.mysql.tools.approvals import (
+    MySQLRememberedToolApprovalStore,
+    MySQLToolDelegationStore,
+    MySQLToolOperationApprovalStore,
+)
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -69,6 +78,13 @@ class MySQLToolInvocationStore:
         self._relations = MySQLRelationStore(connection, transactions)
         self._runtime = MySQLRuntimeStore(connection, transactions)
         self._approvals = MySQLToolOperationApprovalStore(connection, transactions=transactions)
+
+    def apply_command(self, command, *, scope):
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            apply_invocation_command,
+        )
+
+        return apply_invocation_command(self, command, scope=scope, dialect="mysql")
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
@@ -218,24 +234,32 @@ class MySQLToolInvocationStore:
         self, invocation_id: str, *, check_move_state: bool = True
     ) -> ToolInvocationRecord | None:
         require_correlation_id(invocation_id)
-        rows = native_rows(
-            self._connection,
-            (
-                "SELECT id, event_type, payload_json FROM events WHERE source = "
-                "'kernel.agent_tools' AND event_type IN ( "
-                "'kernel.agent_tool.invocation.reserved', "
-                "'kernel.agent_tool.invocation.dispatch_started', "
-                "'kernel.agent_tool.invocation.settled' ) AND ((CASE WHEN CHAR_LENGTH(CASE "
-                "WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END END)) = %(1)s ORDER BY "
-                "sequence LIMIT 4"
-            ),
-            (invocation_id,),
+        lineage_sql = (
+            "SELECT id, event_type, payload_json FROM events WHERE source = "
+            "'kernel.agent_tools' AND event_type IN ( "
+            "'kernel.agent_tool.invocation.reserved', "
+            "'kernel.agent_tool.invocation.dispatch_started', "
+            "'kernel.agent_tool.invocation.settled' ) AND ((CASE WHEN CHAR_LENGTH(CASE "
+            "WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
+            "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
+            "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+            "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
+            "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
+            "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END END)) = %(1)s ORDER BY "
+            "sequence LIMIT 4"
         )
+        acquired = read_invocation_rows(
+            self, invocation_id, dialect="mysql", implementations=_READBACK_READERS,
+            lineage_sql=lineage_sql,
+        )
+        if acquired is None:
+            rows = native_rows(
+                self._connection,
+                lineage_sql,
+                (invocation_id,),
+            )
+        else:
+            rows = acquired["invocation"]
         if not rows:
             return None
         if len(rows) > 3 or rows[0]["event_type"] != TOOL_INVOCATION_RESERVED_EVENT:
@@ -267,8 +291,14 @@ class MySQLToolInvocationStore:
                 settlement_id = row["id"]
             else:
                 raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
-        brane = self._branes.get_brane(invocation_id)
-        relation = self._relations.get_relation(invocation_id)
+        dependencies = read_invocation_dependencies(
+            self, reservation, dialect="mysql", implementations=_READBACK_READERS, groups=acquired,
+        )
+        if dependencies is None:
+            brane = self._branes.get_brane(invocation_id)
+            relation = self._relations.get_relation(invocation_id)
+        else:
+            brane, relation, consumed_approval, move = dependencies
         if (
             brane is None
             or brane.brane_type != TOOL_INVOCATION_RESERVATION_SCHEMA_ID
@@ -283,9 +313,12 @@ class MySQLToolInvocationStore:
         consumed = approval.transition(
             "consumed", expected_revision=2, now=reservation.payload["issued_at"]
         )
-        if self._approvals.get_by_id(approval.payload["approval_id"]) != consumed:
+        if dependencies is None:
+            consumed_approval = self._approvals.get_by_id(approval.payload["approval_id"])
+        if consumed_approval != consumed:
             raise ToolInvocationPersistenceError("tool_invocation_approval_missing")
-        move = self._runtime.get_move(reservation.payload["move_id"])
+        if dependencies is None:
+            move = self._runtime.get_move(reservation.payload["move_id"])
         if (
             move is None
             or move.run_id != approval.payload["run_id"]
@@ -756,6 +789,16 @@ class MySQLToolInvocationStore:
     @contextmanager
     def _mutation(self, scope: TransactionScope) -> Iterator[None]:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        from branespace.data_layer.agent_custody.tool_invocations.commands import (
+            invocation_fragment_owner,
+        )
+        from branespace.data_layer.transactions.phase import poison_failed_fragment
+
+        phase = invocation_fragment_owner(self, scope)
+        if phase is not None:
+            with self._read_boundary(), poison_failed_fragment(phase):
+                yield
+            return
         with self._read_boundary(), self._transactions.savepoint():
             yield
 
@@ -784,3 +827,11 @@ def _participants(
             )
         )
     )
+
+
+_READBACK_READERS = graph_reader_implementations(
+    MySQLToolInvocationStore, MySQLToolOperationApprovalStore, MySQLBraneStore,
+    MySQLBraneStore, MySQLRelationStore, MySQLRuntimeStore,
+    MySQLToolDelegationStore, MySQLRememberedToolApprovalStore,
+    MySQLEventStore, MySQLBraneStore, MySQLEventStore, MySQLBraneStore,
+)

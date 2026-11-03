@@ -2,6 +2,7 @@
 
 import webbrowser
 
+from branespace.app.runtime.storage.selection import close_selected_storage
 from branespace.app.services.governance.identity.context_join import ManagedContextJoin
 from branespace.app.services.governance.identity.contexts import (
     LocalManagedContextError,
@@ -11,7 +12,7 @@ from branespace.app.services.governance.identity.contexts import (
 )
 from branespace.app.services.governance.identity.human_sessions import ManagedHumanSessions
 from branespace.app.services.governance.identity.settlement import ManagedUpdateCustody
-from branespace.app.services.governance.identity.storage import select_origin_storage
+from branespace.app.services.governance.identity.storage import capture_origin_storage
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.managed_identity import ManagedContextConfiguration
 from branespace.surfaces.http.features.governance.managed_contexts.contracts import (
@@ -26,18 +27,23 @@ class AppManagedContextEndpoint:
         self._home, self._origin = home, shell_origin
         self._closing = False
         self._updates = ManagedUpdateCustody(busy=lambda: False, closing=lambda: self._closing)
-        self._storage_provider = select_origin_storage(home, storage_provider)
-        self._joins = ManagedContextJoin(
-            home=home, opener=opener, storage_provider=self._storage_provider
-        )
-        self._owns_sessions = sessions is None
-        self._sessions = (
-            sessions
-            if sessions is not None
-            else ManagedHumanSessions(
+        self._storage_provider, self._owned_storage = capture_origin_storage(home, storage_provider)
+        try:
+            self._joins = ManagedContextJoin(
                 home=home, opener=opener, storage_provider=self._storage_provider
             )
-        )
+            self._owns_sessions = sessions is None
+            self._sessions = (
+                sessions
+                if sessions is not None
+                else ManagedHumanSessions(
+                    home=home, opener=opener, storage_provider=self._storage_provider
+                )
+            )
+        except BaseException as error:
+            if self._owned_storage is not None:
+                close_selected_storage(self._owned_storage, error=error)
+            raise
 
     def update_owners(self):
         """Expose the lifecycle owners this endpoint owns to server composition."""
@@ -124,3 +130,6 @@ class AppManagedContextEndpoint:
         if self._owns_sessions:
             await self._sessions.close()
         await self._updates.close()
+        if self._owned_storage is not None:
+            self._owned_storage.close()
+            self._owned_storage = None

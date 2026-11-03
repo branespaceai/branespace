@@ -9,20 +9,20 @@ from unittest.mock import patch
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialVault,
 )
-from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
-from branespace.data_layer.authorization_journal import publications
-from branespace.data_layer.authorization_journal.metadata_effects import (
+from branespace.data_layer.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
+from branespace.data_layer.authorization_journal.ceremony.projection import publications
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations import ceremony_read_memo, resource_use
+from branespace.data_layer.sqlite.governance.authorizations import ceremony_read_memo
 from branespace.data_layer.sqlite.governance.authorizations import refresh as refresh_records
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
+    SQLiteAuthorizationCeremonyStore,
+)
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialValidation,
 )
@@ -30,6 +30,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     OAuthRefreshValidation,
     maintenance_scope,
     refresh_grant_key,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_environment import (
+    OAuthRefreshEnvironment,
 )
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as scenario
 
@@ -43,16 +46,16 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
     def test_each_refresh_admission_checks_recipient_before_and_after_policy_once(self):
         previous, vault = self.initial()
         original_admit = AuthorizationMetadataEffectStore._admit
-        original_recipient = resource_use.require_recipient_current
-        original_policy = refresh_attempt._RefreshAttempt._require_policy
+        original_recipient = SQLiteAuthorizationCeremonyStore.require_recipient_current
+        original_policy = OAuthRefreshEnvironment.require_policy
         active = []
         admissions = []
 
-        def recipient(database, transactions, binding_digest):
+        def recipient(journal, binding_digest):
             if active:
-                self.assertTrue(database.in_transaction)
+                self.assertTrue(journal._db.in_transaction)
                 active[-1].append("recipient")
-            return original_recipient(database, transactions, binding_digest)
+            return original_recipient(journal, binding_digest)
 
         def policy(attempt):
             if active:
@@ -69,8 +72,8 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
 
         with (
             patch.object(AuthorizationMetadataEffectStore, "_admit", admit),
-            patch.object(resource_use, "require_recipient_current", recipient),
-            patch.object(refresh_attempt._RefreshAttempt, "_require_policy", policy),
+            patch.object(SQLiteAuthorizationCeremonyStore, "require_recipient_current", recipient),
+            patch.object(OAuthRefreshEnvironment, "require_policy", policy),
             self.network(
                 (
                     {
@@ -90,14 +93,14 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
         self.assertGreater(len(admissions), 1)
         self.assertEqual(admissions, [["recipient", "policy", "recipient"]] * len(admissions))
 
-    def test_policy_callback_revocation_is_rejected_before_token_read_or_dispatch(self):
+    def test_dispatch_policy_denial_is_rejected_before_network_dispatch(self):
         previous, vault = self.initial()
         authority = maintenance_scope(binding=previous.binding, approval=previous.approvals[-1])
         grant_key = refresh_grant_key(authority)
         original_admit = AuthorizationMetadataEffectStore._admit
-        original_policy = refresh_attempt._RefreshAttempt._require_policy
+        original_policy = OAuthRefreshEnvironment.require_policy
         active = []
-        revoked = []
+        denied = []
 
         def admit(effects, scope, *args):
             active.append((effects._journal, scope))
@@ -108,28 +111,20 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
 
         def policy(attempt):
             original_policy(attempt)
-            if active and not revoked:
-                journal, scope = active[-1]
-                ScopedPermissionGrantService(
-                    grants=SQLiteScopedPermissionGrantStore(journal._db),
-                    events=SQLiteEventStore(journal._db),
-                    transactions=journal._transactions,
-                ).revoke_in_current_transaction(
-                    scope=scope, **grant_key, actor_id="local.node.operator"
-                )
-                revoked.append(True)
+            if active and not denied:
+                # The fixed owner evaluates inert policy, not an extensible
+                # database callback. Revocation and substituted callbacks have
+                # separate SelectedRefreshContract adversarial cases.
+                denied.append(True)
+                raise ValueError("fixture policy denied refresh")
 
         with (
             patch.object(AuthorizationMetadataEffectStore, "_admit", admit),
-            patch.object(refresh_attempt._RefreshAttempt, "_require_policy", policy),
-            patch.object(
-                OAuthCredentialVault, "read_candidate", side_effect=AssertionError("revoked read")
-            ) as read,
-            patch("socket.getaddrinfo", side_effect=AssertionError("revoked DNS")) as dns,
+            patch.object(OAuthRefreshEnvironment, "require_policy", policy),
+            patch("socket.getaddrinfo", side_effect=AssertionError("denied DNS")) as dns,
         ):
             result = self.refresh(previous, vault)
-        self.assertEqual(revoked, [True])
-        read.assert_not_called()
+        self.assertEqual(denied, [True])
         dns.assert_not_called()
         self.assertEqual(result.pointer, previous.pointer)
         self.assertEqual(result.lifecycle.state, "ready")
@@ -140,9 +135,7 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
             grant, _ = SQLiteScopedPermissionGrantStore(database).get_current_with_event_revision(
                 **grant_key
             )
-        self.assertEqual(
-            grant.status.value, "active"
-        )  # The rejected writer rolled back its mutation.
+        self.assertEqual(grant.status.value, "active")
 
 
 @contextmanager
@@ -224,7 +217,7 @@ class OAuthPublicationParentProofTests(scenario.OAuthDiscoveryScenario, unittest
                 side_effect=AssertionError("Replay read token"),
             ),
         ):
-            self.assertEqual(self.inspect(), expected)
+            fixture.OAuthRefreshTests.assert_durable_current(self, expected, history=self.inspect())
         self.assertEqual(checked, [OAuthCredentialValidation, OAuthRefreshValidation])
         self.assertEqual(grants, [publications.CANDIDATE_VALIDATED, publications.POINTER_PUBLISHED])
         return captured

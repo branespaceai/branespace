@@ -6,6 +6,9 @@ import json
 import re
 import unittest
 
+from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
+    ONBOARDING_RUNTIME_PLUGIN_IDS,
+)
 from tests.support.architecture.adr_corpus import (
     ADR_DIRECTORY,
     adr_declared_amendment_targets,
@@ -17,6 +20,128 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class ProjectMetadataTests(unittest.TestCase):
+    def test_stock_homebrew_handoff_keeps_existing_authority_owners(self):
+        adr = next(contents for number, _, contents in adr_records() if number == "162")
+        self.assertEqual(adr_status(adr), "Accepted")
+        section = " ".join(
+            markdown_section(
+                adr, "Stock Homebrew removal/install handoff (2026-10-26 amendment)"
+            ).split()
+        )
+        for requirement in (
+            "There is no dependency on modifying Homebrew",
+            "temporary handoff is a reference, never authority by itself",
+            "starts only previously running instances",
+            "Package-manager rollback callbacks cannot select an older generation",
+            "proof that storage has not advanced",
+            "Ordinary start, login and reboot do not clear this hold",
+            "elevated package hooks never read private databases",
+        ):
+            self.assertIn(requirement, section)
+
+    def test_ollama_setup_authority_is_separate_from_ordinary_inference(self):
+        adr = next(contents for number, _, contents in adr_records() if number == "081")
+        self.assertEqual(adr_status(adr), "Accepted")
+        amendment = " ".join(
+            markdown_section(
+                adr, "2026-10-25 Provider Onboarding And Ollama Setup Amendment"
+            ).split()
+        )
+        for requirement in (
+            "Connection forms project the selected plugin's inert declarations",
+            "Generic capability invocation excludes both setup and inspection",
+            "A durable operation records the exact plan before effects",
+            "Only the newest unexpired review in canonical event order may be approved",
+            "a stale review cannot bypass that acknowledgement",
+            "it does not grant inference, embedding or data egress",
+        ):
+            self.assertIn(requirement, amendment)
+
+    def test_onboarding_expansion_keeps_its_exact_closed_runtime_set(self):
+        adr_133_path = ADR_DIRECTORY / (
+            "decisions/surfaces/ADR-133-bounded-onboarding-runtime-generation-expansion.md"
+        )
+        adr_133 = adr_133_path.read_text(encoding="utf-8")
+        self.assertIn("Amended by ADR-140 on 2026-08-26", adr_133)
+        closed_runtime_match = re.search(
+            r"The operation may add only these first-party onboarding runtimes\n"
+            r"\(including `ai\.branespace\.scheduler\.local`, added by ADR-172\):\n\n"
+            r"```text\n(?P<plugin_ids>.*?)\n```",
+            adr_133,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(closed_runtime_match, adr_133_path)
+        expected_registration_only_plugin_ids = frozenset(
+            {
+                "ai.branespace.core.agentic_engine",
+                "ai.branespace.context.compaction",
+                "ai.branespace.provider.openai",
+                "ai.branespace.provider.ollama",
+                "ai.branespace.provider.vllm",
+                "ai.branespace.provider.gemini",
+                "ai.branespace.provider.bedrock",
+                "ai.branespace.provider.azure",
+                "ai.branespace.provider.vertex",
+                "ai.branespace.provider.cloudflare",
+                "ai.branespace.provider.anthropic",
+                "ai.branespace.relevance.local_vector",
+                "ai.branespace.scheduler.local",
+            }
+        )
+        self.assertEqual(
+            frozenset(closed_runtime_match.group("plugin_ids").splitlines()),
+            expected_registration_only_plugin_ids,
+        )
+        self.assertEqual(
+            ONBOARDING_RUNTIME_PLUGIN_IDS,
+            expected_registration_only_plugin_ids
+            | {
+                "ai.branespace.memory.local_vector",
+                "ai.branespace.provider.computer.local_macos",
+                "ai.branespace.provider.computer.local_windows",
+                "ai.branespace.provider.computer.local_linux",
+            },
+        )
+        normalized_133 = " ".join(adr_133.split())
+        for required in (
+            "exact **delta boundary**",
+            "candidate loaded-plugin set minus the current loaded-plugin set",
+            "exact requested onboarding runtimes",
+            "normalized non-callable contribution projection",
+            "complete loaded-plugin set remains a subset of the closed onboarding set",
+            "failure reported for an unrequested, non-loaded plugin",
+            "Before any runtime entrypoint import",
+            "exact union of current loaded-plugin IDs and requested onboarding IDs",
+            "cannot execute an activated outside-set entrypoint",
+        ):
+            self.assertIn(required, normalized_133, adr_133_path)
+        adr_146_path = (
+            ADR_DIRECTORY
+            / "decisions/surfaces/ADR-146-standard-agentic-foundation-onboarding-boundary.md"
+        )
+        adr_146 = adr_146_path.read_text(encoding="utf-8")
+        foundation_match = re.search(
+            r"selected above:\n\n```text\n(?P<plugin_ids>.*?)\n```", adr_146, re.DOTALL
+        )
+        self.assertIsNotNone(foundation_match, adr_146_path)
+        self.assertEqual(
+            frozenset(foundation_match.group("plugin_ids").splitlines()),
+            expected_registration_only_plugin_ids | {"ai.branespace.memory.local_vector"},
+        )
+        normalized_146 = " ".join(adr_146.split())
+        for required in (
+            "closed foundation-addition set",
+            "Fresh-instance onboarding installs, enables and activates",
+            "managed Basic Inference and Agent Profiles",
+            "Selection and installation grant no source retention, summarization or model egress authority",
+            "summaries use the selected instance database under ADR-175",
+            "unrelated registration-only runtimes already mounted by Core may coexist",
+            "exact local Memory resolvers may already be present",
+            "settings snapshot matches the exact activated Memory plugin version and manifest digest",
+            "exact unchanged selector values",
+        ):
+            self.assertIn(required, normalized_146, adr_146_path)
+
     def test_history_composition_defers_to_current_budget_and_compaction_owners(self):
         adr = (
             ADR_DIRECTORY / "ADR-138-plugin-owned-durable-session-context-composition-boundary.md"

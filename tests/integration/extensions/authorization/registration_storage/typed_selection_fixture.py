@@ -36,7 +36,7 @@ class TypedSelectionFixture(SelectionFixture):
         super().arrange()
         self.arrange_typed_provider()
 
-    def arrange_typed_provider(self, *, handler_source=None):
+    def arrange_typed_provider(self, *, handler_source=None, risk_class="low"):
         asyncio.run(self.mounted.stop())
         steward = self.root / "typed-oauth-steward"
         steward.mkdir()
@@ -57,12 +57,15 @@ class TypedSelectionFixture(SelectionFixture):
             typed_declaration, steward_plugin_id=STEWARD
         )
         policy.update(
-            data_egress_floor="external_provider", contract_policy_digest=family.policy.digest
+            data_egress_floor="external_provider",
+            contract_policy_digest=family.policy.digest,
+            risk_floor=risk_class,
         )
         projection["agent_tool_contract_policy_digest"] = family.policy.digest
-        self.data["capabilities"]["provides"].extend(
-            manifest_data(self.data["id"])["capabilities"]["provides"]
-        )
+        provides = manifest_data(self.data["id"])["capabilities"]["provides"]
+        for capability in provides:
+            capability["risk_class"] = risk_class
+        self.data["capabilities"]["provides"].extend(provides)
         self.data["capabilities"]["requires"].append("document.read")
         fields = self.data["connection_authorization_declarations"][0]
         fields["release_coordinate"] = self.data["version"]
@@ -110,7 +113,7 @@ class TypedSelectionFixture(SelectionFixture):
             "def register(context):\n"
             "    _register_metadata(context)\n"
             f"    context.provide_capability(provider_id={self.source_id!r}, "
-            "capability_name='document.read', risk_class='low', handler=typed_read)\n"
+            f"capability_name='document.read', risk_class={risk_class!r}, handler=typed_read)\n"
             f"    context.declare_provider_contract(provider_id={self.source_id!r}, "
             f"steward_plugin_id={STEWARD!r}, contract_id='document.read.v1', "
             f"contract_digest={family.policy.payload['contract_digest']!r})\n"

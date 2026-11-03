@@ -263,3 +263,109 @@ class DerivedToolInvocationHistoryReuseTests(unittest.TestCase):
             with self.assertRaises(RememberedToolApprovalUnavailable):
                 store.get(identity)
             self.assertEqual(reconstructions, [identity, identity])
+
+
+class SelectedInvocationReceiptTests(unittest.TestCase):
+    """Use the selected storage composition exercised by the production journal."""
+
+    def setUp(self):
+        from branespace.data_layer.sqlite.database.manager import (
+            connect_existing_database,
+            database_path,
+        )
+        from tests.integration.agents.function_tools.storage.test_journal import SQLiteJournalTests
+
+        self.owner = SQLiteJournalTests()
+        self.owner.setUp()
+        self.addCleanup(self.owner.doCleanups)
+        self.owner.arrange()
+        seal = self.owner.reserve()
+        self.record = self.owner.journal.inspect(seal)
+        self.identity = self.record.reservation.payload["invocation_id"]
+        self.connection = connect_existing_database(database_path(self.owner.home))
+        self.addCleanup(self.connection.close)
+        self.store = SQLiteToolInvocationStore(self.connection, transactions=SQLiteUnitOfWork(self.connection))
+
+    def test_native_receipt_acquires_lineage_and_all_dependencies_in_two_reads(self):
+        statements = []
+        self.connection.set_trace_callback(statements.append)
+        try:
+            self.assertEqual(self.store.get(self.identity), self.record)
+        finally:
+            self.connection.set_trace_callback(None)
+        reads = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))]
+        self.assertEqual(len(reads), 2)
+
+    def test_caught_projection_failure_cannot_commit_a_fixed_dispatch_prefix(self):
+        from branespace.data_layer.sqlite.substrate.events import store as events
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+        from branespace.kernel.ports.tools.invocation_commands import ToolInvocationDispatchCommand
+
+        before = self.owner.event_rows()
+        command = ToolInvocationDispatchCommand.capture(self.owner.history, self.record,
+            dispatched_at=self.record.reservation.payload["issued_at"])
+        original_project, original_append = events.project_resource_event, events.SQLiteEventStore.append
+        captured = []
+
+        def project(connection, event, **options):
+            original_project(connection, event, **options)
+            if event.event_type == TOOL_INVOCATION_DISPATCH_EVENT:
+                captured.append(event)
+                raise RuntimeError("fixture failed after projecting canonical append")
+
+        def swallow(owner, **values):
+            try:
+                return original_append(owner, **values)
+            except RuntimeError:
+                return captured[-1]
+
+        with (patch.object(events, "project_resource_event", project),
+              patch.object(events.SQLiteEventStore, "append", swallow),
+              self.assertRaises(TransactionScopeError),
+              self.owner.run_storage._admitted_writer("fixture_caught_projection") as phase,
+              self.assertRaises(TransactionScopeError)):
+            phase.session.tool_invocations.apply_command(command, scope=phase.scope)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(self.owner.event_rows(), before)
+        self.assertEqual(self.store.get(self.identity), self.record)
+
+    def test_joint_receipt_rejects_an_extra_causal_participant(self):
+        event = self.owner.event_rows()[0]
+        self.connection.execute(
+            "INSERT INTO relation_participants(relation_id,role,target_type,target_id,position) "
+            "VALUES(?, 'extra', 'event', ?, 7)", (self.identity, event.id),
+        )
+        with self.assertRaises(ToolInvocationPersistenceError):
+            self.store.get(self.identity)
+
+    def test_joint_receipt_rejects_each_changed_dependency(self):
+        changes = (
+            ("UPDATE agent_tool_operation_approvals SET record_digest=? WHERE approval_id=?",
+             ("sha256:" + "f" * 64, self.record.reservation.approval.payload["approval_id"])),
+            ("UPDATE moves SET state='completed' WHERE id=?", (self.record.move.id,)),
+            ("DELETE FROM relation_participants WHERE relation_id=?", (self.identity,)),
+            ("UPDATE branes SET brane_type='fixture.changed' WHERE id=?",
+             (self.record.reservation.approval.payload["approval_id"],)),
+        )
+        for sql, parameters in changes:
+            with self.subTest(sql=sql):
+                self.connection.execute("SAVEPOINT corrupt_receipt")
+                try:
+                    self.connection.execute(sql, parameters)
+                    with self.assertRaises((ToolInvocationPersistenceError, ToolApprovalPersistenceError)):
+                        self.store.get(self.identity)
+                finally:
+                    self.connection.execute("ROLLBACK TO SAVEPOINT corrupt_receipt")
+                    self.connection.execute("RELEASE SAVEPOINT corrupt_receipt")
+                self.assertEqual(self.store.get(self.identity), self.record)
+
+    def test_joint_receipt_preserves_a_custom_approval_reader(self):
+        original, calls = self.store._approvals.get_by_id, []
+
+        def read(identity):
+            calls.append(identity)
+            return original(identity)
+
+        self.store._approvals = SimpleNamespace(get_by_id=read)
+        self.assertEqual(self.store.get(self.identity), self.record)
+        self.assertEqual(calls, [self.record.reservation.approval.payload["approval_id"]])

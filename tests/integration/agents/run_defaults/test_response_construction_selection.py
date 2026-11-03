@@ -19,7 +19,7 @@ from branespace.app.services.agents.construction.response_selection import (
     ResponseConstructionSelectionRejected,
     replace_response_construction_selection,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (

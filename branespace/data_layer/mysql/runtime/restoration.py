@@ -701,6 +701,7 @@ class MySQLPersonalRestoreLease:
                     transition, scope=scope
                 )
                 session._expected_history = admission
+                session._expected_revision = self._namespace._revision
                 publish_exclusions(session, scope, transition=transition, retention=retention)
                 session.require_participants(scope)
                 self._namespace._selection(self._connection, admission, session.transactions)

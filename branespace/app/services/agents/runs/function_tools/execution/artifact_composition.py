@@ -59,10 +59,10 @@ def compose_computer_artifact_acquisition(
     selected = live._selected
     persistence = dict(storage=selected.storage, expected_history=selected.history)
 
-    def require_current(scope):
+    def require_current(scope, *, phase):
         # Includes the canonical turn/Run association and exact live worker.
-        live.read_current_boundary(scope, ())
-        model._bound.require_current(scope)
+        live.read_current_boundary(scope, (), phase=phase)
+        model._bound.require_current(phase)
 
     approvals = ComputerArtifactApprovalOwner(
         **persistence,
@@ -110,8 +110,8 @@ def compose_computer_artifact_acquisition(
         require_current=require_current,
         require_acquisition=callback.require_acquisition,
         require_disclosure=approvals.require_disclosure,
-        require_artifact_authority=lambda: _selected_artifact_authority(
-            selected.storage, live._turn.conversation_id
+        require_artifact_authority=lambda phase: _selected_artifact_authority(
+            phase.session, live._turn.conversation_id
         ),
     )
     resources.callback(custody.close)

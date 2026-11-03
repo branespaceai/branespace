@@ -93,7 +93,8 @@ class StorageSetupOwner:
                 self._recovery = recovery
                 self._record = record
             profile = binding_profile(self.home, current)
-            profile.select(self.home, self._vault())
+            with profile.select(self.home, self._vault()):
+                pass
             if record.active is not None and record.active.binding != current.initial_binding:
                 raise SetupOperationFailure("setup_recovery_required")
             state = (
@@ -310,7 +311,8 @@ class StorageSetupOwner:
                 )
                 return
             if intent.state == "published":
-                profile.select(self.home, self._vault())
+                with profile.select(self.home, self._vault()):
+                    pass
                 return
         elif intent.state in {"storage_entered", "published"}:
             raise SetupOperationFailure("setup_conflict")
@@ -326,7 +328,8 @@ class StorageSetupOwner:
                 raise SetupOperationFailure("target_unavailable") from None
             intent = mutation.save(intent.advance(state="storage_entered"))
         try:
-            profile.initialize(self.home, mutation.custody, intent, self._vault())
+            with profile.initialize(self.home, mutation.custody, intent, self._vault()):
+                pass
             mutation.save(intent.advance(state="published"))
         except Exception:
             raise SetupOperationFailure("storage_outcome_unknown", unknown=True) from None

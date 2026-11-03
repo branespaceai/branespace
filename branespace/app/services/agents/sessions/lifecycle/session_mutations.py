@@ -47,19 +47,20 @@ def create_session(
 ) -> AgentSessionCreateResult:
     if _remote_control is None and origin != "remote.channel":
         try:
-            summary, duplicate = create_personal_session_summary(
-                home=app_home,
-                provider=(
-                    local_conversation_storage(app_home)
-                    if storage_provider is None
-                    else storage_provider
-                ),
-                clock=clock,
-                authority_scope=authority_scope,
-                idempotency_key=idempotency_key,
-                actor_id=actor_id,
-                origin=origin,
-            )
+            acknowledged = False
+            with local_conversation_storage(
+                app_home, storage_provider, preserve_result=lambda: acknowledged
+            ) as provider:
+                summary, duplicate = create_personal_session_summary(
+                    home=app_home,
+                    provider=provider,
+                    clock=clock,
+                    authority_scope=authority_scope,
+                    idempotency_key=idempotency_key,
+                    actor_id=actor_id,
+                    origin=origin,
+                )
+                acknowledged = True
         except TransactionOutcomeUnknownError as exc:
             raise AgentSessionOutcomeUnknown(
                 "session creation outcome is unknown; inspect sessions before retrying."
@@ -157,23 +158,25 @@ def delete_archived_session(
 ) -> bool:
     from .private_deletions import delete_owned_conversation_in_transaction
 
-    provider = (
-        local_conversation_storage(app_home) if storage_provider is None else storage_provider
-    )
+    acknowledged = False
     try:
-        with provider.session() as session, session.transaction() as scope:
-            principal_scope = require_personal_scope(session)
-            result = delete_owned_conversation_in_transaction(
-                session=session,
-                transaction_scope=scope,
-                principal_scope=principal_scope,
-                clock=clock,
-                conversation_id=session_id,
-                authority_scope=authority_scope,
-                idempotency_key=idempotency_key,
-                actor_id=actor_id,
-                origin=origin,
-            )
+        with local_conversation_storage(
+            app_home, storage_provider, preserve_result=lambda: acknowledged
+        ) as provider:
+            with provider.session() as session, session.transaction() as scope:
+                principal_scope = require_personal_scope(session)
+                result = delete_owned_conversation_in_transaction(
+                    session=session,
+                    transaction_scope=scope,
+                    principal_scope=principal_scope,
+                    clock=clock,
+                    conversation_id=session_id,
+                    authority_scope=authority_scope,
+                    idempotency_key=idempotency_key,
+                    actor_id=actor_id,
+                    origin=origin,
+                )
+            acknowledged = True
         return result.duplicate
     except TransactionOutcomeUnknownError:
         raise AgentSessionOutcomeUnknown("session deletion outcome is unknown.") from None
@@ -192,20 +195,23 @@ def reconcile_pending_content_deletions(
     """One bounded personal-owner batch; remaining candidates stay durable."""
     from .private_deletions import reconcile_owned_content_deletions_in_transaction
 
-    provider = (
-        local_conversation_storage(app_home) if storage_provider is None else storage_provider
-    )
     objects = LocalObjectStore(root=app_home / "objects")
+    acknowledged = False
     try:
-        with provider.session() as session, session.transaction() as scope:
-            principal_scope = require_personal_scope(session)
-            return reconcile_owned_content_deletions_in_transaction(
-                session=session,
-                transaction_scope=scope,
-                principal_scope=principal_scope,
-                conversation_id=session_id,
-                objects=objects,
-            )
+        with local_conversation_storage(
+            app_home, storage_provider, preserve_result=lambda: acknowledged
+        ) as provider:
+            with provider.session() as session, session.transaction() as scope:
+                principal_scope = require_personal_scope(session)
+                result = reconcile_owned_content_deletions_in_transaction(
+                    session=session,
+                    transaction_scope=scope,
+                    principal_scope=principal_scope,
+                    conversation_id=session_id,
+                    objects=objects,
+                )
+            acknowledged = True
+        return result
     except TransactionOutcomeUnknownError:
         raise AgentSessionOutcomeUnknown(
             "conversation content cleanup outcome is unknown."
@@ -231,28 +237,30 @@ def _mutate_session_metadata(
 ) -> AgentSessionMutationResult:
     from .private_mutations import mutate_owned_conversation_in_transaction
 
+    acknowledged = False
     try:
-        provider = (
-            local_conversation_storage(app_home) if storage_provider is None else storage_provider
-        )
-        with provider.session() as session, session.transaction() as transaction:
-            principal_scope = require_personal_scope(session)
-            updated, duplicate = mutate_owned_conversation_in_transaction(
-                session=session,
-                transaction_scope=transaction,
-                principal_scope=principal_scope,
-                clock=clock,
-                conversation_id=session_id,
-                title=title,
-                archived=archived,
-                command_name=command_name,
-                event_type=event_type,
-                authority_scope=authority_scope,
-                idempotency_key=idempotency_key,
-                actor_id=actor_id,
-                origin=origin,
-            )
-            summary = _summary(session, updated)
+        with local_conversation_storage(
+            app_home, storage_provider, preserve_result=lambda: acknowledged
+        ) as provider:
+            with provider.session() as session, session.transaction() as transaction:
+                principal_scope = require_personal_scope(session)
+                updated, duplicate = mutate_owned_conversation_in_transaction(
+                    session=session,
+                    transaction_scope=transaction,
+                    principal_scope=principal_scope,
+                    clock=clock,
+                    conversation_id=session_id,
+                    title=title,
+                    archived=archived,
+                    command_name=command_name,
+                    event_type=event_type,
+                    authority_scope=authority_scope,
+                    idempotency_key=idempotency_key,
+                    actor_id=actor_id,
+                    origin=origin,
+                )
+                summary = _summary(session, updated)
+            acknowledged = True
     except AgentSessionError:
         raise
     except TransactionOutcomeUnknownError as exc:

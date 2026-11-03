@@ -66,7 +66,7 @@ def read_managed_configuration(path: str) -> ManagedContextConfiguration:
     return ManagedContextConfiguration.from_payload(payload)
 
 
-def run_managed_context(args: argparse.Namespace) -> int:
+def run_managed_context(args: argparse.Namespace, *, storage_provider=None) -> int:
     # Lazy import keeps optional managed-auth dependencies out of ordinary
     # offline CLI startup. Import errors are bounded installation guidance.
     try:
@@ -82,7 +82,11 @@ def run_managed_context(args: argparse.Namespace) -> int:
         return 1
     try:
         home = resolve_home(args.home)
-        common = {"home": home, "command_origin": LOCAL_CLI_COMMAND_ORIGIN}
+        common = {
+            "home": home,
+            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+            "storage_provider": storage_provider,
+        }
         if args.managed_action == "join":
             configuration = read_managed_configuration(args.configuration)
             result = join_managed_context(configuration=configuration, **common)

@@ -6,6 +6,11 @@ from contextlib import closing, contextmanager
 
 from pymysql import Connection, Error
 
+from branespace.data_layer.authorization_journal.source.current import (
+    source_head,
+    source_projection,
+    validate_source_current,
+)
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
 from branespace.data_layer.mysql.database.statements import iter_rows
@@ -16,7 +21,6 @@ from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
@@ -60,6 +64,47 @@ class MySQLRemoteSourceStore:
     def get(self, source_brane_id: str) -> CustomRemoteSource | None:
         require_correlation_id(source_brane_id)
         with self._read_boundary():
+            row = native_row(
+                self._connection,
+                "SELECT * FROM agent_tool_remote_sources WHERE source_brane_id = %(1)s",
+                (source_brane_id,),
+            )
+            head_rows = native_rows(
+                self._connection,
+                "SELECT * FROM events WHERE remote_source_id = %(1)s "
+                "ORDER BY sequence DESC LIMIT 4",
+                (source_brane_id,),
+            )
+            if not head_rows:
+                if row is not None or self._branes.get_brane(source_brane_id) is not None:
+                    raise RemoteSourcePersistenceError("remote_source_lineage_missing")
+                return None
+            if row is None:
+                raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
+            head_events = tuple(_event(value) for value in head_rows)
+            current = source_head(head_events)
+            first = native_row(
+                self._connection,
+                "SELECT * FROM events WHERE remote_source_id = %(1)s ORDER BY sequence LIMIT 1",
+                (source_brane_id,),
+            )
+            creation = None if first is None else _event(first)
+            relation_event = self._events.get_event(row["relation_event_id"])
+            current = validate_source_current(
+                source_brane_id,
+                dict(row),
+                head_events,
+                creation,
+                relation_event,
+                self._connection_creation(current.connection_id),
+            )
+            self._require_brane(current, creation.id)
+            self._require_relation(current, relation_event.id)
+            return current
+
+    def audit(self, source_brane_id: str) -> CustomRemoteSource | None:
+        require_correlation_id(source_brane_id)
+        with self._read_boundary():
             current, first, latest, relation_event = self._lineage(source_brane_id)
             row = native_row(
                 self._connection,
@@ -71,8 +116,8 @@ class MySQLRemoteSourceStore:
                     raise RemoteSourcePersistenceError("remote_source_lineage_missing")
                 return None
             self._require_brane(current, first)
-            self._require_relation(current, relation_event)
-            if row is None or dict(row) != self._projection(current, latest):
+            self._require_relation(current, relation_event, audit=True)
+            if row is None or dict(row) != self._projection(current, latest, relation_event):
                 raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
             return current
 
@@ -180,28 +225,24 @@ class MySQLRemoteSourceStore:
                 self._require_brane(current, first)
             self._write_relation(current, relation_event)
             self._write_projection(current, latest)
+            self._require_relation(current, relation_event, audit=True)
             return self._readback(current)
 
     def _lineage(self, source_brane_id):
         cursor = iter_rows(
             self._connection,
-            (
-                "SELECT * FROM events WHERE source = %(1)s AND event_type IN (%(2)s, "
-                "%(3)s, %(4)s, %(5)s) AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.source_brane_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.source_brane_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.source_brane_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.source_brane_id')) COLLATE utf8mb4_0900_bin) END END)) = %(6)s ORDER "
-                "BY sequence"
-            ),
-            (REMOTE_SOURCE_EVENT_SOURCE, *REMOTE_SOURCE_EVENTS, source_brane_id),
+            ("SELECT * FROM events WHERE remote_source_id = %(1)s ORDER BY sequence"),
+            (source_brane_id,),
         )
         current = first = latest = relation_event = None
         with closing(cursor):
             for row in cursor:
                 event = _event(row)
+                if (event.source, event.actor_id) != (
+                    REMOTE_SOURCE_EVENT_SOURCE,
+                    "local.node.operator",
+                ):
+                    raise RemoteSourcePersistenceError("remote_source_lineage_invalid")
                 replacement = replay_remote_source_event(
                     current,
                     event.event_type,
@@ -226,23 +267,17 @@ class MySQLRemoteSourceStore:
         validate_connection_id(connection_id)
         rows = native_rows(
             self._connection,
-            (
-                "SELECT * FROM events WHERE source = %(1)s AND event_type = %(2)s AND "
-                "((CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, "
-                "'$.connection_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.connection_id')) COLLATE "
-                "utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.connection_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.connection_id')) COLLATE utf8mb4_0900_bin) END END)) = %(3)s ORDER BY "
-                "sequence LIMIT 2"
-            ),
-            (CONNECTION_EVENT_SOURCE, CONNECTION_CREATED_EVENT_TYPE, connection_id),
+            "SELECT * FROM events WHERE oauth_connection_id = %(1)s "
+            "AND event_type = %(2)s ORDER BY sequence LIMIT 2",
+            (connection_id, CONNECTION_CREATED_EVENT_TYPE),
         )
         if len(rows) != 1:
             raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
         event = _event(rows[0])
-        if parse_connection_created_payload(event.payload)["connection_id"] != connection_id:
+        if (event.event_type, event.source) != (
+            CONNECTION_CREATED_EVENT_TYPE,
+            CONNECTION_EVENT_SOURCE,
+        ) or (parse_connection_created_payload(event.payload)["connection_id"] != connection_id):
             raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
         return event
 
@@ -266,35 +301,30 @@ class MySQLRemoteSourceStore:
         ):
             raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
 
-    def _require_relation(self, source, event_id):
-        relations = tuple(
-            r
-            for r in self._relations.list_relations_for_brane(source.source_brane_id)
-            if r.relation_type == REMOTE_SOURCE_CONNECTION_RELATION
-        )
+    def _require_relation(self, source, event_id, *, audit=False):
         relation = self._relations.get_relation(source.relation_id)
-        if (
-            len(relations) != 1
-            or relation is None
-            or relations[0] != relation
-            or (
-                (
-                    relation.relation_type,
-                    relation.participants,
-                    relation.source_event_id,
-                    relation.weight,
-                    relation.schema_version,
-                )
-                != (
-                    REMOTE_SOURCE_CONNECTION_RELATION,
-                    source.relation_participants,
-                    event_id,
-                    1.0,
-                    1,
-                )
-            )
+        if relation is None or (
+            relation.relation_type,
+            relation.participants,
+            relation.source_event_id,
+            relation.weight,
+            relation.schema_version,
+        ) != (
+            REMOTE_SOURCE_CONNECTION_RELATION,
+            source.relation_participants,
+            event_id,
+            1.0,
+            1,
         ):
             raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
+        if audit:
+            related = tuple(
+                item
+                for item in self._relations.list_relations_for_brane(source.source_brane_id)
+                if item.relation_type == REMOTE_SOURCE_CONNECTION_RELATION
+            )
+            if related != (relation,):
+                raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
 
     def _write_relation(self, source, event_id):
         row = native_row(
@@ -315,20 +345,17 @@ class MySQLRemoteSourceStore:
         )
 
     @staticmethod
-    def _projection(source, event_id):
-        return {
-            "source_brane_id": source.source_brane_id,
-            "revision": source.revision,
-            "state": source.state,
-            "content_json": canonical_json_bytes(source.content.payload).decode("utf-8"),
-            "content_digest": source.content.digest,
-            "connection_id": source.connection_id,
-            "connection_created_event_id": source.connection_created_event_id,
-            "source_binding_digest": source.binding.digest,
-            "source_event_id": event_id,
-        }
+    def _projection(source, event_id, relation_event_id):
+        return source_projection(source, event_id, relation_event_id)
 
     def _write_projection(self, source, event_id):
+        relation = native_row(
+            self._connection,
+            "SELECT source_event_id FROM relations WHERE id = %(1)s",
+            (source.relation_id,),
+        )
+        if relation is None:
+            raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
         native_execute(
             self._connection,
             "DELETE FROM agent_tool_remote_sources WHERE source_brane_id = %(1)s",
@@ -339,12 +366,12 @@ class MySQLRemoteSourceStore:
             (
                 "INSERT INTO agent_tool_remote_sources (source_brane_id, revision, state, "
                 "content_json, content_digest, connection_id, connection_created_event_id, "
-                "source_binding_digest, source_event_id) VALUES (%(source_brane_id)s, "
+                "source_binding_digest, source_event_id, relation_event_id) VALUES (%(source_brane_id)s, "
                 "%(revision)s, %(state)s, %(content_json)s, %(content_digest)s, "
                 "%(connection_id)s, %(connection_created_event_id)s, "
-                "%(source_binding_digest)s, %(source_event_id)s)"
+                "%(source_binding_digest)s, %(source_event_id)s, %(relation_event_id)s)"
             ),
-            self._projection(source, event_id),
+            self._projection(source, event_id, relation["source_event_id"]),
         )
 
     def _readback(self, source):

@@ -253,6 +253,7 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
         self.assertIsNone(latest)
         self.assertEqual(calls, 0)
         self.assertEqual(result.status_code, 503, result.text)
+        self.assertEqual(result.json(), {"detail": "remote_catalog_oauth_recovery_required"})
 
     def test_new_review_after_confirmed_renewal_completes_first_catalog_without_refresh_replay(
         self,
@@ -300,6 +301,16 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
         )
 
     def test_oauth_refresh_failure_before_catalog_reservation_remains_unavailable(self):
+        self._failed_refresh_before_catalog_reservation(
+            refresh.OAuthRefreshUnavailable, "Remote tool setup is unavailable."
+        )
+
+    def test_unknown_refresh_reports_oauth_recovery_without_catalog_reservation(self):
+        self._failed_refresh_before_catalog_reservation(
+            refresh.OAuthRefreshOutcomeUnknown, "remote_catalog_oauth_recovery_required"
+        )
+
+    def _failed_refresh_before_catalog_reservation(self, failure_type, detail):
         f = oauth_fixture.OAuthMcpCatalogTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
@@ -348,7 +359,7 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
         with (
             patch.object(authority, "_require_current", side_effect=read_current),
             patch.object(
-                refresh, "refresh_oauth_authorization", side_effect=refresh.OAuthRefreshUnavailable
+                refresh, "refresh_oauth_authorization", side_effect=failure_type
             ) as oauth_refresh,
             patch(
                 "socket.getaddrinfo", side_effect=AssertionError("failed refresh did DNS")
@@ -362,7 +373,7 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
             refused = client.post(base + "/catalog-operations", json=command)
             latest = client.get(base + "/catalog-operations", params=query)
         self.assertEqual(refused.status_code, 503, refused.text)
-        self.assertEqual(refused.json(), {"detail": "Remote tool setup is unavailable."})
+        self.assertEqual(refused.json(), {"detail": detail})
         self.assertEqual(refused.headers["cache-control"], "no-store")
         self.assertEqual(latest.status_code, 200, latest.text)
         self.assertIsNone(latest.json()["operation"])

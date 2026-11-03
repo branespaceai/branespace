@@ -130,7 +130,7 @@ class SQLiteRelationStore:
 
         self._connection.execute(f"SAVEPOINT {CREATE_RELATION_SAVEPOINT}")
         try:
-            self._connection.execute(
+            row = self._connection.execute(
                 """
                 INSERT INTO relations (
                     id,
@@ -140,6 +140,7 @@ class SQLiteRelationStore:
                     schema_version
                 )
                 VALUES (?, ?, ?, ?, ?)
+                RETURNING id, relation_type, source_event_id, created_at, weight, schema_version
                 """,
                 (
                     normalized_relation_id,
@@ -148,7 +149,7 @@ class SQLiteRelationStore:
                     normalized_weight,
                     normalized_schema_version,
                 ),
-            )
+            ).fetchone()
             self._connection.executemany(
                 """
                 INSERT INTO relation_participants (
@@ -187,7 +188,64 @@ class SQLiteRelationStore:
         else:
             self._connection.execute(f"RELEASE SAVEPOINT {CREATE_RELATION_SAVEPOINT}")
 
-        return self._relation_by_id(normalized_relation_id)
+        return Relation(
+            **dict(row),
+            participants=normalized_participants,
+        )
+
+    def read_matches(self, selectors):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
+
+        return read_relation_matches(
+            self._connection, selectors, dialect='sqlite', decode=relation_from_rows
+        )
+
+    def get_relations(self, relation_ids) -> dict[str, Relation]:
+        """Read exact graph witnesses in bounded sets within the caller's snapshot."""
+        identities = tuple(
+            dict.fromkeys(require_non_empty("relation_id", value) for value in relation_ids)
+        )
+        result = {}
+        query = (
+            "SELECT r.id,r.relation_type,r.source_event_id,r.created_at,r.weight,r.schema_version,"
+            "p.role,p.target_type,p.target_id,p.position FROM relations r "
+            "LEFT JOIN relation_participants p ON p.relation_id=r.id "
+            "WHERE r.id IN ({}) ORDER BY r.id,p.position"
+        )
+        for offset in range(0, len(identities), 500):
+            batch = identities[offset : offset + 500]
+            placeholders = ",".join("?" for _ in batch)
+            found = self._connection.execute(query.format(placeholders), batch).fetchall()
+            grouped = {}
+            for row in found:
+                record, participants = grouped.setdefault(
+                    row["id"],
+                    (
+                        {
+                            key: row[key]
+                            for key in (
+                                "id",
+                                "relation_type",
+                                "source_event_id",
+                                "created_at",
+                                "weight",
+                                "schema_version",
+                            )
+                        },
+                        [],
+                    ),
+                )
+                if row["position"] is not None:
+                    participants.append(
+                        {key: row[key] for key in ("role", "target_type", "target_id", "position")}
+                    )
+            result.update(
+                {
+                    identity: relation_from_rows(record, participants)
+                    for identity, (record, participants) in grouped.items()
+                }
+            )
+        return result
 
     def get_relation(self, relation_id: str) -> Relation | None:
         relation_row = self._connection.execute(
@@ -714,61 +772,37 @@ def project_relation_adjacency(
     participants: Sequence[RelationParticipant],
     source_event_id: str,
 ) -> None:
-    row = connection.execute(
-        """
-        SELECT
-            r.created_at AS relation_created_at,
-            r.source_event_id AS source_event_id,
-            e.sequence AS source_event_sequence
-        FROM relations AS r
-        JOIN events AS e ON e.id = r.source_event_id
-        WHERE r.id = ?
-            AND r.source_event_id = ?
-        """,
-        (relation_id, source_event_id),
-    ).fetchone()
-    if row is None:
-        raise BraneValidationError("relation adjacency source event could not be found.")
-
-    ordered_participants = tuple(participants)
-    adjacency_rows = []
-    for anchor_index, anchor in enumerate(ordered_participants):
-        for peer_index, peer in enumerate(ordered_participants):
-            if anchor_index == peer_index:
-                continue
-            adjacency_rows.append(
-                (
-                    anchor.target_type.value,
-                    anchor.target_id,
-                    relation_type,
-                    row["source_event_sequence"],
-                    relation_id,
-                    peer.role,
-                    peer.target_type.value,
-                    peer.target_id,
-                    row["relation_created_at"],
-                    row["source_event_id"],
-                )
-            )
-
-    connection.executemany(
+    ordered = tuple(participants)
+    values = tuple(
+        (
+            anchor.target_type.value,
+            anchor.target_id,
+            relation_type,
+            peer.role,
+            peer.target_type.value,
+            peer.target_id,
+            relation_id,
+            source_event_id,
+        )
+        for anchor_index, anchor in enumerate(ordered)
+        for peer_index, peer in enumerate(ordered)
+        if anchor_index != peer_index
+    )
+    cursor = connection.executemany(
         """
         INSERT INTO relation_adjacency (
-            anchor_target_type,
-            anchor_target_id,
-            relation_type,
-            source_event_sequence,
-            relation_id,
-            peer_role,
-            peer_target_type,
-            peer_target_id,
-            relation_created_at,
-            source_event_id
+            anchor_target_type, anchor_target_id, relation_type, source_event_sequence,
+            relation_id, peer_role, peer_target_type, peer_target_id,
+            relation_created_at, source_event_id
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT ?, ?, ?, e.sequence, r.id, ?, ?, ?, r.created_at, e.id
+        FROM relations r JOIN events e ON e.id = r.source_event_id
+        WHERE r.id = ? AND r.source_event_id = ?
         """,
-        adjacency_rows,
+        values,
     )
+    if cursor.rowcount != len(values):
+        raise BraneValidationError("relation adjacency source event could not be found.")
 
 
 def participant_rows(

@@ -27,6 +27,7 @@ from branespace.app.services.agents.sessions.contracts.dtos import (
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionError,
+    AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.lifecycle import (
     command_support,
@@ -46,6 +47,7 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 )
 from branespace.app.services.agents.sessions.projections import queries
 from branespace.app.services.agents.sessions.projections.corpus_revision import (
+    AgentSessionCorpusRevisionWait,
     read_agent_session_corpus_revision_details,
 )
 from branespace.app.services.agents.sessions.projections.queries import _limit
@@ -91,6 +93,8 @@ class AgentSessionService:
         if execution_storage is not None and execution_storage.provider is not storage_provider:
             raise ValueError("Session execution must use its composed storage provider.")
         self._execution_storage = execution_storage
+        self._owns_execution_storage = execution_storage is None
+        self._closed = False
         self._native_stats_repository = native_stats_repository
         # The service is composed only after Core has initialized this home.
         # Revalidating the complete migration corpus for every lifecycle-stream
@@ -108,6 +112,8 @@ class AgentSessionService:
             select_personal_execution_storage,
         )
 
+        if self._closed:
+            raise AgentSessionUnavailable("Agent session service is closed.")
         if self._execution_storage is None:
             selected = select_personal_execution_storage(self._app_home, self._storage_provider)
             if self._native_stats_repository is not None:
@@ -115,14 +121,23 @@ class AgentSessionService:
             self._execution_storage = selected
         return self._execution_storage
 
+    def close(self):
+        self._closed = True
+        if self._owns_execution_storage and self._execution_storage is not None:
+            self._execution_storage.close()
+
     @property
     def app_home(self) -> Path:
         return self._app_home
 
     def corpus_revision(self) -> tuple[int, int]:
         return read_agent_session_corpus_revision_details(
-            app_home=self._app_home, storage_provider=self._execution.provider
+            app_home=self._app_home, storage_provider=self._execution.provider,
+            expected_history=self._execution.expected_history,
         )
+
+    def open_corpus_revision_wait(self) -> AgentSessionCorpusRevisionWait:
+        return AgentSessionCorpusRevisionWait(self._execution.provider)
 
     def create_session(
         self,
@@ -541,6 +556,11 @@ class AgentSessionService:
         from branespace.app.services.agents.sessions.personal.operations import claim_next_turn
 
         return claim_next_turn(self, generation_id=validate_uuid("generation_id", generation_id))
+
+    def poll_next_turn(self, *, generation_id: str) -> AgentSessionTurnRecord | None:
+        from branespace.app.services.agents.sessions.personal.operations import poll_next_turn
+
+        return poll_next_turn(self, generation_id=validate_uuid("generation_id", generation_id))
 
     def complete_turn(
         self,

@@ -21,6 +21,7 @@
 "tests.contract.authorization.ceremonies.test_direct_resource_invocations" = "contract"
 "tests.contract.authorization.ceremonies.test_issuer_candidates" = "contract"
 "tests.contract.authorization.ceremonies.test_metadata_effect_records" = "contract"
+"tests.contract.authorization.ceremonies.test_refresh_commands" = "contract"
 "tests.contract.authorization.protocol.test_constructor_snapshots" = "contract"
 "tests.contract.authorization.protocol.test_oauth_contracts" = "contract"
 "tests.contract.authorization.protocol.test_oauth_metadata" = "contract"

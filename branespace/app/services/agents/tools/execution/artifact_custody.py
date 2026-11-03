@@ -15,6 +15,7 @@ from pathlib import Path
 from threading import get_ident
 from typing import Any, NoReturn
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.artifacts.commands import (
     validate_artifact_content,
     validate_artifact_display_name,
@@ -142,13 +143,15 @@ class RunArtifactCustody:
         expected_history=None,
         identity: RunArtifactCustodyIdentity,
         initial_artifacts: tuple[Mapping[str, Any], ...],
-        require_current: Callable[[TransactionScope], None],
-        require_acquisition: Callable[[TransactionScope, str, str, str, int], None],
-        require_disclosure: Callable[[TransactionScope, AcquiredRunArtifact, str], None],
-        require_artifact_authority: Callable[[], tuple[ResourceOwnershipStore, PrincipalScope]],
+        require_current: Callable[..., None],
+        require_acquisition: Callable[..., None],
+        require_disclosure: Callable[..., None],
+        require_artifact_authority: Callable[..., tuple[ResourceOwnershipStore, PrincipalScope]],
     ) -> None:
         if (
-            type(identity) is not RunArtifactCustodyIdentity
+            type(storage) is not RunStorage
+            or storage.history != expected_history
+            or type(identity) is not RunArtifactCustodyIdentity
             or (transactions is not None or connection is not None or expected_history is None)
             or type(initial_artifacts) is not tuple
             or any(
@@ -165,8 +168,6 @@ class RunArtifactCustody:
         self.identity = identity
         self._home, self._connection = Path(home), connection
         self._storage, self._expected_history = storage, expected_history
-        self._transactions = storage.transactions
-        storage.history.require_current(expected_history)
         self._initial = _validated_blocks(initial_artifacts)
         if len({item["artifact_version_id"] for item in self._initial}) != len(self._initial):
             raise RunArtifactCustodyUnavailable("artifact_custody_initial_duplicates")
@@ -174,28 +175,18 @@ class RunArtifactCustody:
         self._require_acquisition = require_acquisition
         self._require_disclosure = require_disclosure
         self._require_artifact_authority = require_artifact_authority
-        self._ownership = None
         self._principal_scope = None
-        self._events = storage.events
-        if any(
-            event.event_type in {ARTIFACT_ACQUIRED_EVENT, ARTIFACT_DISCLOSURE_ADMITTED_EVENT}
-            and event.payload.get("run_id") == identity.run_id
-            for event in self._events.list_events_for_job_or_run(
-                job_id=identity.job_id,
-                run_id=identity.run_id,
-            )
-        ):
-            # Durable provenance survives custody loss; it never recreates the
-            # lost one-use approval, worker, or model-disclosure authority.
-            raise RunArtifactCustodyUnavailable("artifact_custody_cannot_resume")
-        self._relations = storage.relations
-        self._branes = storage.branes
-        self._registry = BraneRegistryService(
-            branes=self._branes,
-            relations=self._relations,
-            events=self._events,
-            transactions=self._transactions,
-        )
+        with storage.read("artifact_custody_initial") as phase:
+            if any(
+                event.event_type in {ARTIFACT_ACQUIRED_EVENT, ARTIFACT_DISCLOSURE_ADMITTED_EVENT}
+                and event.payload.get("run_id") == identity.run_id
+                for event in phase.session.events.list_events_for_job_or_run(
+                    job_id=identity.job_id,
+                    run_id=identity.run_id,
+                )
+            ):
+                # Durable provenance never recreates lost one-use authority.
+                raise RunArtifactCustodyUnavailable("artifact_custody_cannot_resume")
         self._objects = LocalObjectStore(root=self._home / "objects")
         self._owner_thread = get_ident()
         self._closed = False
@@ -231,7 +222,7 @@ class RunArtifactCustody:
         self._check()
         if (
             connection is not self._connection
-            or transactions is not self._transactions
+            or transactions is not None
             or storage is not self._storage
             or expected_history != self._expected_history
             or Path(home) != self._home
@@ -254,7 +245,6 @@ class RunArtifactCustody:
             or initial_artifacts != self._initial
         ):
             raise RunArtifactCustodyUnavailable("artifact_custody_model_substituted")
-        storage.history.require_current(expected_history)
 
     def admit_acquired(
         self,
@@ -265,10 +255,6 @@ class RunArtifactCustody:
         acquisition_operation_id: str,
         source_binding_digest: str,
     ) -> AcquiredRunArtifact:
-        from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-            runtime_currentness_transaction,
-        )
-
         self._check()
         content = validate_artifact_content(content)
         # Empty files cannot satisfy the existing contextual model contract.
@@ -283,31 +269,34 @@ class RunArtifactCustody:
             raise RunArtifactCustodyUnavailable("artifact_acquisition_already_observed")
         self._operations.add(acquisition_operation_id)
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                self._current(scope)
+            with self._storage.write("artifact_acquisition") as phase:
+                scope = phase.scope
+                ownership = self._current(phase, scope)
+                registry = self._registry(phase)
                 self._require_acquisition(
                     scope,
                     acquisition_operation_id,
                     source_binding_digest,
                     ObjectId.from_bytes(content).value,
                     len(content),
+                    phase=phase,
                 )
                 stored = self._objects.put(content)
                 graph = record_artifact_graph_in_current_transaction(
-                    registry=self._registry,
+                    registry=registry,
                     scope=scope,
                     stored_object=stored,
                     actor_id=self.identity.actor_id,
                 )
                 record_resource_ownership(
-                    registry=self._registry,
-                    ownership=self._ownership,
+                    registry=registry,
+                    ownership=ownership,
                     transaction_scope=scope,
                     principal_scope=self._principal_scope,
                     resource_id=graph.artifact.id,
                     actor_id=self.identity.actor_id,
                 )
-                relation = self._registry.create_relation_in_current_transaction(
+                relation = registry.create_relation_in_current_transaction(
                     scope=scope,
                     relation_type=ACQUIRED_ARTIFACT_RELATION,
                     participants=self._participants(
@@ -329,7 +318,7 @@ class RunArtifactCustody:
                     "source_binding_digest": source_binding_digest,
                     "relation_id": relation.id,
                 }
-                event = self._events.append(
+                event = phase.session.events.append(
                     event_type=ARTIFACT_ACQUIRED_EVENT,
                     actor_id=self.identity.actor_id,
                     source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -343,21 +332,18 @@ class RunArtifactCustody:
         return acquired
 
     def admit_disclosure(self, artifact_version_id: str, *, approval_id: str) -> None:
-        from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-            runtime_currentness_transaction,
-        )
-
         self._check()
         require_correlation_id(approval_id)
         acquired = self._acquired.get(artifact_version_id)
         if acquired is None or artifact_version_id in self._disclosures:
             raise RunArtifactCustodyUnavailable("artifact_disclosure_selection_invalid")
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                self._current(scope)
-                self._materialize_acquired(acquired)
-                self._require_disclosure(scope, acquired, approval_id)
-                event = self._events.append(
+            with self._storage.write("artifact_disclosure") as phase:
+                scope = phase.scope
+                self._current(phase, scope)
+                self._materialize_acquired(acquired, phase)
+                self._require_disclosure(scope, acquired, approval_id, phase=phase)
+                event = phase.session.events.append(
                     event_type=ARTIFACT_DISCLOSURE_ADMITTED_EVENT,
                     actor_id=self.identity.actor_id,
                     source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -368,29 +354,32 @@ class RunArtifactCustody:
             raise
         self._disclosures[artifact_version_id] = (approval_id, event.id)
 
-    def materialize_for_model(self, *, scope: TransactionScope) -> tuple[Mapping[str, Any], ...]:
-        self._current(scope)
+    def materialize_for_model(
+        self, *, phase, scope: TransactionScope
+    ) -> tuple[Mapping[str, Any], ...]:
+        self._current(phase, scope)
         self._require_budget()
         blocks = list(self._initial)
         for version_id, (approval_id, event_id) in self._disclosures.items():
             acquired = self._acquired[version_id]
-            event = self._events.get_event(event_id)
+            event = phase.session.events.get_event(event_id)
             self._require_event(
                 event,
                 ARTIFACT_DISCLOSURE_ADMITTED_EVENT,
                 self._disclosure_payload(acquired, approval_id),
             )
-            self._require_disclosure(scope, acquired, approval_id)
-            blocks.append(self._materialize_acquired(acquired))
+            self._require_disclosure(scope, acquired, approval_id, phase=phase)
+            blocks.append(self._materialize_acquired(acquired, phase))
         return _validated_blocks(tuple(blocks))
 
     def require_model_inputs_current(
         self,
         *,
+        phase,
         scope: TransactionScope,
         artifacts: tuple[Mapping[str, Any], ...],
     ) -> None:
-        if artifacts != self.materialize_for_model(scope=scope):
+        if artifacts != self.materialize_for_model(phase=phase, scope=scope):
             raise RunArtifactCustodyUnavailable("artifact_model_input_changed")
 
     def close(self) -> None:
@@ -405,14 +394,13 @@ class RunArtifactCustody:
         if self._closed or get_ident() != self._owner_thread:
             raise RunArtifactCustodyUnavailable("artifact_custody_unavailable")
 
-    def _current(self, scope) -> None:
+    def _current(self, phase, scope):
         self._check()
-        self._storage.require_participants(scope)
-        self._storage.history.require_current(self._expected_history, scope=scope)
-        self._require_current(scope)
+        self._storage.require_phase(phase, scope=scope)
+        self._require_current(scope, phase=phase)
         try:
-            ownership, principal = self._require_artifact_authority()
-            if ownership is not self._storage.ownership:
+            ownership, principal = self._require_artifact_authority(phase)
+            if ownership is not phase.session.ownership:
                 raise ValueError
             if type(principal) is not PrincipalScope or (
                 self._principal_scope is not None and self._principal_scope != principal
@@ -423,10 +411,11 @@ class RunArtifactCustody:
             raise
         except Exception:
             raise RunArtifactCustodyUnavailable("artifact_custody_owner_unavailable") from None
-        self._ownership, self._principal_scope = ownership, principal
-        turn = self._branes.get_brane(self.identity.turn_id)
+        self._principal_scope = principal
+        turn = phase.session.branes.get_brane(self.identity.turn_id)
         if turn is None or turn.brane_type != CORE_CONVERSATION_TURN_BRANE_TYPE:
             raise RunArtifactCustodyUnavailable("artifact_custody_turn_unavailable")
+        return ownership
 
     def _require_budget(self, *, extra_bytes=0, extra_count=0) -> None:
         count = len(self._initial) + len(self._acquired) + extra_count
@@ -438,21 +427,33 @@ class RunArtifactCustody:
         if count > MAX_CONTEXTUAL_ARTIFACTS or size > MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES:
             raise RunArtifactCustodyUnavailable("artifact_custody_capacity_exceeded")
 
-    def _materialize_acquired(self, acquired) -> Mapping[str, Any]:
+    def _registry(self, phase):
+        self._storage.require_phase(phase)
+        storage = phase.session
+        return BraneRegistryService(
+            branes=storage.branes,
+            relations=storage.relations,
+            events=storage.events,
+            transactions=storage.transactions,
+        )
+
+    def _materialize_acquired(self, acquired, phase) -> Mapping[str, Any]:
         from branespace.app.services.agents.sessions.contracts.errors import AgentSessionConflict
 
         metadata = asdict(acquired)
         del metadata["acquisition_event_id"]
-        acquired_event = self._events.get_event(acquired.acquisition_event_id)
+        acquired_event = phase.session.events.get_event(acquired.acquisition_event_id)
         self._require_event(
             acquired_event,
             ARTIFACT_ACQUIRED_EVENT,
             self._event_payload(metadata),
         )
-        relation = self._relations.get_relation(acquired.relation_id)
+        relation = phase.session.relations.get_relation(acquired.relation_id)
         try:
             relation_event = (
-                None if relation is None else self._events.get_event(relation.source_event_id)
+                None
+                if relation is None
+                else phase.session.events.get_event(relation.source_event_id)
             )
             require_relation_fact(
                 relation,
@@ -469,12 +470,15 @@ class RunArtifactCustody:
         except ResourceAuthorityError:
             raise RunArtifactCustodyUnavailable("artifact_acquisition_graph_unavailable") from None
         try:
-            if self._ownership.get_owned(acquired.artifact_id, self._principal_scope) is None:
+            if (
+                phase.session.ownership.get_owned(acquired.artifact_id, self._principal_scope)
+                is None
+            ):
                 raise ResourceAuthorityError("Acquired artifact ownership is unavailable.")
             from branespace.app.services.artifacts.graph import require_owned_artifact_version
 
             graph_sequence = require_owned_artifact_version(
-                self._storage,
+                phase.session,
                 self._principal_scope,
                 artifact_id=acquired.artifact_id,
                 version_id=acquired.artifact_version_id,

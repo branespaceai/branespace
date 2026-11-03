@@ -9,6 +9,11 @@ from starlette.datastructures import QueryParams
 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PLUGIN_EVENT_SOURCE,
+)
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
@@ -62,12 +67,21 @@ def append_test_event(
     event_type: str,
     plugin_id: str,
 ) -> int:
+    activation = event_type in {
+        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    }
+    payload = {"plugin_id": plugin_id}
+    if activation:
+        payload.update(
+            version="0.1.0", manifest_path="fixture/plugin.json",
+            manifest_digest="sha256:" + "1" * 64,
+        )
     with closing(connect_database(database_path(app_home))) as connection, connection:
         event = SQLiteEventStore(connection).append(
             event_type=event_type,
             actor_id=None,
-            source="test.corpus_revision",
-            payload={"plugin_id": plugin_id},
+            source=PLUGIN_EVENT_SOURCE if activation else "test.corpus_revision",
+            payload=payload,
         )
     return event.sequence
 
@@ -82,6 +96,15 @@ class _CorpusRevisionEndpoint:
         self._revisions = list(revisions or [0])
         self._error = error
         self.calls = 0
+
+    def open_corpus_revision_wait(self):
+        return self
+
+    def changed(self):
+        return True
+
+    def close(self):
+        pass
 
     def corpus_revision(self) -> AgentSessionCorpusRevisionProjection:
         self.calls += 1

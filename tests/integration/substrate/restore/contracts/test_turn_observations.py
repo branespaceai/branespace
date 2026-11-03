@@ -1,0 +1,312 @@
+"""Same-phase turn facts are detached; fresh phases still observe canonical changes."""
+
+from dataclasses import replace
+from importlib import import_module
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.data_layer.agent_custody.turns import personal_reads
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
+from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
+from tests.integration.substrate.persistence import test_personal_turn_storage as turns
+from tests.integration.substrate.restore.contracts.test_ownership_observations import (
+    OwnershipObservationContract,
+)
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+
+
+class TurnObservationContract:
+    initialize = turns.PersonalTurnContract.initialize
+    create = turns.PersonalTurnContract.create
+    args = turns.PersonalTurnContract.args
+    claim = turns.PersonalTurnContract.claim
+
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self.enterContext(TemporaryDirectory())) / "home"
+        self.storage = self.provider()
+        self.initialize()
+
+    def event_provider(self):
+        provider = self.storage
+        if self.dialect == "postgresql":
+            from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+
+            provider = replace(provider, expected_revision=CoreStorageRevision(
+                self.identity, 1, "c" * 64, self.identity.bootstrap_digest,
+            ))
+        elif self.dialect == "mysql":
+            from branespace.data_layer.mysql.transactions.connections import MySQLRuntimeConnections
+
+            owner = MySQLRuntimeConnections(self.runtime, expected_revision=self.revision)
+            self.addCleanup(owner.close)
+            provider = replace(provider, resources=owner)
+        return provider
+
+    @staticmethod
+    def append_event(session):
+        return session.events.append(event_type="fixture.event.reuse", actor_id="fixture.actor",
+            source="fixture.test", payload={"schema_version": 1})
+
+    def test_committed_events_share_point_sequence_and_batch_reads_across_native_owners(self):
+        provider = self.event_provider()
+        with provider.session() as session, session.transaction():
+            first, second = self.append_event(session), self.append_event(session)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.get_events((first.id, second.id, first.id)),
+                (first, second, first))
+            history = session.history.current()
+            with meter.enabled(), meter.measure("same_snapshot"):
+                self.assertEqual(session.events.get_event(first.id), first)
+                self.assertEqual(session.events.get_event_at_sequence(second.sequence), second)
+        for writer in (True, False):
+            with (provider.session(readonly=not writer) as session,
+                  session.transaction() if writer else session.read_snapshot(),
+                  meter.enabled(), meter.measure("next_owner")):
+                actual = session.events.get_events((second.id, first.id, second.id))
+                self.assertEqual(actual, (second, first, second))
+                object.__setattr__(actual[0], "source", "consumer mutation")
+                self.assertEqual(session.events.get_event(second.id), second)
+                self.assertEqual(session.events.get_event_at_sequence(first.sequence), first)
+        for pin in (history, None):
+            with (replace(provider, expected_history=pin).phase_session(readonly=True) as owner,
+                  owner.admitted_read() as (session, _),
+                  meter.enabled(), meter.measure("observed_phase")):
+                self.assertEqual(session.events.get_event(first.id), first)
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["calls"], [])
+
+    def test_event_absence_uncommitted_writes_and_failed_readers_are_not_retained(self):
+        provider = self.event_provider()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with provider.session() as session, session.transaction():
+            first = self.append_event(session)
+            self.assertIsNone(session.events.get_event_at_sequence(first.sequence + 1))
+            second = self.append_event(session)
+            self.assertEqual(session.events.get_event_at_sequence(second.sequence), second)
+            self.assertEqual(session.events.get_event(second.id), second)
+        with (self.assertRaisesRegex(RuntimeError, "discard this read"),
+              provider.session(readonly=True) as session, session.read_snapshot()):
+            self.assertEqual(session.events.get_event(first.id), first)
+            raise RuntimeError("discard this read")
+        with (provider.session(readonly=True) as session, session.read_snapshot(),
+              meter.enabled(), meter.measure("first_committed_reads")):
+            self.assertEqual(session.events.get_event(first.id), first)
+            self.assertEqual(session.events.get_event(second.id), second)
+        with (self.assertRaisesRegex(RuntimeError, "abort this write"),
+              provider.session() as session, session.transaction()):
+            rolled_back = self.append_event(session)
+            self.assertEqual(session.events.get_event(rolled_back.id), rolled_back)
+            raise RuntimeError("abort this write")
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.events.get_event(rolled_back.id))
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"]["first_committed_reads"]["product"]["execute"], 2)
+
+    def test_personal_inventory_joins_only_its_just_acquired_ownership(self):
+        queued = self.create()
+        selectors = dict(conversation_id=queued.conversation_id, limit=1, **self.args())
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            turns, ownership = session.personal_turns, session.ownership
+            with (
+                patch.object(turns, "_read_inventory_record", turns._read_owned_inventory_record),
+                patch.object(ownership, "get_owned", wraps=ownership.get_owned) as acquired,
+            ):
+                self.assertEqual(turns.list_for_conversation(**selectors), (queued,))
+                self.assertEqual(acquired.call_count, 1)
+                self.assertEqual(turns.get(queued.turn_id, **self.args()), queued)
+                self.assertEqual(acquired.call_count, 2)
+            with self.storage.session(readonly=True) as foreign_session:
+                identities = turns._identities
+                turns._identities = foreign_session.local_identity
+                try:
+                    with self.assertRaises(TransactionScopeError):
+                        turns.list_for_conversation(**selectors)
+                finally:
+                    turns._identities = identities
+            original = turns._read_owned_inventory_record
+
+            def foreign(turn_id, principal, current, raw):
+                return original(turn_id, principal, current,
+                    replace(raw, principal_id=str(uuid4())))
+
+            with (
+                patch.object(turns, "_read_inventory_record", foreign),
+                self.assertRaises(AgentSessionTurnValidationError),
+            ):
+                turns.list_for_conversation(**selectors)
+
+        # An actual callback between public observations may change authority.
+        # No raw owner value from the preceding call is retained by the store.
+        def callback():
+            with self.storage.session() as writer, writer.transaction():
+                OwnershipObservationContract.delete_projection(self, writer, queued.conversation_id)
+
+        callback()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            turns = session.personal_turns
+            with (
+                patch.object(turns, "_read_inventory_record", turns._read_owned_inventory_record),
+                self.assertRaises(AgentSessionTurnValidationError),
+            ):
+                turns.list_for_conversation(**selectors)
+
+    def test_turn_observation_is_detached_and_ends_with_its_read_phase(self):
+        queued = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        selectors = dict(conversation_id=queued.conversation_id, limit=1, **self.args())
+        job_id, run_id = str(uuid4()), str(uuid4())
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            first = session.personal_turns.list_for_conversation(**selectors)
+            self.assertEqual(first, (queued,))
+            self.assertIsNone(session.function_tool_turns.for_run(job_id=job_id, run_id=run_id))
+            object.__setattr__(first[0], "reason", "consumer mutation")
+            with meter.enabled(), meter.measure("same_phase"):
+                again = session.personal_turns.list_for_conversation(**selectors)
+                absent = session.function_tool_turns.for_run(job_id=job_id, run_id=run_id)
+            self.assertEqual(again, (queued,))
+            self.assertIsNone(absent)
+            for invalid in (True, 1.0):
+                with self.subTest(limit=invalid), self.assertRaises(AgentSessionTurnValidationError):
+                    session.personal_turns.list_for_conversation(**(selectors | {"limit": invalid}))
+            session.personal_turns.list_for_conversation(**(selectors | {"after_sequence": 0}))
+            for invalid in (False, 0.0):
+                with self.subTest(cursor=invalid), self.assertRaises(AgentSessionTurnValidationError):
+                    session.personal_turns.list_for_conversation(
+                        **(selectors | {"after_sequence": invalid})
+                    )
+            with self.assertRaises(AgentSessionTurnValidationError):
+                session.personal_turns.list_for_conversation(
+                    **(selectors | {"principal_scope": PrincipalScope(str(uuid4()), str(uuid4()))})
+                )
+        report = meter.report()
+        calls = report["windows"].get("same_phase", {}).get("product", {})
+        self.assertTrue(report["valid"])
+        self.assertEqual(calls.get("execute", 0), 0)
+        self.assertEqual(calls.get("executemany", 0), 0)
+
+        running = self.claim(queued)
+        with (
+            self.storage.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            self.assertEqual(session.personal_turns.list_for_conversation(**selectors), (running,))
+            self.assertNotEqual(running, queued)
+
+    def test_personal_read_acquires_one_complete_graph_for_pinned_and_initial_history(self):
+        queued = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        for pin in (None, history):
+            with (self.subTest(pinned=pin is not None),
+                  replace(self.storage, expected_history=pin).session(readonly=True) as session,
+                  session.read_snapshot()):
+                personal = session.personal_turns
+                # Public dispatch must use the composed reader; neither the
+                # initial unpinned provider nor its admitted pin may fall back.
+                with patch.object(personal_reads, "_read", wraps=personal_reads._read) as acquired:
+                    self.assertEqual(personal.get(queued.turn_id, **self.args()), queued)
+                    self.assertEqual(acquired.call_count, 1)
+                with personal._snapshot(**self.args()) as current:
+                    meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                    with meter.enabled(), meter.measure("complete_graph"):
+                        actual = personal._read(queued.turn_id, self.principal, current)
+                    self.assertEqual(actual, queued)
+                    report = meter.report()
+                    self.assertTrue(report["valid"])
+                    self.assertEqual(report["windows"]["complete_graph"]["product"]["execute"], 1)
+                    with patch.object(personal, "_read_adapter", None):
+                        self.assertEqual(personal._read(queued.turn_id, self.principal, current), actual)
+                    self.assertIsNone(personal._read(str(uuid4()), self.principal, current))
+                    with self.assertRaises(AgentSessionTurnValidationError):
+                        personal._read(queued.turn_id, self.principal, current,
+                                       before_sequence=queued.accepted_event_sequence)
+
+    def test_personal_composition_preserves_substituted_reader_dispatch(self):
+        queued = self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            method = "fact_history" if self.dialect == "sqlite" else "require_fact_history"
+            with (patch.object(session.history, method, side_effect=RuntimeError("custom history")),
+                  self.assertRaisesRegex(RuntimeError, "custom history")):
+                session.personal_turns.get(queued.turn_id, **self.args())
+            with patch.object(personal_reads, "_read", wraps=personal_reads._read) as acquired:
+                self.assertEqual(session.personal_turns.get(queued.turn_id, **self.args()), queued)
+                self.assertEqual(acquired.call_count, 1)
+
+    def test_personal_composition_cannot_hide_removed_projection_or_ownership(self):
+        queued, unowned = self.create(), self.create()
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.personal_turns.get(queued.turn_id, **self.args()), queued)
+            self.assertEqual(session.personal_turns.get(unowned.turn_id, **self.args()), unowned)
+        with self.storage.session() as session, session.transaction():
+            table = ("[__core__].[conversation_agent_turns]" if self.dialect == "sqlserver"
+                     else "conversation_agent_turns")
+            bind = ":turn_id" if self.dialect in ("sqlite", "oracle") else "%(turn_id)s"
+            sql, parameters = f"DELETE FROM {table} WHERE turn_id={bind}", {"turn_id": queued.turn_id}
+            if self.dialect in ("sqlite", "postgresql"):
+                session._connection.execute(sql, parameters).close()
+            else:
+                module = import_module(f"branespace.data_layer.{self.dialect}.database.statements")
+                module.execute(session._connection, sql, parameters)
+            OwnershipObservationContract.delete_projection(self, session, unowned.conversation_id)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            for turn in (queued, unowned):
+                with self.subTest(turn=turn.turn_id), self.assertRaises(AgentSessionTurnValidationError):
+                    session.personal_turns.get(turn.turn_id, **self.args())
+
+    def test_personal_composition_keeps_duplicate_canonical_facts_visible(self):
+        queued = self.create()
+        with self.storage.session() as session, session.transaction():
+            accepted = session.events.get_event(queued.accepted_event_id)
+            session.events.append(event_type=accepted.event_type, actor_id=accepted.actor_id,
+                                  source=accepted.source, payload=accepted.payload | {
+                                      "submitted_message_id": str(uuid4()),
+                                  })
+        with (self.storage.session(readonly=True) as session, session.read_snapshot(),
+              self.assertRaises(AgentSessionTurnValidationError)):
+            session.personal_turns.get(queued.turn_id, **self.args())
+
+
+class SQLiteTurnObservationTests(TurnObservationContract, TestCase):
+    dialect = "sqlite"
+
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory())) / "home"
+        initialize_selected_core(self.home)
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.initialize()
+
+
+class PostgreSQLTurnObservationTests(TurnObservationContract, PostgreSQLRestoreFixture):
+    dialect = "postgresql"
+
+
+class MySQLTurnObservationTests(TurnObservationContract, MySQLRestoreFixture):
+    dialect = "mysql"
+
+
+class OracleTurnObservationTests(TurnObservationContract, OracleRestoreFixture):
+    dialect = "oracle"
+
+
+class SQLServerTurnObservationTests(TurnObservationContract, SQLServerRestoreFixture):
+    dialect = "sqlserver"

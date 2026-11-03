@@ -5,6 +5,8 @@ Every use rereads canonical lifecycle/activation and actual staged bytes. This
 owner closes before network preparation and never enters a saved snapshot.
 """
 
+import logging
+from contextlib import suppress
 from dataclasses import astuple
 from threading import get_ident
 
@@ -19,10 +21,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _seal_exact_provider_runtime_route,
 )
 from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-)
+from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
@@ -31,6 +30,22 @@ from branespace.kernel.services.extensions.plugins.activation import (
     activation_statuses_from_events,
     manifest_contract_digest,
 )
+
+
+def report_catalog_review_failure(error, *, phase):
+    """Observe a failed local review without disclosing payloads or granting retries."""
+    with suppress(Exception):
+        if phase not in {"before_credentials", "after_credentials"}:
+            return
+        families, sites, database_errors = failure_evidence(error)
+        logging.getLogger(__name__).warning(
+            "mcp_catalog_review_failure phase=%s exception_families=%s "
+            "host_sites=%s database_errors=%s",
+            phase,
+            families,
+            sites,
+            database_errors,
+        )
 
 
 class _CatalogRuntimeObservation:
@@ -151,14 +166,10 @@ def _inert_fingerprint(home, roots, *, storage_provider=None, expected_history=N
         history = storage.history.require_current(
             storage.admitted_history if expected_history is None else expected_history
         )
-        lifecycle = storage.lifecycle.list_records()
+        facts = storage.lifecycle.current_activation_facts()
+        lifecycle = tuple(item.lifecycle for item in facts)
         statuses = activation_statuses_from_events(
-            storage.events.list_events_by_type(
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                )
-            )
+            item.activation_event for item in facts if item.activation_event is not None
         )
         storage.history.require_current(history)
     activated = currently_activated_plugin_manifests(

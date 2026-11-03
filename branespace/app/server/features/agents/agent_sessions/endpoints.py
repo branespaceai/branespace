@@ -6,6 +6,7 @@ from ..routing_profiles import AppRoutingProfilesEndpoint
 from ..scheduling.endpoint import AppSchedulerEndpoint
 from .composition import AppAgentSessionEndpoint
 from .pending_inputs import AppPendingInputEndpoint
+from .polling import AgentWorkPolling
 from .routing import AppRoutingSessionEndpoint
 from .worker import AgentSessionWorker
 
@@ -29,6 +30,7 @@ def compose_session_endpoints(
 ):
     function_tool_endpoint = agent_run_endpoints["function_tool_web_endpoint"]
     remote_tools = agent_run_endpoints["remote_tool_endpoint"]
+    polling = AgentWorkPolling(service._execution.provider) if database_is_current else None
     worker = (
         AgentSessionWorker(
             service=service,
@@ -37,6 +39,7 @@ def compose_session_endpoints(
             authority_scope=authority_scope,
             generation_id=mounted_runtime.computer_resources.host_generation_id,
             activity_hub=activity_hub,
+            work_poll=polling.subscribe(),
         )
         if database_is_current
         else None
@@ -85,6 +88,7 @@ def compose_session_endpoints(
             function_tools=function_tool_endpoint,
             routing=routing,
             execution=service._execution,
+            work_poll=polling.subscribe(),
         )
         if database_is_current
         else None
@@ -101,12 +105,15 @@ def compose_session_endpoints(
             sessions=session,
             tools=function_tool_endpoint,
             routing=routing,
+            work_poll=polling.subscribe(),
         )
         if database_is_current and shell_origin is not None
         else None
     )
 
     def close():
+        if polling is not None:
+            polling.stop()
         if pending_inputs is not None:
             pending_inputs.close()
         if routing is not None:
@@ -115,6 +122,7 @@ def compose_session_endpoints(
 
     return (
         worker,
+        polling,
         {
             "agent_session_endpoint": session,
             "pending_input_endpoint": pending_inputs,

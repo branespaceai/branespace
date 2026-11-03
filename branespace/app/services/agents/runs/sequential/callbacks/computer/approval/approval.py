@@ -6,11 +6,8 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from threading import RLock, get_ident
-from typing import Any, NoReturn, Protocol
+from typing import Any, Protocol
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
@@ -18,13 +15,9 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
-    SequentialComputerOperationApprovalInvalidationCode,
     SequentialComputerOperationApprovalPacket,
-    SequentialComputerOperationApprovalState,
     approve_sequential_computer_operation_approval,
     deny_sequential_computer_operation_approval,
-    invalidate_sequential_computer_operation_approval,
-    validate_sequential_computer_operation_approval_packet_record,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
@@ -47,6 +40,12 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScope,
 )
 
+from .custody import (
+    _CUSTODY_GUARD,
+)
+from .custody import (
+    SequentialComputerOperationApprovalCustody as SequentialComputerOperationApprovalCustody,
+)
 from .decisions import (
     _classify_existing_decision,
     _DecisionKind,
@@ -61,6 +60,7 @@ from .errors import (
     SequentialComputerOperationApprovalUnavailable,
     SequentialComputerOperationDelegationExpired,
 )
+from .persistence import ApprovalPersistence
 from .presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
     render_sequential_computer_operation_approval,
@@ -75,9 +75,6 @@ from .validation import (
 from .validation import new_uuid as _uuid
 from .validation import (
     preparation_presenter_session_id as _preparation_presenter_session_id,
-)
-from .validation import (
-    require_approval_store as _require_approval_store,
 )
 from .validation import (
     require_bounded_predicate_ordinal as _require_bounded_predicate_ordinal,
@@ -98,9 +95,6 @@ from .validation import (
     require_t0_delegation as _require_t0_delegation,
 )
 from .validation import require_timestamp as _require_timestamp
-from .validation import (
-    require_transactions as _require_transactions,
-)
 from .validation import require_uuid as _require_uuid
 from .validation import (
     revalidate_approval as _revalidate_approval,
@@ -115,9 +109,6 @@ from .validation import (
     revalidate_request as _revalidate_request,
 )
 from .validation import utc_timestamp as _utc_timestamp
-from .validation import (
-    validate_operation_approval_for_t1 as _validate_operation_approval_for_t1,
-)
 
 
 class SequentialComputerOperationApprovalPresenter(Protocol):
@@ -209,278 +200,6 @@ class SequentialComputerOperationApprovalOwnerIdentity:
         return "<SequentialComputerOperationApprovalOwnerIdentity redacted>"
 
 
-class SequentialComputerOperationApprovalCustody:
-    """One-use, process-local authority to consume one exact approved record."""
-
-    __slots__ = (
-        "_approval",
-        "_approvals",
-        "_claimed",
-        "_consumed",
-        "_lock",
-        "_owner_thread_id",
-        "_packet",
-        "_transactions",
-    )
-
-    def __init__(
-        self,
-        *,
-        _guard: object,
-        packet: SequentialComputerOperationApprovalPacket,
-        approval: SequentialComputerOperationApproval,
-        approvals: SequentialComputerOperationApprovalStore,
-        transactions: RollbackVerifyingTransactionManager,
-    ) -> None:
-        if _guard is not _CUSTODY_GUARD:
-            raise TypeError("operation approval custody must follow exact approval.")
-        exact_packet = _revalidate_packet(packet)
-        exact_approval = _revalidate_approval(approval)
-        validate_sequential_computer_operation_approval_packet_record(
-            exact_approval,
-            packet=exact_packet,
-        )
-        if exact_approval.state is not SequentialComputerOperationApprovalState.APPROVED:
-            raise TypeError("operation approval custody requires approved state.")
-        _require_approval_store(approvals)
-        _require_transactions(transactions)
-        self._packet = exact_packet
-        self._approval = exact_approval
-        self._approvals = approvals
-        self._transactions = transactions
-        self._owner_thread_id = get_ident()
-        self._lock = RLock()
-        self._claimed = False
-        self._consumed: SequentialComputerOperationApproval | None = None
-
-    @property
-    def approval_id(self) -> str:
-        return self._approval.approval_id
-
-    @property
-    def operation_id(self) -> str:
-        return self._approval.payload["operation_id"]
-
-    @property
-    def callback_ordinal(self) -> int:
-        return self._approval.payload["callback_ordinal"]
-
-    @property
-    def predicate_ordinal(self) -> int:
-        return self._approval.payload["predicate_ordinal"]
-
-    @property
-    def prospective_allowance_ordinal(self) -> int:
-        return self._approval.payload["prospective_allowance_ordinal"]
-
-    @property
-    def operation_request_commitment(self) -> str:
-        return self._approval.payload["operation_request_commitment"]
-
-    def consume_in_current_transaction(
-        self,
-        *,
-        scope: TransactionScope,
-        preparation: SequentialComputerOperationApprovalPreparation,
-        delegation: SequentialRunDelegation,
-        request: ComputerExecutionRequest,
-        transitioned_at: str,
-    ) -> SequentialComputerOperationApproval:
-        """Consume approval once inside the transaction that creates T1 facts."""
-
-        with self._lock:
-            self._require_owner_thread()
-            if self._claimed:
-                raise SequentialComputerOperationApprovalUnavailable(
-                    "computer operation approval custody was already claimed."
-                )
-            self._claimed = True
-        exact_delegation = _revalidate_delegation(delegation)
-        exact_request = _revalidate_request(request)
-        exact_time = _require_timestamp("transitioned_at", transitioned_at)
-        _require_preparation(preparation)
-        if (
-            preparation.operation_id != self.operation_id
-            or exact_delegation.delegation_id != self._approval.payload["delegation_id"]
-            or exact_delegation.revision != self._approval.payload["expected_delegation_revision"]
-            or exact_delegation.next_allowance_ordinal != self.prospective_allowance_ordinal
-        ):
-            raise SequentialComputerOperationApprovalUnavailable(
-                "computer operation approval changed before T1."
-            )
-        current = self._approvals.access_by_id(
-            scope=scope,
-            approval_id=self.approval_id,
-            observed_at=exact_time,
-        )
-        if (
-            current is not None
-            and current.state is SequentialComputerOperationApprovalState.EXPIRED
-        ):
-            raise SequentialComputerOperationApprovalExpired(
-                "computer operation approval expired before T1."
-            )
-        if current != self._approval:
-            raise SequentialComputerOperationApprovalOutcomeUnknown(
-                "computer operation approval currentness is uncertain."
-            )
-        try:
-            _validate_operation_approval_for_t1(
-                preparation,
-                approval=self._approval,
-                packet=self._packet,
-                delegation=exact_delegation,
-                request=exact_request,
-                observed_at=exact_time,
-                transactions=self._transactions,
-                scope=scope,
-            )
-            consumed = self._approvals.consume_in_current_transaction(
-                scope=scope,
-                expected=self._approval,
-                transitioned_at=exact_time,
-            )
-        except SequentialComputerOperationApprovalExpired:
-            raise
-        except SequentialComputerOperationApprovalOutcomeUnknown:
-            raise
-        except Exception as exc:
-            raise SequentialComputerOperationApprovalUnavailable(
-                "computer operation approval could not enter T1."
-            ) from exc
-        if (
-            consumed.state is not SequentialComputerOperationApprovalState.CONSUMED
-            or consumed.payload["operation_id"] != self.operation_id
-        ):
-            raise SequentialComputerOperationApprovalOutcomeUnknown(
-                "computer operation approval consumption is uncertain."
-            )
-        self._consumed = consumed
-        return consumed
-
-    def require_consumed_readback(self) -> None:
-        """Prove the approval consumption after the surrounding T1 commit."""
-
-        with self._lock:
-            self._require_owner_thread()
-            consumed = self._consumed
-            if not self._claimed or consumed is None:
-                raise SequentialComputerOperationApprovalOutcomeUnknown(
-                    "computer operation approval consumption is uncertain."
-                )
-        if self._approvals.get_by_id(self.approval_id) != consumed:
-            raise SequentialComputerOperationApprovalOutcomeUnknown(
-                "computer operation approval readback is uncertain."
-            )
-
-    def invalidate_before_t1(
-        self,
-        *,
-        invalidation_code: SequentialComputerOperationApprovalInvalidationCode,
-        transitioned_at: str,
-    ) -> SequentialComputerOperationApproval:
-        """Terminalize approved custody after one proven pre-T1 failure."""
-
-        if invalidation_code not in {
-            SequentialComputerOperationApprovalInvalidationCode.GENERATION_CHANGED,
-            SequentialComputerOperationApprovalInvalidationCode.BINDING_CHANGED,
-            SequentialComputerOperationApprovalInvalidationCode.DELEGATION_CHANGED,
-            SequentialComputerOperationApprovalInvalidationCode.WORKER_UNAVAILABLE,
-        }:
-            raise ValueError("pre-T1 approval invalidation code is invalid.")
-        with self._lock:
-            self._require_owner_thread()
-            self._claimed = True
-        exact_time = _require_timestamp("transitioned_at", transitioned_at)
-        scope: TransactionScope | None = None
-        terminal: SequentialComputerOperationApproval | None = None
-        try:
-            with runtime_currentness_transaction(self._transactions) as active_scope:
-                scope = active_scope
-                current = self._approvals.access_by_id(
-                    scope=active_scope,
-                    approval_id=self.approval_id,
-                    observed_at=exact_time,
-                )
-                if current == self._approval:
-                    replacement = invalidate_sequential_computer_operation_approval(
-                        current,
-                        invalidation_code=invalidation_code,
-                        transitioned_at=exact_time,
-                    )
-                    persisted = self._approvals.compare_and_set(
-                        scope=active_scope,
-                        expected=current,
-                        replacement=replacement,
-                    )
-                    if persisted != replacement:
-                        raise _OperationApprovalStructuralInvalid
-                    terminal = replacement
-                else:
-                    terminal = current
-        except TransactionOutcomeUnknownError as exc:
-            raise SequentialComputerOperationApprovalOutcomeUnknown(
-                "computer operation approval invalidation outcome is uncertain."
-            ) from exc
-        except Exception as exc:
-            try:
-                self._transactions.require_rolled_back(scope)
-            except Exception as rollback_error:
-                raise SequentialComputerOperationApprovalOutcomeUnknown(
-                    "computer operation approval invalidation outcome is uncertain."
-                ) from rollback_error
-            raise SequentialComputerOperationApprovalOutcomeUnknown(
-                "computer operation approval invalidation outcome is uncertain."
-            ) from exc
-        if terminal is None or self._approvals.get_by_id(self.approval_id) != terminal:
-            raise SequentialComputerOperationApprovalOutcomeUnknown(
-                "computer operation approval invalidation readback is uncertain."
-            )
-        if (
-            terminal.state is SequentialComputerOperationApprovalState.INVALIDATED
-            and terminal.invalidation_code is invalidation_code
-        ):
-            return terminal
-        if terminal.state is SequentialComputerOperationApprovalState.EXPIRED:
-            raise SequentialComputerOperationApprovalExpired(
-                "computer operation approval expired before T1."
-            )
-        if (
-            terminal.state is SequentialComputerOperationApprovalState.INVALIDATED
-            and terminal.invalidation_code
-            is SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
-        ):
-            raise SequentialComputerOperationApprovalCancelled(
-                "computer operation approval was cancelled before T1."
-            )
-        raise SequentialComputerOperationApprovalOutcomeUnknown(
-            "computer operation approval invalidation currentness is uncertain."
-        )
-
-    def _require_owner_thread(self) -> None:
-        if get_ident() != self._owner_thread_id:
-            raise SequentialComputerOperationApprovalOutcomeUnknown(
-                "computer operation approval owner is unavailable."
-            )
-
-    def __repr__(self) -> str:
-        return "<SequentialComputerOperationApprovalCustody redacted>"
-
-    def __copy__(self) -> NoReturn:
-        raise TypeError("operation approval custody is noncopyable.")
-
-    def __deepcopy__(self, memo: object) -> NoReturn:
-        del memo
-        raise TypeError("operation approval custody is noncopyable.")
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError("operation approval custody is nonserializable.")
-
-    def __reduce_ex__(self, protocol: int) -> NoReturn:
-        del protocol
-        raise TypeError("operation approval custody is nonserializable.")
-
-
 class SequentialComputerOperationApprovalCeremony:
     """Prepare T0, park the live callback, and return only approved custody."""
 
@@ -497,15 +216,17 @@ class SequentialComputerOperationApprovalCeremony:
         "_process_gates",
         "_timestamp_now",
         "_transactions",
+        "_persistence",
     )
 
     def __init__(
         self,
         *,
         identity: SequentialComputerOperationApprovalOwnerIdentity,
-        transactions: RollbackVerifyingTransactionManager,
-        delegations: SequentialRunDelegationStore,
-        approvals: SequentialComputerOperationApprovalStore,
+        transactions: RollbackVerifyingTransactionManager | None = None,
+        delegations: SequentialRunDelegationStore | None = None,
+        approvals: SequentialComputerOperationApprovalStore | None = None,
+        storage=None,
         process_gates: SequentialComputerOperationApprovalProcessGate,
         presenter: SequentialComputerOperationApprovalPresenter | None = None,
         allow_absent_presenter: bool = False,
@@ -515,9 +236,11 @@ class SequentialComputerOperationApprovalCeremony:
     ) -> None:
         if type(identity) is not SequentialComputerOperationApprovalOwnerIdentity:
             raise TypeError("operation approval owner identity is not exact.")
-        _require_transactions(transactions)
-        _require_delegation_store(delegations)
-        _require_approval_store(approvals)
+        self._persistence = ApprovalPersistence(
+            storage=storage, transactions=transactions, delegations=delegations, approvals=approvals
+        )
+        if storage is None:
+            _require_delegation_store(delegations)
         if not callable(getattr(process_gates, "is_physical_resource_quarantined", None)):
             raise TypeError("operation approval process gate is incomplete.")
         if type(allow_absent_presenter) is not bool:
@@ -629,6 +352,7 @@ class SequentialComputerOperationApprovalCeremony:
                     approval=decided,
                     approvals=self._approvals,
                     transactions=self._transactions,
+                    storage=self._persistence.storage,
                 )
             except SequentialComputerOperationApprovalOutcomeUnknown:
                 raise
@@ -656,6 +380,7 @@ class SequentialComputerOperationApprovalCeremony:
                 approval=decided,
                 approvals=self._approvals,
                 transactions=self._transactions,
+                storage=self._persistence.storage,
             )
         finally:
             with self._lock:
@@ -677,14 +402,15 @@ class SequentialComputerOperationApprovalCeremony:
         SequentialComputerOperationApprovalPacket,
         SequentialComputerOperationApproval,
     ]:
+        phase = None
         scope: TransactionScope | None = None
         packet: SequentialComputerOperationApprovalPacket | None = None
         approval: SequentialComputerOperationApproval | None = None
         expired: SequentialRunDelegation | None = None
         try:
-            with runtime_currentness_transaction(self._transactions) as active_scope:
+            with self._persistence.write("computer_approval_prepare") as (phase, active_scope, participants):
                 scope = active_scope
-                current = self._delegations.get(delegation.delegation_id)
+                current = participants.delegations.get(delegation.delegation_id)
                 if current != delegation:
                     raise _OperationApprovalCurrentnessChanged
                 issued_at = _require_timestamp("issued_at", self._timestamp_now())
@@ -697,7 +423,7 @@ class SequentialComputerOperationApprovalCeremony:
                         expected_revision=current.revision,
                         observed_at=issued_at,
                     )
-                    persisted_delegation = self._delegations.compare_and_set(
+                    persisted_delegation = participants.delegations.compare_and_set(
                         scope=active_scope,
                         expected_revision=current.revision,
                         expected_state=current.state,
@@ -730,13 +456,13 @@ class SequentialComputerOperationApprovalCeremony:
                         presenter_session_id=(_preparation_presenter_session_id(preparation)),
                         request=request,
                     )
-                    persisted = self._approvals.create_prepared(
+                    persisted = participants.approvals.create_prepared(
                         scope=active_scope,
                         approval=approval,
                     )
                     if (
                         persisted != approval
-                        or self._delegations.get(delegation.delegation_id) != delegation
+                        or participants.delegations.get(delegation.delegation_id) != delegation
                     ):
                         raise _OperationApprovalStructuralInvalid
         except TransactionOutcomeUnknownError as exc:
@@ -744,24 +470,34 @@ class SequentialComputerOperationApprovalCeremony:
                 "computer operation T0 outcome is uncertain."
             ) from exc
         except SequentialComputerOperationApprovalActiveError as exc:
-            self._require_rolled_back(scope)
+            self._require_rolled_back(scope, phase=phase)
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "another computer operation approval already owns this Run."
             ) from exc
         except _OperationApprovalCurrentnessChanged as exc:
-            self._require_rolled_back(scope)
+            self._require_rolled_back(scope, phase=phase)
             raise SequentialComputerOperationApprovalUnavailable(
                 "computer delegation changed before T0."
             ) from exc
         except SequentialComputerOperationApprovalOutcomeUnknown:
             raise
         except Exception as exc:
-            self._require_rolled_back(scope)
+            self._require_rolled_back(scope, phase=phase)
             raise SequentialComputerOperationApprovalUnavailable(
                 "computer operation T0 is unavailable."
             ) from exc
+        try:
+            with self._persistence.read("computer_approval_prepare_readback") as participants:
+                current_delegation = participants.delegations.get(delegation.delegation_id)
+                current_approval = (
+                    None if approval is None else participants.approvals.get_by_id(approval.approval_id)
+                )
+        except Exception as exc:
+            raise SequentialComputerOperationApprovalOutcomeUnknown(
+                "computer operation T0 readback is uncertain."
+            ) from exc
         if expired is not None:
-            if self._delegations.get(delegation.delegation_id) != expired:
+            if current_delegation != expired:
                 raise SequentialComputerOperationApprovalOutcomeUnknown(
                     "computer delegation expiry readback is uncertain."
                 )
@@ -772,8 +508,8 @@ class SequentialComputerOperationApprovalCeremony:
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation T0 result is uncertain."
             )
-        if self._approvals.get_by_id(approval.approval_id) != approval or (
-            self._delegations.get(delegation.delegation_id) != delegation
+        if current_approval != approval or (
+            current_delegation != delegation
         ):
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation T0 readback is uncertain."
@@ -788,18 +524,19 @@ class SequentialComputerOperationApprovalCeremony:
         prepared: SequentialComputerOperationApproval,
         presenter_approved: bool | None,
     ) -> SequentialComputerOperationApproval:
+        phase = None
         scope: TransactionScope | None = None
         outcome: _DecisionOutcome | None = None
         try:
-            with runtime_currentness_transaction(self._transactions) as active_scope:
+            with self._persistence.write("computer_approval_decide") as (phase, active_scope, participants):
                 scope = active_scope
                 transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
-                current = self._approvals.access_by_id(
+                current = participants.approvals.access_by_id(
                     scope=active_scope,
                     approval_id=prepared.approval_id,
                     observed_at=transitioned_at,
                 )
-                current_delegation = self._delegations.get(delegation.delegation_id)
+                current_delegation = participants.delegations.get(delegation.delegation_id)
                 outcome = _classify_existing_decision(
                     current=current,
                     current_delegation=current_delegation,
@@ -825,7 +562,7 @@ class SequentialComputerOperationApprovalCeremony:
                             transitioned_at=transitioned_at,
                         )
                     )
-                    persisted = self._approvals.compare_and_set(
+                    persisted = participants.approvals.compare_and_set(
                         scope=active_scope,
                         expected=current,
                         replacement=replacement,
@@ -843,14 +580,14 @@ class SequentialComputerOperationApprovalCeremony:
                 "computer operation approval decision outcome is uncertain."
             ) from exc
         except SequentialComputerOperationApprovalCompareAndSetError as exc:
-            self._require_rolled_back(scope)
+            self._require_rolled_back(scope, phase=phase)
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation approval decision lost its one-use nonce."
             ) from exc
         except SequentialComputerOperationApprovalOutcomeUnknown:
             raise
         except Exception as exc:
-            self._require_rolled_back(scope)
+            self._require_rolled_back(scope, phase=phase)
             raise SequentialComputerOperationApprovalUnavailable(
                 "computer operation approval decision is unavailable."
             ) from exc
@@ -858,7 +595,14 @@ class SequentialComputerOperationApprovalCeremony:
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation approval decision is uncertain."
             )
-        if self._approvals.get_by_id(prepared.approval_id) != outcome.approval:
+        try:
+            with self._persistence.read("computer_approval_decision_readback") as participants:
+                current_approval = participants.approvals.get_by_id(prepared.approval_id)
+        except Exception as exc:
+            raise SequentialComputerOperationApprovalOutcomeUnknown(
+                "computer operation approval decision readback is uncertain."
+            ) from exc
+        if current_approval != outcome.approval:
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation approval decision readback is uncertain."
             )
@@ -939,9 +683,9 @@ class SequentialComputerOperationApprovalCeremony:
                 )
             self._in_flight = True
 
-    def _require_rolled_back(self, scope: TransactionScope | None) -> None:
+    def _require_rolled_back(self, scope: TransactionScope | None, *, phase=None) -> None:
         try:
-            self._transactions.require_rolled_back(scope)
+            self._persistence.require_rolled_back(phase, scope)
         except Exception as exc:
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "computer operation approval rollback is uncertain."
@@ -959,7 +703,7 @@ class _OperationApprovalStructuralInvalid(RuntimeError):
     pass
 
 
-_CUSTODY_GUARD = object()
+
 
 
 def _presenter_session_id(

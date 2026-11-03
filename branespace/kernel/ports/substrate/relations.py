@@ -7,6 +7,9 @@ from typing import Protocol
 from branespace.kernel.domain.substrate.branes import (
     Relation,
     RelationParticipant,
+    require_non_empty,
+    validate_relation_participants,
+    validate_relation_target_type,
 )
 
 
@@ -43,7 +46,54 @@ class RelationAdjacencyEntry:
     source_event_id: str
 
 
+@dataclass(frozen=True)
+class RelationMatch:
+    """The same exact participant match and earliest-row rule as the point reader."""
+
+    relation_type: str
+    participants: tuple[RelationParticipant, ...]
+
+    def __post_init__(self):
+        object.__setattr__(self, "relation_type", require_non_empty("relation_type", self.relation_type))
+        object.__setattr__(self, "participants", tuple(self.participants))
+        validate_relation_participants(self.participants)
+
+
+@dataclass(frozen=True)
+class RelationTargetWindow:
+    """One original target/type window, including any second contradictory row."""
+
+    target_type: str
+    target_id: str
+    relation_types: tuple[str, ...]
+    limit: int
+
+    def __post_init__(self):
+        object.__setattr__(self, "target_type", validate_relation_target_type(self.target_type).value)
+        object.__setattr__(self, "target_id", require_non_empty("target_id", self.target_id))
+        object.__setattr__(self, "relation_types", tuple(
+            require_non_empty("relation_type", value) for value in self.relation_types
+        ))
+        if type(self.limit) is not int or not 1 <= self.limit <= 101:
+            raise ValueError("Relation target window limit must be between 1 and 101.")
+
+
 class RelationStore(Protocol):
+    def read_matches(
+        self, selectors: tuple[RelationMatch | RelationTargetWindow, ...]
+    ) -> tuple[tuple[Relation, ...], ...]:
+        """Aligned raw point/window results in the caller's original snapshot/writer.
+
+        Missing selectors return empty tuples; repeated selectors retain every
+        input position. Matches return the earliest exact participant multiset;
+        windows retain original creation/ID order and complete participants.
+        Native chunks bound selectors and translated value bindings without
+        limiting total history or valid relation arity; wide selectors page
+        exact anchored candidates in the same owner rather than truncate them.
+        No canonical Event decoding, authorization, callback or cache is implied.
+        """
+        ...
+
     def read_results_by_types(
         self, *, relation_types: Sequence[str], limit: int
     ) -> tuple[RelationReadResult, ...]:

@@ -116,7 +116,7 @@ def _template(block: str, *, action: str, mode_help: str, verification: str = ""
 
 def package_root_template() -> str:
     """The existing privileged bootstrap body, also sealed into the native app."""
-    source = (Path(__file__).parents[1] / "homebrew/bootstrap.sh").read_text()
+    source = (Path(__file__).parents[1] / "homebrew/delivery/bootstrap.sh").read_text()
     start = "<<'BRANESPACE_PACKAGE_ROOT' || :\n"
     end = "\nBRANESPACE_PACKAGE_ROOT\n"
     if source.count(start) != 1 or source.count(end) != 1:
@@ -166,7 +166,7 @@ def render_package_bootstrap(
         ):
             raise DeliveryError("The native helper changed during digest capture.")
     block += f"\n    readonly HELPER_SHA256={digest}\n    readonly HELPER_SIZE={before.st_size}"
-    action = (Path(__file__).parents[1] / "homebrew/bootstrap.sh").read_text()
+    action = (Path(__file__).parents[1] / "homebrew/delivery/bootstrap.sh").read_text()
     if action.count("# ROOT_RELEASE_PINS") != 1:
         raise DeliveryError("Package bootstrap has an ambiguous insertion point.")
     action = action.replace("# ROOT_RELEASE_PINS", block)
@@ -195,6 +195,11 @@ def main() -> int:
         help="Render shared-package installation using BranespaceCLI from the exact signed app",
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--homebrew-cask",
+        action="store_true",
+        help="Render the stock Homebrew cask; requires --package-helper",
+    )
     args = parser.parse_args()
     try:
         release = release_coordinates(
@@ -209,11 +214,16 @@ def main() -> int:
             "image_url": args.image_url,
             "team_id": args.team_id,
         }
-        script = (
-            render_package_bootstrap(**inputs, helper=args.package_helper)
-            if args.package_helper is not None
-            else render_installer(**inputs)
-        )
+        if args.homebrew_cask and args.package_helper is None:
+            raise DeliveryError("Homebrew cask rendering requires the exact signed package helper.")
+        if args.homebrew_cask:
+            from tools.web_shell.homebrew.delivery.cask import render_cask
+
+            script = render_cask(**inputs, helper=args.package_helper)
+        elif args.package_helper is not None:
+            script = render_package_bootstrap(**inputs, helper=args.package_helper)
+        else:
+            script = render_installer(**inputs)
         with args.output.open("x") as stream:
             stream.write(script)
     except (OSError, ValueError) as error:

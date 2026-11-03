@@ -1,0 +1,232 @@
+"""Fixed direct writes through the logical selected-storage operation port."""
+
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.data_layer.transactions.phase import DeferredStorageSession
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_commands import (
+    DispatchDirectResource,
+    ReserveDirectResource,
+)
+
+from .test_direct_environment import DirectEnvironmentTests
+
+
+class ClosedDirectCommandTests(unittest.TestCase):
+    setUp = DirectEnvironmentTests.setUp
+
+    def command(self):
+        return ReserveDirectResource(self.base, {
+            name: value for name, value in self.reservation.items() if name != "oauth_fences"
+        })
+
+    def test_reservation_commits_without_generic_callback_and_is_independently_read(self):
+        old_facts = self.facts
+        with (
+            patch.object(DeferredStorageSession, "admitted_transaction",
+                         side_effect=AssertionError("Fixed write used callback admission")),
+            patch("branespace.data_layer.authorization_journal.resource.projection_query."
+                  "resource_projection_inputs", side_effect=AssertionError("Repeated projection read")),
+        ):
+            result = self.logical_owner.execute_command(self.command(), environment=self.environment)
+        self.assertEqual(result.reservation.payload, self.reservation)
+        self.assertEqual(len(result.events), 1)
+        self.assertIsNone(result.dispatch)
+        with self.assertRaises(TransactionScopeError):
+            old_facts.require_issued()
+        observed = self.logical_owner.read_current(self.read_request)
+        self.assertEqual(observed.invocation, result)
+        with self.assertRaisesRegex(ValueError, "already_reserved"):
+            self.logical_owner.execute_command(self.command(), environment=self.environment)
+
+    def test_foreign_environment_cannot_replace_sealed_request(self):
+        for environment in (
+            replace(self.environment, invocation_id=str(uuid4())),
+            replace(self.environment, command_origin="local.http"),
+        ):
+            with self.subTest(environment=environment), self.assertRaises(
+                (TransactionScopeError, ValueError),
+            ):
+                self.logical_owner.execute_command(self.command(), environment=environment)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+
+    def test_dispatch_requires_exact_canonical_event_identity(self):
+        result = self.logical_owner.execute_command(self.command(), environment=self.environment)
+        command = DispatchDirectResource(
+            self.base, (replace(result.events[0], id=str(uuid4())),), {},
+        )
+        with self.assertRaisesRegex(ValueError, "current_receipt_changed"):
+            self.logical_owner.execute_command(command, environment=self.environment)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            current = session.direct_resource_invocations.get(self.read_request.invocation_id)
+        self.assertEqual(current, result)
+
+    def test_postcommit_cleanup_failure_withholds_result_and_retires_owner(self):
+        from branespace.data_layer.sqlite.transactions import fixed_refresh
+
+        original = fixed_refresh.resource_write_phase
+
+        @contextmanager
+        def unconfirmed(*args, **kwargs):
+            with original(*args, **kwargs) as native:
+                session = native._session
+                yield native
+            session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+
+        with (
+            patch.object(fixed_refresh, "resource_write_phase", unconfirmed),
+            self.assertRaises(TransactionOutcomeUnknownError),
+        ):
+            self.logical_owner.execute_command(self.command(), environment=self.environment)
+        with self.assertRaises(TransactionScopeError):
+            self.logical_owner.read_current(self.read_request)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            current = session.direct_resource_invocations.get(self.read_request.invocation_id)
+        self.assertIsNotNone(current)
+        self.assertEqual(len(current.events), 1)
+
+    def test_projection_corruption_is_rejected_before_append(self):
+        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+            ProjectionAccess,
+        )
+        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+            OAuthResourceUseUnavailable,
+        )
+
+        original = ProjectionAccess.read
+        for field, value in (
+            ("projection_marker_complete", 0),
+            ("projection_marker_singleton", None),
+            ("projection_global_singleton", None),
+            ("projection_global_sequence", -1),
+            ("projection_current_resource_kind", "capability"),
+            ("projection_first_id", str(uuid4())),
+        ):
+            def corrupt(access, *args, field=field, value=value, **kwargs):
+                records = original(access, *args, **kwargs)
+                return tuple(dict(row, **{field: value}) if row.get("record_role") == "projection_state"
+                             else row for row in records)
+
+            with self.subTest(field=field), patch.object(ProjectionAccess, "read", corrupt), self.assertRaises(
+                OAuthResourceUseUnavailable,
+            ):
+                self.logical_owner.execute_command(self.command(), environment=self.environment)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+
+    def test_projection_witness_is_one_use_and_failed_reuse_rolls_back_append(self):
+        from branespace.data_layer.authorization_journal.resource import current_projection
+        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+            OAuthResourceUseUnavailable,
+        )
+        from branespace.data_layer.sqlite.substrate.events import store
+
+        original, captured = current_projection.project_event, []
+
+        def twice(connection, event, **values):
+            captured.append(values["_witness"])
+            original(connection, event, **values)
+            original(connection, event, **values)
+
+        with patch.object(store, "project_resource_event", twice), self.assertRaises(OAuthResourceUseUnavailable):
+            self.logical_owner.execute_command(self.command(), environment=self.environment)
+        self.assertEqual(len(captured), 1)
+        with self.assertRaises(TransactionScopeError):
+            captured[0].phase.require_scope(captured[0].phase.scope)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+
+    def test_existing_binding_requires_its_canonical_first_event_and_valid_counts(self):
+        from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+            ProjectionAccess,
+        )
+        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+            OAuthResourceUseUnavailable,
+        )
+
+        committed = self.logical_owner.execute_command(self.command(), environment=self.environment)
+        original = ProjectionAccess.read
+        for field, value in (
+            ("projection_binding_first_event_id", str(uuid4())),
+            ("projection_binding_held_refresh_count", -1),
+            ("projection_binding_held_replacement_count", 2),
+            ("projection_first_id", None),
+        ):
+            def corrupt(access, *args, field=field, value=value, **kwargs):
+                rows = original(access, *args, **kwargs)
+                return tuple(dict(row, **{field: value}) if row.get("record_role") == "projection_state"
+                             else row for row in rows)
+
+            with self.subTest(field=field), patch.object(ProjectionAccess, "read", corrupt), self.assertRaises(
+                OAuthResourceUseUnavailable,
+            ):
+                self.logical_owner.execute_command(self.command(), environment=self.environment)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.direct_resource_invocations.get(self.read_request.invocation_id), committed)
+
+    def test_missing_projection_consumption_cannot_commit_canonical_event(self):
+        from branespace.data_layer.authorization_journal.resource.resource_custody import (
+            OAuthResourceUseUnavailable,
+        )
+        from branespace.data_layer.sqlite.substrate.events import store
+
+        with patch.object(store, "project_resource_event"), self.assertRaises(OAuthResourceUseUnavailable):
+            self.logical_owner.execute_command(self.command(), environment=self.environment)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+
+    def test_fixed_append_omits_savepoints_and_caught_failure_cannot_commit(self):
+        from branespace.data_layer.authorization_journal.resource import current_projection
+        from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
+            SQLiteDirectResourceInvocationStore,
+        )
+        from branespace.data_layer.sqlite.substrate.events import store
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+
+        projected, statements = [], []
+        append = SQLiteDirectResourceInvocationStore._append
+        lookup = LeaseConnection.__getattr__
+
+        def observe(connection, name):
+            method = lookup(connection, name)
+            if name != "execute":
+                return method
+
+            def execute(statement, *args, **kwargs):
+                statements.append(statement.split()[0].upper())
+                return method(statement, *args, **kwargs)
+
+            return execute
+
+        def fail_after_projection(connection, event, **values):
+            current_projection.project_event(connection, event, **values)
+            projected.append(event)
+            raise RuntimeError("injected completed projection failure")
+
+        def swallow(journal, *args, **kwargs):
+            try:
+                return append(journal, *args, **kwargs)
+            except RuntimeError:
+                return projected[-1]
+
+        with (patch.object(LeaseConnection, "__getattr__", observe),
+              patch.object(store, "project_resource_event", fail_after_projection),
+              patch.object(SQLiteDirectResourceInvocationStore, "_append", swallow),
+              self.assertRaises(TransactionScopeError)):
+            self.logical_owner.execute_command(self.command(), environment=self.environment)
+        self.assertEqual(len(projected), 1)
+        self.assertNotIn("SAVEPOINT", statements)
+        self.assertNotIn("RELEASE", statements)
+        self.assertIn("ROLLBACK", statements)
+        self.assertNotIn("COMMIT", statements)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))

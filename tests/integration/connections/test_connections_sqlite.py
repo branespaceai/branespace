@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -18,9 +19,18 @@ from branespace.data_layer.sqlite.governance.connections.store import (
     SQLiteConnectionStore,
     read_connection_records,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_DISABLED_EVENT_TYPE,
+    CONNECTION_EVENT_SOURCE,
+    CONNECTION_UPDATED_EVENT_TYPE,
+    ConnectionOrigin,
     ConnectionStatus,
     ConnectionValidationError,
+    connection_created_payload,
+    connection_disabled_payload,
+    connection_updated_payload,
 )
 
 
@@ -405,6 +415,113 @@ class ConnectionSQLiteTests(unittest.TestCase):
                             """,
                             values,
                         )
+
+
+class ConnectionCanonicalReadTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = ensure_home(Path(temporary.name) / ".branespace")
+        initialize_database(self.home)
+        self.connection = connect_database(database_path(self.home))
+        self.addCleanup(self.connection.close)
+        self.store = SQLiteConnectionStore(self.connection)
+        self.events = SQLiteEventStore(self.connection)
+        self.snapshot = dict(
+            connection_id=CONNECTION_ID,
+            display_name="Local provider",
+            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            declaring_plugin_id="ai.branespace.provider.openai",
+            connection_type_digest=DIGEST,
+            settings={"endpoint": "http://127.0.0.1:11434"},
+            secret_refs={"api_key": "os:synthetic-canonical-read-reference"},
+        )
+        self.origin = ConnectionOrigin("cli", "trusted_local_command")
+        self.record = self.store.create(**self.snapshot)
+        self.created = self.events.append(
+            event_type=CONNECTION_CREATED_EVENT_TYPE,
+            source=CONNECTION_EVENT_SOURCE,
+            actor_id=None,
+            payload=connection_created_payload(**self.snapshot, origin=self.origin),
+        )
+
+    def test_canonical_read_is_one_statement_and_observes_later_revision(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        self.connection.execute("BEGIN")
+        self.addCleanup(self.connection.rollback)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[3])
+        with meter.enabled(), meter.measure("connection_current"):
+            observed = self.store.get_active_with_event_revision(CONNECTION_ID)
+        self.assertEqual(observed, (self.record, self.created.sequence))
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"]["connection_current"]["product"]["execute"], 1)
+        changed = self.snapshot | {"display_name": "Changed"}
+        updated = self.store.update(**changed)
+        event = self.events.append(
+            event_type=CONNECTION_UPDATED_EVENT_TYPE,
+            source=CONNECTION_EVENT_SOURCE,
+            actor_id=None,
+            payload=connection_updated_payload(**changed, origin=self.origin),
+        )
+        self.assertEqual(
+            self.store.get_active_with_event_revision(CONNECTION_ID), (updated, event.sequence)
+        )
+        self.assertGreater(event.sequence, self.created.sequence)
+
+    def test_projection_changes_and_later_revocation_cannot_replace_canonical_authority(self):
+        self.store.update(**(self.snapshot | {"display_name": "Unrecorded change"}))
+        with self.assertRaises(ConnectionValidationError):
+            self.store.get_active_with_event_revision(CONNECTION_ID)
+        self.store.update(**self.snapshot)
+        self.events.append(
+            event_type=CONNECTION_DISABLED_EVENT_TYPE,
+            source=CONNECTION_EVENT_SOURCE,
+            actor_id=None,
+            payload=connection_disabled_payload(connection_id=CONNECTION_ID, origin=self.origin),
+        )
+        self.assertIs(self.store.get(CONNECTION_ID).status, ConnectionStatus.ACTIVE)
+        with self.assertRaises(ConnectionValidationError):
+            self.store.get_active_with_event_revision(CONNECTION_ID)
+
+    def test_missing_projection_or_canonical_event_is_rejected(self):
+        self.connection.execute("DELETE FROM connections WHERE connection_id=?", (CONNECTION_ID,))
+        with self.assertRaises(ConnectionValidationError):
+            self.store.get_active_with_event_revision(CONNECTION_ID)
+        self.store.create(**(self.snapshot | {"connection_id": "conn_" + "f" * 32}))
+        with self.assertRaises(ConnectionValidationError):
+            self.store.get_active_with_event_revision("conn_" + "f" * 32)
+
+    def test_custom_get_keeps_its_snapshot_when_an_independent_writer_revokes(self):
+        writer = connect_database(database_path(self.home))
+        self.addCleanup(writer.close)
+        writer.execute("PRAGMA journal_mode=WAL")
+        original = self.store.get
+
+        def read_then_revoke(identity):
+            record = original(identity)
+            writer.execute("BEGIN")
+            SQLiteConnectionStore(writer).mark_disabled(connection_id=identity)
+            SQLiteEventStore(writer).append(
+                event_type=CONNECTION_DISABLED_EVENT_TYPE,
+                source=CONNECTION_EVENT_SOURCE,
+                actor_id=None,
+                payload=connection_disabled_payload(connection_id=identity, origin=self.origin),
+            )
+            writer.commit()
+            return record
+
+        with patch.object(self.store, "get", side_effect=read_then_revoke) as custom:
+            self.assertEqual(
+                self.store.get_active_with_event_revision(CONNECTION_ID),
+                (self.record, self.created.sequence),
+            )
+        custom.assert_called_once_with(CONNECTION_ID)
+        with self.assertRaises(ConnectionValidationError):
+            self.store.get_active_with_event_revision(CONNECTION_ID)
 
 
 CONNECTION_ID = "conn_0123456789abcdef0123456789abcdef"

@@ -158,7 +158,12 @@ class _MemoryProfileCallerExecutionIdentity:
                 observe_plan=observe_plan,
             )
 
-    def _revalidate_currentness(self) -> None:
+    def _runtime_publications(self):
+        self._revalidate_structure()
+        with self.__lock:
+            return self.__outer_prebinding._runtime_publications() if self.__branch == "sequential" else ()
+
+    def _revalidate_currentness(self, *, runtime_observation=None) -> None:
         self._revalidate_structure()
         with self.__lock:
             branch = self.__branch
@@ -170,7 +175,7 @@ class _MemoryProfileCallerExecutionIdentity:
 
             if type(outer) is not _AgentRunSequentialMemoryOuterPrebinding:
                 raise _unavailable()
-            outer._revalidate_currentness()
+            outer._revalidate_currentness(runtime_observation=runtime_observation)
             self._revalidate_structure()
 
     def _revalidate_structure(self) -> None:
@@ -467,11 +472,12 @@ class _MemoryProfileCallerExecutionIdentity:
         *,
         recall_plan: PreparedMemoryRecallPlan,
         observe_plan: PreparedMemoryObservePlan,
+        runtime_observation=None,
     ) -> None:
         with self.__lock:
             if recall_plan is not self.__recall_plan or observe_plan is not self.__observe_plan:
                 raise _unavailable()
-        self._revalidate_currentness()
+        self._revalidate_currentness(runtime_observation=runtime_observation)
         with self.__lock:
             if (
                 self.__state != "live"

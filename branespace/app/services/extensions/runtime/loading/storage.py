@@ -4,10 +4,6 @@ from branespace.kernel.domain.domain_records.storage import (
     RecordSchemaRequest,
     RecordSchemaUnavailable,
 )
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-)
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -19,8 +15,14 @@ from branespace.kernel.services.extensions.plugins.activation import activation_
 
 def selected_runtime_facts(provider, *, expected_history=None):
     try:
-        with provider.runtime_session(readonly=True) as session, session.read_snapshot():
-            return runtime_facts_in_snapshot(session, expected_history=expected_history)
+        facts = provider.runtime_catalog_facts(expected_history=expected_history)
+        return (
+            facts.cursor,
+            tuple(item.lifecycle for item in facts.activations),
+            activation_statuses_from_events(item.activation_event for item in facts.activations
+                if item.activation_event is not None),
+            facts.history,
+        )
     except (
         CoreStorageUnavailable,
         ConversationStorageError,
@@ -40,14 +42,10 @@ def runtime_facts_in_snapshot(session, *, expected_history=None):
         session.admitted_history if expected_history is None else expected_history
     )
     cursor = session.preparation_changes.read(runtime_only=True).cursor
-    records = session.lifecycle.list_records()
+    facts = session.lifecycle.current_activation_facts()
+    records = tuple(item.lifecycle for item in facts)
     statuses = activation_statuses_from_events(
-        session.events.list_events_by_type(
-            event_types=(
-                PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-            )
-        )
+        item.activation_event for item in facts if item.activation_event is not None
     )
     return cursor, records, statuses, history
 

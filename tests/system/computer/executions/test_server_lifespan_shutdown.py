@@ -83,6 +83,82 @@ _SCALED_STALLED_PROVIDER_SECONDS = SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS
 
 
 class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_storage_closes_after_consumers_and_failed_close_blocks_completion(self):
+        events = []
+        active = True
+
+        def close_storage():
+            events.append("storage.close")
+            if active:
+                raise RuntimeError("storage still active")
+
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=_LifecycleWakeWorker(events),
+            computer_executions=_LifecycleComputerExecution(events),
+            storage_close=close_storage,
+        )
+        await lifespan.start()
+        with self.assertRaisesRegex(RuntimeError, "still active"):
+            await lifespan.stop()
+        self.assertFalse(lifespan._shutdown_completed)
+        self.assertLess(events.index("wake.stop"), events.index("storage.close"))
+        self.assertLess(events.index("runtime.stop"), events.index("storage.close"))
+        active = False
+        await lifespan.stop()
+        await lifespan.stop()
+        self.assertTrue(lifespan._shutdown_completed)
+        self.assertEqual(events.count("runtime.stop"), 1)
+        self.assertEqual(events.count("storage.close"), 2)
+
+    async def test_storage_close_settles_before_shutdown_cancellation_is_returned(self):
+        events = []
+        entered, release = threading.Event(), threading.Event()
+
+        def close_storage():
+            entered.set()
+            if not release.wait(timeout=2):
+                raise RuntimeError("fixture storage closure timed out")
+            events.append("storage.closed")
+
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=None,
+            computer_executions=_LifecycleComputerExecution(events),
+            storage_close=close_storage,
+        )
+        await lifespan.start()
+        stopping = asyncio.create_task(lifespan.stop())
+        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+        stopping.cancel()
+        await asyncio.sleep(0)
+        self.assertFalse(stopping.done())
+        release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await stopping
+        self.assertEqual(events.count("storage.closed"), 1)
+        self.assertTrue(lifespan._shutdown_completed)
+        await lifespan.stop()
+
+    async def test_failed_mounted_start_still_closes_selected_storage(self):
+        events = []
+        runtime = _LifecycleRuntime(events)
+
+        async def fail_start():
+            raise RuntimeError("mounted startup failed")
+
+        runtime.start = fail_start
+        lifespan = AppServerLifespan(
+            mounted_runtime=runtime,
+            memory_wake_worker=None,
+            computer_executions=_LifecycleComputerExecution(events),
+            storage_close=lambda: events.append("storage.close"),
+        )
+        with self.assertRaisesRegex(RuntimeError, "mounted startup failed"):
+            await lifespan.start()
+        self.assertEqual(events[-2:], ["runtime.stop", "storage.close"])
+        self.assertTrue(lifespan._shutdown_completed)
+
     async def test_managed_context_close_settles_despite_shutdown_cancellation(self) -> None:
         events: list[str] = []
         entered, release = asyncio.Event(), asyncio.Event()

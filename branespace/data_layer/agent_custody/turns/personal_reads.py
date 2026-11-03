@@ -1,0 +1,208 @@
+"""One canonical personal-turn acquisition shared by all selected adapters.
+
+The native personal reader still owns admission and policy. This fixed program
+joins its projection, lifecycle, attachments and ownership before their pure
+validation; no individual getter repeats the acquisition. Custom participants
+and restored histories keep their original dispatch.
+"""
+
+from importlib import import_module
+from types import FunctionType
+
+from branespace.data_layer.agent_custody.context_currentness.parts import (
+    EVENT_FIELDS,
+    _personal_parts,
+)
+from branespace.data_layer.agent_custody.currentness.invocation_parts import (
+    SELECTION_FIELDS,
+    TURN_FIELDS,
+)
+from branespace.data_layer.agent_custody.currentness.invocation_private import (
+    decode_private_ownership,
+    private_ownership_parts,
+)
+from branespace.data_layer.agent_custody.currentness.parents import _read
+from branespace.data_layer.agent_custody.turns.graph import _Native
+from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
+from branespace.data_layer.transactions.observations import (
+    graph_reader_implementations,
+    native_readers_match,
+)
+from branespace.data_layer.transactions.query_parts import statement
+from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
+from branespace.kernel.domain.agents.sessions.personal_turns import require_turn_facts
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+    AgentSessionTurnAttachment,
+    AgentSessionTurnRecord,
+    AgentSessionTurnSelection,
+    AgentSessionTurnValidationError,
+    validate_uuid,
+)
+from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+_ATTACHMENT_FIELDS = tuple(AgentSessionTurnAttachment.__dataclass_fields__)
+# Projection1 + lifecycle9 + attachment9 + ownership1/graph4 + witness1.
+_MAXIMUM_ROWS = 25
+
+
+def _parts(turn_id, before_sequence, *, dialect, ownership_columns, include_ownership):
+    native = _Native(dialect)
+    bind, table = native.bind, native.table
+    personal = _personal_parts(turn_id, native=native)
+    if before_sequence is not None:
+        personal[0][1] = personal[0][1].replace(
+            "WHERE e.event_type", f"WHERE e.sequence<{bind('ptr_before')} AND e.event_type",
+        )
+        personal[4]["ptr_before"] = before_sequence
+    parts = [personal]
+    if include_ownership:
+        for ctes, keys, fields, joins, parameters in private_ownership_parts(
+            None, dialect=dialect, ownership_columns=ownership_columns,
+        ):
+            # The turn's stored conversation selector locates ownership; it is
+            # checked against canonical lifecycle facts before release.
+            ctes = [sql.replace(bind("iv_private_conversation"),
+                               "(SELECT conversation_id FROM ctx_turn)") for sql in ctes]
+            parameters.pop("iv_private_conversation", None)
+            parts.append((ctes, keys, fields, joins, parameters))
+    ordinal = "CAST(ordinal AS SIGNED)" if dialect == "mysql" else "ordinal"
+    parts.append((
+        ["ptr_attachments AS (SELECT a.*,ROW_NUMBER() OVER (ORDER BY position) AS ordinal "
+         f"FROM {table('conversation_agent_turn_attachments')} a WHERE turn_id={bind('ctx_turn_id')})"],
+        ["SELECT 'ptr_attachment' AS record_role,turn_id AS record_key,"
+         f"{ordinal} AS record_position FROM ptr_attachments WHERE ordinal<=9"],
+        [f"pa.{name} AS ptr_attachment_{name}"
+         for name in (*_ATTACHMENT_FIELDS, "relation_id", "egress_confirmed")],
+        ["LEFT JOIN ptr_attachments pa ON k.record_role='ptr_attachment' "
+         "AND pa.turn_id=k.record_key AND pa.ordinal=k.record_position"],
+        {},
+    ))
+    flags = (
+        f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
+        f"OR EXISTS (SELECT 1 FROM {table('events')} WHERE event_type={bind('ptr_exclusion_kind')}) "
+        "THEN 1 ELSE 0 END AS ptr_exclusions",
+        f"CASE WHEN EXISTS (SELECT 1 FROM {table('events')} e "
+        "WHERE e.event_type='kernel.storage.history_transitioned.v1' "
+        "AND e.sequence>(SELECT MIN(sequence) FROM ctx_lifecycle) "
+        "AND e.sequence<=(SELECT MAX(sequence) FROM ctx_lifecycle)) THEN 1 ELSE 0 END AS ptr_transition",
+        f"CASE WHEN EXISTS (SELECT 1 FROM {table('relation_participants')} p "
+        f"JOIN {table('relations')} r ON r.id=p.relation_id "
+        f"WHERE p.target_type='brane' AND p.target_id={bind('ctx_turn_id')} "
+        f"AND r.relation_type={bind('ptr_attachment_kind')}) THEN 1 ELSE 0 END AS ptr_attachment_graph",
+    )
+    dual = " FROM dual" if dialect == "oracle" else ""
+    parts.append((
+        ["ptr_witness AS (SELECT " + ",".join(flags) + dual + ")"],
+        ["SELECT 'ptr_witness' AS record_role,'1' AS record_key,0 AS record_position" + dual],
+        ["pw.ptr_exclusions AS ptr_exclusions", "pw.ptr_transition AS ptr_transition",
+         "pw.ptr_attachment_graph AS ptr_attachment_graph"],
+        ["LEFT JOIN ptr_witness pw ON k.record_role='ptr_witness'"],
+        {"ptr_attachment_kind": CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+         "ptr_exclusion_kind": RESTORED_DELETION_EVENT},
+    ))
+    return parts
+
+
+class PersonalTurnReadAdapter:
+    def __init__(self, dialect, *classes):
+        self.dialect = dialect
+        self.readers = graph_reader_implementations(*classes)
+        self.ownership = import_module(classes[3].__module__)
+        self.personal = import_module(classes[0].__module__)
+        modules = {import_module(cls.__module__) for cls in classes}
+        root = f"branespace.data_layer.{dialect}."
+        self.attachments = None
+        if dialect == "sqlite":
+            modules.add(import_module(root + "agents.conversation_turns.cohorts"))
+        else:
+            self.attachments = import_module(root + "agents.conversations.attachments")
+            modules.add(self.attachments)
+            if dialect != "postgresql":
+                modules.add(import_module(root + "agents.conversations.personal_queries"))
+        self.functions = tuple((module, name, value) for module in modules
+                              for name, value in vars(module).items() if type(value) is FunctionType)
+
+    def acquire(self, personal, turn_id, principal, current, *, before_sequence, ownership):
+        owners = (personal, personal._turns, personal._identities,
+                  personal._ownership, personal._history)
+        connection, transactions = personal._connection, personal._transactions
+        if (
+            type(current) is not CoreHistoryAdmission or current.transition_event_id is not None
+            or current.history_id != current.identity.history_id
+            or personal._expected_history is not None and personal._expected_history != current
+            or not native_readers_match(owners, self.readers, connection)
+            or any(getattr(module, name) is not value for module, name, value in self.functions)
+        ):
+            return NotImplemented
+        if any(getattr(owner, "_transactions", transactions) is not transactions for owner in owners):
+            raise TransactionScopeError("Personal turn participants belong to another native owner.")
+        sql, parameters = statement(_parts(
+            validate_uuid("turn_id", turn_id), before_sequence, dialect=self.dialect,
+            ownership_columns=self.ownership._FACT_COLUMNS, include_ownership=ownership is None,
+        ), dialect=self.dialect, maximum_rows=_MAXIMUM_ROWS)
+        records = _read(connection, sql, parameters, dialect=self.dialect, bound=_MAXIMUM_ROWS)
+        return self._decode(personal, records, principal, current, ownership)
+
+    def _decode(self, personal, records, principal, current, ownership):
+        def rows(role):
+            return tuple(row for row in records if row["record_role"] == role)
+
+        projected, lifecycle = rows("ctx_turn"), rows("ctx_lifecycle")
+        if not projected and not lifecycle:
+            return None
+        if len(projected) != 1 or not lifecycle:
+            raise AgentSessionTurnValidationError("Canonical personal turn projection is unavailable.")
+        witness = rows("ptr_witness")
+        if len(witness) != 1 or any(type(witness[0][field]) is not int or witness[0][field] not in (0, 1)
+                                  for field in ("ptr_exclusions", "ptr_transition", "ptr_attachment_graph")):
+            raise TransactionScopeError("Personal turn native witness is malformed.")
+        if witness[0]["ptr_exclusions"]:
+            raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
+        attachment_rows = sorted(rows("ptr_attachment"), key=lambda row: row["record_position"])
+        if self.dialect != "sqlite" and any(
+            type(row["ptr_attachment_egress_confirmed"]) is not int
+            or row["ptr_attachment_egress_confirmed"] != 1 for row in attachment_rows
+        ):
+            raise AgentSessionTurnValidationError("Accepted turn attachment projection is unavailable.")
+        attachments = tuple(AgentSessionTurnAttachment(**{
+            name: row["ptr_attachment_" + name] for name in _ATTACHMENT_FIELDS
+        }) for row in attachment_rows)
+        row = projected[0]
+        record = AgentSessionTurnRecord(
+            **{name: row["ctx_turn_" + name] for name in TURN_FIELDS},
+            selection=AgentSessionTurnSelection(**{name: row["ctx_turn_" + name] for name in SELECTION_FIELDS}),
+            attachments=attachments, attachment_egress_confirmed=bool(attachments),
+        )
+        events = tuple(self.personal.event_from_row({
+            name: item["ctx_event_" + name] for name in EVENT_FIELDS
+        }) for item in sorted(lifecycle, key=lambda item: item["record_position"]))
+        managed = require_turn_facts(record, events)
+        owner = principal if managed is None else PrincipalScope(managed.principal_id, managed.private_space_id)
+        if owner != principal:
+            # Inventory validates managed candidates before filtering profiles.
+            # The caller's local-identity proof does not cover a managed owner.
+            personal._ownership.require_private_scope(owner)
+        if ownership is None:
+            ownership = decode_private_ownership(records, owner, reader=personal._ownership,
+                                                 columns=self.ownership._FACT_COLUMNS)
+        require_turn_ownership(record, owner, ownership)
+        cohort = "history_transition_id" if self.dialect == "sqlite" else "history_id"
+        expected = current.transition_event_id if self.dialect == "sqlite" else current.history_id
+        if (witness[0]["ptr_transition"] or row["ctx_turn_" + cohort] != expected
+                or managed is not None and (managed.store_id, managed.history_id)
+                != (current.identity.store_id, current.history_id)):
+            raise AgentSessionTurnValidationError("Turn belongs to another store or history.")
+        if self.attachments is not None:
+            if attachments:
+                # Preserve the native attachment owner's exact relation and
+                # source checks; its projection was already acquired above.
+                self.attachments.require_attachment_facts(
+                    personal._connection, personal._transactions, record,
+                    tuple(item["ptr_attachment_relation_id"] for item in attachment_rows),
+                )
+            elif witness[0]["ptr_attachment_graph"]:
+                raise AgentSessionTurnValidationError("Accepted turn attachment projection is unavailable.")
+        return record

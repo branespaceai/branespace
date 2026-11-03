@@ -415,11 +415,15 @@ class _ChannelProviderCalls:
     def require_current(self, capability_name, *, runtime_revision=None):
         from .queries import _channel_provider, _require_channel_grant
 
-        self.participant._require_current(
+        # The permission acquisition below also checks this exact publication's
+        # complete canonical dependencies. Keep local lifetime on both sides.
+        self.participant._require_local_identity(
             runtime_snapshot=self.runtime,
             home=self.home,
             plugin_source_roots=self.roots,
         )
+        if self._storage_provider is not self.runtime._publication_metadata.storage_provider:
+            raise RemoteChannelUnavailable("channel_runtime_unavailable")
         provider = _channel_provider(
             self.runtime, self.plugin_id, capability_name, runtime_revision=runtime_revision
         )
@@ -430,6 +434,13 @@ class _ChannelProviderCalls:
             provider=provider,
             storage_provider=self._storage_provider,
         )
+        self.participant._require_local_identity(
+            runtime_snapshot=self.runtime,
+            home=self.home,
+            plugin_source_roots=self.roots,
+        )
+        if self._storage_provider is not self.runtime._publication_metadata.storage_provider:
+            raise RemoteChannelUnavailable("channel_runtime_unavailable")
         return provider
 
     def invoke(
@@ -635,6 +646,10 @@ class _ChannelRouteTransport:
         )
 
     def require_current(self, capability_name):
+        self._current_provider(capability_name)
+        return True
+
+    def _current_provider(self, capability_name):
         from .queries import _channel_records
 
         config = self.route.configuration
@@ -642,11 +657,13 @@ class _ChannelRouteTransport:
             raise RemoteChannelUnavailable("channel_transport_closed")
         if self.calls.mounted.computer_resources.host_generation_id != self.binding.host_generation:
             raise RemoteChannelUnavailable("channel_generation_changed")
-        self.calls.require_current(capability_name, runtime_revision=config.runtime_revision)
+        provider = self.calls.require_current(
+            capability_name, runtime_revision=config.runtime_revision
+        )
         with _channel_records(self.calls._storage_provider) as (service, _):
             if service.require_active(config.route_id, self.route.revision) != self.route:
                 raise RemoteChannelUnavailable("channel_route_changed")
-        return True
+        return provider
 
     def _route_payload(self):
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -714,7 +731,7 @@ class _ChannelRouteTransport:
         from .dtos import _ChannelDispatchCustody
         from .queries import _channel_records
 
-        self.require_current(CHANNEL_SEND_CAPABILITY)
+        provider = self._current_provider(CHANNEL_SEND_CAPABILITY)
         payload = validate_channel_payload(
             CHANNEL_SEND_CAPABILITY,
             {
@@ -723,9 +740,12 @@ class _ChannelRouteTransport:
                 "text": text,
             },
         )
-        provider = self.calls.require_current(
-            CHANNEL_SEND_CAPABILITY, runtime_revision=self.binding.runtime_revision
-        )
+        if type(text) is not str:
+            # Legacy string subclasses can run code during contract validation.
+            # Preserve their original fresh authority boundary before intent.
+            provider = self.calls.require_current(
+                CHANNEL_SEND_CAPABILITY, runtime_revision=self.binding.runtime_revision
+            )
         with (
             _channel_records(self.calls._storage_provider, readonly=False) as (
                 service,

@@ -7,6 +7,7 @@ from pathlib import Path
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.permissions import RiskClass
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.cli import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
@@ -343,7 +344,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_capability_admissions_inspect_reports_admitted_probe_request(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -438,7 +439,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_capability_invocations_preflight_reports_ready_probe_request(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")

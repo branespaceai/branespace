@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
@@ -48,18 +49,45 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
+from tests.integration.relevance.storage.fixture import (
+    IsolatedOracleVectorFixture,
+    MySQLVectorFixture,
+    PostgreSQLVectorFixture,
+    SQLiteVectorFixture,
+    SQLServerVectorFixture,
+)
 from tests.support.memory.providers.provider_database import (
     OPERATION_BINDING_DIGEST,
     MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,
     selected_corpus_binding,
 )
+from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
+from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
 
 
 class MemoryProviderDatabaseFacetTests(unittest.TestCase):
+    def test_controller_entry_is_the_single_initial_currentness_boundary(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
+            provider = fixture.add_provider("single_entry")
+            prepared = fixture.prepare(fixture.mount(), provider)
+            with (
+                patch.object(
+                    database_commands,
+                    "_revalidate_prepared_memory_provider_database",
+                    wraps=database_commands._revalidate_prepared_memory_provider_database,
+                ) as revalidate,
+                _open_memory_provider_database(
+                    prepared, corpus_binding=selected_corpus_binding(prepared)
+                ),
+            ):
+                revalidate.assert_called_once_with(prepared)
+
     def test_source_only_contract_steward_admits_selected_corpus(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("source_only_steward")
             mounted = fixture.mount()
             self.assertNotIn(
@@ -83,7 +111,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_mount_home_and_source_roots_cannot_be_substituted(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("mount_identity")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -140,7 +168,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_exact_binding_and_multiple_sequential_transactions(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("first")
             mounted = fixture.mount()
 
@@ -326,7 +354,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_snapshot_mapping_failure_is_sanitized_and_revokes_every_lifetime(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("snapshot_mapping_failure")
             operation = _open_memory_provider_database(
                 fixture.prepare(fixture.mount(), provider),
@@ -363,7 +391,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_two_plugins_have_isolated_receipts_in_one_selected_database(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             providers = (fixture.add_provider("one"), fixture.add_provider("two"))
             mounted = fixture.mount()
             prepared = tuple(fixture.prepare(mounted, provider) for provider in providers)
@@ -393,7 +421,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_disable_and_artifact_drift_fail_closed_without_deleting_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("disabled")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -414,7 +442,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertTrue(database_file.is_file())
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("drifted")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -436,7 +464,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_exact_sidecar_and_current_runtime_scope_are_revalidated(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("sidecar")
             mounted = fixture.mount()
             loading_without_sidecars = replace(
@@ -468,7 +496,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_registry_and_selected_loaded_result_must_be_exact(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("runtime_identity")
             mounted = fixture.mount()
             loading = mounted.loading_result
@@ -548,7 +576,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("steward_open")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -562,7 +590,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("steward_transaction")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -583,7 +611,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_missing_or_conflicting_contract_steward_source_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("missing_steward")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -597,7 +625,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("conflicting_steward")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -614,7 +642,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_failure_async_and_control_flow_revoke_provider_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("failures")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -662,7 +690,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
     def test_host_can_interrupt_an_in_flight_callback_without_provider_control(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
             provider = fixture.add_provider("interrupt")
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
@@ -732,6 +760,185 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
         )
         self.assertIsNone(raised.exception.__cause__)
         self.assertIsNone(raised.exception.__context__)
+
+
+class SelectedMemoryCallbackContract:
+    """Unchanged public callbacks over the caller's actual selected database."""
+
+    def callback_fixture(self):
+        fixture = self.enterContext(
+            MemoryDatabaseFacetFixture(self.home, storage_provider=self.provider)
+        )
+        provider = fixture.add_provider("selected_callbacks")
+        mounted = fixture.mount()
+        prepared = fixture.prepare(mounted, provider)
+        return fixture, provider, mounted, prepared, selected_corpus_binding(prepared)
+
+    def test_transactions_compose_and_retained_public_views_are_revoked(self):
+        _, _, _, prepared, binding = self.callback_fixture()
+        captured = []
+        with _open_memory_provider_database(prepared, corpus_binding=binding) as operation:
+            context = operation.provider_context
+
+            def reserve(view):
+                captured.append(view)
+                return view.reserve()
+
+            self.assertEqual(context.with_transaction(reserve).disposition, "reserved")
+            with self.assertRaises(MemoryCorpusUnavailable):
+                captured[0].observation()
+            self.assertEqual(
+                context.with_transaction(lambda view: view.observation()).disposition, "reserved"
+            )
+        self.assertEqual(
+            tuple(item.outcome for item in operation.snapshot.sessions),
+            (
+                MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+                MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+            ),
+        )
+        with self.assertRaises(MemoryCorpusUnavailable):
+            context.with_transaction(lambda view: view.observation())
+
+    def test_callback_failure_rolls_back_reservation_and_revokes_context(self):
+        _, _, _, prepared, binding = self.callback_fixture()
+        with _open_memory_provider_database(prepared, corpus_binding=binding) as operation:
+            context = operation.provider_context
+
+            def fail(view):
+                view.reserve()
+                raise RuntimeError("fixture callback failure")
+
+            with self.assertRaises(MemoryCorpusUnavailable):
+                context.with_transaction(fail)
+            with self.assertRaises(MemoryCorpusUnavailable):
+                context.with_transaction(lambda view: view.observation())
+        self.assertEqual(
+            operation.snapshot.sessions[0].outcome,
+            MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
+        )
+        with _open_memory_provider_database(prepared, corpus_binding=binding) as reopened:
+            self.assertIsNone(
+                reopened.provider_context.with_transaction(lambda view: view.observation())
+            )
+
+    def test_disable_fences_warm_callbacks_and_preserves_durable_receipt(self):
+        fixture, provider, _, prepared, binding = self.callback_fixture()
+        with _open_memory_provider_database(prepared, corpus_binding=binding) as operation:
+            context = operation.provider_context
+            context.with_transaction(lambda view: view.reserve())
+            context.with_transaction(lambda view: view.observation())
+            disable_plugin(
+                home=fixture.app_home,
+                plugin_id=provider.plugin_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=self.provider,
+            )
+            with self.assertRaises(MemoryCorpusUnavailable):
+                context.with_transaction(lambda view: view.observation())
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            receipt = session.memory_corpus.read_receipt(
+                owner=binding.owner, observation_id=binding.observation.observation_id
+            )
+            self.assertEqual(receipt.disposition, "reserved")
+
+    def test_runtime_stop_fences_warm_public_callback_context(self):
+        _, _, mounted, prepared, binding = self.callback_fixture()
+        with _open_memory_provider_database(prepared, corpus_binding=binding) as operation:
+            context = operation.provider_context
+            context.with_transaction(lambda view: view.reserve())
+            asyncio.run(mounted.stop())
+            with self.assertRaises(MemoryCorpusUnavailable):
+                context.with_transaction(lambda view: view.observation())
+
+
+class SQLiteMemoryCallbackTests(
+    SelectedMemoryCallbackContract, SQLiteVectorFixture, unittest.TestCase
+):
+    pass
+
+
+class PostgreSQLMemoryCallbackTests(SelectedMemoryCallbackContract, PostgreSQLVectorFixture):
+    def test_callback_revocation_uses_fresh_authority_after_snapshot_work(self):
+        from branespace.app.services.memory.provider_databases.corpus_controller import (
+            SelectedMemoryCorpusController,
+        )
+
+        fixture, provider, mounted, prepared, binding = self.callback_fixture()
+        sessions, stages = [], []
+
+        def current():
+            _revalidate_prepared_memory_provider_database(prepared)
+
+        def current_in_session(session):
+            sessions.append(session)
+            _revalidate_prepared_memory_provider_database(prepared, storage_session=session)
+
+        def work(view):
+            stages.append("callback_entered")
+            view.snapshot()
+            stages.append("snapshot_read")
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(
+                    disable_plugin,
+                    home=fixture.app_home,
+                    plugin_id=provider.plugin_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=self.provider,
+                ).result(timeout=5)
+            stages.append("revocation_committed")
+            # This is deliberately still the callback's old native snapshot.
+            # It cannot prove that a separately committed revocation is absent.
+            _revalidate_prepared_memory_provider_database(prepared, storage_session=sessions[0])
+            stages.append("old_snapshot_still_valid")
+            return "must_not_be_released"
+
+        controller = SelectedMemoryCorpusController(
+            storage_provider=mounted.loading_result._publication_metadata.storage_provider,
+            owner=binding.owner,
+            purpose="pin",
+            generation_pin=None,
+            causal_exclusion_id=binding.causal_exclusion_id,
+            require_authority=current,
+            require_session_authority=current_in_session,
+        )
+        with controller, self.assertRaises(MemoryCorpusUnavailable):
+            controller.provider_context.with_transaction(work)
+        self.assertEqual(
+            stages,
+            [
+                "callback_entered",
+                "snapshot_read",
+                "revocation_committed",
+                "old_snapshot_still_valid",
+            ],
+        )
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual(
+            controller.freeze_and_revoke().sessions[0].outcome,
+            MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
+        )
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
+class MySQLMemoryCallbackTests(
+    SelectedMemoryCallbackContract, MySQLVectorFixture, unittest.TestCase
+):
+    pass
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleMemoryCallbackTests(
+    SelectedMemoryCallbackContract, IsolatedOracleVectorFixture, unittest.TestCase
+):
+    pass
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerMemoryCallbackTests(
+    SelectedMemoryCallbackContract, SQLServerVectorFixture, unittest.TestCase
+):
+    pass
 
 
 if __name__ == "__main__":

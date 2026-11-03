@@ -1,6 +1,7 @@
 """Operation-bound selected-storage facade; no provider SQL or ranking behavior."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from threading import Lock, get_ident
 from typing import Literal
 
@@ -15,9 +16,11 @@ from branespace.kernel.ports.agents.conversation_storage import (
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVector, MessageVectorCandidate
 from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionBaseInheritance,
     ProjectionGenerationRecord,
     ProjectionPublicationState,
     ProjectionRetirementRecord,
+    ProjectionSourceTombstone,
 )
 from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionOperationRecord,
@@ -29,7 +32,6 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
-    ProjectionSeedPage,
     ProjectionStorageBinding,
     ProjectionStorageUnavailable,
 )
@@ -41,7 +43,8 @@ class SelectedProjectionStateController:
     """Host-only construction from captured storage, operation and current authority.
 
     The mandatory authority callback runs inside the same selected snapshot or
-    writer as the provider's work. It must validate the current owning workflow;
+    writer as the provider's work. It validates the current owning workflow and
+    returns its freshly acquired coordination record for the exact facade fence;
     this facade does not replace permission, source or provider-plan admission.
     Construction opens no database, resolves no model and grants no DDL access.
     """
@@ -54,11 +57,15 @@ class SelectedProjectionStateController:
         record: RelevanceHostProjectionCoordinationRecord,
         request_digest: str,
         phase: Literal["execute", "recover_receipt", "abandon_generation"],
-        require_current: Callable[[ConversationStorageSession], None],
+        observe_current: Callable[
+            [ConversationStorageSession], RelevanceHostProjectionCoordinationRecord
+        ],
         retirement_lookup: bool = False,
         vector_space: ModelEmbeddingVectorSpace | None = None,
         allowed_vectors: tuple[MessageVectorCandidate, ...] = (),
         allowed_records: tuple[RecordVectorReference, ...] = (),
+        tombstones: tuple[ProjectionSourceTombstone, ...] = (),
+        current_request=None,
     ):
         if (
             provider is None
@@ -69,7 +76,7 @@ class SelectedProjectionStateController:
             or phase not in {"execute", "recover_receipt", "abandon_generation"}
             or type(retirement_lookup) is not bool
             or (retirement_lookup and phase != "abandon_generation")
-            or not callable(require_current)
+            or not callable(observe_current)
             or type(request_digest) is not str
             or len(request_digest) != 71
             or not request_digest.startswith("sha256:")
@@ -86,6 +93,11 @@ class SelectedProjectionStateController:
             or any(type(item) is not RecordVectorReference for item in allowed_records)
             or len({item.key for item in allowed_records}) != len(allowed_records)
             or (allowed_records and (vector_space is None or phase != "execute"))
+            or type(tombstones) is not tuple
+            or len(tombstones) > 256
+            or any(type(item) is not ProjectionSourceTombstone for item in tombstones)
+            or len({item.key for item in tombstones}) != len(tombstones)
+            or (tombstones and (vector_space is None or phase != "execute"))
         ):
             raise ProjectionStorageUnavailable("Projection storage binding is invalid.")
         self._source_kind = projection_source_kind(record.authorization.payload)
@@ -95,11 +107,13 @@ class SelectedProjectionStateController:
             raise ProjectionStorageUnavailable("Projection source batch differs from its Job.")
         self._provider, self._history, self._record = provider, history, record
         self._request_digest, self._phase = request_digest, phase
-        self._require_current = require_current
+        self._observe_current = observe_current
+        self._current_request = current_request
         self._retirement_lookup = retirement_lookup
         self._vector_space = vector_space
         self._allowed = {item.message_id: item.content_object_id for item in allowed_vectors}
         self._allowed_records = {item.key: item for item in allowed_records}
+        self._tombstones = tombstones
         self._binding = ProjectionStorageBinding(
             record.job_id,
             record.inflight_operation,
@@ -152,13 +166,21 @@ class SelectedProjectionStateController:
             if not self._active or self._unknown is not None or get_ident() != self._thread:
                 raise ProjectionStorageUnavailable("Projection storage context is unavailable.")
 
-    def _check_current(self, session, scope):
+    def _check_current(self, session, scope, current_operation=None):
         self._require_live()
-        session.history.require_current(self._history, scope=scope)
-        if session.relevance_projections.get(self._record.job_id) != self._record:
+        session.require_observed_history(self._history)
+        if scope is not None:
+            session.require_participants(scope)
+        current = (
+            self._observe_current(session)
+            if current_operation is None
+            else self._observe_current(session, current_operation)
+        )
+        if (
+            type(current) is not RelevanceHostProjectionCoordinationRecord
+            or current != self._record
+        ):
             raise ProjectionStorageUnavailable("Projection operation changed.")
-        if self._require_current(session) is not None:
-            raise ProjectionStorageUnavailable("Projection authority is unavailable.")
 
     def _run(self, work, *, writing):
         self._require_live()
@@ -170,17 +192,17 @@ class SelectedProjectionStateController:
             self._busy = True
         facade = None
         try:
-            with self._provider.session(readonly=not writing) as session:
-                transaction = session.transaction() if writing else session.read_snapshot()
-                with transaction as scope:
-                    self._check_current(session, scope if writing else None)
-                    facade = _ProjectionStateTransaction(self, session, scope if writing else None)
-                    try:
-                        result = work(facade)
-                        facade._require_clean()
-                        self._check_current(session, scope if writing else None)
-                    finally:
-                        facade._revoke()
+            with self._current_phase(writing=writing) as (session, scope, current):
+                self._check_current(session, scope, current)
+                facade = _ProjectionStateTransaction(self, session, scope)
+                try:
+                    result = work(facade)
+                    facade._require_clean()
+                    if current is not None:
+                        current.refresh()
+                    self._check_current(session, scope, current)
+                finally:
+                    facade._revoke()
             self._require_live()
             return result
         except TransactionOutcomeUnknownError as error:
@@ -199,6 +221,24 @@ class SelectedProjectionStateController:
         finally:
             with self._lock:
                 self._busy = False
+
+    @contextmanager
+    def _current_phase(self, *, writing):
+        if self._current_request is not None:
+            with self._provider.projection_operation_session(
+                self._current_request,
+                readonly=not writing,
+                expected_history=self._history,
+            ) as result:
+                yield result
+            return
+        with self._provider.phase_session(
+            readonly=not writing,
+            expected_history=self._history,
+        ) as owner:
+            boundary = owner.admitted_transaction() if writing else owner.admitted_read()
+            with boundary as result:
+                yield result[0], result[1] if writing else None, None
 
 
 class _ProjectionStateTransaction:
@@ -290,72 +330,39 @@ class _ProjectionStateTransaction:
 
         return self.__invoke(count)
 
-    def seed_vectors(self, *, after_message_id=None, after_record=None):
-        def seed(session, scope):
+    def inherit_base(self):
+        def inherit(session, scope):
             owner = self.__owner
             base = owner._record.base_generation
-            journal = self.operation()
+            operation = owner._record.inflight_operation
             if (
                 owner._phase != "execute"
                 or owner._vector_space is None
                 or base is None
-                or owner._record.inflight_operation.operation_kind
-                is not RelevanceHostProjectionOperationKind.SEED
-                or journal is None
-                or journal.state is not ProjectionOperationState.RESERVED
+                or operation.operation_kind is not RelevanceHostProjectionOperationKind.SEED
+                or operation.base_generation_digest != base.digest
             ):
-                raise ProjectionStorageUnavailable("Exact seed operation is unavailable.")
-            parent = session.relevance_projections.get(base.job_id)
-            publication = session.relevance_generations.get(job_id=base.job_id)
+                raise ProjectionStorageUnavailable("Exact inheritance operation is unavailable.")
+            receipt = session.relevance_generations.inherit_base(
+                job_id=owner._record.job_id,
+                base=base,
+                operation=operation,
+                vector_space=owner._vector_space,
+                scope=scope,
+            )
+            if type(receipt) is not ProjectionBaseInheritance:
+                raise ProjectionStorageUnavailable("Projection inheritance receipt is invalid.")
+            receipt.__post_init__()
             if (
-                parent is None
-                or parent.as_promoted_base_generation() != base
-                or publication is None
-                or publication.state is not ProjectionPublicationState.READY
-                or publication.indexed_through_revision != base.indexed_through_revision
-                or (
-                    publication.base_job_id is not None
-                    and not publication.inherited_state_materialized
-                )
-                or parent.ranking_descriptor.vector_space_digest != owner._vector_space.digest
+                receipt.target_job_id != owner._record.job_id
+                or receipt.operation_id != operation.operation_id
+                or receipt.operation_digest != operation.digest
+                or receipt.base_generation_digest != base.digest
             ):
-                raise ProjectionStorageUnavailable("Exact published seed base is unavailable.")
-            record_source = owner._source_kind == "record"
-            if (record_source and after_message_id is not None) or (
-                not record_source and after_record is not None
-            ):
-                raise ProjectionStorageUnavailable(
-                    "Projection seed cursor belongs to another source."
-                )
-            store = session.record_vectors if record_source else session.message_vectors
-            cursor = after_record if record_source else after_message_id
-            if cursor is None and store.count(job_id=base.job_id) == 0:
-                return ProjectionSeedPage(None, 0, True)
-            page = (
-                {"after": after_record} if record_source else {"after_message_id": after_message_id}
-            )
-            vectors = store.read_page(job_id=base.job_id, **page)
-            if vectors:
-                store.publish(
-                    job_id=owner._record.job_id,
-                    vector_space=owner._vector_space,
-                    vectors=vectors,
-                    scope=scope,
-                )
-            if record_source:
-                return ProjectionSeedPage(
-                    None,
-                    len(vectors),
-                    len(vectors) < 32,
-                    vectors[-1].source.key if vectors else after_record,
-                )
-            return ProjectionSeedPage(
-                vectors[-1].message_id if vectors else after_message_id,
-                len(vectors),
-                len(vectors) < 32,
-            )
+                raise ProjectionStorageUnavailable("Projection inheritance receipt differs.")
+            return receipt
 
-        return self.__invoke(seed, writing=True)
+        return self.__invoke(inherit, writing=True)
 
     def save_operation(self, record, *, previous):
         def save(session, scope):
@@ -392,6 +399,21 @@ class _ProjectionStateTransaction:
                 or record.last_operation_id != owner._record.inflight_operation.operation_id
             ):
                 raise ProjectionStorageUnavailable("Projection generation scope differs.")
+            if (
+                previous is not None
+                and owner._phase == "execute"
+                and owner._record.inflight_operation.operation_kind
+                is RelevanceHostProjectionOperationKind.APPLY
+                and record.state is ProjectionPublicationState.BUILDING
+            ):
+                session.relevance_generations.complete_batch(
+                    job_id=owner._record.job_id,
+                    operation=owner._record.inflight_operation,
+                    message_sources=owner._binding.message_sources,
+                    record_sources=owner._binding.record_sources,
+                    tombstones=owner._tombstones,
+                    scope=scope,
+                )
             return session.relevance_generations.save(record=record, previous=previous, scope=scope)
 
         return self.__invoke(save, writing=True)

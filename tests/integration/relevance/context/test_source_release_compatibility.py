@@ -557,6 +557,11 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
             patch.object(
                 planner, "_prepare_route_identity", return_value=(self.selected, route, coordinate)
             ),
+            patch.object(
+                planner,
+                "_prepare_route_identity_in_snapshot",
+                return_value=(self.selected, route, coordinate),
+            ),
         ):
             (inspection,) = inspect_indexes(service)
             self.assertEqual(inspection.state, "needs_reindex")

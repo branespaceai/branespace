@@ -4,6 +4,7 @@ from contextlib import nullcontext
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.currentness.profiles import iter_current_profiles
 from branespace.data_layer.postgresql.substrate.events import _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
@@ -14,7 +15,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 )
 from branespace.kernel.domain.agents.presets.sequential_preset_events import (
     require_sequential_preset_default,
-    require_sequential_preset_record,
 )
 
 _TYPES = tuple(
@@ -35,16 +35,22 @@ def _snapshot(store):
     )
 
 
-def _current(store, preset_id):
-    events = tuple(
-        _event(row)
-        for row in store._connection.execute(
-            "SELECT * FROM events WHERE (payload_json::jsonb->>'preset_id') COLLATE \"C\" = %s "
-            "AND event_type IN (%s,%s,%s) ORDER BY sequence DESC LIMIT 2",
-            (preset_id, *_TYPES),
-        ).fetchall()
+PROFILE_EVENT_MATCH = (
+    '(payload_json::jsonb->>\'preset_id\') COLLATE "C" = w.preset_id'
+)
+
+
+def _currents(store, identities):
+    return iter_current_profiles(
+        store, identities, dialect='postgresql', event_match=(
+            PROFILE_EVENT_MATCH
+        ),
+        event_decoder=_event,
     )
-    return require_sequential_preset_record(store._get_projection(preset_id), events)
+
+
+def _current(store, preset_id):
+    return next(_currents(store, (preset_id,)))[1]
 
 
 def get_current(store, preset_id):
@@ -78,9 +84,8 @@ def list_current(store, *, limit, after_preset_id, include_deleted, function_too
             ).fetchall()
             if not rows:
                 break
-            for row in rows:
-                cursor = validate_preset_id(row["preset_id"])
-                record = _current(store, cursor)
+            for identity, record in _currents(store, (row["preset_id"] for row in rows)):
+                cursor = identity
                 if record is None:
                     raise SequentialAgentRunCompositionPresetValidationError(
                         "Preset inventory lost canonical identity."

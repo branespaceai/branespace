@@ -7,10 +7,11 @@ must come from the existing paired preparation owner.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import get_ident
-from typing import NamedTuple
+from types import FunctionType as _FunctionType
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agents.runs.memory_aware.outer_evidence import (
@@ -39,8 +40,13 @@ from branespace.app.services.agents.tools.preparation.agent import (
     PreparedFunctionToolAgent,
     prepare_function_tool_agent,
 )
+from branespace.app.services.agents.tools.preparation.configuration import (
+    FunctionToolProfileConfigurationChanged,
+    FunctionToolProfileUnavailable,
+    _PreparedFunctionToolConfiguration,
+    _UncachedProfileMetadata,
+)
 from branespace.app.services.agents.tools.preparation.index import (
-    ProfilePreparationLease,
     ProfilePreparationStale,
 )
 from branespace.app.services.agents.tools.preparation.model import (
@@ -53,7 +59,6 @@ from branespace.app.services.agents.tools.preparation.services import (
 )
 from branespace.app.services.agents.tools.preparation.snapshot import (
     _ProfileMetadataCacheIneligible,
-    _ProfileMetadataSnapshot,
     capture_profile_metadata,
 )
 from branespace.app.services.agents.tools.preparation.storage import (
@@ -108,61 +113,12 @@ from branespace.kernel.services.extensions.plugins.activation import manifest_co
 __all__: tuple[str, ...] = ()
 
 
-class FunctionToolProfileUnavailable(RuntimeError):
-    """Fixed, content-free pre-effect failure; never an effect settlement."""
-
-
-class FunctionToolProfileConfigurationChanged(FunctionToolProfileUnavailable):
-    """A captured configuration was invalidated or its detached values changed."""
-
-
 class FunctionToolProfileToolsChanged(FunctionToolProfileUnavailable):
     """Saved model/tool evidence or native compatibility requires explicit review."""
 
 
 class FunctionToolProfileToolsExpired(FunctionToolProfileUnavailable):
     """Selected remote tools lack readiness within their fixed validity window."""
-
-
-class _PreparedFunctionToolConfiguration(NamedTuple):
-    """Immutable configured values; no Run, permission verdict or readiness lease."""
-
-    metadata: object
-    dependency_keys: frozenset[tuple[str, str]]
-    lease: ProfilePreparationLease
-
-    def __repr__(self):
-        return "<prepared Profile configuration>"
-
-    @property
-    def cacheable(self) -> bool:
-        return type(self.metadata) is _ProfileMetadataSnapshot
-
-    def require_integrity(self) -> None:
-        if type(self.metadata) not in (_ProfileMetadataSnapshot, _UncachedProfileMetadata):
-            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
-        self.metadata.require_integrity()
-
-    def require_profile(self, profile) -> None:
-        self.lease.require_configuration(self)
-        if type(self.metadata) not in (_ProfileMetadataSnapshot, _UncachedProfileMetadata):
-            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
-        try:
-            self.metadata.require_matches(
-                profile.record,
-                profile.agent,
-                profile.worker_settings,
-                profile.computer_resource_reference,
-                profile.image_generation,
-                profile.web_search,
-                profile.projections,
-                profile._manifests,
-            )
-        except Exception:
-            # Consumer DTOs are detached; a forged consumer cannot poison the
-            # immutable configuration or another Run's copies.
-            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale") from None
-        self.lease.require_configuration(self)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -185,6 +141,18 @@ class PreparedFunctionToolProfile:
     _manifests: tuple[ActivatedPluginManifest, ...] = field(default=(), repr=False)
     _host_tool_services: tuple = field(default=(), repr=False, compare=False)
 
+    @contextmanager
+    def _configuration_in_storage(self, session, *, scope, cancellation=False):
+        if not cancellation and self.owner_thread != get_ident():
+            raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+        self._require_configuration_identity()
+        try:
+            with self._configuration.observe_profile_in_storage(self, session, scope=scope):
+                yield
+            self._require_configuration_identity()
+        except ProfilePreparationStale as error:
+            self._configuration_failure(error)
+
     def _require_configuration_current(self) -> None:
         if self.owner_thread != get_ident():
             raise FunctionToolProfileUnavailable("function_tool_profile_stale")
@@ -192,6 +160,13 @@ class PreparedFunctionToolProfile:
 
     def _require_configuration_metadata_current(self) -> None:
         """Inspect immutable metadata/lease for cancellation; never admit execution."""
+        self._require_configuration_identity()
+        try:
+            self._configuration.require_profile(self)
+        except ProfilePreparationStale as error:
+            self._configuration_failure(error)
+
+    def _require_configuration_identity(self):
         if (
             type(self._configuration) is not _PreparedFunctionToolConfiguration
             or self.mounted_runtime is not self.agent.mounted_runtime
@@ -201,14 +176,32 @@ class PreparedFunctionToolProfile:
             is not self.agent.generation
         ):
             raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+
+    def _capture_configuration_observation(self):
+        """Host request preparation before a callback-free native acquisition."""
+        if self.owner_thread != get_ident():
+            raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+        self._require_configuration_identity()
         try:
-            self._configuration.require_profile(self)
+            return self._configuration.capture_profile_observation(self)
         except ProfilePreparationStale as error:
-            if str(error) == "profile_preparation_stale":
-                raise FunctionToolProfileConfigurationChanged(
-                    "function_tool_profile_stale"
-                ) from None
-            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
+            self._configuration_failure(error)
+
+    def _reconcile_configuration_observation(self, observation, changes):
+        """Consume detached changes after native cleanup, never inside its lease."""
+        if self.owner_thread != get_ident():
+            raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+        self._require_configuration_identity()
+        try:
+            self._configuration.reconcile_profile_observation(self, observation, changes)
+        except ProfilePreparationStale as error:
+            self._configuration_failure(error)
+
+    @staticmethod
+    def _configuration_failure(error):
+        if str(error) == "profile_preparation_stale":
+            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale") from None
+        raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
 
     def require_current(self) -> None:
         """Check immutable configuration and retained remote readiness, never recompile."""
@@ -443,55 +436,6 @@ def _compile_configuration(home, roots, mounted, preset_id, revision, lease):
         # proof on every acquisition/check; authority failures never select it.
         metadata = _UncachedProfileMetadata(home, roots, mounted, preset_id, revision)
     return _PreparedFunctionToolConfiguration(metadata, dependencies, lease)
-
-
-class _UncachedProfileMetadata(NamedTuple):
-    home: Path
-    roots: tuple[Path, ...]
-    mounted: MountedPluginRuntime
-    preset_id: str
-    revision: str
-
-    def __repr__(self):
-        return "<uncached Profile configuration>"
-
-    def require_integrity(self):
-        if type(self.mounted) is not MountedPluginRuntime:
-            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
-
-    def materialize(self):
-        values, _ = _configuration_values(
-            self.home, self.roots, self.mounted, self.preset_id, self.revision
-        )
-        return values
-
-    def require_matches(self, *values):
-        from branespace.app.services.agents.runs.sequential.memory.preparation.outer_values import (
-            _worker_recipe_identity,
-        )
-
-        current = self.materialize()
-        if len(values) != 8 or current != values:
-            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale")
-        old_agent, fresh_agent = values[1], current[1]
-        if (
-            fresh_agent.generation is not old_agent.generation
-            or fresh_agent.worker_recipe is not old_agent.worker_recipe
-            or fresh_agent.model.handler is not old_agent.model.handler
-            or fresh_agent.role.facet is not old_agent.role.facet
-            or fresh_agent.role.handler_registration is not old_agent.role.handler_registration
-            or _worker_recipe_identity(fresh_agent.role.worker_recipe_snapshot)
-            != _worker_recipe_identity(old_agent.role.worker_recipe_snapshot)
-            or any(
-                fresh.handler is not old.handler
-                for fresh, old in zip(current[6], values[6], strict=True)
-            )
-            or any(
-                fresh is not None and fresh.resolved.handler is not old.resolved.handler
-                for fresh, old in zip(current[4:6], values[4:6], strict=True)
-            )
-        ):
-            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale")
 
 
 def _configuration_values(home, roots, mounted, preset_id, revision):
@@ -988,3 +932,7 @@ def _projections(
                 _require_source_activation(source=source, activation=activations[0])
         projections.append(current)
     return tuple(projections)
+
+
+_TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in PreparedFunctionToolProfile.__dict__.items()
+    if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))

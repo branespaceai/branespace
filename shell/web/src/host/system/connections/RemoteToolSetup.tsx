@@ -5,7 +5,7 @@ import type { ConnectionRecord } from "../../../contracts/connections/connection
 import type { OAuthAuthorizationStatus, OAuthConnectionOperations } from "../../../contracts/connections/oauthConnections";
 import { OAuthConnectionSetup } from "./OAuthConnectionSetup";
 import {
-  RemoteCatalogAccessReviewError, RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogOperation,
+  RemoteCatalogAccessReviewError, RemoteCatalogLoadError, RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogOperation,
   type RemoteClientOptions, type RemoteClientSelection, type RemoteSource,
   type RemoteToolOperations,
 } from "../../../contracts/connections/remoteTools";
@@ -45,7 +45,8 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const [loading, setLoading] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [oauthBusy, setOAuthBusy] = createSignal(false);
-  const [error, setError] = createSignal<string | RemoteCatalogAccessReviewError>();
+  const [error, setError] = createSignal<string | RemoteCatalogAccessReviewError | RemoteCatalogLoadError | RemoteToolMutationError>();
+  const [oauthInspectionRevision, setOAuthInspectionRevision] = createSignal(0);
   const [feedback, setFeedback] = createSignal<string>();
   const [unknownAttempt, setUnknownAttempt] = createSignal<(() => Promise<void>)>();
   const [now, setNow] = createSignal(Date.now());
@@ -79,6 +80,10 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const freshOptions = createMemo(() => options() !== undefined && now() < optionsDeadline());
   const freshAccess = createMemo(() => access() !== undefined && now() < accessDeadline());
   const errorMessage = () => { const value = error(); return typeof value === "string" ? value : value?.message; };
+  const oauthRecoveryRequired = () => {
+    const value = error();
+    return value instanceof RemoteToolMutationError && value.reason === "oauth_recovery_required";
+  };
   const catalogCallerUnavailable = () => {
     const value = error();
     return value instanceof RemoteCatalogAccessReviewError && value.reason === "catalog_caller_unavailable";
@@ -115,6 +120,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         setError(undefined);
       }
       setOAuthStatus(value);
+      if (value?.lifecycleState === "ready" && oauthRecoveryRequired()) setError(undefined);
     });
   }
 
@@ -277,9 +283,28 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       return true;
     } catch (caught) {
       if (expected !== generation) return false;
+      if (caught instanceof RemoteCatalogLoadError) {
+        setError(caught);
+        if (caught.state === "oauth_recovery_required" || caught.state === "oauth_reauthorization_required") {
+          setOAuthStatus(undefined); setStep("signin");
+          setOAuthInspectionRevision(value => value + 1);
+        }
+        setAccess(undefined); setOptions(undefined);
+        return false;
+      }
       const failure = caught instanceof RemoteToolMutationError ? caught : new RemoteToolMutationError("outcome_unknown");
-      setError(failure.message);
-      if (failure.outcome === "outcome_unknown") setUnknownAttempt(() => async () => { await attempt(action, timeoutMs); });
+      if (failure.reason === "oauth_recovery_required" && props.source.authenticationClass === "oauth_bearer") {
+        // Core proved this catalog request never dispatched. OAuth uncertainty
+        // stays with its own durable recovery flow; never repeat token refresh.
+        setError(failure);
+        setUnknownAttempt(undefined);
+        setOAuthStatus(undefined);
+        setStep("signin");
+        setOAuthInspectionRevision(value => value + 1);
+      } else {
+        setError(failure.message);
+        if (failure.outcome === "outcome_unknown") setUnknownAttempt(() => async () => { await attempt(action, timeoutMs); });
+      }
       setAccess(undefined);
       setOptions(undefined);
       return false;
@@ -325,7 +350,15 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     const operations = props.operations;
     const scope = target();
     const reviewed = access();
-    if (operations === undefined || scope === undefined || reviewed === undefined || locked() || !freshAccess()) return;
+    if (operations === undefined || scope === undefined || reviewed === undefined || locked()) return;
+    if (!freshAccess()) {
+      if (action !== "discover" || reviewed.grantStatus !== "active" || unresolved()) return;
+      await attempt(async signal => {
+        const result = await operations.loadRemoteCatalog({ ...scope, refresh: true, signal });
+        return { message: undefined, apply: () => showCatalog(result) };
+      }, 120_000);
+      return;
+    }
     if (action === "discover" && (reviewed.grantStatus !== "active" || reviewed.grantRevision === null || unresolved())) return;
     const request = { ...scope, requirementId: reviewed.requirementId, expectedSelectionRevision: reviewed.selectionRevision,
       expectedGrantRevision: reviewed.grantRevision, idempotencyKey: crypto.randomUUID() };
@@ -374,7 +407,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             <header><h3>Connect your account</h3><p>Review the connection, then authorize access on the service’s own sign-in page.</p></header>
             <OAuthConnectionSetup connectionId={selectedConnectionId()} operations={props.oauthOperations} embedded
               sourceId={props.source.sourceId} sourceRevision={props.source.revision}
-              refreshRevision={props.refreshRevision} nowEpochMs={now()} onStatusChange={showOAuthStatus} onBusyChange={setOAuthBusy}
+              refreshRevision={props.refreshRevision + oauthInspectionRevision()} nowEpochMs={now()} onStatusChange={showOAuthStatus} onBusyChange={setOAuthBusy}
               reauthorizationRequired={reauthorizationRequired()} />
             <Show when={oauthReady() && !reauthorizationRequired()}><div class="remote-tools__footer">
               <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Next</Button>
@@ -415,7 +448,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
               : "Review access before Branespace reads the server’s available tools. Running a tool uses your separate conversation or Profile permissions."}</p>
           </header>
           <Show when={loading()}><UiLoadingIndicator label="Checking tool access…" variant="linear" /></Show>
-          <Show when={(!access() || !freshAccess()) && (!catalogReady() || operation()?.acceptedCount === 0)}>
+          <Show when={(!access() || !freshAccess() && access()?.grantStatus !== "active") && (!catalogReady() || operation()?.acceptedCount === 0)}>
             <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || selection()?.state !== "selected"}
               onClick={() => review()}>Review catalog access</UiAsyncButton>
           </Show>
@@ -436,10 +469,10 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
                 <tr><th scope="row">Network policy</th><td>{reviewed().networkPolicyClass}</td></tr>
                 <tr><th scope="row">Data egress</th><td>{reviewed().dataEgressClass}</td></tr>
               </UiKeyValueTable></ConnectionDisclosure>
-              <Show when={!freshAccess()}><p>This review expired. Review catalog access again to continue.</p></Show>
+              <Show when={!freshAccess() && reviewed().grantStatus !== "active"}><p>This review expired. Review catalog access again to continue.</p></Show>
               <div class="remote-tools__actions">
                 <Show when={reviewed().grantStatus !== "active"} fallback={
-                  <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshAccess() || unresolved()}
+                  <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || unresolved()}
                     onClick={() => catalogAction("discover")}>Discover tools</UiAsyncButton>
                 }>
                   <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshAccess()}
@@ -470,7 +503,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             </Show>
           </div>
         </section>
-        <Show when={errorMessage()}>{(message) => <UiAlert severity="error">
+        <Show when={errorMessage()}>{(message) => <UiAlert severity={oauthRecoveryRequired() ? "warning" : "error"}>
           {message()}
           <Show when={catalogCallerUnavailable() && props.onOpenPlugins !== undefined}>
             <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy() || loading()}
@@ -488,7 +521,9 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         <Show when={feedback()}>{(message) => <p class="system-success" role="status">{message()}</p>}</Show>
         <Show when={unknownAttempt()}>{(retry) => <UiAlert severity="warning" title="Request result unknown">
           Inspect the saved state. Retrying uses the same request key, which Core checks against its recorded state.
-          <UiAsyncButton type="button" class="system-action" disabled={busy() || loading() || props.operations === undefined}
+          <UiAsyncButton variant="secondary" type="button" class="system-action" disabled={busy() || oauthBusy() || loading() || props.operations === undefined}
+            onClick={() => { void refresh(); setOAuthInspectionRevision(value => value + 1); }}>Inspect saved state</UiAsyncButton>
+          <UiAsyncButton type="button" class="system-action" disabled={busy() || oauthBusy() || loading() || props.operations === undefined}
             onClick={() => retry()()}>Retry same request</UiAsyncButton>
         </UiAlert>}</Show>
         <Show when={!sourceEnabled()}><UiAlert>This source is {props.source.state}.</UiAlert></Show>

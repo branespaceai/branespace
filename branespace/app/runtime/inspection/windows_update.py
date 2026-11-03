@@ -31,7 +31,7 @@ from branespace.app.runtime.desktop.files import (
     read_bytes,
     read_json,
 )
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import selected_core_binding
 from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
 from branespace.bootstrap.storage.maintenance import (
     CoreStorageMaintenance,
@@ -150,7 +150,7 @@ def _plan(consumer, entry, storage_intent, spec, update_id):
         )
         if (
             binding != plan.storage_after
-            or select_core_storage(home).binding != binding
+            or selected_core_binding(home) != binding
             or (maintenance is not None and maintenance.after != binding)
             or (
                 (plan.storage_before != binding or entry["migration_digest"] is not None)
@@ -320,7 +320,7 @@ def _pending_plan(consumer, entry, storage_intent, spec, installed, update_id, a
             if scope.intent != intent:
                 raise DesktopServiceError("storage_selection_changed")
         elif publication is None and (
-            binding != plan.storage_after or select_core_storage(home).binding != binding
+            binding != plan.storage_after or selected_core_binding(home) != binding
         ):
             raise DesktopServiceError("storage_selection_changed")
         backup = inspect_update_backup(attempt, plan, scope=scope, publication=intent)

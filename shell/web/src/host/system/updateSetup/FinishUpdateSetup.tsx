@@ -3,6 +3,7 @@ import { For, Show } from "solid-js";
 import type { UpdateSetupItem } from "../../../contracts/plugins/updateSetup";
 import { UiAlert } from "../../ui/UiPrimitives";
 import { canReview, type UpdateSetupController } from "./controller";
+import { PermissionReview, PermissionReviewActions } from "./PermissionReview";
 import "./update-setup.css";
 
 export function FinishUpdateSetup(props: { controller: UpdateSetupController }) {
@@ -18,19 +19,22 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
       : "Review what changed, then continue with your profiles."}
     size="large" onClose={state.close} closeLabel="Finish setup later" dismissOnOutside={false}
     initialFocus={() => heading}
-    footer={<div class="update-setup__actions">
+    footer={<Show when={state.permissions.opened()} fallback={<div class="update-setup__actions">
       <Show when={!choosing()}><Button variant="quiet" disabled={state.busy()} onClick={() => void state.refresh()}>Refresh setup</Button></Show>
       <div class="update-setup__primary-actions">
         <Button variant={complete() ? "primary" : "secondary"} onClick={state.close}>{complete() ? "Done" : "Later"}</Button>
         <Show when={choosing()}><Button variant="primary" onClick={state.openAll}>Check all setup</Button></Show>
+        <Show when={!state.busy() && state.permissions.available() && state.needsReview().some(item => item.state === "permissions")}>
+          <Button variant="primary" onClick={() => void state.permissions.startReview()}>Review permissions together</Button>
+        </Show>
         <Show when={!state.busy() ? state.selected() : undefined}>{item =>
-          <Button variant="primary" onClick={() => canReview(item()) ? void state.review() : void state.refresh()}>
+          <Button variant={state.permissions.available() && state.needsReview().some(row => row.state === "permissions") ? "secondary" : "primary"} onClick={() => canReview(item()) ? void state.review() : void state.refresh()}>
             {actionLabel(item())}
           </Button>
         }</Show>
       </div>
-    </div>}>
-    <div class="update-setup">
+    </div>}><PermissionReviewActions controller={state.permissions} onBack={state.backFromPermissions} /></Show>}>
+    <Show when={state.permissions.opened()} fallback={<div class="update-setup">
       <h3 ref={heading} tabIndex={-1}>{summary()}</h3>
       <Show when={choosing()}><p>To review an earlier update, open Plugins and choose Review update setup for that plugin. Or choose Check all setup to inspect all saved settings and permissions.</p></Show>
       <Show when={state.scope() === "update"}><p class="update-setup__hint">Only the selected plugin updates and the profiles and services that depend on them are checked.</p></Show>
@@ -65,7 +69,7 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
       <Show when={!complete() && !choosing()}><p class="update-setup__hint">{state.scope() === "update"
         ? "You can return through Plugins → Resume update setup."
         : "You can run Check all setup again from Plugins."} Permission changes still require your approval.</p></Show>
-    </div>
+    </div>}><PermissionReview controller={state.permissions} onOpen={entry => void state.reviewPermissionAttention(entry)} /></Show>
   </DialogWindow>;
 }
 

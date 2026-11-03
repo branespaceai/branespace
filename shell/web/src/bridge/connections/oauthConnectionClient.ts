@@ -14,6 +14,52 @@ export function createOAuthConnectionOperations(client: TrustedRouteClient, pres
   current(): { metadata: WebShellPresenterSessionMetadata; generation: string };
   sign(review: OAuthReview | OAuthClientSetupView, decision: "approve" | "deny"): Promise<Record<string, unknown>>;
 }): OAuthConnectionOperations {
+  // A Shell owns one operations instance. Share pending observations only;
+  // neither a completed response nor a command is cached/replayed.
+  const reads = new Map<string, {
+    connectionId: string; controller: AbortController; subscribers: number;
+    promise: Promise<OAuthAuthorizationStatus | ReturnType<typeof parseOAuthSetup>>;
+  }>();
+  function invalidate(connectionId: string) {
+    for (const [key, read] of reads) if (read.connectionId === connectionId) {
+      reads.delete(key); read.controller.abort();
+    }
+  }
+  function observe<T extends OAuthAuthorizationStatus | ReturnType<typeof parseOAuthSetup>>(
+    key: string, target: OAuthTarget, load: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    if (target.signal?.aborted) return Promise.reject(new DOMException("Read cancelled.", "AbortError"));
+    let read = reads.get(key);
+    if (!read) {
+      if (reads.size >= 64) return Promise.reject(new Error("Too many sign-in status requests."));
+      const pending = { connectionId: target.connectionId, controller: new AbortController(),
+        subscribers: 0, promise: undefined! as Promise<T> };
+      pending.promise = Promise.resolve().then(() => {
+        pending.controller.signal.throwIfAborted();
+        return load(pending.controller.signal);
+      }).finally(() => { if (reads.get(key) === pending) reads.delete(key); });
+      reads.set(key, pending); read = pending;
+    }
+    const pending = read;
+    pending.subscribers += 1;
+    const signal = target.signal ? AbortSignal.any([target.signal, pending.controller.signal]) : pending.controller.signal;
+    return new Promise<T>((resolve, reject) => {
+      let done = false;
+      const finish = (value?: OAuthAuthorizationStatus | ReturnType<typeof parseOAuthSetup>, error?: unknown, failed = false) => {
+        if (done) return;
+        done = true; signal.removeEventListener("abort", abort);
+        pending.subscribers -= 1;
+        if (!pending.subscribers && reads.get(key) === pending) {
+          reads.delete(key); pending.controller.abort();
+        }
+        if (failed) reject(error); else resolve(value as T);
+      };
+      const abort = () => finish(undefined, new DOMException("Read cancelled.", "AbortError"), true);
+      signal.addEventListener("abort", abort, { once: true });
+      pending.promise.then(value => finish(value), error => finish(undefined, error, true));
+      if (signal.aborted) abort();
+    });
+  }
   function identity() {
     if (presenter === undefined) throw new Error("OAuth presenter unavailable.");
     const { metadata, generation } = presenter.current();
@@ -21,25 +67,36 @@ export function createOAuthConnectionOperations(client: TrustedRouteClient, pres
   }
   async function setup(action: string, target: OAuthTarget, body: unknown) {
     const connectionId = remoteConnectionIdentity(target.connectionId);
-    return parseOAuthSetup(await client.post(`/api/v1/connections/${connectionId}/oauth/${action}`, {
-      body, signal: target.signal, maxResponseBytes: 262_144,
-    }), connectionId);
+    if (action !== "inspect") invalidate(connectionId);
+    try {
+      return parseOAuthSetup(await client.post(`/api/v1/connections/${connectionId}/oauth/${action}`, {
+        body, signal: target.signal, maxResponseBytes: 262_144,
+      }), connectionId);
+    } finally { if (action !== "inspect") invalidate(connectionId); }
   }
   async function action(name: string, target: OAuthTarget, body: unknown) {
     const connectionId = remoteConnectionIdentity(target.connectionId);
-    return parseOAuthAuthorization(await client.post(`/api/v1/connections/${connectionId}/oauth/actions/${name}`, {
-      body, signal: target.signal, maxResponseBytes: 4096,
-    }), connectionId);
+    invalidate(connectionId);
+    try {
+      return parseOAuthAuthorization(await client.post(`/api/v1/connections/${connectionId}/oauth/actions/${name}`, {
+        body, signal: target.signal, maxResponseBytes: 4096,
+      }), connectionId);
+    } finally { invalidate(connectionId); }
   }
   return Object.freeze({
     async inspectOAuthAuthorization(options: InspectOptions) {
       const connectionId = remoteConnectionIdentity(options.connectionId);
-      return parseOAuthAuthorization(await client.get(`/api/v1/connections/${connectionId}/oauth`, {
-        signal: options.signal, maxResponseBytes: 4096,
-      }), connectionId);
+      const owner = presenter ? identity() : null;
+      return observe(JSON.stringify(["status", connectionId, owner]), options, async signal =>
+        parseOAuthAuthorization(await client.get(`/api/v1/connections/${connectionId}/oauth`, {
+          signal, maxResponseBytes: 4096,
+        }), connectionId));
     },
     inspectOAuthSetup(options: OAuthTarget) {
-      return setup("inspect", options, { presenter: identity() });
+      const connectionId = remoteConnectionIdentity(options.connectionId);
+      const owner = identity();
+      return observe(JSON.stringify(["setup", connectionId, owner]), options,
+        signal => setup("inspect", { ...options, signal }, { presenter: owner }));
     },
     prepareOAuthSetup(options: Options<"prepareOAuthSetup">) {
       const consumer = remoteOneOf(options.consumerClass ?? "remote_mcp", ["remote_mcp", "typed_capability"]);

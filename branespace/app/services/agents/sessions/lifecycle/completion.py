@@ -23,8 +23,7 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
 )
 from branespace.app.services.agents.sessions.lifecycle.sequential_completion import (
     SequentialCompletionProofUnavailable,
-    require_function_tool_completion_record,
-    require_proven_sequential_completion,
+    require_proven_sequential_completion_in_storage,
     require_sequential_completion_execution_profile,
 )
 from branespace.app.services.agents.sessions.personal.sequential_completion import (
@@ -39,9 +38,6 @@ from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
 from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialContractValidationError,
     AgentRunSequentialResponse,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
-    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
@@ -59,18 +55,20 @@ def _require_proven_sequential_completion(
     invocation_id: str,
     execution_profile: str,
     bound_turn_id: str | None = None,
-    storage_provider,
+    storage,
     expected_history=None,
+    scope=None,
 ) -> None:
     try:
-        require_proven_sequential_completion(
+        require_proven_sequential_completion_in_storage(
             app_home=app_home,
             response=response,
             invocation_id=invocation_id,
             execution_profile=execution_profile,
             bound_turn_id=bound_turn_id,
-            storage_provider=storage_provider,
+            storage=storage,
             expected_history=expected_history,
+            scope=scope,
         )
     except SequentialCompletionProofUnavailable as exc:
         raise AgentSessionConflict(str(exc)) from None
@@ -126,22 +124,6 @@ def complete_sequential_turn(
     if storage_provider is None:
         raise TypeError("Sequential completion requires selected storage.")
     provider = storage_provider
-    with (
-        personal_operation("sequential completion storage is unavailable."),
-        sequential_turn_session(
-            provider, claimed=claimed, expected_history=expected_history, readonly=True
-        ) as context,
-    ):
-        history = context.session.history.current()
-    _require_proven_sequential_completion(
-        app_home=app_home,
-        response=response,
-        invocation_id=invocation_id,
-        execution_profile=claimed.execution_profile,
-        bound_turn_id=claimed.turn_id,
-        storage_provider=provider,
-        expected_history=history,
-    )
     construction_provenance = None
     output_blocks = response.payload["output"]
     from branespace.app.services.agents.sessions.construction.execution import (
@@ -158,23 +140,6 @@ def complete_sequential_turn(
         AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     )
 
-    if claimed.execution_profile in {
-        AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-    }:
-        with (
-            personal_operation("sequential response configuration is unavailable."),
-            sequential_turn_session(
-                provider, claimed=claimed, expected_history=history, readonly=True
-            ) as context,
-        ):
-            selected = run_limits_from_accepted_event(
-                context.session.events.get_event(claimed.accepted_event_id), claimed=claimed
-            )
-        if (selected.response_operators is not None) != (
-            type(_constructed_output) is ConstructedConversationOutput
-        ):
-            raise AgentSessionConflict("Selected response filters require admitted output custody.")
     if _constructed_output is not None:
         if type(_constructed_output) not in {
             ConstructedFunctionToolOutput,
@@ -196,29 +161,26 @@ def complete_sequential_turn(
     try:
         with (
             personal_operation("durable sequential turn could not be completed."),
-            sequential_turn_session(provider, claimed=claimed, expected_history=history) as context,
+            sequential_turn_session(
+                provider, claimed=claimed, expected_history=expected_history
+            ) as context,
         ):
-            if claimed.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
-                from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-                    inspect_function_tool_run_in_storage,
+            _require_proven_sequential_completion(
+                app_home=app_home, response=response, invocation_id=invocation_id,
+                execution_profile=claimed.execution_profile, bound_turn_id=claimed.turn_id,
+                storage=context.session, expected_history=context.history, scope=context.scope,
+            )
+            if claimed.execution_profile in {
+                AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+                AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+            }:
+                selected = run_limits_from_accepted_event(
+                    context.session.events.get_event(claimed.accepted_event_id), claimed=claimed
                 )
-
-                try:
-                    require_function_tool_completion_record(
-                        inspect_function_tool_run_in_storage(
-                            context.session,
-                            home=app_home,
-                            job_id=job_id,
-                            expected_history=history,
-                            scope=context.scope,
-                        ),
-                        payload=response.payload,
-                        invocation_id=invocation_id,
-                        profile=claimed.execution_profile,
-                        turn_id=claimed.turn_id,
-                    )
-                except SequentialCompletionProofUnavailable as exc:
-                    raise AgentSessionConflict(str(exc)) from None
+                if (selected.response_operators is not None) != (
+                    type(_constructed_output) is ConstructedConversationOutput
+                ):
+                    raise AgentSessionConflict("Selected response filters require admitted output custody.")
             if type(_constructed_output) is ConstructedFunctionToolOutput:
                 try:
                     output_blocks, construction_provenance = _constructed_output.claim(

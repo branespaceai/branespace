@@ -32,6 +32,40 @@ class NotificationsUnavailable(RuntimeError):
     """The local inbox cannot prove a complete, valid projection."""
 
 
+class NotificationAttentionInvalidRequest(ValueError):
+    """The requested bounded attention window is invalid."""
+
+
+@dataclass(frozen=True, slots=True)
+class NotificationAttentionBatch:
+    action: str
+    through_revision: int
+    changed_count: int
+    unread_count: int
+    revision: int
+    next_cursor: str | None
+
+
+def validate_attention_batch(action, through_revision, before=None) -> None:
+    if (
+        type(action) is not str
+        or action not in {"read", "dismiss"}
+        or type(through_revision) is not int
+    ):
+        raise NotificationAttentionInvalidRequest("invalid notification attention batch")
+    if not 0 <= through_revision < 2**53:
+        raise NotificationAttentionInvalidRequest("invalid notification revision")
+    if before is not None and (
+        type(before) is not str
+        or not before.isascii()
+        or not before.isdecimal()
+        or before.startswith("0")
+        or len(before) > 16
+        or not 1 <= int(before) <= through_revision
+    ):
+        raise NotificationAttentionInvalidRequest("invalid notification cursor")
+
+
 def identity(value: str, *, maximum: int = 256, optional: bool = False) -> None:
     if (
         type(value) is not str

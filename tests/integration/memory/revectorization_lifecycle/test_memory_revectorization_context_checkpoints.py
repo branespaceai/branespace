@@ -27,7 +27,7 @@ from branespace.app.services.memory.revectorizations.provider.checkpoints import
     _MemoryRevectorizationCheckpointUnavailable,
     _reserve_memory_revectorization_cutover,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (

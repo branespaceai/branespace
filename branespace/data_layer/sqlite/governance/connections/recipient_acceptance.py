@@ -380,7 +380,12 @@ class SQLiteRecipientAcceptanceStore:
                 try:
                     self._connection.execute("ROLLBACK TO SAVEPOINT recipient_acceptance_mutation")
                     self._connection.execute("RELEASE SAVEPOINT recipient_acceptance_mutation")
-                except sqlite3.Error:
+                except BaseException:
+                    from branespace.data_layer.sqlite.transactions.unit_of_work import (
+                        discard_after_unconfirmed_rollback,
+                    )
+
+                    discard_after_unconfirmed_rollback(self._connection, transactions=self._transactions)
                     raise TransactionRollbackOutcomeUnknownError(
                         "recipient_acceptance_rollback_unknown"
                     ) from None

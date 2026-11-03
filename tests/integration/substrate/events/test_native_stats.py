@@ -349,7 +349,7 @@ class NativeStatisticsTests(unittest.TestCase):
                 expected = observation(str(uuid.uuid4()))
                 with (
                     patch(
-                        "branespace.data_layer.sqlite.substrate.statistics.repository."
+                        "branespace.data_layer.sqlite.transactions.resources."
                         "connect_existing_database",
                         side_effect=open_stats,
                     ),
@@ -433,7 +433,7 @@ class NativeStatisticsTests(unittest.TestCase):
                         try:
                             started = monotonic()
                             with patch(
-                                "branespace.data_layer.sqlite.substrate.statistics.repository."
+                                "branespace.data_layer.sqlite.transactions.resources."
                                 "connect_existing_database",
                                 side_effect=open_stats,
                             ) as opened:
@@ -687,13 +687,13 @@ class AgentRunUsageTests(unittest.TestCase):
         self.call(scope=other, metrics={INPUT_TOKENS: 20, OUTPUT_TOKENS: 4})
         queries = []
 
-        def connect(path):
-            connection = connect_readonly_database(path)
+        def connect(path, **options):
+            connection = connect_readonly_database(path, **options)
             connection.set_trace_callback(queries.append)
             return connection
 
         with patch(
-            "branespace.data_layer.sqlite.substrate.statistics.repository.connect_readonly_database",
+            "branespace.data_layer.sqlite.database.manager.connect_readonly_database",
             connect,
         ):
             usage = agent_run_token_usage(self.repo, (self.scope, other))

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.coordinator.preparation import (
     _SequentialPreparedExecution,
 )
@@ -37,10 +38,11 @@ def _memory_callback(
     prepared: _SequentialPreparedExecution,
     metadata: Any,
     lifecycle: SequentialAgentMoveLifecycleOwner,
-    transactions: RollbackVerifyingTransactionManager,
-    events: ConversationEventStore,
-    relations: RelationStore,
-    branes: BraneRegistryService,
+    transactions: RollbackVerifyingTransactionManager | None = None,
+    events: ConversationEventStore | None = None,
+    relations: RelationStore | None = None,
+    branes: BraneRegistryService | None = None,
+    storage: RunStorage | None = None,
 ) -> SequentialMemoryRecallCallback | None:
     claim = prepared.session
     binding = claim.binding.payload
@@ -67,13 +69,20 @@ def _memory_callback(
         memory_authority_scope_digest=binding["memory_recall_authority_scope_digest"],
         execution_profile=binding["execution_profile"],
     )
-    ledger = SequentialMemoryRecallFactLedgerAdapter(
-        transactions=transactions,
-        events=events,
-        relation_writer=branes,
-        relation_store=relations,
-    )
-    facts = SequentialMemoryRecallFacts(identity=identity, owner=owner, ledger=ledger)
+    if storage is None:
+        ledger = SequentialMemoryRecallFactLedgerAdapter(
+            transactions=transactions,
+            events=events,
+            relation_writer=branes,
+            relation_store=relations,
+        )
+        facts = SequentialMemoryRecallFacts(identity=identity, owner=owner, ledger=ledger)
+    else:
+        if type(storage) is not RunStorage or any(
+            value is not None for value in (transactions, events, relations, branes)
+        ):
+            raise ValueError("Memory Recall storage participants are inconsistent.")
+        facts = SequentialMemoryRecallFacts(identity=identity, owner=owner, storage=storage)
     return SequentialMemoryRecallCallback(
         memory_mode="bound",
         identity=identity,
@@ -91,10 +100,10 @@ def _observation(
     *,
     prepared: _SequentialPreparedExecution,
     metadata: Any,
-    transactions: RollbackVerifyingTransactionManager,
-    runtime_store: RuntimeStore,
+    transactions: RollbackVerifyingTransactionManager | None = None,
+    runtime_store: RuntimeStore | None = None,
     clock: Callable[[], str],
-    events: ConversationEventStore,
+    events: ConversationEventStore | None = None,
     storage=None,
     expected_history=None,
 ) -> SequentialMemoryObservation:

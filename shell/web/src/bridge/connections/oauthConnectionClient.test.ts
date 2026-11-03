@@ -128,7 +128,7 @@ describe("OAuth connection status bridge", () => {
     const result = await operations.inspectOAuthAuthorization({ connectionId: CONNECTION });
     expect(result.lifecycleState).toBe("absent");
     expect(get).toHaveBeenCalledWith(`/api/v1/connections/${CONNECTION}/oauth`, {
-      signal: undefined, maxResponseBytes: 4096,
+      signal: expect.any(AbortSignal), maxResponseBytes: 4096,
     });
     await expect(operations.inspectOAuthAuthorization({ connectionId: "https://external.example" })).rejects.toThrow();
     expect(get).toHaveBeenCalledTimes(1);
@@ -145,3 +145,96 @@ describe("OAuth connection status bridge", () => {
     ]) expect(() => parseOAuthAuthorization(value, CONNECTION)).toThrow();
   });
 });
+
+
+describe("shared OAuth observations", () => {
+  test("preserves a transport rejection even when it has no error value", async () => {
+    const get = vi.fn().mockRejectedValueOnce(undefined).mockResolvedValue(absent());
+    const operations = createOAuthConnectionOperations({ get } as unknown as TrustedRouteClient);
+    const result = await Promise.allSettled([operations.inspectOAuthAuthorization({ connectionId: CONNECTION })]);
+    expect(result[0].status).toBe("rejected");
+    expect((await operations.inspectOAuthAuthorization({ connectionId: CONNECTION })).lifecycleState).toBe("absent");
+  });
+  test("coalesces ten simultaneous consumers and reads again after settlement", async () => {
+    const pending = deferred<unknown>();
+    const get = vi.fn().mockReturnValue(pending.promise);
+    const operations = createOAuthConnectionOperations({ get } as unknown as TrustedRouteClient);
+    const reads = Array.from({ length: 10 }, () => operations.inspectOAuthAuthorization({ connectionId: CONNECTION }));
+    await Promise.resolve();
+    expect(get).toHaveBeenCalledTimes(1);
+    pending.resolve(absent());
+    expect(await Promise.all(reads)).toHaveLength(10);
+    await operations.inspectOAuthAuthorization({ connectionId: CONNECTION });
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  test("one subscriber can cancel without aborting another subscriber", async () => {
+    const pending = deferred<unknown>();
+    const get = vi.fn().mockReturnValue(pending.promise);
+    const operations = createOAuthConnectionOperations({ get } as unknown as TrustedRouteClient);
+    const controller = new AbortController();
+    const cancelled = operations.inspectOAuthAuthorization({ connectionId: CONNECTION, signal: controller.signal });
+    const kept = operations.inspectOAuthAuthorization({ connectionId: CONNECTION });
+    const rejected = expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await Promise.resolve(); controller.abort(); await rejected;
+    expect(get.mock.calls[0][1].signal.aborted).toBe(false);
+    pending.resolve(absent());
+    expect((await kept).lifecycleState).toBe("absent");
+    expect(get).toHaveBeenCalledOnce();
+  });
+
+  test("aborts an unobserved read and allows a fresh read without waiting for its transport", async () => {
+    const pending = deferred<unknown>();
+    const get = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(absent());
+    const operations = createOAuthConnectionOperations({ get } as unknown as TrustedRouteClient);
+    const controller = new AbortController();
+    const result = operations.inspectOAuthAuthorization({ connectionId: CONNECTION, signal: controller.signal });
+    const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" });
+    await Promise.resolve(); controller.abort(); await rejected;
+    expect(get.mock.calls[0][1].signal.aborted).toBe(true);
+    expect((await operations.inspectOAuthAuthorization({ connectionId: CONNECTION })).lifecycleState).toBe("absent");
+    expect(get).toHaveBeenCalledTimes(2);
+    pending.resolve(absent());
+  });
+
+  test("invalidates earlier observations around a command without retrying the command", async () => {
+    const pending = deferred<unknown>();
+    const get = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(absent());
+    const post = vi.fn().mockResolvedValue(absent());
+    const operations = createOAuthConnectionOperations({ get, post } as unknown as TrustedRouteClient);
+    const result = operations.inspectOAuthAuthorization({ connectionId: CONNECTION });
+    const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" });
+    await Promise.resolve();
+    await operations.cancelOAuth({ connectionId: CONNECTION, operationId: "11111111-1111-4111-8111-111111111111" });
+    await rejected;
+    await operations.inspectOAuthAuthorization({ connectionId: CONNECTION });
+    expect(get).toHaveBeenCalledTimes(2); expect(post).toHaveBeenCalledOnce();
+    pending.resolve(absent());
+  });
+
+  test("does not share setup observations across presenter generations or cache failed reads", async () => {
+    const pending = deferred<unknown>();
+    let generation = "first";
+    const post = vi.fn().mockReturnValue(pending.promise);
+    const operations = createOAuthConnectionOperations({ post } as unknown as TrustedRouteClient, {
+      current: () => ({ metadata: { presenterSessionId: "presenter" } as WebShellPresenterSessionMetadata, generation }), sign: vi.fn(),
+    });
+    const one = operations.inspectOAuthSetup({ connectionId: CONNECTION });
+    const two = operations.inspectOAuthSetup({ connectionId: CONNECTION });
+    generation = "second";
+    const three = operations.inspectOAuthSetup({ connectionId: CONNECTION });
+    const results = Promise.allSettled([one, two, three]);
+    await Promise.resolve(); expect(post).toHaveBeenCalledTimes(2);
+    pending.reject(new Error("offline"));
+    expect((await results).every(result => result.status === "rejected")).toBe(true);
+    await expect(operations.inspectOAuthSetup({ connectionId: CONNECTION })).rejects.toThrow("offline");
+    expect(post).toHaveBeenCalledTimes(3);
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, failed) => { resolve = done; reject = failed; });
+  return { promise, resolve, reject };
+}

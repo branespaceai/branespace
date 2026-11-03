@@ -79,9 +79,23 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 )
 
 _WEB_PRESENTER_SUBMISSION_UNAVAILABLE = (
-    "The trusted Web Shell presenter is unavailable or near expiry. Restart Core, "
-    "open its newly printed Web Shell launch link, and submit the turn again."
+    "The browser approval session is unavailable or about to expire. Restart Branespace "
+    "and reopen it, then review the conversation before submitting a new turn."
 )
+
+
+class _CorpusRevisionWait:
+    def __init__(self, wait):
+        self._wait = wait
+
+    def changed(self) -> bool:
+        try:
+            return self._wait.changed()
+        except AgentSessionUnavailable as exc:
+            raise AgentSessionEndpointUnavailable(str(exc)) from None
+
+    def close(self) -> None:
+        self._wait.close()
 
 
 class AppAgentSessionEndpoint:
@@ -113,6 +127,12 @@ class AppAgentSessionEndpoint:
             revision=revision,
             non_feedback_revision=non_feedback_revision,
         )
+
+    def open_corpus_revision_wait(self):
+        try:
+            return _CorpusRevisionWait(self._service.open_corpus_revision_wait())
+        except AgentSessionUnavailable as exc:
+            raise AgentSessionEndpointUnavailable(str(exc)) from None
 
     def activity_snapshot(
         self,

@@ -6,6 +6,9 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.governance.connections.catalog.credentials import (
+    RemoteCatalogOAuthRecoveryRequired,
+)
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryConflict,
@@ -183,7 +186,7 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
 
         def missing(command):
             calls.append(command)
-            return None if len(calls) == 1 else read(command)
+            return None if len(calls) <= 2 else read(command)
 
         before = last_event_sequence(self.f.home)
         with (
@@ -191,8 +194,36 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=AssertionError("losing reservation did DNS")),
         ):
             repeated = self.discover()
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
         self.assertTrue(repeated.duplicate)
         self.assertEqual(repeated.operation_id, first.operation_id)
         self.assertIsNone(repeated.response)
         self.assertEqual(last_event_sequence(self.f.home), before)
+
+    def test_oauth_preparation_failure_never_hides_a_racing_exact_catalog_receipt(self):
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})):
+            first = self.discover()
+        read = self.f.discovery._duplicate
+        before = last_event_sequence(self.f.home)
+        for missing_reads in (1, 2):
+            with self.subTest(missing_reads=missing_reads):
+                calls = []
+
+                def missing(command, calls=calls, missing_reads=missing_reads):
+                    calls.append(command)
+                    return None if len(calls) <= missing_reads else read(command)
+
+                with (
+                    patch.object(self.f.discovery, "_duplicate", missing),
+                    patch(
+                        "branespace.app.services.governance.connections.catalog.discovery.prepare_catalog_credentials",
+                        side_effect=RemoteCatalogOAuthRecoveryRequired,
+                    ) as prepare,
+                    patch("socket.getaddrinfo", side_effect=AssertionError("retry performed DNS")),
+                ):
+                    repeated = self.discover()
+                self.assertEqual(prepare.call_count, missing_reads - 1)
+                self.assertTrue(repeated.duplicate)
+                self.assertEqual(repeated.operation_id, first.operation_id)
+                self.assertIsNone(repeated.response)
+                self.assertEqual(last_event_sequence(self.f.home), before)

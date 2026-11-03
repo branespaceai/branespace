@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 
+from branespace.data_layer.agent_custody.currentness.profiles import iter_current_profiles
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
@@ -14,9 +15,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 )
 from branespace.kernel.domain.agents.presets.sequential_preset_events import (
     require_sequential_preset_default as require_default,
-)
-from branespace.kernel.domain.agents.presets.sequential_preset_events import (
-    require_sequential_preset_record as require_record,
 )
 
 _TYPES = tuple(
@@ -31,19 +29,27 @@ _DEFAULT_TYPES = (
 
 def _snapshot(store):
     connection = store._connection
-    return nullcontext() if connection.in_transaction else sqlite_read_snapshot(connection)
+    return nullcontext() if connection.in_transaction else sqlite_read_snapshot(
+        connection, transactions=store._transactions
+    )
+
+
+PROFILE_EVENT_MATCH = (
+    "json_extract(payload_json,'$.preset_id') = w.preset_id"
+)
+
+
+def _currents(store, identities):
+    return iter_current_profiles(
+        store, identities, dialect='sqlite', event_match=(
+            PROFILE_EVENT_MATCH
+        ),
+        event_decoder=event_from_row,
+    )
 
 
 def _current(store, preset_id):
-    events = tuple(
-        event_from_row(row)
-        for row in store._connection.execute(
-            "SELECT * FROM events WHERE json_extract(payload_json,'$.preset_id') = ? "
-            "AND event_type IN (?,?,?) ORDER BY sequence DESC LIMIT 2",
-            (preset_id, *_TYPES),
-        ).fetchall()
-    )
-    return require_record(store._get_projection(preset_id), events)
+    return next(_currents(store, (preset_id,)))[1]
 
 
 def get_current(store, preset_id):
@@ -76,9 +82,8 @@ def list_current(store, *, limit, after_preset_id, include_deleted, function_too
             ).fetchall()
             if not rows:
                 break
-            for row in rows:
-                cursor = validate_preset_id(row["preset_id"])
-                record = _current(store, cursor)
+            for identity, record in _currents(store, (row["preset_id"] for row in rows)):
+                cursor = identity
                 if record is None:
                     raise ValidationError("Preset inventory lost canonical identity.")
                 function_tools = (

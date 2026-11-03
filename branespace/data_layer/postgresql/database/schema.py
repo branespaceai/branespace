@@ -140,6 +140,23 @@ def _finish_initialization(connection, identity):
                 transactions=transactions,
                 scope=scope,
             )
+            from branespace.data_layer.transactions.schema_maintenance import complete
+
+            confirmation = PostgreSQLEventStore(connection, transactions).list_events_by_type(
+                event_types=(CORE_STORE_INITIALIZED_EVENT,), limit=2
+            )
+            if len(confirmation) != 1:
+                raise ConversationStorageError(
+                    "PostgreSQL initialization confirmation is unavailable."
+                )
+            complete(
+                connection,
+                dialect="postgresql",
+                identity=identity,
+                source_event_id=confirmation[0].id,
+                transactions=transactions,
+                scope=scope,
+            )
         actual = inspect_core_identity(connection, expected_store_id=identity.store_id)
         if actual != identity:
             raise ConversationStorageError("PostgreSQL canonical initialization identity differs.")

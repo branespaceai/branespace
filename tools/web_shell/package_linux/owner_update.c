@@ -378,6 +378,50 @@ done:
     return success;
 }
 
+int branespace_homebrew_owner_start(const char *application, const char *sha256,
+    const char *request, size_t size, uid_t uid, int detaching,
+    struct brane_owner_update *session, int timeout_ms) {
+    if (!session) return 0;
+    *session = (struct brane_owner_update){.parent = getpid(), .process = -1, .socket = -1,
+        .installed_lease = -1, .candidate_lease = -1, .phase = BRANE_OWNER_UNKNOWN, .retirement = detaching};
+#if !defined(__APPLE__)
+    (void)application; (void)sha256; (void)request; (void)size; (void)uid; (void)timeout_ms;
+    return 0;
+#else
+    if (!child_custody() || !application || strlen(application) >= PATH_MAX || !hex(sha256, 64) ||
+        !request || !size || size > 64 * 512 + 8192 || !uid || uid == (uid_t)-1 ||
+        (detaching != 0 && detaching != 1)) return 0;
+    char executable[PATH_MAX], observed[65];
+    int length = owner_command(executable, sizeof(executable), application);
+    if (length <= 0 || (size_t)length >= sizeof(executable)) return 0;
+    session->candidate_lease = branespace_candidate_application_lease(executable, application);
+    int success = 0, pair[2] = {-1, -1};
+    if (session->candidate_lease < 0 || !branespace_linux_fingerprint(application, observed) ||
+        strcmp(observed, sha256)) goto done;
+    strcpy(session->candidate, application);
+    strcpy(session->candidate_sha256, sha256);
+    brane_sha256 hash;
+    brane_sha256_init(&hash); brane_sha256_update(&hash, request, size); brane_sha256_hex(&hash, session->digest);
+    if (owner_pair(pair)) goto done;
+    pid_t parent = getpid();
+    session->process = fork();
+    if (session->process == 0)
+        branespace_package_owner_exec(executable, "--branespace-homebrew-owner", uid, pair[1], pair[1], parent);
+    if (session->process < 0) goto done;
+    close(pair[1]); pair[1] = -1;
+    session->socket = pair[0]; pair[0] = -1;
+    if (fcntl(session->socket, F_SETFL, O_NONBLOCK) ||
+        !exchange(session, request, size, "inspected", timeout_ms) ||
+        !branespace_linux_fingerprint(application, observed) || strcmp(observed, sha256)) goto done;
+    session->phase = BRANE_OWNER_INSPECTED;
+    success = 1;
+done:
+    for (int i = 0; i < 2; i++) if (pair[i] >= 0) close(pair[i]);
+    if (!success) branespace_owner_update_close(session);
+    return success;
+#endif
+}
+
 int branespace_owner_update_step(struct brane_owner_update *session, const char *operation, int timeout_ms) {
     if (timeout_ms <= 0 || timeout_ms > 120000 || !session || session->parent != getpid() || !child_custody() || !operation ||
         session->process <= 0 || session->socket < 0) return 0;

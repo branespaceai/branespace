@@ -130,6 +130,23 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
     def discover(self):
         return self.f.discovery.discover_command(**self.command)
 
+    def test_failed_local_review_logs_safe_evidence_without_dispatch_or_secret_text(self):
+        before = last_event_sequence(self.f.home)
+        with (
+            patch.object(
+                self.f.authority, "_require_current", side_effect=ValueError("private fixture key")
+            ),
+            patch("socket.getaddrinfo", side_effect=AssertionError("Rejected review made DNS")),
+            self.assertLogs(observed.__name__, level="WARNING") as logs,
+            self.assertRaisesRegex(RemoteCatalogDiscoveryUnavailable, "remote_catalog_review_unavailable"),
+        ):
+            self.discover()
+        rendered = "\n".join(logs.output)
+        self.assertIn("mcp_catalog_review_failure phase=before_credentials", rendered)
+        self.assertIn("exception_families=ValueError", rendered)
+        self.assertNotIn("private fixture key", rendered)
+        self.assertEqual(last_event_sequence(self.f.home), before)
+
     @contextmanager
     def contents(self, path, content):
         original, mode = path.read_bytes(), path.stat().st_mode

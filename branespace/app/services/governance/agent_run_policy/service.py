@@ -1,7 +1,8 @@
 """Compose persistence and command admission for Agent model-round policy."""
 
 from branespace.app.runtime.storage.selection import (
-    select_core_storage,
+    conversation_storage_scope,
+    report_storage_cleanup_failure,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.agent_run_policy import (
@@ -38,12 +39,11 @@ class AgentRunPolicyOutcomeUnknown(AgentRunPolicyUnavailable):
 
 def inspect_agent_run_policy(*, home, storage_provider=None):
     try:
-        provider = (
-            select_core_storage(resolve_home(home)).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            conversation_storage_scope(resolve_home(home), storage_provider) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             result = AgentRunPolicyService(session.agent_run_policy).inspect()
         return result
     except Exception:
@@ -60,22 +60,23 @@ def replace_agent_run_policy(
     except Exception:
         raise AgentRunPolicyRejected("agent_run_policy_invalid") from None
     committed = False
+    acknowledged = False
     try:
-        provider = (
-            select_core_storage(resolve_home(home)).conversation_storage()
-            if storage_provider is None
-            else storage_provider
-        )
-        with provider.session() as session:
-            with session.transaction() as scope:
-                result = AgentRunPolicyService(session.agent_run_policy).replace(
-                    expected_revision=expected_revision,
-                    policy=owned.value(),
-                    scope=scope,
-                )
-            committed = True
+        with conversation_storage_scope(resolve_home(home), storage_provider) as provider:
+            with provider.session() as session:
+                with session.transaction() as scope:
+                    result = AgentRunPolicyService(session.agent_run_policy).replace(
+                        expected_revision=expected_revision,
+                        policy=owned.value(),
+                        scope=scope,
+                    )
+                committed = True
+            acknowledged = True
         return result
     except Exception as error:
+        if acknowledged:
+            report_storage_cleanup_failure()
+            return result
         if committed or isinstance(error, TransactionOutcomeUnknownError):
             raise AgentRunPolicyOutcomeUnknown("agent_run_policy_outcome_unknown") from None
         if isinstance(error, AgentRunPolicyRevisionConflict):

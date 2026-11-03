@@ -91,13 +91,14 @@ class _WindowsMedia:
                 descriptor=security,
             )
         with _stream(self.api, handle, writable=True) as stream:
-            # A shared reader permits SQL Server's writer and denies replacement.
-            # Attribute-only handles do not participate in Windows share checks.
+            # SQL Server opens backup output exclusively. Retain metadata custody
+            # during its write, then compare the visible file before accepting it.
+            # This handle detects replacement; it does not prevent rename/delete.
             retained = self.api.open(
                 self._directory,
                 name,
                 directory=False,
-                share_write=True,
+                metadata_only=True,
             )
             try:
                 item = _WindowsFile(self, name, retained, stream)
@@ -127,18 +128,31 @@ class _WindowsFile:
         self._active, self._sealed, self._removed = True, None, False
 
     def require_held(self):
-        if not self._active or self._removed:
-            raise CoreStorageUnavailable(_ERROR)
-        self._owner.require_held()
-        facts = self._owner.api.facts(self._handle)
-        self._owner.api.no_named_streams(self._handle, facts)
-        self._owner.security.require(self._handle, directory=False)
+        try:
+            if not self._active or self._removed:
+                raise CoreStorageUnavailable(_ERROR)
+            self._owner.require_held()
+            facts = self._owner.api.facts(self._handle)
+            self._require_file(self._handle, facts)
+            # Metadata handles permit native exclusive data access. Reopen only the
+            # exact adapter-created name relative to the retained parent directory;
+            # a replaced/deleted name must never become the accepted or removed file.
+            with self._owner.api.opened(
+                self._owner._directory, self.name, directory=False, metadata_only=True
+            ) as visible:
+                self._require_file(visible, self._owner.api.facts(visible))
+            stamp = facts.size, facts.write_time, facts.change_time
+            if self._sealed is not None and self._sealed != stamp:
+                raise CoreStorageUnavailable("SQL Server native backup media changed.")
+            return stamp
+        except OSError:
+            raise CoreStorageUnavailable(_ERROR) from None
+
+    def _require_file(self, handle, facts):
         if facts.identity != self._identity or facts.directory or facts.links != 1:
             raise CoreStorageUnavailable(_ERROR)
-        stamp = facts.size, facts.write_time, facts.change_time
-        if self._sealed is not None and self._sealed != stamp:
-            raise CoreStorageUnavailable("SQL Server native backup media changed.")
-        return stamp
+        self._owner.api.no_named_streams(handle, facts)
+        self._owner.security.require(handle, directory=False)
 
     def prepare_server_write(self):
         self.require_held()
@@ -170,9 +184,8 @@ class _WindowsFile:
     def remove(self):
         self.require_held()
         self.stream.close()
-        # The retained shared reader denies delete while SQL Server works.
-        # Cleanup needs a fresh DELETE handle: drop only this file's hold, then
-        # revalidate identity, permissions and sealed bytes before marking it.
+        # Cleanup needs a fresh DELETE handle. Revalidate the exact visible
+        # identity, permissions and sealed bytes before marking that file.
         self._owner.api.close(self._handle)
         self._handle = None
         with self._owner.api.opened(

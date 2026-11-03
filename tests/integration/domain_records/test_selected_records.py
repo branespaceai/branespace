@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.extensions.domain_records.composition import (
     AppDomainRecordEndpoint,
 )
-from branespace.app.services.extensions.domain_records import commands, queries
+from branespace.app.services.extensions.domain_records import commands, queries, semantic_snapshots
 from branespace.app.services.extensions.domain_records.catalog import (
     list_activated_domain_record_types,
 )
@@ -41,10 +41,12 @@ from tests.integration.relevance.runtime import test_selected_retrieval as retri
 from tests.integration.substrate.persistence.test_conversation_storage import (
     ConversationStorageContract,
 )
+from tests.integration.substrate.restore.contracts.record_commands import RecordWriterContract
+from tests.integration.substrate.restore.contracts.record_pages import RecordPageContract
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 
 
-class SelectedRecordContract:
+class SelectedRecordContract(RecordWriterContract, RecordPageContract):
     arrange = sources.SelectedSourcesContract.arrange
 
     def prepare_record_schema(self):
@@ -398,7 +400,7 @@ class SelectedRecordContract:
             [item["record_id"] for item in page.json()["records"]], [created["record_id"]]
         )
         storage = self.endpoint._storage()
-        snapshot = queries.read_domain_record_semantic_snapshot(
+        snapshot = semantic_snapshots.read_domain_record_semantic_snapshot(
             app_home=self.home,
             plugin_source_roots=(self.root,),
             storage=storage,

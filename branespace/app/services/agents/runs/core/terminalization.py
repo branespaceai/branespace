@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.services.governance.permissions.storage import select_permission_storage
+from branespace.app.services.governance.permissions.storage import (
+    permission_storage_scope,
+)
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
@@ -152,10 +154,16 @@ def _write_success_terminal_for_profile(
             )
     progress = AgentRunTerminalWriteProgress()
     trace: Event | None = None
+    confirmed = False
     transactions: RollbackVerifyingTransactionManager | None = None
     scope: TransactionScope | None = None
     try:
-        with select_permission_storage(app_home, storage_provider).session() as session:
+        with (
+            permission_storage_scope(
+                app_home, storage_provider, preserve_result=lambda: confirmed
+            ) as provider,
+            provider.session() as session,
+        ):
             transactions = session.transactions
             try:
                 with session.transaction() as active_scope:
@@ -228,25 +236,26 @@ def _write_success_terminal_for_profile(
                     state="outcome_unknown",
                     reason=OUTCOME_UNKNOWN_REASON,
                 )
+            if not agent_run_terminal_readback_matches(
+                readback,
+                identity=lifecycle_identity(
+                    lifecycle=lifecycle,
+                    agent_run_invocation_id=agent_run_invocation_id,
+                ),
+                expected_state="completed",
+                expected_failure_reason=None,
+            ):
+                return AgentRunTerminalWriteResult(
+                    state="outcome_unknown",
+                    reason=OUTCOME_UNKNOWN_REASON,
+                )
+            confirmed = True
     except Exception:
         return AgentRunTerminalWriteResult(
             state=("outcome_unknown" if scope is not None else "unavailable"),
             reason=(
                 OUTCOME_UNKNOWN_REASON if scope is not None else TERMINALIZATION_UNAVAILABLE_REASON
             ),
-        )
-    if not agent_run_terminal_readback_matches(
-        readback,
-        identity=lifecycle_identity(
-            lifecycle=lifecycle,
-            agent_run_invocation_id=agent_run_invocation_id,
-        ),
-        expected_state="completed",
-        expected_failure_reason=None,
-    ):
-        return AgentRunTerminalWriteResult(
-            state="outcome_unknown",
-            reason=OUTCOME_UNKNOWN_REASON,
         )
     return AgentRunTerminalWriteResult(
         state="succeeded",
@@ -313,13 +322,37 @@ def _write_failure_terminal_for_profile(
     attempt: AgentRunBoundModelAttemptResult | None,
     storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
+    result = None
     try:
-        storage_provider = select_permission_storage(app_home, storage_provider)
+        with permission_storage_scope(
+            app_home, storage_provider, preserve_result=lambda: result is not None
+        ) as provider:
+            result = _write_failure_terminal_with_provider(
+                app_home=app_home,
+                profile=profile,
+                lifecycle=lifecycle,
+                agent_run_invocation_id=agent_run_invocation_id,
+                failure_reason=failure_reason,
+                attempt=attempt,
+                storage_provider=provider,
+            )
+            return result
     except Exception:
         return AgentRunTerminalWriteResult(
-            state="unavailable",
-            reason=TERMINALIZATION_UNAVAILABLE_REASON,
+            state="unavailable", reason=TERMINALIZATION_UNAVAILABLE_REASON
         )
+
+
+def _write_failure_terminal_with_provider(
+    *,
+    app_home: Path,
+    profile: _AgentRunTerminalizationProfile,
+    lifecycle: AgentRunLifecycle,
+    agent_run_invocation_id: str,
+    failure_reason: str,
+    attempt: AgentRunBoundModelAttemptResult | None,
+    storage_provider=None,
+) -> AgentRunTerminalWriteResult:
     variants = agent_run_failure_terminal_shapes(
         relation_eligible=(
             (captured := captured_child_facts_from_attempt(attempt)) is not None
@@ -448,8 +481,14 @@ def _attempt_failure_terminal_variant_for_profile(
     )
     transactions: RollbackVerifyingTransactionManager | None = None
     scope: TransactionScope | None = None
+    committed = False
     try:
-        with select_permission_storage(app_home, storage_provider).session() as session:
+        with (
+            permission_storage_scope(
+                app_home, storage_provider, preserve_result=lambda: committed
+            ) as provider,
+            provider.session() as session,
+        ):
             transactions = session.transactions
             with session.transaction() as active_scope:
                 scope = active_scope
@@ -467,6 +506,7 @@ def _attempt_failure_terminal_variant_for_profile(
                         progress=progress,
                     )
                 )
+            committed = True
     except TransactionOutcomeUnknownError:
         raise
     except _StructuralAgentFactInvalid as exc:
@@ -919,5 +959,8 @@ def read_agent_run_facts(
     job_id: str,
     storage_provider=None,
 ) -> AgentRunFactValidationResult:
-    with select_permission_storage(app_home, storage_provider).session(readonly=True) as session:
+    with (
+        permission_storage_scope(app_home, storage_provider) as provider,
+        provider.session(readonly=True) as session,
+    ):
         return read_agent_run_facts_in_snapshot(session=session, job_id=job_id)

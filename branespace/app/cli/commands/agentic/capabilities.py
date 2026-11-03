@@ -29,6 +29,7 @@ from branespace.app.cli.presenters.rendering_permissions import (
     print_permission_recovery_command_result,
     print_permission_revoke_command_result,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
 from branespace.app.services.governance.capabilities.bindings import inspect_capability_bindings
 from branespace.app.services.governance.capabilities.invocation_preflights import (
@@ -517,10 +518,11 @@ def capability_binding_requirements_from_args(
     )
 
 
-def run_permission_grants_list(args: argparse.Namespace) -> int:
+def run_permission_grants_list(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = list_permission_grants(
             home=args.home,
+            storage_provider=storage_provider,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
             limit=args.limit,
@@ -533,10 +535,11 @@ def run_permission_grants_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_permission_grants_audit(args: argparse.Namespace) -> int:
+def run_permission_grants_audit(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = list_permission_grant_audit_entries(
             home=args.home,
+            storage_provider=storage_provider,
             after_sequence=args.after_sequence,
             limit=args.limit,
             caller_plugin_id=args.caller_plugin_id,
@@ -550,10 +553,11 @@ def run_permission_grants_audit(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_permission_grants_grant(args: argparse.Namespace) -> int:
+def run_permission_grants_grant(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = grant_permission(
             home=args.home,
+            storage_provider=storage_provider,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
             risk_class=args.risk_class,
@@ -572,10 +576,11 @@ def run_permission_grants_grant(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_permission_grants_revoke(args: argparse.Namespace) -> int:
+def run_permission_grants_revoke(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = revoke_permission(
             home=args.home,
+            storage_provider=storage_provider,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
             risk_class=args.risk_class,
@@ -594,10 +599,11 @@ def run_permission_grants_revoke(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_permission_decisions_inspect(args: argparse.Namespace) -> int:
+def run_permission_decisions_inspect(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = inspect_permission_decision(
             home=args.home,
+            storage_provider=storage_provider,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
             plugin_source_roots=plugin_source_roots_from_args(args),
@@ -610,9 +616,12 @@ def run_permission_decisions_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_permission_prompts_inspect_system_gate(args: argparse.Namespace) -> int:
+def run_permission_prompts_inspect_system_gate(
+    args: argparse.Namespace, *, storage_provider=None
+) -> int:
     result = inspect_system_permission_gate_promptability(
         home=args.home,
+        storage_provider=storage_provider,
         plugin_source_roots=plugin_source_roots_from_args(args),
     )
 
@@ -620,10 +629,13 @@ def run_permission_prompts_inspect_system_gate(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_permission_prompts_recover_system_gate(args: argparse.Namespace) -> int:
+def run_permission_prompts_recover_system_gate(
+    args: argparse.Namespace, *, storage_provider=None
+) -> int:
     try:
         result = recover_system_permission_gate_prompt(
             home=args.home,
+            storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots_from_args(args),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
@@ -636,10 +648,11 @@ def run_permission_prompts_recover_system_gate(args: argparse.Namespace) -> int:
     return 0 if result.recovery_state == "recovered" else 1
 
 
-def run_capability_admissions_inspect(args: argparse.Namespace) -> int:
+def run_capability_admissions_inspect(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = inspect_capability_admission(
             home=args.home,
+            storage_provider=storage_provider,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
             provider_id=args.provider_id,
@@ -649,15 +662,17 @@ def run_capability_admissions_inspect(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
-    print_capability_admission_inspection_result(result)
+    with runtime_result_scope(result.runtime_loading_result, owned=True):
+        print_capability_admission_inspection_result(result)
     return 0
 
 
-def run_capability_bindings_inspect(args: argparse.Namespace) -> int:
+def run_capability_bindings_inspect(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         requirements = capability_binding_requirements_from_args(args)
         result = inspect_capability_bindings(
             home=args.home,
+            storage_provider=storage_provider,
             requirements=requirements,
             plugin_source_roots=plugin_source_roots_from_args(args),
         )
@@ -669,10 +684,11 @@ def run_capability_bindings_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
+def run_capability_invocations_preflight(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = inspect_capability_invocation_preflight(
             home=args.home,
+            storage_provider=storage_provider,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -683,7 +699,8 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
-    print_capability_invocation_preflight_result(result)
+    with runtime_result_scope(result.runtime_loading_result, owned=True):
+        print_capability_invocation_preflight_result(result)
     return 0
 
 
@@ -738,10 +755,11 @@ def run_capability_invocations_traces(args: argparse.Namespace, *, trace_reader)
     return 0
 
 
-def run_capability_routes_inspect(args: argparse.Namespace) -> int:
+def run_capability_routes_inspect(args: argparse.Namespace, *, storage_provider=None) -> int:
     try:
         result = inspect_capability_route(
             home=args.home,
+            storage_provider=storage_provider,
             capability_name=args.capability_name,
             provider_id=args.provider_id,
             plugin_source_roots=plugin_source_roots_from_args(args),
@@ -752,3 +770,18 @@ def run_capability_routes_inspect(args: argparse.Namespace) -> int:
 
     print_capability_route_inspection_result(result)
     return 0
+
+
+STORAGE_COMMANDS = (
+    run_permission_grants_list,
+    run_permission_grants_audit,
+    run_permission_grants_grant,
+    run_permission_grants_revoke,
+    run_permission_decisions_inspect,
+    run_permission_prompts_inspect_system_gate,
+    run_permission_prompts_recover_system_gate,
+    run_capability_admissions_inspect,
+    run_capability_bindings_inspect,
+    run_capability_invocations_preflight,
+    run_capability_routes_inspect,
+)

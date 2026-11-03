@@ -38,16 +38,17 @@ class SQLiteBraneStore:
         normalized_source_event_id = require_non_empty("source_event_id", source_event_id)
 
         try:
-            self._connection.execute(
+            row = self._connection.execute(
                 """
                 INSERT INTO branes (id, brane_type, source_event_id)
                 VALUES (?, ?, ?)
+                RETURNING id, brane_type, source_event_id, created_at
                 """,
                 (normalized_brane_id, normalized_brane_type, normalized_source_event_id),
-            )
+            ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise BraneValidationError("brane could not be persisted.") from exc
-        return self._brane_by_id(normalized_brane_id)
+        return brane_from_row(row)
 
     def get_brane(self, brane_id: str) -> Brane | None:
         row = self._connection.execute(

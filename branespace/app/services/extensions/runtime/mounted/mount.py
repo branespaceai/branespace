@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING, NoReturn
 
+from branespace.app.runtime.storage.selection import SelectedCoreStorage, close_selected_storage
 from branespace.app.services.governance.authorizations.lifecycle.refresh_waiters import (
     OAuthRefreshCoordinator,
 )
@@ -205,6 +206,19 @@ class MountedPluginRuntime:
         repr=False,
         compare=False,
     )
+
+    _owned_storage: SelectedCoreStorage | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self):
+        # Generation expansion borrows the initial selected owner. Keep its
+        # lifetime with the mount even after its loading result is replaced.
+        self._owned_storage = self._loading_result._owned_storage
+
+    def _close_owned_storage(self):
+        with self._stop_lock:
+            if self._owned_storage is not None:
+                self._owned_storage.close()
+                self._owned_storage = None
 
     @property
     def runtime_inspection(self) -> PluginRuntimeInspectionResult:
@@ -450,6 +464,7 @@ class MountedPluginRuntime:
                 self._close_profile_preparations()
             finally:
                 self._computer_resources.stop()
+        self._close_owned_storage()
 
     def _open_stop_binding(self) -> _MountedPluginRuntimeStopBinding:
         with self._stop_lock:
@@ -528,6 +543,7 @@ class MountedPluginRuntime:
             binding=binding,
             receipt=receipt,
         )
+        self._close_owned_storage()
         with self._stop_lock:
             existing = self._stop_evidence
             if existing is None:
@@ -664,18 +680,23 @@ def load_and_mount_plugin_runtime(
 ) -> MountedPluginRuntime:
     app_home = resolve_home(home)
     source_roots = _snapshot_source_roots(plugin_source_roots)
-    return mount_plugin_runtime(
+    loaded = load_plugin_runtime_providers(
+        storage_provider=storage_provider,
+        native_stats_repository=native_stats_repository,
+        memory_native_vector_layouts=memory_native_vector_layouts,
         home=app_home,
-        loading_result=load_plugin_runtime_providers(
-            storage_provider=storage_provider,
-            native_stats_repository=native_stats_repository,
-            memory_native_vector_layouts=memory_native_vector_layouts,
-            home=app_home,
-            plugin_source_roots=source_roots,
-        ),
-        source_roots=source_roots,
-        observation_recorder=observation_recorder,
+        plugin_source_roots=source_roots,
     )
+    try:
+        return mount_plugin_runtime(
+            home=app_home,
+            loading_result=loaded,
+            source_roots=source_roots,
+            observation_recorder=observation_recorder,
+        )
+    except BaseException as error:
+        close_selected_storage(loaded, error=error)
+        raise
 
 
 def current_runtime_loading_result(

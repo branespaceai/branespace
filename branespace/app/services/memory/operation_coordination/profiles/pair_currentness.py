@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from contextlib import suppress
+from contextlib import ExitStack, contextmanager, suppress
 from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
@@ -12,9 +12,13 @@ from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
 )
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    RuntimePublicationObservation,
+)
 from branespace.app.services.memory.operation_authority.authority_checks import (
-    _inspect_memory_plan_snapshot_authority,
+    _inspect_memory_plan_records,
     _MemoryOperationAuthorityInspectionState,
+    _snapshot_expectations,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
@@ -30,6 +34,11 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
     _unavailable,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.ports.governance.authority_storage import (
+    RuntimeAuthorityFacts,
+    RuntimeAuthorityRequest,
+    RuntimeScopedGrantFacts,
+)
 
 __all__: tuple[str, ...] = ()
 
@@ -138,6 +147,8 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         mounted_runtime: MountedPluginRuntime,
         recall_phase: _MemoryProfileCoordinationCurrentnessPhase,
         observe_phase: _MemoryProfileCoordinationCurrentnessPhase,
+        storage_session=None,
+        transaction_scope=None,
     ) -> _MemoryOperationAuthorityInspectionState:
         """Inspect current runtime evidence and both exact grant sets."""
 
@@ -157,40 +168,26 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                 recall_phase=recall_phase,
                 observe_phase=observe_phase,
             )
-            authority_states = (
-                _inspect_memory_plan_snapshot_authority(
-                    app_home=self.__app_home,
-                    runtime_snapshot=self.__mounted_runtime.loading_result,
-                    snapshot=self.__execution_identity._snapshot_for_plan(self.__recall_plan),
-                    plan=self.__recall_plan,
-                ),
-                _inspect_memory_plan_snapshot_authority(
-                    app_home=self.__app_home,
-                    runtime_snapshot=self.__mounted_runtime.loading_result,
-                    snapshot=self.__execution_identity._snapshot_for_plan(self.__observe_plan),
-                    plan=self.__observe_plan,
-                ),
-            )
-            # The grant readers are local, callback-free snapshot reads. Refresh
-            # published dependencies afterward so committed changes are seen.
-            self.__revalidate_host_and_outer()
-            self.__revalidate_phases(
-                recall_phase=recall_phase,
-                observe_phase=observe_phase,
-            )
-            current_capsules = self.__phase_custodies(
-                recall_phase=recall_phase,
-                observe_phase=observe_phase,
-            )
-            if any(
-                current is not captured
-                for current, captured in zip(current_capsules, capsules, strict=True)
-            ):
-                raise _unavailable()
-            self.__execution_identity._revalidate_pair_structure(
-                recall_plan=self.__recall_plan,
-                observe_plan=self.__observe_plan,
-            )
+            with self.__observe_pair(
+                capsules, storage_session=storage_session, transaction_scope=transaction_scope,
+            ) as (observed, authority_states):
+                self.__execution_identity._revalidate_pair(
+                    recall_plan=self.__recall_plan, observe_plan=self.__observe_plan,
+                    runtime_observation=observed,
+                )
+                for capsule in capsules:
+                    try:
+                        capsule._validate_runtime_currentness(runtime_observation=observed)
+                    except BaseException:
+                        capsule._revoke_no_raise()
+                        raise
+                current_capsules = self.__phase_custodies(
+                    recall_phase=recall_phase, observe_phase=observe_phase,
+                )
+                if any(current is not captured for current, captured in
+                       zip(current_capsules, capsules, strict=True)):
+                    raise _unavailable()
+                self.__require_host_structure()
         except Exception:
             logger.exception("Memory profile pair currentness inspection failed.")
             return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
@@ -251,48 +248,76 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         ):
             raise _unavailable()
 
-    def __revalidate_phases(
-        self,
-        *,
-        recall_phase: _MemoryProfileCoordinationCurrentnessPhase,
-        observe_phase: _MemoryProfileCoordinationCurrentnessPhase,
-    ) -> None:
-        common = (
-            self.__app_home,
-            self.__source_roots,
-            self.__mounted_runtime,
-            self.__pair_identity,
-            self.__execution_identity,
-        )
-        self.__recall._revalidate_profile_pair_currentness_seal(
-            snapshot=(*common, self.__recall_plan),
-            phase=recall_phase.value,
-        )
-        self.__observe._revalidate_profile_pair_currentness_seal(
-            snapshot=(*common, self.__observe_plan),
-            phase=observe_phase.value,
-        )
+    @contextmanager
+    def __observe_pair(self, capsules, *, storage_session, transaction_scope):
+        """One coherent read for the entire published pair, then pure validation.
 
-    def __revalidate_host_and_outer(self) -> None:
-        if (
-            resolve_home(self.__app_home) != self.__app_home
-            or any(root.resolve() != root for root in self.__source_roots)
-            or len(self.__source_roots) != len(set(self.__source_roots))
-        ):
+        The exact owners contribute their dependencies; no plugin handler or
+        external callback runs here and no authority outlives this inspection.
+        """
+        runtime = self.__mounted_runtime.loading_result
+        publication = runtime._publication_metadata
+        if publication is None or publication.history is None or publication.home != self.__app_home:
             raise _unavailable()
-        self.__execution_identity._revalidate_pair(
-            recall_plan=self.__recall_plan,
-            observe_plan=self.__observe_plan,
-        )
-        loading_result = self.__mounted_runtime.loading_result_for_host(
-            app_home=self.__app_home,
-            source_roots=self.__source_roots,
-        )
-        if (
-            type(loading_result) is not PluginRuntimeLoadingResult
-            or loading_result is not self.__mounted_runtime.loading_result
-        ):
+        expectations = tuple(_snapshot_expectations(
+            self.__execution_identity._snapshot_for_plan(plan), plan,
+        ) for plan in (self.__recall_plan, self.__observe_plan))
+        grants = tuple(dict.fromkeys(grant for lane in expectations for grant, _ in lane))
+        publications = tuple(dict.fromkeys((
+            *self.__execution_identity._runtime_publications(),
+            *(value for capsule in capsules for value in capsule._runtime_publications()),
+        )))
+        if not publications or any(value is None for value in publications):
             raise _unavailable()
+        with ExitStack() as locks:
+            for state in sorted({value._state for value in publications}, key=id):
+                locks.enter_context(state.lock)
+            for value in publications:
+                if value._state.publication is not publication:
+                    raise _unavailable()
+                value._require_local_identity(runtime_snapshot=runtime, home=self.__app_home,
+                                              plugin_source_roots=self.__source_roots)
+            cursors = tuple(value._state.cursor for value in publications)
+            oldest = min(cursors, key=lambda cursor: cursor.sequence)
+            request = RuntimeAuthorityRequest(publication.history, (oldest,), (), grants)
+            if storage_session is None:
+                if transaction_scope is not None:
+                    raise _unavailable()
+                facts = publication.storage_provider.memory_pair_authority_facts(request)
+            else:
+                # The caller already owns the complete operation. These are
+                # host metadata reads, never a Memory provider callback.
+                _require_pair_storage(storage_session, transaction_scope, publication.history)
+                changes = storage_session.preparation_changes.read(
+                    cursor=oldest, runtime_only=True, scope=transaction_scope,
+                )
+                records = storage_session.scoped_permissions.get_current_set_with_event_revisions(
+                    grants=grants,
+                )
+                facts = RuntimeAuthorityFacts(request, (changes,), (), tuple(
+                    RuntimeScopedGrantFacts(grant, record, revision)
+                    for grant, (record, revision) in zip(grants, records, strict=True)
+                ), None, None)
+            if (type(facts) is not RuntimeAuthorityFacts or facts.request != request
+                    or runtime._publication_metadata is not publication
+                    or tuple(value.selector for value in facts.scoped_grants) != grants
+                    or len(facts.runtime_changes) != 1
+                    or facts.settings or facts.permissions is not None or facts.identity is not None):
+                raise _unavailable()
+            records = {value.selector: value.record for value in facts.scoped_grants}
+            states = tuple(_inspect_memory_plan_records(
+                lane, tuple(records[grant] for grant, _ in lane),
+            ) for lane in expectations)
+            observed = RuntimePublicationObservation(
+                publications, cursors, facts.runtime_changes * len(publications),
+            )
+            try:
+                yield observed, states
+                if storage_session is not None:
+                    _require_pair_storage(storage_session, transaction_scope, publication.history)
+                observed.finish(publish=storage_session is None)
+            finally:
+                observed.close()
 
     def __copy__(self) -> NoReturn:
         raise TypeError(_PAIR_CURRENTNESS_UNAVAILABLE_REASON)
@@ -308,6 +333,15 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
 
     def __repr__(self) -> str:
         return "<Memory profile coordination pair-currentness seal>"
+
+
+def _require_pair_storage(session, scope, history):
+    if session.admitted_history != history:
+        raise _unavailable()
+    if scope is None:
+        session.require_coherent_read()
+    else:
+        session.require_participant_lifetime(scope)
 
 
 def _seal_memory_profile_coordination_pair_currentness(

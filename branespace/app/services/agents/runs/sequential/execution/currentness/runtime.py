@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.app.runtime.agent_worker.recipe import (
@@ -35,6 +36,7 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.extensions.runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _MountedRuntimeParticipantChanged,
     _require_mounted_runtime_current,
@@ -112,62 +114,65 @@ def _inspect_sequential_agent_runtime_currentness(
         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
 
     try:
-        if mounted_loading_result._publication_metadata is None:
-            # Legacy snapshots lack publication evidence and retain their full
-            # observation. Published generations must not re-register a new,
-            # unmounted source-catalog snapshot during preflight or execution.
-            fresh = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=source_roots,
-            )
-        else:
-            fresh = _require_mounted_runtime_current(
-                home=app_home,
-                plugin_source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                selected_plugin_ids=(recipe.provider_plugin_id,),
-            )
-            if fresh is not mounted_loading_result:
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        if type(fresh) is not PluginRuntimeLoadingResult:
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-        if (
-            runtime_admission_unavailable_reason(fresh, caller_plugin_id=None) is not None
-            or runtime_admission_unavailable_reason(
-                fresh,
-                caller_plugin_id=recipe.provider_plugin_id,
-            )
-            is not None
-        ):
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-        registry = fresh.active_capabilities
-        if type(registry) is not ActiveCapabilityRegistry or not registry.sealed:
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        with ExitStack() as owned:
+            if mounted_loading_result._publication_metadata is None:
+                # Legacy snapshots lack publication evidence and retain their full
+                # observation. Published generations must not re-register a new,
+                # unmounted source-catalog snapshot during preflight or execution.
+                fresh = owned.enter_context(
+                    load_plugin_runtime_providers(
+                        home=app_home,
+                        plugin_source_roots=source_roots,
+                    )
+                )
+            else:
+                fresh = _require_mounted_runtime_current(
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted_runtime,
+                    selected_plugin_ids=(recipe.provider_plugin_id,),
+                )
+                if fresh is not mounted_loading_result:
+                    return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            if type(fresh) is not PluginRuntimeLoadingResult:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+            if (
+                runtime_admission_unavailable_reason(fresh, caller_plugin_id=None) is not None
+                or runtime_admission_unavailable_reason(
+                    fresh,
+                    caller_plugin_id=recipe.provider_plugin_id,
+                )
+                is not None
+            ):
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+            registry = fresh.active_capabilities
+            if type(registry) is not ActiveCapabilityRegistry or not registry.sealed:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
 
-        provider = _one_exact_provider(
-            registry=registry,
-            provider_id=recipe.provider_id,
-            provider_plugin_id=recipe.provider_plugin_id,
-        )
-        activation = _one_exact_activation(
-            runtime=fresh,
-            plugin_id=recipe.provider_plugin_id,
-        )
-        sidecar = _one_exact_sidecar(
-            runtime=fresh,
-            recipe=recipe,
-        )
-        facet = _one_exact_facet(runtime=fresh, recipe=recipe)
-        load_result = _one_exact_load_result(runtime=fresh, recipe=recipe, sidecar=sidecar)
-        inspection = runtime_inspection_from_loading_result(
-            fresh,
-            source_roots=source_roots,
-        )
-        provider_inspection = _one_exact_provider_inspection(
-            inspection.active_providers,
-            provider_id=recipe.provider_id,
-            provider_plugin_id=recipe.provider_plugin_id,
-        )
+            provider = _one_exact_provider(
+                registry=registry,
+                provider_id=recipe.provider_id,
+                provider_plugin_id=recipe.provider_plugin_id,
+            )
+            activation = _one_exact_activation(
+                runtime=fresh,
+                plugin_id=recipe.provider_plugin_id,
+            )
+            sidecar = _one_exact_sidecar(
+                runtime=fresh,
+                recipe=recipe,
+            )
+            facet = _one_exact_facet(runtime=fresh, recipe=recipe)
+            load_result = _one_exact_load_result(runtime=fresh, recipe=recipe, sidecar=sidecar)
+            inspection = runtime_inspection_from_loading_result(
+                fresh,
+                source_roots=source_roots,
+            )
+            provider_inspection = _one_exact_provider_inspection(
+                inspection.active_providers,
+                provider_id=recipe.provider_id,
+                provider_plugin_id=recipe.provider_plugin_id,
+            )
     except _SequentialRuntimeIdentityDrift, _MountedRuntimeParticipantChanged:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
     except Exception:
@@ -287,22 +292,26 @@ def _inspect_sequential_model_runtime_currentness(
             plugin_id=child.provider_activation.plugin_id,
             runtime_artifact_revision=child.provider_activation.runtime_artifact_revision,
         )
-        current = _inspect_current_inference_child(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            child=child,
-        )
+        with ExitStack() as owned:
+            current = _inspect_current_inference_child(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                child=child,
+                _own_runtime=lambda runtime: owned.enter_context(
+                    runtime_result_scope(runtime, owned=True)
+                ),
+            )
+            if type(current) is not _CurrentInferenceChild:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+            if current.state is _CurrentInferenceChildState.READY:
+                return SEQUENTIAL_EXECUTION_CURRENT
+            if current.state is _CurrentInferenceChildState.DENIED:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
     except PluginRuntimeArtifactError, RuntimeArtifactValidationError:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
     except Exception:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-    if type(current) is not _CurrentInferenceChild:
-        return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-    if current.state is _CurrentInferenceChildState.READY:
-        return SEQUENTIAL_EXECUTION_CURRENT
-    if current.state is _CurrentInferenceChildState.DENIED:
-        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-    return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
 
 
 def _inspect_sequential_native_tool_runtime_currentness(

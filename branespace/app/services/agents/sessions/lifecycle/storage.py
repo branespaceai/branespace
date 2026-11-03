@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
 )
@@ -35,10 +36,14 @@ from branespace.kernel.ports.agents.conversation_storage import (
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
-def local_conversation_storage(app_home: Path) -> ConversationStorageProvider:
-    """Compose only the host-admitted selection, with no fallback."""
+@contextmanager
+def local_conversation_storage(app_home: Path, storage_provider=None, *, preserve_result=None):
+    """Borrow the host's provider or close a standalone command selection."""
     try:
-        return select_core_storage(app_home).conversation_storage()
+        with conversation_storage_scope(
+            app_home, storage_provider, preserve_result=preserve_result
+        ) as provider:
+            yield provider
     except CoreStorageUnavailable as exc:
         raise ConversationStorageError("Selected conversation storage is unavailable.") from exc
 

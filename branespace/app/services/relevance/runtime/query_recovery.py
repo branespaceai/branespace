@@ -1,10 +1,8 @@
 """Local owner fences for a sealed query and its completed availability proof."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    configuration_facts_for_session,
-)
 from branespace.app.services.extensions.management.settings.queries import (
     plugin_settings_snapshot_result,
 )
@@ -34,37 +32,44 @@ def prepare_query_recovery_revalidation(
     def require_current() -> None:
         # This existing facts reader examines inert source/runtime and settings
         # evidence. It does not select a target or resolve model metadata.
-        if (
-            resolver._current_planner_facts(sealed_route) != selected.facts
-            or _embedding_provider_state(resolver, selected.binding) != captured
-        ):
-            raise ValueError("query recovery dependencies changed")
-        with resolver._storage.open(readonly=True) as storage, storage.snapshot():
+        with planner_configuration(resolver) as configuration:
+            if (
+                resolver._current_planner_facts(sealed_route, configuration=configuration)
+                != selected.facts
+                or _embedding_provider_state(
+                    resolver, selected.binding, configuration=configuration
+                )
+                != captured
+            ):
+                raise ValueError("query recovery dependencies changed")
             require_relevance_host_projection_maintenance_authorization(
                 authority_scope=maintenance_scope,
-                storage=storage,
+                storage=configuration.storage,
             )
-        require_embedding_grant(
-            caller_plugin_id=selected.facts.activated_provider.plugin_id,
-            authority_scope=selected.authority_scope,
-            binding_digest=selected.binding.digest,
-            storage=resolver._storage,
-        )
+            require_embedding_grant(
+                caller_plugin_id=selected.facts.activated_provider.plugin_id,
+                authority_scope=selected.authority_scope,
+                binding_digest=selected.binding.digest,
+                storage=resolver._storage,
+                selected=configuration.storage,
+            )
 
     return require_current
 
 
-def _embedding_provider_state(resolver, binding):
-    with planner_configuration(resolver) as session:
-        records, statuses = configuration_facts_for_session(session)
-        settings = session.settings.get(plugin_id=binding.provider_plugin_id)
+def _embedding_provider_state(resolver, binding, *, configuration=None):
+    with (
+        planner_configuration(resolver) if configuration is None else nullcontext(configuration)
+    ) as configuration:
+        records, statuses = configuration.read_configuration((binding.provider_plugin_id,))
+        settings = configuration.read_settings(binding.provider_plugin_id)
         connection = None
         if binding.connection_type_id is not None:
             connection = resolve_global_default_connection_in_session(
                 home=resolver._app_home,
                 plugin_source_roots=resolver._plugin_source_roots,
                 connection_type_id=binding.connection_type_id,
-                storage_session=session,
+                storage_session=configuration.session,
             )
             if not connection.available or connection.connection is None:
                 raise ValueError("query recovery connection unavailable")

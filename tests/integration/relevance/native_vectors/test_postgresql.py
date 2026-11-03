@@ -18,6 +18,7 @@ from branespace.data_layer.postgresql.models.native_vector_layout import (
     layout_name,
     object_lock_key,
 )
+from branespace.data_layer.postgresql.models.native_vector_publication import binding
 from branespace.data_layer.postgresql.runtime.privileges import require_runtime_privileges
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
@@ -62,8 +63,18 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
         return request, query, vectors
 
     def search(self, query):
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
+        with self.query_session(query) as session:
             return session.message_vectors.search_native(query)
+
+    def query_session(self, query):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+        return self.provider.projection_query_session(
+            generation=query.generation,
+            authorization_digest=query.authorization_digest,
+            vector_space=query.vector_space,
+            expected_history=history,
+        )
 
     def test_preparation_is_reinspectable_with_runtime_ddl_and_journals_denied(self):
         request, _, _ = self.prepared_request()
@@ -244,9 +255,16 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
                     _initialization_lock(other, self.owner.namespace),
                 ):
                     self.fail("general maintenance entered")
+                selected = binding(other, request.job_id)
                 with (
                     self.assertRaises(ConversationStorageError),
-                    _custody_lock(other, object_lock_key(self.owner.namespace, request.job_id)),
+                    _custody_lock(
+                        other,
+                        object_lock_key(
+                            self.owner.namespace,
+                            selected["scope_digest"] + ":" + str(selected["slot"]),
+                        ),
+                    ),
                 ):
                     self.fail("competing owner entered")
             with self.provider.session() as session, session.transaction():
@@ -266,8 +284,9 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
 
     def test_publication_is_atomic_exact_and_source_delete_cascades(self):
         request, vectors, _ = self.prepared_request()
+        self.reserve_apply(request, vectors)
         with self.provider.session() as session, session.transaction() as scope:
-            with self.assertRaisesRegex(MessageVectorStorageError, "not prepared"):
+            with self.assertRaisesRegex(MessageVectorStorageError, "binding is unavailable"):
                 session.message_vectors.publish(
                     job_id=request.job_id,
                     vector_space=request.vector_space,
@@ -280,7 +299,10 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
                     "SELECT count(*) AS n FROM relevance_message_vectors"
                 ).fetchone()["n"],
             )
+        self.retire_fixture_job(request.job_id)
+        request, vectors, _ = self.prepared_request()
         self.provisioner.prepare_message_layout(request)
+        self.reserve_apply(request, vectors)
         table = sql.Identifier(layout_name(request.job_id))
         with (
             self.assertRaisesRegex(RuntimeError, "rollback"),
@@ -301,6 +323,7 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
             )
             raise RuntimeError("rollback")
         with open_connection(self.owner) as connection:
+            selected = binding(connection, request.job_id)
             self.assertEqual(
                 0,
                 connection.execute(
@@ -320,9 +343,9 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
             with self.assertRaises(self.native_error) as error:
                 connection.execute(
                     sql.SQL(
-                        "INSERT INTO {} VALUES (%s,%s,%s::real[]::branespace_vector.vector)"
+                        "INSERT INTO {} VALUES (%s,%s,%s,%s::real[]::branespace_vector.vector)"
                     ).format(table),
-                    (request.job_id, str(uuid4()), [1] + [0] * 767),
+                    (selected["scope_digest"], str(uuid4()), "sha256:" + "f" * 64, [1] + [0] * 767),
                 )
             self.assertEqual("23503", error.exception.sqlstate)
         with self.provider.session() as session, session.transaction() as scope:
@@ -338,7 +361,7 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
 
     def test_real_hnsw_search_uses_promoted_generation_and_restores_settings(self):
         request, query, vectors = self.ready()
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
+        with self.query_session(query) as session:
             before = session._connection.execute("SHOW enable_seqscan").fetchone()
             result = session.message_vectors.search_native(query)
             self.assertEqual(before, session._connection.execute("SHOW enable_seqscan").fetchone())
@@ -371,8 +394,7 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
                 ([v.message_id for v in vectors[:72]],),
             )
         with (
-            self.provider.session(readonly=True) as session,
-            session.read_snapshot(),
+            self.query_session(query) as session,
             query_settings(session._connection),
         ):
             report = session._connection.execute(
@@ -392,9 +414,9 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
         self.assertFalse({r.message_id for r in result} & {v.message_id for v in vectors[:72]})
 
     def test_foreign_space_and_unsettled_index_are_rejected(self):
-        request, query, _ = self.ready(build_index=False)
-        with self.assertRaisesRegex(MessageVectorStorageError, "not settled"):
-            self.search(query)
+        request, _ = self.populated()
+        with self.assertRaisesRegex(MessageVectorStorageError, "not ready"):
+            self.promote_native_fixture(request, build_index=False)
         wrong = replace(request, vector_space=vector_space(1536))
         with self.assertRaises(NativeVectorLayoutUnavailable):
             self.provisioner.build_message_index(wrong)

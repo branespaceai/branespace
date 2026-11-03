@@ -7,12 +7,37 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.agent_custody.routing_profiles.current import (
+    project_event as project_routing_event,
+)
+from branespace.data_layer.authorization_journal.resource.current_facts import (
+    RESOURCE_EVENT_TYPES,
+    resource_event_candidate,
+)
+from branespace.data_layer.authorization_journal.resource.current_projection import (
+    direct_projection_command,
+    require_direct_projection_witness,
+)
+from branespace.data_layer.authorization_journal.resource.current_projection import (
+    project_event as project_resource_event,
+)
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
+    RECIPIENT_REJECTION_EVENT_TYPES,
+    recipient_rejection_binding,
+    recipient_rejection_candidate,
+    recipient_rejection_parent,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.extensions.plugins.store import project_activation_event
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
     encode_canonical_json,
 )
+from branespace.data_layer.sqlite.substrate.events.projection import event_projection_boundary
+from branespace.data_layer.transactions.event_commands import ObservedEventCommands
+from branespace.data_layer.transactions.fact_retention import retain_event_read
+from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_EVENT_SOURCE
 from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_digest
 from branespace.kernel.domain.substrate.events import (
     Event,
@@ -27,11 +52,13 @@ from branespace.kernel.ports.substrate.events import (
     EventReadError,
     EventReadResult,
 )
+from branespace.kernel.services.extensions.plugins.activation_current import ACTIVATION_EVENT_TYPES
 
 
-class SQLiteEventStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+class SQLiteEventStore(ObservedEventCommands):
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def head_sequence(self) -> int:
         row = self._connection.execute(
@@ -46,6 +73,7 @@ class SQLiteEventStore:
         actor_id: str | None,
         source: str,
         payload: Mapping[str, Any],
+        _resource_projection=None,
     ) -> Event:
         normalized_event_type = require_non_empty("event_type", event_type)
         normalized_actor_id = validate_optional_actor_id(actor_id)
@@ -55,16 +83,70 @@ class SQLiteEventStore:
             payload_json = encode_canonical_json(dict(payload))
         except JsonCodecError as exc:
             raise EventValidationError("payload must be JSON-serializable.") from exc
-        event_id = str(uuid.uuid4())
+        fields = normalized_event_type, normalized_actor_id, normalized_source, payload_json
+        if _resource_projection is not None:
+            require_direct_projection_witness(_resource_projection, self._connection,
+                event_type=normalized_event_type, actor_id=normalized_actor_id,
+                source=normalized_source, payload=decode_json(payload_json), dialect="sqlite")
+        if (
+            normalized_source == ROUTING_PROFILE_EVENT_SOURCE
+            or normalized_event_type in RECIPIENT_REJECTION_EVENT_TYPES
+            or normalized_event_type in ACTIVATION_EVENT_TYPES
+            or normalized_event_type in RESOURCE_EVENT_TYPES
+        ):
+            payload = decode_json(payload_json)
+            if (
+                normalized_source == ROUTING_PROFILE_EVENT_SOURCE
+                or normalized_event_type in ACTIVATION_EVENT_TYPES
+                or recipient_rejection_candidate(normalized_event_type, payload)
+                or resource_event_candidate(normalized_event_type, payload)
+            ):
+                with (direct_projection_command(_resource_projection)
+                      if _resource_projection is not None else nullcontext()):
+                    return self._append_projected_event(fields, payload, _resource_projection)
+        return self._append_record(fields)
 
-        self._connection.execute(
+    def _append_record(self, fields):
+        event_id = str(uuid.uuid4())
+        row = self._connection.execute(
             """
             INSERT INTO events (id, event_type, actor_id, source, payload_json)
             VALUES (?, ?, ?, ?, ?)
+            RETURNING sequence, id, event_type, actor_id, source, payload_json, created_at
             """,
-            (event_id, normalized_event_type, normalized_actor_id, normalized_source, payload_json),
-        )
-        return self._event_by_id(event_id)
+            (event_id, *fields),
+        ).fetchone()
+        return event_from_row(row)
+
+    def _append_projected_event(self, fields, payload, _resource_projection=None):
+        with (nullcontext() if _resource_projection is not None else self._projection_boundary(
+            None, lambda: event_projection_boundary(self._connection),
+        )):
+            parent = recipient_rejection_parent(fields[0], payload)
+            reservations = ()
+            if parent is not None:
+                rows = self._connection.execute(
+                    "SELECT * FROM events WHERE event_type = ? AND oauth_resource_identity = ? LIMIT 2",
+                    (parent[0], parent[2]),
+                ).fetchall()
+                reservations = tuple(event_from_row(row) for row in rows)
+            binding = recipient_rejection_binding(
+                fields[0], fields[2], payload, reservation_payloads=reservations
+            )
+            event = self._append_record(fields)
+            if fields[0] in ACTIVATION_EVENT_TYPES:
+                project_activation_event(self._connection, event)
+            if binding is not None:
+                self._connection.execute(
+                    "INSERT INTO oauth_recipient_rejections(binding_digest, source_event_id) VALUES (?, ?)",
+                    (binding, event.id),
+                )
+            if resource_event_candidate(fields[0], payload):
+                project_resource_event(self._connection, event, dialect="sqlite",
+                    _witness=_resource_projection)
+            if fields[2] == ROUTING_PROFILE_EVENT_SOURCE:
+                project_routing_event(self._connection, event, dialect="sqlite")
+            return event
 
     def read_results_after(
         self, *, after_sequence: int, limit: int, event_type: str | None = None
@@ -172,6 +254,15 @@ class SQLiteEventStore:
         ).fetchall()
         return tuple(event_from_row(row) for row in rows)
 
+    @retain_event_read
+    def get_events(self, event_ids):
+        from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events
+
+        return read_exact_events(
+            self._connection, event_ids, dialect='sqlite', decode=event_from_row
+        )
+
+    @retain_event_read
     def get_event(self, event_id: str) -> Event | None:
         normalized_event_id = require_non_empty("event_id", event_id)
         row = self._connection.execute(
@@ -184,6 +275,7 @@ class SQLiteEventStore:
         ).fetchone()
         return None if row is None else event_from_row(row)
 
+    @retain_event_read
     def get_event_at_sequence(self, sequence: int) -> Event | None:
         """Resolve one exact causal revision without loading the event ledger."""
         if type(sequence) is not int or not 1 <= sequence < 2**63:

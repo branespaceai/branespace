@@ -111,15 +111,39 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
             mounted_runtime=self.fixture.mounted,
         )
         self.addCleanup(self.endpoint.close)
-        legacy = AppSequentialAgentRunCompositionPresetEndpoint(
-            app_home=self.fixture.home,
-            plugin_source_roots=(self.fixture.root,),
-            mounted_runtime=self.fixture.mounted,
+        legacy = self.enterContext(
+            AppSequentialAgentRunCompositionPresetEndpoint(
+                app_home=self.fixture.home,
+                plugin_source_roots=(self.fixture.root,),
+                mounted_runtime=self.fixture.mounted,
+            )
         )
         self.client = TestClient(
             create_asgi_app(services=services(self.endpoint, legacy=legacy)), headers=AUTHORIZATION
         )
         self.addCleanup(self.client.close)
+
+    def test_missing_connection_tool_contents_have_an_actionable_read_error(self):
+        from branespace.app.services.agents.tools.preparation.options import (
+            FunctionToolConnectionOptionsUnavailable,
+        )
+
+        with patch.object(
+            self.endpoint._service._catalog,
+            "issue",
+            side_effect=FunctionToolConnectionOptionsUnavailable,
+        ):
+            response = self.client.get(
+                OPTIONS,
+                params={
+                    "model_provider_id": command_fixture.MODEL_PROVIDER,
+                    "model_id": command_fixture.MODEL_ID,
+                    "execution_profile": FUNCTION_TOOLS_PROFILE,
+                },
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json(), {"detail": "connection_tools_review_required"})
+        self.assertEqual(response.headers["cache-control"], "no-store")
 
     def options(self, current=None, *, execution_profile=FUNCTION_TOOLS_PROFILE):
         params = {
@@ -699,6 +723,145 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
                     response = self.client.get(self.path, params=self.query)
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertNotIn(scope, response.text)
+        self.assertEqual(self.f.harness.events.list_events(), events)
+        self.assertEqual(self.f.harness.requests(), [])
+        self.assertFalse(self.f.harness.computer_calls.exists())
+
+    def test_public_review_includes_compaction_without_relaxing_exact_grant_validation(self):
+        projection = self.endpoint.inspect_grant_requirements(
+            authority_scope=self.scope,
+            shell_origin=self.origin,
+            presenter_session_id=self.headers["Branespace-Presenter-Session-Id"],
+            preset_id=self.f.profile.record.preset_id,
+            **self.query,
+        )
+        events = self.f.harness.events.list_events()
+        model, context, *tools = projection.requirements
+        retention = replace(
+            model,
+            requirement_id=str(uuid4()),
+            role="context_compaction",
+            grant=replace(
+                model.grant,
+                capability_name="context.compact",
+                risk_class="high",
+                authority_scope_schema_id="context.compact.authority_scope.v1",
+                authority_scope_digest="sha256:" + "c" * 64,
+            ),
+            destination="fixture.compaction.provider",
+            effect_class="private_context_retention",
+            data_egress_class="none",
+        )
+        summary = replace(
+            model,
+            requirement_id=str(uuid4()),
+            role="compaction_summary",
+            grant=replace(
+                model.grant,
+                caller_plugin_id="fixture.compaction",
+                risk_class="high",
+                authority_scope_schema_id="model.infer.authority_scope.v1",
+                authority_scope_digest="sha256:" + "d" * 64,
+            ),
+        )
+
+        def read(requirements):
+            public = replace(projection, requirements=tuple(requirements))
+            with patch.object(self.endpoint, "inspect_grant_requirements", return_value=public):
+                return self.client.get(self.path, params=self.query)
+
+        valid = [model, context, retention, summary, *tools]
+        response = read(valid)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        requirements = response.json()["requirements"]
+        self.assertEqual(
+            [item["role"] for item in requirements[:4]],
+            ["model_tools", "conversation_context", "context_compaction", "compaction_summary"],
+        )
+        self.assertEqual(requirements[2]["grant"]["caller_plugin_id"], model.grant.caller_plugin_id)
+        self.assertEqual(requirements[3]["grant"]["caller_plugin_id"], "fixture.compaction")
+
+        invalid_pairs = {
+            "retention only": [retention],
+            "summary only": [summary],
+            "reversed pair": [summary, retention],
+            "duplicate retention": [retention, retention, summary],
+            "retention scope": [replace(retention, grant=summary.grant), summary],
+            "summary scope": [retention, replace(summary, grant=retention.grant)],
+            "retention caller": [
+                replace(
+                    retention, grant=replace(retention.grant, caller_plugin_id="foreign.caller")
+                ),
+                summary,
+            ],
+            "retention risk": [
+                replace(retention, grant=replace(retention.grant, risk_class="low")),
+                summary,
+            ],
+            "retention egress": [
+                replace(retention, data_egress_class="external_provider"),
+                summary,
+            ],
+            "retention tool": [replace(retention, tool_binding_id=str(uuid4())), summary],
+            "summary destination": [retention, replace(summary, destination="other.model")],
+            "summary egress": [retention, replace(summary, data_egress_class="other")],
+            "summary effect": [
+                retention,
+                replace(summary, effect_class="private_context_retention"),
+            ],
+            "summary approval": [
+                retention,
+                replace(summary, operation_approval_class="per_operation"),
+            ],
+        }
+        for name, pair in invalid_pairs.items():
+            with self.subTest(name=name):
+                response = read([model, context, *pair, *tools])
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertEqual(
+                    response.json(), {"detail": "Function tool grant review is unavailable."}
+                )
+        with self.subTest(name="compaction after tool inventory"):
+            self.assertEqual(read([model, context, *tools, retention, summary]).status_code, 503)
+
+        # A full inventory retains its 32 tool pairs and both native/Memory pairs
+        # when compaction contributes two additional independently scoped grants.
+        pairs = []
+        for _ in range(33):
+            binding = str(uuid4())
+            pairs.extend(
+                replace(item, requirement_id=str(uuid4()), tool_binding_id=binding)
+                for item in tools[:2]
+            )
+        children = []
+        for role, capability, scope in (
+            ("native_image_generation", "image.generate", "image.generate.authority_scope.v2"),
+            ("native_web_search", "web.search", "web.search.authority_scope.v1"),
+            ("memory_retention", "model.infer", "model.infer.authority_scope.v1"),
+            ("memory_embedding", "model.embed", "model.embed.authority_scope.v1"),
+        ):
+            children.append(
+                replace(
+                    model,
+                    requirement_id=str(uuid4()),
+                    role=role,
+                    grant=replace(
+                        model.grant,
+                        capability_name=capability,
+                        authority_scope_schema_id=scope,
+                        risk_class="high",
+                        caller_plugin_id="fixture.memory"
+                        if role.startswith("memory_")
+                        else model.grant.caller_plugin_id,
+                    ),
+                    effect_class=role.removeprefix("native_"),
+                )
+            )
+        complete = [model, context, retention, summary, *pairs[:64], *children]
+        self.assertEqual(len(complete), 72)
+        self.assertEqual(read(complete).status_code, 200)
+        self.assertEqual(read([*complete[:68], *pairs[64:], *children]).status_code, 503)
         self.assertEqual(self.f.harness.events.list_events(), events)
         self.assertEqual(self.f.harness.requests(), [])
         self.assertFalse(self.f.harness.computer_calls.exists())

@@ -37,7 +37,7 @@ from .record_recovery import (
     require_grants,
     type_key,
 )
-from .record_schema import identifier, qualified, schema_plan
+from .record_schema import identifier, qualified
 
 
 def _insert(connection, table, values):
@@ -260,20 +260,34 @@ class SchemaJournal(SchemaCatalog):
         return self.require_prepared(plan.request)
 
 
-def prepare_under_custody(connection, runtime, request, require_current):
-    """Internal entry: caller retains native exclusion throughout both commits."""
-    plan = schema_plan(request)
-    transactions = SQLServerUnitOfWork(connection)
+def prepare_under_custody(connection, runtime, request, require_current, *, transactions=None):
+    """Keep native exclusion through record and structural-profile publication."""
+    from branespace.data_layer.sqlserver.runtime.privileges import require_runtime_privileges
+    from branespace.data_layer.transactions.schema_maintenance import (
+        begin_profile_change,
+        complete_profile_change,
+    )
+
+    transactions = transactions or SQLServerUnitOfWork(connection)
     journal = SchemaJournal(connection, transactions, runtime)
     try:
         with transactions.transaction() as scope:
             require_current(transactions)
+            plan = journal.plan(request)
             journal.enter(plan, scope)
             require_current(transactions)
+        change = begin_profile_change(connection, "sqlserver")
         with transactions.transaction():
             require_current(transactions)
             receipt = journal.materialize(plan)
             require_current(transactions)
+        with open_connection(runtime) as check:
+            require_runtime_privileges(check, runtime)
+        with transactions.transaction() as scope:
+            require_current(transactions)
+            complete_profile_change(
+                connection, "sqlserver", change, transactions=transactions, scope=scope
+            )
         return receipt
     except Error as exc:
         raise RecordSchemaUnavailable("Native record preparation is unavailable.") from exc
@@ -304,22 +318,72 @@ class SQLServerRecordSchemaMaintenance:
         self.operator, self.runtime, self.revision = operator, runtime, revision
         self.history = expected_history
 
-    def prepare(self, request):
+    def _preparation_inputs(self, session, plugin_id):
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+
+        history = require_session_admission(
+            session._connection, expected_store_id=self.revision.identity.store_id,
+            expected_revision=self.revision, expected_history=self.history,
+            transactions=session.transactions,
+        )
+        return RecordSchemaPreparationInputs(
+            plugin_id, self.revision, history, session.lifecycle.get(plugin_id),
+            session.plugin_activity.has_pending_agent_activity(),
+        )
+
+    def inspect_preparation_inputs(self, plugin_id):
+        from branespace.data_layer.sqlserver.agents.composition.session import (
+            SQLServerConversationSession,
+        )
+        from branespace.kernel.domain.extensions.plugins import validate_lifecycle_identifier
+
+        validate_lifecycle_identifier("plugin_id", plugin_id)
         with (
             open_connection(self.operator) as connection,
             _initialization_lock(connection, self.operator.namespace) as lease,
         ):
             _require_operator(connection)
-
-            def require_current(transactions):
+            session = SQLServerConversationSession(
+                connection, self.revision.identity.store_id, expected_revision=self.revision,
+                expected_history=self.history, readonly=True,
+            )
+            with session.transactions.read_snapshot():
                 lease.require_held()
                 _require_personal_namespace(connection)
-                require_session_admission(
-                    connection,
-                    expected_store_id=self.revision.identity.store_id,
-                    expected_revision=self.revision,
-                    expected_history=self.history,
-                    transactions=transactions,
-                )
+                return self._preparation_inputs(session, plugin_id)
 
-            return prepare_under_custody(connection, self.runtime, request, require_current)
+    def prepare(self, request, *, expected_inputs=None):
+        from branespace.data_layer.sqlserver.agents.composition.session import (
+            SQLServerConversationSession,
+        )
+        from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationInputs
+
+        if expected_inputs is not None:
+            require(type(expected_inputs) is RecordSchemaPreparationInputs
+                    and expected_inputs.plugin_id == request.plugin_id)
+        with (
+            open_connection(self.operator) as connection,
+            _initialization_lock(connection, self.operator.namespace) as lease,
+        ):
+            _require_operator(connection)
+            session = SQLServerConversationSession(
+                connection, self.revision.identity.store_id, expected_revision=self.revision,
+                expected_history=self.history,
+            )
+
+            def current(transactions):
+                require(transactions is session.transactions)
+                lease.require_held()
+                _require_personal_namespace(connection)
+                if expected_inputs is not None:
+                    require(self._preparation_inputs(session, request.plugin_id) == expected_inputs)
+                else:
+                    require_session_admission(
+                        connection, expected_store_id=self.revision.identity.store_id,
+                        expected_revision=self.revision, expected_history=self.history,
+                        transactions=transactions,
+                    )
+
+            return prepare_under_custody(
+                connection, self.runtime, request, current, transactions=session.transactions
+            )

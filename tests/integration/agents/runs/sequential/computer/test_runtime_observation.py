@@ -25,6 +25,7 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.contra
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
@@ -378,6 +379,7 @@ def _computer_harness():
                 )
                 resource = prepare_sequential_run_computer_resource(
                     app_home=base.app_home,
+                    storage_provider=runtime_storage_provider(base.app_home, loading),
                     catalog=mounted.computer_resources,
                     prepared_resource=prepared,
                     presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,

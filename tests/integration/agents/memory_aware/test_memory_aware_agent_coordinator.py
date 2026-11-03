@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from branespace.app.runtime.storage import selection as storage_selection
 from branespace.app.services.agents.runs.core import (
     terminalization as agent_run_terminalization,
 )
@@ -148,12 +149,20 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
             )
             invocation_id = str(uuid4())
 
-            with _prepared_execution(joined) as prepared:
+            with (
+                _prepared_execution(joined) as prepared,
+                patch.object(
+                    storage_selection,
+                    "select_core_storage",
+                    wraps=storage_selection.select_core_storage,
+                ) as select,
+            ):
                 result, observe_probes = _coordinate_with_observe_probe(
                     joined=joined,
                     prepared=prepared,
                     invocation_id=invocation_id,
                 )
+            select.assert_not_called()
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "bound_model_not_attempted")
@@ -289,12 +298,20 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
                 _MEMORY_TWO_SENTINEL,
             )
 
-            with _prepared_execution(joined) as prepared:
+            with (
+                _prepared_execution(joined) as prepared,
+                patch.object(
+                    storage_selection,
+                    "select_core_storage",
+                    wraps=storage_selection.select_core_storage,
+                ) as select,
+            ):
                 result, observe_probes = _coordinate_with_observe_probe(
                     joined=joined,
                     prepared=prepared,
                     invocation_id=invocation_id,
                 )
+            select.assert_not_called()
 
             self.assertEqual(result.invocation_state, "succeeded", result)
             self.assertEqual(result.invocation_reason, "agent run completed.")

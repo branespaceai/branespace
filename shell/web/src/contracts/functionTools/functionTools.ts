@@ -155,6 +155,12 @@ export interface FunctionToolProfileMutation {
 export type AgentToolSelection = Pick<
   FunctionToolProfileWrite, "executionProfile" | "snapshotId" | "bindingIds"
 >;
+export class FunctionToolOptionsReadError extends Error {
+  constructor(readonly reason: "connections_changed") {
+    super("A selected connection needs a current tool list.");
+    this.name = "FunctionToolOptionsReadError";
+  }
+}
 export class FunctionToolProfileMutationError extends Error {
   constructor(readonly outcome: "refused" | "conflict" | "outcome_unknown") {
     super(

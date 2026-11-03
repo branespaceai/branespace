@@ -20,7 +20,9 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
-from branespace.data_layer.authorization_journal.ceremonies import AuthorizationCeremonyJournal
+from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
+    AuthorizationCeremonyJournal,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.extensions.authorization.discovery.test_discovery_attempt import PendingVault

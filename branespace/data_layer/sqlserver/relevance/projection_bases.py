@@ -32,30 +32,49 @@ def get_promoted_source_generation(
     provider_id: str,
     provider_plugin_id: str,
 ) -> RelevanceHostProjectionCoordinationRecord | None:
-    row = native_row(
-        connection,
-        (
-            f"SELECT "
-            f"{COLUMNS}"
-            f" FROM relevance_host_projection_coordination WHERE (CASE WHEN "
-            f"CONVERT(varbinary(max),source_authority_id)=CONVERT(varbinary(max),%(1)s) THEN 0 "
-            f"WHEN source_authority_id IS NULL OR %(1)s IS NULL THEN NULL ELSE 1 END)=0 AND "
-            f"(CASE WHEN CONVERT(varbinary(max),source_corpus_id)=CONVERT(varbinary(max),%(2)s) "
-            f"THEN 0 WHEN source_corpus_id IS NULL OR %(2)s IS NULL THEN NULL ELSE 1 END)=0 AND "
-            f"(CASE WHEN CONVERT(varbinary(max),([__core__].core_json_scalar(authorization_json,"
-            f"N'$',N'source_plugin_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))=CONVERT(varb"
-            f"inary(max),%(3)s) THEN 0 WHEN ([__core__].core_json_scalar(authorization_json,N'$'"
-            f",N'source_plugin_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) IS NULL OR %(3)s "
-            f"IS NULL THEN NULL ELSE 1 END)=0 AND (CASE WHEN "
-            f"CONVERT(varbinary(max),provider_id)=CONVERT(varbinary(max),%(4)s) THEN 0 WHEN "
-            f"provider_id IS NULL OR %(4)s IS NULL THEN NULL ELSE 1 END)=0 AND (CASE WHEN "
-            f"CONVERT(varbinary(max),provider_plugin_id)=CONVERT(varbinary(max),%(5)s) THEN 0 "
-            f"WHEN provider_plugin_id IS NULL OR %(5)s IS NULL THEN NULL ELSE 1 END)=0 AND "
-            f"lifecycle_state = 'promoted' AND NOT EXISTS ( SELECT 1 FROM "
-            f"relevance_host_projection_abandonments abandoned WHERE abandoned.job_id = "
-            f"relevance_host_projection_coordination.job_id ) ORDER BY target_generation DESC "
-            f"OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
-        ),
+    query, parameters = promoted_source_query(
+        source_authority_id=source_authority_id,
+        source_corpus_id=source_corpus_id,
+        source_plugin_id=source_plugin_id,
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+    )
+    row = native_row(connection, query, parameters)
+    return None if row is None else record_from_row(row)
+
+
+def promoted_source_query(
+    *,
+    source_authority_id,
+    source_corpus_id,
+    source_plugin_id,
+    provider_id,
+    provider_plugin_id,
+):
+    """The original finite source selector, also composable by a closed owner."""
+    return (
+        f"SELECT "
+        f"{COLUMNS}"
+        f" FROM relevance_host_projection_coordination WHERE "
+        f"source_coordinate_key=[__core__].core_scoped_grant_coordinate("
+        f"%(1)s,%(2)s,%(3)s,N'relevance.projection.source',N'v1') AND (CASE WHEN "
+        f"CONVERT(varbinary(max),source_authority_id)=CONVERT(varbinary(max),%(1)s) THEN 0 "
+        f"WHEN source_authority_id IS NULL OR %(1)s IS NULL THEN NULL ELSE 1 END)=0 AND "
+        f"(CASE WHEN CONVERT(varbinary(max),source_corpus_id)=CONVERT(varbinary(max),%(2)s) "
+        f"THEN 0 WHEN source_corpus_id IS NULL OR %(2)s IS NULL THEN NULL ELSE 1 END)=0 AND "
+        f"(CASE WHEN CONVERT(varbinary(max),([__core__].core_json_scalar(authorization_json,"
+        f"N'$',N'source_plugin_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))=CONVERT(varb"
+        f"inary(max),%(3)s) THEN 0 WHEN ([__core__].core_json_scalar(authorization_json,N'$'"
+        f",N'source_plugin_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) IS NULL OR %(3)s "
+        f"IS NULL THEN NULL ELSE 1 END)=0 AND (CASE WHEN "
+        f"CONVERT(varbinary(max),provider_id)=CONVERT(varbinary(max),%(4)s) THEN 0 WHEN "
+        f"provider_id IS NULL OR %(4)s IS NULL THEN NULL ELSE 1 END)=0 AND (CASE WHEN "
+        f"CONVERT(varbinary(max),provider_plugin_id)=CONVERT(varbinary(max),%(5)s) THEN 0 "
+        f"WHEN provider_plugin_id IS NULL OR %(5)s IS NULL THEN NULL ELSE 1 END)=0 AND "
+        f"lifecycle_state = 'promoted' AND NOT EXISTS ( SELECT 1 FROM "
+        f"relevance_host_projection_abandonments abandoned WHERE abandoned.job_id = "
+        f"relevance_host_projection_coordination.job_id ) ORDER BY target_generation DESC "
+        f"OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY",
         native_bindings(
             tuple(
                 (
@@ -75,7 +94,6 @@ def get_promoted_source_generation(
             )
         ),
     )
-    return None if row is None else record_from_row(row)
 
 
 def require_matching_base(

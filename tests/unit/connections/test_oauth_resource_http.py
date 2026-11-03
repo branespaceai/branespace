@@ -91,6 +91,75 @@ class OAuthResourceHttpTests(unittest.TestCase):
         )
         self.assertTrue(connection.closed)
 
+    def test_local_preparation_and_nested_entry_preserve_each_external_boundary(self):
+        boundaries = []
+        connection = FakeTlsSocket(response(b"{}"))
+
+        def current():
+            boundaries.append("authority")
+            self.require_current()
+
+        def dns(*args, **kwargs):
+            boundaries.append("dns")
+            return public_dns(*args, **kwargs)
+
+        def opened(*_args, **_kwargs):
+            boundaries.append("tls")
+            return connection
+
+        def consume(address, _binding):
+            self.consumed.append(address)
+            boundaries.append("consume")
+
+        def read():
+            boundaries.append("vault")
+            return self.read()
+
+        with (
+            patch("socket.getaddrinfo", side_effect=dns),
+            patch.object(http, "open_oauth_pinned_connection", side_effect=opened),
+        ):
+            address = self.prepare(
+                require_current=current,
+                require_preparation_current=lambda: None,
+                require_local=lambda: None,
+                consume_address=consume,
+                read_access_token=read,
+            )
+            self.assertEqual(boundaries, ["dns"])
+            boundaries.clear()
+            send_protected_resource_request(address, **self.plan)
+        self.assertEqual(
+            boundaries,
+            [
+                "authority",
+                "dns",
+                "authority",
+                "consume",
+                "tls",
+                "authority",
+                "dns",
+                "authority",
+                "vault",
+                "authority",
+                "authority",
+            ],
+        )
+
+    def test_local_preparation_does_not_make_later_transport_authority_local(self):
+        with (
+            patch("socket.getaddrinfo", side_effect=public_dns),
+            patch.object(http, "open_oauth_pinned_connection") as opened,
+        ):
+            address = self.prepare(
+                require_preparation_current=lambda: None, require_local=lambda: None
+            )
+            self.current = False
+            with self.assertRaises(http.OAuthResourceTransportUnavailable):
+                send_protected_resource_request(address, **self.plan)
+        opened.assert_not_called()
+        self.assertEqual(self.reads, [])
+
     def test_request_substitution_and_unacknowledged_dispatch_release_no_token_or_bytes(self):
         for change in (
             {"method": "DELETE"},
@@ -185,6 +254,36 @@ class OAuthResourceHttpTests(unittest.TestCase):
                 opened.assert_called_once()
                 self.assertEqual(len(connection.sent), 1)
         self.assertEqual(self.received, [(401, b"{}")])
+
+    def test_private_dispatch_digest_is_local_but_public_property_remains_current(self):
+        with patch("socket.getaddrinfo", side_effect=public_dns):
+            address = self.prepare()
+        binding = address._prepared_binding_digest()
+        self.current = False
+        self.assertEqual(address._prepared_binding_digest(), binding)
+        with self.assertRaises(ValueError):
+            _ = address.binding_digest
+        address.close()
+        with self.assertRaises(http.OAuthResourceTransportUnavailable):
+            address._prepared_binding_digest()
+
+    def test_authority_loss_during_tls_open_stops_before_vault_read_and_request_send(self):
+        connection = FakeTlsSocket(response(b"{}"))
+
+        def open_connection(*_args, **_kwargs):
+            self.current = False
+            return connection
+
+        with (
+            patch("socket.getaddrinfo", side_effect=public_dns),
+            patch.object(http, "open_oauth_pinned_connection", side_effect=open_connection),
+        ):
+            address = self.prepare()
+            with self.assertRaises(http.OAuthResourceTransportUnavailable):
+                send_protected_resource_request(address, **self.plan)
+        self.assertEqual(self.reads, [])
+        self.assertEqual(connection.sent, [])
+        self.assertTrue(connection.closed)
 
     def test_request_token_reflection_is_blocked_and_address_cannot_escape(self):
         self.plan["target"] = "https://resource.example/api?ref=" + TOKEN

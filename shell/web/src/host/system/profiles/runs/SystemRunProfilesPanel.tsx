@@ -141,12 +141,18 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
           const preset = catalog.presets.find(item => item.presetId === request.profileId);
           return preset ? { family: "model-only" as const, preset, isDefault: catalog.defaultPresetId === preset.presetId } : undefined;
         })
+        : request.family === "agent.run.composition_preset.sequential_trusted_host.v5"
+          ? operations?.listSequentialCompositionPresets({ signal: pending.signal }).then(catalog => {
+            const preset = catalog.presets.find(item => item.presetId === request.profileId);
+            return preset ? { family: "sequential" as const, preset, isDefault: catalog.defaultPresetId === preset.presetId } : undefined;
+          })
         : tools?.inspectFunctionToolProfile({ presetId: request.profileId, signal: pending.signal }).then(preset =>
           ({ family: "function-tools" as const, preset, isDefault: controller.sequentialPresets()?.defaultPresetId === preset.presetId }));
       void withDeadline<RunProfile | undefined>(read ?? Promise.reject(new Error("unavailable")), 8_000, "Saved profile").then(profile => {
         if (generation !== setupGeneration || pending.signal.aborted) return;
         if (!profile || profile.preset.presetId !== request.profileId || profile.preset.revision !== request.expectedRevision ||
-            (profile.family === "function-tools" && (profile.preset.family !== request.family || profile.preset.status !== "active"))) {
+            (profile.family === "function-tools" && (profile.preset.family !== request.family || profile.preset.status !== "active")) ||
+            (profile.family === "sequential" && (profile.preset.family !== request.family || profile.preset.availability !== "available"))) {
           setSetupError("This profile changed. Return to setup to inspect its current saved revision."); return;
         }
         if (request.mode === "edit") openEdit(profile); else setDetailsProfile(profile);
@@ -806,7 +812,11 @@ function RunProfileRow(props: {
       <Show when={profileIsHistoricalReadOnly(profile())}><span class="profile-inventory__secondary">Historical · read-only</span></Show>
     </th>
     <td><span class="profile-provider-model">{providerDisplayName(profile().preset.modelProviderId, profile().preset.modelProviderPluginId)} <code>({profile().preset.modelId})</code></span></td>
-    <td><Badge class="br-badge profile-availability" data-status={status().state} data-tone={status().state === "active" ? "success" : status().state === "unavailable" ? "danger" : "warning"}>{status().label}</Badge></td>
+    <td><UiTooltip label={status().help ?? status().message!}>{id =>
+      <Badge class="br-badge profile-availability" data-status={status().state}
+        data-tone={status().state === "available" ? "success" : status().state === "saved" ? "neutral" : status().state === "unavailable" ? "danger" : "warning"}
+        aria-describedby={id} tabIndex={0}>{status().label}</Badge>
+    }</UiTooltip></td>
     <td><Show when={profile().isDefault} fallback={<span class="system-muted">—</span>}>
       <UiTooltip label={familyDefaultLabel(profile().family)}>{id =>
         <Badge class="br-badge profile-default-badge" aria-describedby={id} tabIndex={0}>Default</Badge>

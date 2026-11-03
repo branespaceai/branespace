@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
 )
+from branespace.app.services.governance.connections.catalog.credentials import (
+    RemoteCatalogOAuthRecoveryRequired,
+)
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryOutcomeUnknown,
@@ -242,7 +245,7 @@ def refresh_channel_catalogs(catalog, admission, *, require_active):
         return True
     except CatalogObservationChanged, RemoteCatalogObservationChanged:
         raise ChannelCatalogPreflightUnavailable("tools_changed") from None
-    except RemoteCatalogDiscoveryOutcomeUnknown:
+    except RemoteCatalogDiscoveryOutcomeUnknown, RemoteCatalogOAuthRecoveryRequired:
         raise ChannelCatalogPreflightUnavailable("outcome_unknown") from None
     except ChannelCatalogPreflightUnavailable:
         raise

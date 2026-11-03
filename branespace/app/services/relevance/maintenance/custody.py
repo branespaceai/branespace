@@ -23,7 +23,7 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 
-from ..persistence.projections import RelevanceProjectionStorage
+from ..persistence.projections import projection_storage_owner, uses_original_projection_writer
 from .authorization import (
     relevance_host_projection_maintenance_scope_from_record,
     require_relevance_host_projection_maintenance_grant_record,
@@ -58,7 +58,6 @@ def database_admission_wait(record):
 def execute_after_operation_admission(
     owner,
     *,
-    storage,
     record,
     prepared,
     batch,
@@ -68,7 +67,8 @@ def execute_after_operation_admission(
 ):
     """Wait only on proven host admission contention, before provider dispatch."""
     try:
-        with owner._write_projection(storage, prepared.maintenance_authority_scope) as store:
+        with owner._write_projection(prepared.maintenance_authority_scope) as storage:
+            store = storage.projections
             opened = store.begin_operation(
                 job_id=record.job_id,
                 authorization_digest=record.authorization_digest,
@@ -84,8 +84,35 @@ def execute_after_operation_admission(
             )
     except _ProjectionAdmissionBusy:
         return database_admission_wait(record)
-    return owner._execute_operation(storage=storage, record=opened, prepared=prepared, batch=batch)
+    return owner._execute_operation(record=opened, prepared=prepared, batch=batch)
 
+
+def advance_projection_checkpoint_fixed(
+    owner, *, record, prepared, operation, receipt, recovered, effective_coverage
+):
+    """Settle one validated provider receipt through the fixed native owner."""
+    from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+    from branespace.kernel.ports.relevance.projection_commands import (
+        ProjectionCommandPermissionDenied,
+        ProjectionReceiptSettlement,
+    )
+    from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+    command = ProjectionReceiptSettlement(
+        owner._storage.history, owner._storage._principal, record,
+        None if recovered else prepared.maintenance_authority_scope,
+        operation, receipt.indexed_through_revision, effective_coverage,
+        receipt.digest, recovered, owner._now(),
+    )
+    try:
+        return owner._storage.execute_command(command)
+    except TransactionAdmissionBusy as error:
+        # The fixed adapter only classifies contention before body entry.
+        raise _ProjectionAdmissionBusy from error
+    except (ProjectionCommandPermissionDenied, ScopedPermissionGrantReadError) as error:
+        raise RelevanceHostProjectionPermissionUnavailable(
+            "relevance maintenance permission is unavailable"
+        ) from error
 
 class RelevanceHostProjectionJobCustody:
     """Keep generic Job truth and coordination records in the Core database."""
@@ -97,13 +124,15 @@ class RelevanceHostProjectionJobCustody:
         storage_provider=None,
         expected_history=None,
         mounted_runtime=None,
+        projection_storage=None,
     ) -> None:
         self._app_home = app_home
-        self._storage = RelevanceProjectionStorage(
+        self._storage = projection_storage_owner(
             app_home,
             storage_provider=storage_provider,
             expected_history=expected_history,
             mounted_runtime=mounted_runtime,
+            shared=projection_storage,
         )
 
     def create_job(
@@ -170,34 +199,135 @@ class RelevanceHostProjectionJobCustody:
                 route.source_coordinate.maintenance_authority_scope_digest
             ),
         )
-        with self._storage.open() as storage:
+        with self._storage.write() as storage:
             store = storage.projections
-            with storage.transaction() as scope:
-                if operator_requested:
-                    previous = store.get_latest_for_source(
-                        source_plugin_id=route.source.source_plugin_id,
-                        source_authority_id=route.source_coordinate.source_authority_id,
-                        source_corpus_id=route.source_coordinate.source_corpus_id,
-                    )
-                    if (None if previous is None else previous.job_id) != expected_previous_job_id:
-                        raise RelevanceReindexConflict(
-                            "relevance index changed before confirmed Job creation"
-                        )
-                latest = store.get_latest_for_source_provider(
+            scope = storage.scope
+            if operator_requested:
+                previous = store.get_latest_for_source(
+                    source_plugin_id=route.source.source_plugin_id,
                     source_authority_id=route.source_coordinate.source_authority_id,
                     source_corpus_id=route.source_coordinate.source_corpus_id,
-                    source_plugin_id=route.source.source_plugin_id,
-                    provider_id=route.sealed_route.provider.provider_id,
-                    provider_plugin_id=route.sealed_route.provider.provider_plugin_id,
                 )
-                expected_generation = (
-                    1 if latest is None else latest.authorization.target_generation.generation + 1
-                )
-                if generation != expected_generation:
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "relevance projection generation changed before Job creation"
+                if (None if previous is None else previous.job_id) != expected_previous_job_id:
+                    raise RelevanceReindexConflict(
+                        "relevance index changed before confirmed Job creation"
                     )
-                grant = route.maintenance_authority_scope.grant
+            latest = store.get_latest_for_source_provider(
+                source_authority_id=route.source_coordinate.source_authority_id,
+                source_corpus_id=route.source_coordinate.source_corpus_id,
+                source_plugin_id=route.source.source_plugin_id,
+                provider_id=route.sealed_route.provider.provider_id,
+                provider_plugin_id=route.sealed_route.provider.provider_plugin_id,
+            )
+            expected_generation = (
+                1 if latest is None else latest.authorization.target_generation.generation + 1
+            )
+            if generation != expected_generation:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance projection generation changed before Job creation"
+                )
+            grant = route.maintenance_authority_scope.grant
+            grant_record = self._permission_record(
+                storage,
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
+            if grant_record is None:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance maintenance permission is needed"
+                )
+            require_relevance_host_projection_maintenance_grant_record(
+                record=grant_record,
+                authority_scope=route.maintenance_authority_scope,
+            )
+            job = storage.jobs.create_job_in_current_transaction(
+                scope=scope,
+                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                payload=metadata.payload,
+                actor_id=(
+                    "ai.branespace.core.relevance.operator"
+                    if operator_requested
+                    else RELEVANCE_HOST_PROJECTION_ACTOR_ID
+                ),
+            )
+            authorization = RelevanceHostProjectionJobAuthorization.from_metadata(
+                job_id=job.id,
+                metadata=metadata,
+            )
+            return store.create(
+                scope=scope,
+                authorization=authorization,
+                target_corpus_revision=route.source_coordinate.corpus_revision,
+                now=now,
+            )
+
+    def transition_job(self, job_id: str, state: JobState) -> None:
+        with self._storage.write() as storage:
+            scope = storage.scope
+            storage.jobs.transition_job_in_current_transaction(
+                scope=scope,
+                job_id=job_id,
+                state=state,
+                actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
+            )
+
+    def _acquire_job_fixed(self, *, record, authority_scope, now):
+        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+        from branespace.kernel.ports.relevance.projection_commands import (
+            ProjectionCommandPermissionDenied,
+            ProjectionJobAcquisition,
+        )
+
+        try:
+            return self._storage.execute_command(ProjectionJobAcquisition(
+                self._storage.history, self._storage._principal, record, authority_scope, now,
+            ))
+        except (ProjectionCommandPermissionDenied, ScopedPermissionGrantReadError) as error:
+            raise RelevanceHostProjectionPermissionUnavailable(
+                "relevance maintenance permission is unavailable"
+            ) from error
+        except ValueError as error:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance acquisition lost its exact coordination authority"
+            ) from error
+
+    def acquire_job(
+        self,
+        *,
+        record: RelevanceHostProjectionCoordinationRecord,
+        authority_scope: RelevanceHostProjectionMaintenanceAuthorityScope | None,
+        now: str,
+    ) -> RelevanceHostProjectionCoordinationRecord:
+        """Atomically recheck authority, start the Job, and acquire coordination."""
+
+        if (type(self) is RelevanceHostProjectionJobCustody
+                and self._permission_record is _FIXED_PERMISSION_READER
+                and uses_original_projection_writer(self._storage)):
+            return self._acquire_job_fixed(record=record, authority_scope=authority_scope, now=now)
+        if authority_scope is None and record.inflight_operation is None:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "ordinary relevance acquisition requires maintenance authority"
+            )
+        if authority_scope is not None and (
+            authority_scope.digest
+            != record.authorization.payload["maintenance_authority_scope_digest"]
+        ):
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance acquisition authority does not match its Job"
+            )
+        with self._storage.write(defer_unstarted=True) as storage:
+            store = storage.projections
+            transaction_scope = storage.scope
+            current = store.get(record.job_id)
+            if current != record:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance acquisition lost its exact coordination fence"
+                )
+            if authority_scope is not None:
+                grant = authority_scope.grant
                 grant_record = self._permission_record(
                     storage,
                     caller_plugin_id=grant.caller_plugin_id,
@@ -212,107 +342,31 @@ class RelevanceHostProjectionJobCustody:
                     )
                 require_relevance_host_projection_maintenance_grant_record(
                     record=grant_record,
-                    authority_scope=route.maintenance_authority_scope,
+                    authority_scope=authority_scope,
                 )
-                job = storage.jobs.create_job_in_current_transaction(
-                    scope=scope,
-                    job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-                    payload=metadata.payload,
-                    actor_id=(
-                        "ai.branespace.core.relevance.operator"
-                        if operator_requested
-                        else RELEVANCE_HOST_PROJECTION_ACTOR_ID
-                    ),
+            job = storage.runtime.get_job(record.job_id)
+            if job is None:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance projection Job disappeared"
                 )
-                authorization = RelevanceHostProjectionJobAuthorization.from_metadata(
-                    job_id=job.id,
-                    metadata=metadata,
-                )
-                return store.create(
-                    scope=scope,
-                    authorization=authorization,
-                    target_corpus_revision=route.source_coordinate.corpus_revision,
-                    now=now,
-                )
-
-    def transition_job(self, job_id: str, state: JobState) -> None:
-        with self._storage.open() as storage, storage.transaction() as scope:
-            storage.jobs.transition_job_in_current_transaction(
-                scope=scope,
-                job_id=job_id,
-                state=state,
-                actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
-            )
-
-    def acquire_job(
-        self,
-        *,
-        record: RelevanceHostProjectionCoordinationRecord,
-        authority_scope: RelevanceHostProjectionMaintenanceAuthorityScope | None,
-        now: str,
-    ) -> RelevanceHostProjectionCoordinationRecord:
-        """Atomically recheck authority, start the Job, and acquire coordination."""
-
-        if authority_scope is None and record.inflight_operation is None:
-            raise RelevanceHostProjectionMaintenanceUnavailable(
-                "ordinary relevance acquisition requires maintenance authority"
-            )
-        if authority_scope is not None and (
-            authority_scope.digest
-            != record.authorization.payload["maintenance_authority_scope_digest"]
-        ):
-            raise RelevanceHostProjectionMaintenanceUnavailable(
-                "relevance acquisition authority does not match its Job"
-            )
-        with self._storage.open() as storage:
-            store = storage.projections
-            with storage.admission_transaction() as transaction_scope:
-                current = store.get(record.job_id)
-                if current != record:
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "relevance acquisition lost its exact coordination fence"
-                    )
-                if authority_scope is not None:
-                    grant = authority_scope.grant
-                    grant_record = self._permission_record(
-                        storage,
-                        caller_plugin_id=grant.caller_plugin_id,
-                        capability_name=grant.capability_name,
-                        risk_class=grant.risk_class,
-                        authority_scope_schema_id=grant.authority_scope_schema_id,
-                        authority_scope_digest=grant.authority_scope_digest,
-                    )
-                    if grant_record is None:
-                        raise RelevanceHostProjectionMaintenanceUnavailable(
-                            "relevance maintenance permission is needed"
-                        )
-                    require_relevance_host_projection_maintenance_grant_record(
-                        record=grant_record,
-                        authority_scope=authority_scope,
-                    )
-                job = storage.runtime.get_job(record.job_id)
-                if job is None:
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "relevance projection Job disappeared"
-                    )
-                if job.state is JobState.QUEUED:
-                    storage.jobs.transition_job_in_current_transaction(
-                        scope=transaction_scope,
-                        job_id=record.job_id,
-                        state=JobState.RUNNING,
-                        actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
-                    )
-                elif job.state is not JobState.RUNNING:
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "relevance projection Job is already terminal"
-                    )
-                return store.acquire(
+            if job.state is JobState.QUEUED:
+                storage.jobs.transition_job_in_current_transaction(
+                    scope=transaction_scope,
                     job_id=record.job_id,
-                    authorization_digest=record.authorization_digest,
-                    expected_lifecycle_state=record.lifecycle_state,
-                    expected_acquisition_generation=record.acquisition_generation,
-                    now=now,
+                    state=JobState.RUNNING,
+                    actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
                 )
+            elif job.state is not JobState.RUNNING:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance projection Job is already terminal"
+                )
+            return store.acquire(
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
+                expected_lifecycle_state=record.lifecycle_state,
+                expected_acquisition_generation=record.acquisition_generation,
+                now=now,
+            )
 
     def invalidate_if_maintenance_unauthorized(
         self,
@@ -330,68 +384,68 @@ class RelevanceHostProjectionJobCustody:
         grant = relevance_host_projection_maintenance_grant(
             authority_scope_digest=authority_scope_digest
         )
-        with self._storage.open() as storage:
+        with self._storage.write() as storage:
             store = storage.projections
-            with storage.transaction() as transaction_scope:
-                current = store.get(record.job_id)
-                if current != record:
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "relevance invalidation lost its exact coordination fence"
-                    )
-                grant_record = self._permission_record(
-                    storage,
-                    caller_plugin_id=grant.caller_plugin_id,
-                    capability_name=grant.capability_name,
-                    risk_class=grant.risk_class,
-                    authority_scope_schema_id=grant.authority_scope_schema_id,
-                    authority_scope_digest=grant.authority_scope_digest,
+            transaction_scope = storage.scope
+            current = store.get(record.job_id)
+            if current != record:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance invalidation lost its exact coordination fence"
                 )
-                if grant_record is not None:
-                    relevance_host_projection_maintenance_scope_from_record(
+            grant_record = self._permission_record(
+                storage,
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
+            if grant_record is not None:
+                relevance_host_projection_maintenance_scope_from_record(
+                    record=grant_record,
+                    authority_scope_digest=authority_scope_digest,
+                )
+                if grant_record.status is ScopedPermissionGrantStatus.ACTIVE:
+                    require_relevance_host_projection_maintenance_scope_record(
                         record=grant_record,
                         authority_scope_digest=authority_scope_digest,
                     )
-                    if grant_record.status is ScopedPermissionGrantStatus.ACTIVE:
-                        require_relevance_host_projection_maintenance_scope_record(
-                            record=grant_record,
-                            authority_scope_digest=authority_scope_digest,
-                        )
-                        return None
-                invalidated = store.invalidate(
-                    job_id=current.job_id,
-                    authorization_digest=current.authorization_digest,
-                    expected_lifecycle_state=current.lifecycle_state,
-                    expected_acquisition_generation=current.acquisition_generation,
-                    expected_checkpoint_revision=current.checkpoint.revision,
-                    expected_target_revision=current.checkpoint.target_revision,
-                    now=now,
+                    return None
+            invalidated = store.invalidate(
+                job_id=current.job_id,
+                authorization_digest=current.authorization_digest,
+                expected_lifecycle_state=current.lifecycle_state,
+                expected_acquisition_generation=current.acquisition_generation,
+                expected_checkpoint_revision=current.checkpoint.revision,
+                expected_target_revision=current.checkpoint.target_revision,
+                now=now,
+            )
+            job = storage.runtime.get_job(record.job_id)
+            if job is None:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance projection Job disappeared"
+                )
+            if job.state is JobState.QUEUED:
+                storage.jobs.transition_job_in_current_transaction(
+                    scope=transaction_scope,
+                    job_id=record.job_id,
+                    state=JobState.RUNNING,
+                    actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
                 )
                 job = storage.runtime.get_job(record.job_id)
-                if job is None:
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "relevance projection Job disappeared"
-                    )
-                if job.state is JobState.QUEUED:
-                    storage.jobs.transition_job_in_current_transaction(
-                        scope=transaction_scope,
-                        job_id=record.job_id,
-                        state=JobState.RUNNING,
-                        actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
-                    )
-                    job = storage.runtime.get_job(record.job_id)
-                    assert job is not None
-                if job.state is JobState.RUNNING:
-                    storage.jobs.transition_job_in_current_transaction(
-                        scope=transaction_scope,
-                        job_id=record.job_id,
-                        state=JobState.FAILED,
-                        actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
-                    )
-                else:
-                    raise RelevanceHostProjectionMaintenanceUnavailable(
-                        "relevance projection Job is already terminal"
-                    )
-                return invalidated
+                assert job is not None
+            if job.state is JobState.RUNNING:
+                storage.jobs.transition_job_in_current_transaction(
+                    scope=transaction_scope,
+                    job_id=record.job_id,
+                    state=JobState.FAILED,
+                    actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
+                )
+            else:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance projection Job is already terminal"
+                )
+            return invalidated
 
     @staticmethod
     def _permission_record(storage, **identity):
@@ -402,34 +456,44 @@ class RelevanceHostProjectionJobCustody:
                 "relevance maintenance permission registry is unavailable"
             ) from exc
 
-    def terminalize_job(self, job_id: str, state: JobState) -> None:
+    def terminalize_job(self, job_id: str, state: JobState, *, storage=None) -> None:
         if state not in {JobState.COMPLETED, JobState.FAILED}:
             raise ValueError("relevance terminal Job state is invalid")
-        with self._storage.open() as storage, storage.transaction() as scope:
-            job = storage.runtime.get_job(job_id)
-            if job is None:
-                raise RelevanceHostProjectionMaintenanceUnavailable(
-                    "relevance projection Job disappeared"
-                )
-            if job.state is state:
-                return
-            if job.state is JobState.QUEUED:
-                job = storage.jobs.transition_job_in_current_transaction(
-                    scope=scope,
-                    job_id=job_id,
-                    state=JobState.RUNNING,
-                    actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
-                )
-            if job.state is not JobState.RUNNING:
-                raise RelevanceHostProjectionMaintenanceUnavailable(
-                    "relevance projection Job is already terminal"
-                )
-            storage.jobs.transition_job_in_current_transaction(
+        if storage is None:
+            with self._storage.write() as selected:
+                return self.terminalize_job(job_id, state, storage=selected)
+        scope = storage.scope
+        if scope is None:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance terminal Job transition requires its owned writer"
+            )
+        storage.source._require_current(scope)
+        job = storage.runtime.get_job(job_id)
+        if job is None:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance projection Job disappeared"
+            )
+        if job.state is state:
+            return
+        if job.state is JobState.QUEUED:
+            job = storage.jobs.transition_job_in_current_transaction(
                 scope=scope,
                 job_id=job_id,
-                state=state,
+                state=JobState.RUNNING,
                 actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
             )
+        if job.state is not JobState.RUNNING:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance projection Job is already terminal"
+            )
+        storage.jobs.transition_job_in_current_transaction(
+            scope=scope,
+            job_id=job_id,
+            state=state,
+            actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
+        )
 
 
 __all__: tuple[str, ...] = ()
+
+_FIXED_PERMISSION_READER = RelevanceHostProjectionJobCustody._permission_record

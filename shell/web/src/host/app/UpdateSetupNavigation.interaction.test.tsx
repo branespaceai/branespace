@@ -38,6 +38,16 @@ function click(label: string) {
 }
 
 describe("update setup navigation", () => {
+  test("native Agent review reaches the existing profile permission screen", async () => {
+    const native: UpdateSetupItem = { ...profile, ownerKind: "agent_profile", ownerId: "native", displayName: "Agent",
+      target: { ...profile.target, kind: "agent_profile", profileId: "native", family: "agent.run.composition_preset.sequential_trusted_host.v5" } };
+    const { inspectUpdateSetup } = mount(native); await tick(); click("Review permissions"); await tick();
+    expect(captured.settings!.sectionRequest).toMatchObject({ section: "profiles", setupProfileRequest: {
+      profileId: "native", expectedRevision: "revision-1", family: native.target.family, mode: "permissions",
+    } });
+    (captured.settings!.onClose as () => void)(); await tick(); await tick();
+    expect(inspectUpdateSetup).toHaveBeenCalledTimes(2);
+  });
   test("records a verified update without opening setup, then resumes only that plugin", async () => {
     const { inspectUpdateSetup } = mount(profile, false);
     expect(captured.settings!.pendingUpdateSetup).toBe(false);

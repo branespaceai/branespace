@@ -4,7 +4,6 @@ import hashlib
 from pathlib import Path, PurePosixPath
 
 from branespace.app.services.extensions.management.skills.catalog import (
-    installed_skills,
     skill_snapshot,
 )
 from branespace.app.services.extensions.management.skills.invocation import resolve_explicit_skills
@@ -17,12 +16,9 @@ from branespace.kernel.domain.agents.skills.skill_resources import (
 class RunSkillResources:
     """One admitted catalog, immutable staged resources, and content-free read receipts."""
 
-    def __init__(self, *, home: Path, roots, goal, record, storage_provider, workspace=None):
+    def __init__(self, *, home: Path, skills, goal, record, workspace=None):
         self._home = home
-        self._skills = {
-            skill.id: skill
-            for skill in installed_skills(home, roots, storage_provider=storage_provider)
-        }
+        self._skills = {skill.id: skill for skill in skills}
         self._explicit = resolve_explicit_skills("\n".join(goal), tuple(self._skills.values()))
         self._record = record
         self._workspace = workspace

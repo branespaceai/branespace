@@ -6,11 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core import profile_inspection as profile_dispatch
 from branespace.app.services.agents.runs.core.lifecycle import (
     initialize_memory_aware_agent_run_lifecycle,
@@ -168,9 +169,12 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
         )
 
     def test_fresh_process_running_sequential_job_is_metadata_only_and_read_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, binding=_binding())
+            selected = resources.enter_context(select_core_storage(app_home))
+            initialized = _initialize(
+                app_home, binding=_binding(), storage_provider=selected.conversation_storage()
+            )
             self.assertEqual(initialized.state, "initialized")
             assert initialized.custody is not None
             job_id = initialized.custody.claim_for_worker_launch().job.id
@@ -288,9 +292,12 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
         legacy_inspector.assert_not_called()
 
     def test_discriminator_reads_job_once_before_selecting_sequential_inspector(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, binding=_binding())
+            selected = resources.enter_context(select_core_storage(app_home))
+            initialized = _initialize(
+                app_home, binding=_binding(), storage_provider=selected.conversation_storage()
+            )
             self.assertEqual(initialized.state, "initialized")
             assert initialized.custody is not None
             job_id = initialized.custody.claim_for_worker_launch().job.id
@@ -328,9 +335,12 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
 
     def test_malformed_durable_sequential_job_id_is_closed_invalid(self) -> None:
         malformed_job_id = "durable-sequential-job-id-is-not-a-uuid"
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, binding=_binding())
+            selected = resources.enter_context(select_core_storage(app_home))
+            initialized = _initialize(
+                app_home, binding=_binding(), storage_provider=selected.conversation_storage()
+            )
             self.assertEqual(initialized.state, "initialized")
             assert initialized.custody is not None
             canonical_job_id = initialized.custody.claim_for_worker_launch().job.id

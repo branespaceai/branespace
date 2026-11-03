@@ -19,6 +19,10 @@ from fastapi.testclient import TestClient
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
+from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_text_blocks_content,
+)
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.sessions import AgentSessionService, AgentSessionUnavailable
 from branespace.app.services.agents.sessions.lifecycle import submission
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
@@ -42,9 +46,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_BRANE_TYPE,
     AgentSessionTurnSelection,
 )
-from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
@@ -73,18 +75,16 @@ PROFILE = OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
 
 class SelectedAcquisitionContract:
     def prepare(self):
-        self.writer = self.enterContext(self.storage.session())
         (self.home / "objects").mkdir(mode=0o700, parents=True, exist_ok=True)
         self.objects = LocalObjectStore(root=self.home / "objects")
-        self.registry = ContextualTurnContract.graph(self.writer)
         self.generation = str(uuid4())
-        with self.writer.transaction() as scope:
-            initialize_local_identity_in_session(self.writer, scope=scope)
-            self.principal = require_personal_scope(self.writer)
-            self.history = self.writer.history.require_current(None, scope=scope)
-            job = self.writer.runtime.create_job(job_type="fixture.acquisition", payload={})
-            run = self.writer.runtime.create_run(job_id=job.id)
-            self.record = self.create_record(scope, job, run)
+        with self.storage.session() as writer, writer.transaction() as scope:
+            initialize_local_identity_in_session(writer, scope=scope)
+            self.principal = require_personal_scope(writer)
+            self.history = writer.history.require_current(None, scope=scope)
+            job = writer.runtime.create_job(job_type="fixture.acquisition", payload={})
+            run = writer.runtime.create_run(job_id=job.id)
+            self.record = self.create_record(scope, job, run, writer)
         self.identity = RunArtifactCustodyIdentity(
             turn_id=self.record.turn_id,
             job_id=job.id,
@@ -97,11 +97,13 @@ class SelectedAcquisitionContract:
         )
         self.reads, self.disclosures = set(), {}
         self.current = True
+        self.run_storage = RunStorage(self.storage, self.history)
+        self.addCleanup(self.run_storage.close)
         self.custody = self.make_custody()
 
-    def create_record(self, scope, job, run):
+    def create_record(self, scope, job, run, writer):
         # Isolated persistence contract; no native contextual turn is admitted.
-        turn = self.registry.create_brane_in_current_transaction(
+        turn = ContextualTurnContract.graph(writer).create_brane_in_current_transaction(
             scope=scope,
             brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,
             actor_id="local.node.operator",
@@ -117,52 +119,53 @@ class SelectedAcquisitionContract:
             accepted_event_sequence=1,
         )
 
-    def require_current(self, scope):
-        self.writer.require_participants(scope)
+    def require_current(self, scope, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
         if not self.current:
             raise RunArtifactCustodyUnavailable("synthetic_authority_revoked")
 
-    def require_acquisition(self, scope, operation, source, content, size):
-        self.require_current(scope)
+    def require_acquisition(self, scope, operation, source, content, size, *, phase):
+        self.require_current(scope, phase=phase)
         if (operation, source, content, size) not in self.reads:
             raise RunArtifactCustodyUnavailable("synthetic_read_not_approved")
 
-    def require_disclosure(self, scope, artifact, approval):
-        self.require_current(scope)
+    def require_disclosure(self, scope, artifact, approval, *, phase):
+        self.require_current(scope, phase=phase)
         if self.disclosures.get(artifact.artifact_version_id) != approval:
             raise RunArtifactCustodyUnavailable("synthetic_disclosure_not_approved")
 
     def make_custody(self, **overrides):
         arguments = dict(
             home=self.home,
-            storage=self.writer,
+            storage=self.run_storage,
             expected_history=self.history,
             identity=self.identity,
             initial_artifacts=(),
             require_current=self.require_current,
             require_acquisition=self.require_acquisition,
             require_disclosure=self.require_disclosure,
-            require_artifact_authority=lambda: (self.writer.ownership, self.principal),
+            require_artifact_authority=lambda phase: (phase.session.ownership, self.principal),
         )
         custody = RunArtifactCustody(**(arguments | overrides))
         self.addCleanup(custody.close)
         return custody
 
     def acquire(self, content=b"private acquired snapshot"):
-        receipt = SimpleNamespace(
-            execution_profile=PROFILE,
-            record=self.record,
-            runtime=self.writer.runtime,
-            fixture=SimpleNamespace(
-                identity=self.identity,
-                transactions=self.writer.transactions,
-                events=self.writer.events,
-                registry=self.registry,
-            ),
-        )
-        operation, self.terminal, self.receipt_relation = (
-            receipt_fixture.AcquiredArtifactProjectionTests.receipt(receipt, content)
-        )
+        with self.storage.session() as writer:
+            receipt = SimpleNamespace(
+                execution_profile=PROFILE,
+                record=self.record,
+                runtime=writer.runtime,
+                fixture=SimpleNamespace(
+                    identity=self.identity,
+                    transactions=writer.transactions,
+                    events=writer.events,
+                    registry=ContextualTurnContract.graph(writer),
+                ),
+            )
+            operation, self.terminal, self.receipt_relation = (
+                receipt_fixture.AcquiredArtifactProjectionTests.receipt(receipt, content)
+            )
         self.reads.add((operation, DIGEST, ObjectId.from_bytes(content).value, len(content)))
         self.content = content
         self.artifact = self.custody.admit_acquired(
@@ -231,31 +234,34 @@ class SelectedAcquisitionContract:
             "UPDATE relations SET source_event_id=? WHERE id=?",
             (artifact.acquisition_event_id, artifact.relation_id),
         )
-        with self.writer.transaction() as scope, self.assertRaises(RunArtifactCustodyUnavailable):
-            self.custody.materialize_for_model(scope=scope)
+        with (
+            self.run_storage.write("test_materialize") as phase,
+            self.assertRaises(RunArtifactCustodyUnavailable),
+        ):
+            self.custody.materialize_for_model(phase=phase, scope=phase.scope)
 
     def test_exact_operation_predicates_apply_before_limit(self):
-        with self.writer.transaction():
+        with self.storage.session() as writer, writer.transaction():
             for value in ("other", "another", 17):
-                self.writer.events.append(
+                writer.events.append(
                     event_type="fixture.acquisition.lookup",
                     source="fixture",
                     actor_id=None,
                     payload={"run_id": self.record.run_id, "operation_id": value},
                 )
-            expected = self.writer.events.append(
+            expected = writer.events.append(
                 event_type="fixture.acquisition.lookup",
                 source="fixture",
                 actor_id=None,
                 payload={"run_id": self.record.run_id, "operation_id": "17"},
             )
-        facts = self.writer.events.list_events_for_run_by_type(
-            run_id=self.record.run_id,
-            event_type="fixture.acquisition.lookup",
-            operation_id="17",
-            limit=2,
-        )
-        self.assertEqual(facts, (expected,))
+            facts = writer.events.list_events_for_run_by_type(
+                run_id=self.record.run_id,
+                event_type="fixture.acquisition.lookup",
+                operation_id="17",
+                limit=2,
+            )
+            self.assertEqual(facts, (expected,))
 
     def test_unapproved_acquisition_never_writes_bytes(self):
         with (
@@ -272,50 +278,60 @@ class SelectedAcquisitionContract:
 
     def test_disclosure_is_separate_and_rechecks_ownership(self):
         artifact = self.acquire()
-        with self.writer.transaction() as scope:
-            self.assertEqual(self.custody.materialize_for_model(scope=scope), ())
+        with self.run_storage.write("test_materialize") as phase:
+            self.assertEqual(self.custody.materialize_for_model(phase=phase, scope=phase.scope), ())
         approval = str(uuid4())
         self.disclosures[artifact.artifact_version_id] = approval
         self.custody.admit_disclosure(artifact.artifact_version_id, approval_id=approval)
-        with self.writer.transaction() as scope:
-            self.assertEqual(len(self.custody.materialize_for_model(scope=scope)), 1)
+        with self.run_storage.write("test_materialize") as phase:
+            self.assertEqual(
+                len(self.custody.materialize_for_model(phase=phase, scope=phase.scope)), 1
+            )
         self.remove_owner()
-        with self.writer.transaction() as scope, self.assertRaises(RunArtifactCustodyUnavailable):
-            self.custody.materialize_for_model(scope=scope)
+        with (
+            self.run_storage.write("test_materialize") as phase,
+            self.assertRaises(RunArtifactCustodyUnavailable),
+        ):
+            self.custody.materialize_for_model(phase=phase, scope=phase.scope)
 
     def test_foreign_transaction_and_participant_cannot_publish(self):
+        other_owner = RunStorage(self.storage, self.history)
+        self.addCleanup(other_owner.close)
         with (
-            self.storage.session() as other,
-            other.transaction() as scope,
+            other_owner.write("test_foreign_owner") as phase,
             self.assertRaises(TransactionScopeError),
         ):
-            self.custody.materialize_for_model(scope=scope)
-        with self.storage.session() as other:
-            original = self.writer.ownership
-            self.writer.ownership = other.ownership
+            self.custody.materialize_for_model(phase=phase, scope=phase.scope)
+        with (
+            self.run_storage.write("test_foreign_participant") as phase,
+            self.storage.session(readonly=True) as other,
+        ):
+            original = phase.session.ownership
+            phase.session.ownership = other.ownership
             try:
-                with (
-                    self.writer.transactions.transaction() as scope,
-                    self.assertRaises(TransactionScopeError),
-                ):
-                    self.custody.materialize_for_model(scope=scope)
+                with self.assertRaises(TransactionScopeError):
+                    self.custody.materialize_for_model(phase=phase, scope=phase.scope)
             finally:
-                self.writer.ownership = original
+                phase.session.ownership = original
 
     def test_lost_commit_acknowledgement_preserves_artifact_without_custody_retry(self):
-        transaction = self.writer.transactions.transaction
+        with self.storage.session() as writer:
+            manager_type = type(writer.transactions)
+        transaction = manager_type.transaction
 
         @contextmanager
-        def lose_ack():
-            with transaction() as scope:
+        def lose_ack(manager):
+            with transaction(manager) as scope:
                 yield scope
-            if self.writer.events.list_events_for_run_by_type(
-                run_id=self.record.run_id, event_type=ARTIFACT_ACQUIRED_EVENT, limit=1
-            ):
+            with self.storage.session(readonly=True) as reader:
+                acquired = reader.events.list_events_for_run_by_type(
+                    run_id=self.record.run_id, event_type=ARTIFACT_ACQUIRED_EVENT, limit=1
+                )
+            if acquired:
                 raise TransactionCommitOutcomeUnknownError("synthetic lost acquisition ack")
 
         with (
-            patch.object(self.writer.transactions, "transaction", lose_ack),
+            patch.object(manager_type, "transaction", lose_ack),
             self.assertRaises(TransactionCommitOutcomeUnknownError),
         ):
             self.acquire()
@@ -330,7 +346,8 @@ class SQLiteSelectedAcquisitionTests(SelectedAcquisitionContract, unittest.TestC
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        self.storage = selected.conversation_storage()
         self.prepare()
 
 
@@ -355,12 +372,12 @@ class PostgreSQLSelectedAcquisitionTests(
     def test_wrong_history_pin_cannot_reconstitute_custody(self):
         identity = replace(self.history.identity, history_id=str(uuid4()))
         foreign = replace(self.history, identity=identity, history_id=identity.history_id)
-        with self.assertRaises(CoreStorageUnavailable):
+        with self.assertRaises(RunArtifactCustodyUnavailable):
             self.make_custody(expected_history=foreign)
 
 
 class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
-    def create_record(self, scope, job, run):
+    def create_record(self, scope, job, run, writer):
         # Real canonical conversation and turn, with synthetic approved Run
         # binding facts; the test does not launch a contextual agent worker.
         from datetime import UTC, datetime
@@ -370,7 +387,7 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
         )
 
         conversation = create_owned_conversation_in_transaction(
-            session=self.writer,
+            session=writer,
             transaction_scope=scope,
             principal_scope=self.principal,
             clock=lambda: datetime(2026, 10, 6, 12, tzinfo=UTC),
@@ -390,16 +407,15 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
             "synthetic",
         )
         record = record_queued_turn(
-            registry=self.registry,
+            registry=ContextualTurnContract.graph(writer),
+            content_store=writer.structured_content,
             transaction_scope=scope,
-            events=self.writer.events,
-            turns=self.writer.turns,
+            events=writer.events,
+            turns=writer.turns,
             session_id=conversation,
             selection=selection,
             conversation_authority_selection=selection,
-            stored_input=self.objects.put(
-                message_content_bytes_from_text("Acquire a private file.")
-            ),
+            stored_input=prepare_text_blocks_content(("Acquire a private file.",)),
             execution_profile=PROFILE,
             origin="local.http",
             actor_id="local.node.operator",
@@ -409,8 +425,8 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
             attachment_egress_confirmed=bool(getattr(self, "accepted_attachments", ())),
         )
         record = submission.claim_turn_in_current_transaction(
-            turns=self.writer.turns,
-            events=self.writer.events,
+            turns=writer.turns,
+            events=writer.events,
             record=record,
             generation_id=self.generation,
             timestamp=STAMP,
@@ -433,13 +449,13 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
             initial_challenge_id=str(uuid4()),
             plan_commitment="hmac-sha256:" + "1" * 64,
         )
-        event = self.writer.events.append(
+        event = writer.events.append(
             event_type=FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
             source=AGENT_SESSION_TURN_EVENT_SOURCE,
             actor_id="local.node.operator",
             payload=payload,
         )
-        return self.writer.function_tool_turns.mark_run_bound(
+        return writer.function_tool_turns.mark_run_bound(
             scope=scope,
             expected=record,
             payload=payload,
@@ -453,6 +469,7 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
         self.service = AgentSessionService(
             app_home=self.home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
         )
+        self.addCleanup(self.service.close)
 
     def client(self):
         return TestClient(route_app(AppAgentSessionEndpoint(service=self.service, worker=None)))
@@ -478,30 +495,36 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
     def test_owner_loss_during_download_recheck_releases_no_bytes(self):
         self.acquire()
         read = LocalObjectStore.get_bounded
+        completed_withdrawals = []
 
         def lose_owner(objects, object_id, **kwargs):
             content = read(objects, object_id, **kwargs)
             if object_id.value == self.artifact.content_object_id:
                 self.remove_owner()
+                completed_withdrawals.append(object_id.value)
             return content
 
         with self.client() as client, patch.object(LocalObjectStore, "get_bounded", lose_owner):
             response = client.get(self.paths()[2], headers=AUTHORIZATION)
         self.assertEqual(response.status_code, 503, response.text)
         self.assertNotIn(self.content, response.content)
+        self.assertEqual(completed_withdrawals, [self.artifact.content_object_id])
 
     def _assert_usage_owner_loss(self, index):
         self.acquire()
         observe = projections._observe_usage
+        completed_withdrawals = []
 
         def lose_owner(*args):
             self.remove_owner()
+            completed_withdrawals.append(self.artifact.artifact_id)
             return observe(*args)
 
         with self.client() as client, patch.object(projections, "_observe_usage", lose_owner):
             response = client.get(self.paths()[index], headers=AUTHORIZATION)
             self.assertEqual(response.status_code, 503, response.text)
             self.assertNotIn(self.artifact.artifact_version_id, response.text)
+        self.assertEqual(completed_withdrawals, [self.artifact.artifact_id])
 
     def test_owner_loss_during_turn_usage_enrichment_withholds_metadata(self):
         self._assert_usage_owner_loss(1)
@@ -512,10 +535,10 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
     def reuse_as_accepted_attachment(self):
         artifact = self.acquire()
         self.accepted_attachments = (artifact.attachment(),)
-        with self.writer.transaction() as scope:
-            job = self.writer.runtime.create_job(job_type="fixture.reuse", payload={})
-            run = self.writer.runtime.create_run(job_id=job.id)
-            self.record = self.create_record(scope, job, run)
+        with self.storage.session() as writer, writer.transaction() as scope:
+            job = writer.runtime.create_job(job_type="fixture.reuse", payload={})
+            run = writer.runtime.create_run(job_id=job.id)
+            self.record = self.create_record(scope, job, run, writer)
 
     def test_later_explicit_attachment_retains_private_canonical_snapshot(self):
         self.reuse_as_accepted_attachment()

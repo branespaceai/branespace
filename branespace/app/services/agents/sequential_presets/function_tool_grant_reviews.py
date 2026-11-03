@@ -98,6 +98,10 @@ class FunctionToolGrantReviews:
         """Read current requirements without retaining an actionable review."""
         return self._call("inspect_status", values)
 
+    def release_review(self, **values):
+        """Discard this presenter's consumed detached review; durable command facts remain."""
+        return self._call("release_review", values)
+
     def authorize_all(self, **values):
         return self._call("authorize_all", values)
 
@@ -178,11 +182,22 @@ class FunctionToolGrantReviews:
         origin = values.pop("shell_origin")
         presenter = values.pop("presenter_session_id")
         self._require_presenter(
-            authority_scope, origin, presenter, mutation=action not in {"inspect", "inspect_status"}
+            authority_scope,
+            origin,
+            presenter,
+            mutation=action not in {"inspect", "inspect_status", "release_review"},
         )
+        if action == "release_review":
+            snapshot_id = values.get("grant_requirements_snapshot_id")
+            require_correlation_id(snapshot_id)
+            review = self._reviews.get(snapshot_id)
+            if review is not None and review.presenter_session_id == presenter:
+                del self._reviews[snapshot_id]
+            return None
         if action in {"inspect", "inspect_status"}:
             return self._inspect(presenter=presenter, retain_review=action == "inspect", **values)
         preset_id = values.pop("preset_id")
+        require_review_current = values.pop("require_review_current", None)
         if action == "authorize_all":
             review = self._reviews.get(values.get("grant_requirements_snapshot_id"))
         elif action == "revoke":
@@ -229,7 +244,9 @@ class FunctionToolGrantReviews:
             mutation=True,
         ) as (_, authority):
             authority._adopt_review(review.metadata)
-            return authority.authorize_all(command_origin="local.http", **values)
+            return authority.authorize_all(
+                command_origin="local.http", **values, require_review_current=require_review_current
+            )
 
     def _inspect(
         self,

@@ -14,7 +14,7 @@ export function OAuthClientConfiguration(props: {
   const [metadataUri, setMetadataUri] = createSignal("");
   const [clientId, setClientId] = createSignal("");
   const [scopes, setScopes] = createSignal("");
-  const [scopeChoice, setScopeChoice] = createSignal("named");
+  const [scopeChoice, setScopeChoice] = createSignal<"" | "named" | "provider">("");
   let revision = "";
   createEffect(() => {
     const current = props.client;
@@ -25,7 +25,7 @@ export function OAuthClientConfiguration(props: {
     setMetadataUri(current.configuration?.metadata_uri ?? "");
     setClientId("");
     setScopes(current.configuration?.scopes.join(" ") ?? "");
-    setScopeChoice(current.configuration?.scopes.length ? "named" : "provider");
+    setScopeChoice("");
   });
   const names = { metadata_document: "Public client metadata (recommended)", dynamic: "Register a native client", manual: "Use a supplied client ID" };
   return <Show when={props.client.configuration}>{(configuration) => <div class="remote-tools__client-configuration">
@@ -44,16 +44,20 @@ export function OAuthClientConfiguration(props: {
         <ConnectionTextField label="Public client ID" required value={clientId()} disabled={props.locked} onChange={setClientId}
           help="Use the client ID supplied by this service for a native application with PKCE. This field is not a client secret." />
       </Show>
-      <ConnectionSelect label="Sign-in permissions" value={scopeChoice()} disabled={props.locked}
-        onChange={setScopeChoice} options={[
-          { value: "named", label: "Request specific permissions" },
+      <ConnectionSelect label="Sign-in permissions" value={scopeChoice()} disabled={props.locked} required
+        placeholder="Choose how to authorize permissions"
+        onChange={value => setScopeChoice(value === "named" || value === "provider" ? value : "")} options={[
           { value: "provider", label: "Choose permissions on the service’s sign-in page" },
+          { value: "named", label: "Request specific permissions" },
         ]} />
-      <Show when={scopeChoice() === "named"} fallback={<p>Review and choose permissions on the service’s sign-in page. Branespace will use the permissions you authorize there.</p>}>
+      <Show when={!scopeChoice()}><p>Choose on the service’s page if it lets you select account permissions there, or request specific permissions to set a fixed limit.</p></Show>
+      <Show when={scopeChoice() === "provider"}><p>Review and choose permissions on the service’s sign-in page. Branespace will use the permissions you authorize there.</p></Show>
+      <Show when={scopeChoice() === "named"}>
         <ConnectionTextField label="Requested OAuth scopes" value={scopes()} disabled={props.locked} onChange={setScopes} required
           help="Space-separated permission names. The service must not return extra permissions beyond the next sign-in review." />
+        <p>Branespace will reject sign-in if the service grants permissions beyond this limit.</p>
       </Show>
-      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={props.locked || (scopeChoice() === "named" && !scopes().trim()) || (method() === "manual" && !clientId().trim()) || (method() === "metadata_document" && !metadataUri().trim())}
+      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={props.locked || !scopeChoice() || (scopeChoice() === "named" && !scopes().trim()) || (method() === "manual" && !clientId().trim()) || (method() === "metadata_document" && !metadataUri().trim())}
         onClick={() => props.onContinue({ method: method(), client_id: method() === "manual" ? clientId().trim() : null,
           metadata_uri: metadataUri().trim(), scopes: scopeChoice() === "provider" ? [] : scopes().trim().split(/\s+/) })}>Review client setup</UiAsyncButton>
     </>}>

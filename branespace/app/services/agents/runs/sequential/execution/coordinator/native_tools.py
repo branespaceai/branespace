@@ -6,9 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from branespace.app.services.agents.runs.sequential.callbacks.model.ledger import (
-    SequentialAgentModelFactLedgerAdapter,
-)
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
     SequentialImageGenerationCallback,
     SequentialNativeToolCallbackIdentity,
@@ -17,6 +15,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.native.callback im
 from branespace.app.services.agents.runs.sequential.callbacks.native.custody import (
     SequentialImageDraftCustody,
     SequentialNativeToolEffectCustody,
+)
+from branespace.app.services.agents.runs.sequential.execution.coordinator.model import (
+    _model_fact_ledger,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
@@ -27,10 +28,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
-from branespace.kernel.ports.substrate.relations import RelationStore
-from branespace.kernel.ports.substrate.transactions import RollbackVerifyingTransactionManager
-from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .preparation import (
     _SequentialPreparedExecution,
@@ -48,19 +45,10 @@ def _compose_sequential_native_tool_callbacks(
     *,
     prepared: _SequentialPreparedExecution,
     metadata: Mapping[str, Any],
-    transactions: RollbackVerifyingTransactionManager,
-    events: ConversationEventStore,
-    relations: RelationStore,
-    branes: BraneRegistryService,
+    storage: RunStorage,
     lifecycle: SequentialAgentMoveLifecycleOwner,
     output_workspace: AgentSessionOperationWorkspace | None,
 ) -> _SequentialNativeToolCallbacks:
-    ledger = SequentialAgentModelFactLedgerAdapter(
-        transactions=transactions,
-        events=events,
-        relation_writer=branes,
-        relation_store=relations,
-    )
     image_drafts = (
         None
         if prepared.image_generation is None
@@ -78,7 +66,8 @@ def _compose_sequential_native_tool_callbacks(
                 role=SequentialMoveRole.IMAGE_GENERATION,
             ),
             session=prepared.currentness,
-            ledger=ledger,
+            storage=storage,
+            ledger_for_phase=_model_fact_ledger,
             lifecycle=lifecycle,
             custody=SequentialNativeToolEffectCustody(
                 app_home=prepared.app_home,
@@ -98,7 +87,8 @@ def _compose_sequential_native_tool_callbacks(
                 role=SequentialMoveRole.WEB_SEARCH,
             ),
             session=prepared.currentness,
-            ledger=ledger,
+            storage=storage,
+            ledger_for_phase=_model_fact_ledger,
             lifecycle=lifecycle,
             custody=SequentialNativeToolEffectCustody(
                 app_home=prepared.app_home,

@@ -89,14 +89,12 @@ class SelectedQueryConcurrencyTests(SelectedInvocationFixture):
 
         def read(_):
             controller = self.binding.open_projection_storage(self.operation, lambda: True)
-
-            def held(view):
-                count = view.vector_count()
-                barrier.wait(3)
-                return count
-
             try:
-                return controller.with_snapshot(held)
+                # Launch together without requiring four leases to be held at
+                # once. The selected owner admits bounded readers beside the
+                # writer and queues the remaining requests.
+                barrier.wait(3)
+                return controller.with_snapshot(lambda view: view.vector_count())
             finally:
                 controller.revoke()
 

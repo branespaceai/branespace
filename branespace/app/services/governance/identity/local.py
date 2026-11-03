@@ -37,19 +37,33 @@ def initialize_local_identity_in_session(
 
 def initialize_local_identity(home: Path) -> LocalIdentity:
     """Reconcile only an already admitted personal home; blank bootstrap supplies its session."""
-    from branespace.app.runtime.storage.selection import select_core_storage
+    from branespace.app.runtime.storage.selection import (
+        conversation_storage_scope,
+        report_storage_cleanup_failure,
+    )
 
-    provider = select_core_storage(home).conversation_storage()
-    with provider.session() as session, session.transaction() as scope:
-        return initialize_local_identity_in_session(session, scope=scope)
+    acknowledged = False
+    try:
+        with conversation_storage_scope(home) as provider:
+            with provider.session() as session, session.transaction() as scope:
+                identity = initialize_local_identity_in_session(session, scope=scope)
+            acknowledged = True
+    except Exception:
+        if not acknowledged:
+            raise
+        report_storage_cleanup_failure()
+    return identity
 
 
 def read_local_identity(home: Path) -> LocalIdentity | None:
-    from branespace.app.runtime.storage.selection import select_core_storage
+    from branespace.app.runtime.storage.selection import conversation_storage_scope
 
     try:
-        provider = select_core_storage(home).conversation_storage()
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            conversation_storage_scope(home) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             return session.local_identity.read()
     except (
         BraneValidationError,

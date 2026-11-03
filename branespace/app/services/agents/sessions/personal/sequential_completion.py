@@ -58,6 +58,7 @@ class SequentialTurnSession:
     scope: object
     turns: object
     registry: BraneRegistryService
+    history: object
 
 
 @contextmanager
@@ -116,6 +117,7 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                         events=session.events,
                         transactions=session.transactions,
                     ),
+                    history,
                 )
                 session.history.require_current(history, scope=writer_scope)
             committed = not readonly

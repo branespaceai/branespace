@@ -17,24 +17,19 @@ from threading import get_ident
 from typing import Any
 
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
-    SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentResolvedModelLayout,
-    model_inference_intent_payload,
-    model_input_selection_payload,
+    model_inference_intent_fields,
+    model_input_selection_fields,
     model_move_metadata,
     validate_generation,
     validate_layout_for_identity,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.model.facts import (
-    matching_events,
     require_relation_targets_unused,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.model.ledger import (
     SequentialAgentModelFactLedgerAdapter,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
 )
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveIntentEvidence,
@@ -51,7 +46,7 @@ from branespace.app.services.governance.capabilities.invocation_traces.commands 
 )
 from branespace.app.services.models.inference.invocation_events import (
     ModelInvocationTerminalMetadata,
-    record_model_invocation_started_event_in_current_transaction,
+    _started_event_payload,
     record_model_invocation_terminal_event_in_current_transaction,
     terminal_metadata_from_result,
 )
@@ -59,8 +54,6 @@ from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_relation_participants,
 )
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_EVENT_SOURCE,
-    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
@@ -81,11 +74,7 @@ from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.models.model_inference_tools import ModelInferenceToolsResponse
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_CONTEXT_PREPARATION_FAILED_REASON,
-    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-    MODEL_INVOCATION_FAILED_EVENT_TYPE,
     MODEL_INVOCATION_RECORD_FAILED_REASON,
-    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
-    MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -98,7 +87,14 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts i
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolTranscriptHandle
 from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
+from branespace.kernel.ports.tools.currentness import ModelMoveReceiptRequest
+from branespace.kernel.ports.tools.model_start import (
+    FunctionToolModelStartCommand,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
@@ -120,6 +116,7 @@ class FunctionToolModelMoves:
         connection: Any = None,
         bound: _BoundFunctionToolModel,
         deadline: str,
+        phase,
         model_policy: AgentRunPolicySnapshot | None = None,
         utc_now: Callable[[], datetime] = lambda: datetime.now(UTC).replace(microsecond=0),
         monotonic_now: Callable[[], float] = time.monotonic,
@@ -128,7 +125,7 @@ class FunctionToolModelMoves:
             getattr(bound.session, "callback_delivery_is_current", None)
         ):
             raise ValueError("function_tool_model_session_invalid")
-        self._bound, self._transactions = bound, bound.transactions
+        self._bound = bound
         self._connection = connection
         self._storage, self._history = bound._storage, bound._history
         bound.admission.require_model_session(
@@ -141,36 +138,14 @@ class FunctionToolModelMoves:
             run_id=bound.identity.run_id,
             worker_generation=bound.identity.worker_generation_id,
         )
-        self._store, self._events, self._relations, self._branes, self._tools = (
-            self._storage.runtime,
-            self._storage.events,
-            self._storage.relations,
-            self._storage.branes,
-            self._storage.tool_invocations,
-        )
-        self._participants = self._storage_participants()
         self._require_policy_capture = self._storage is not None or model_policy is not None
-        with self._snapshot():
-            self._model_policy = self._captured_policy()
+        self._require_storage(phase)
+        self._model_policy = self._captured_policy(phase)
+        self._require_storage(phase)
         if model_policy is not None and model_policy != self._model_policy:
             raise ValueError("function_tool_model_policy_changed")
         if bound.custody._maximum_model_rounds != self._model_policy.policy.maximum_model_rounds:
             raise ValueError("function_tool_model_policy_changed")
-        self._runtime = RuntimeService(
-            runtime=self._store, events=self._events, transactions=self._transactions
-        )
-        registry = BraneRegistryService(
-            branes=self._branes,
-            relations=self._relations,
-            events=self._events,
-            transactions=self._transactions,
-        )
-        self._ledger = SequentialAgentModelFactLedgerAdapter(
-            transactions=self._transactions,
-            events=self._events,
-            relation_writer=registry,
-            relation_store=self._relations,
-        )
         self._thread, self._busy, self._closed, self._calls = get_ident(), False, False, 0
         self._utc_now, self._monotonic_now = utc_now, monotonic_now
         self._last_monotonic = self._monotonic_now()
@@ -188,66 +163,45 @@ class FunctionToolModelMoves:
     def __reduce__(self):
         raise TypeError("function_tool_model_moves_are_nonserializable")
 
-    def _storage_participants(self):
-        storage = self._storage
-        return (
-            storage.transactions,
-            storage.runtime,
-            storage.events,
-            storage.relations,
-            storage.branes,
-            storage.agent_run_policy,
-            storage.tool_invocations,
-        )
-
-    def _require_storage(self, scope=None):
-        if (
-            self._bound._storage is not self._storage
-            or self._bound._history != self._history
-            or any(
-                current is not retained
-                for current, retained in zip(
-                    self._storage_participants(), self._participants, strict=True
-                )
-            )
-        ):
+    def _require_storage(self, phase):
+        if self._bound._storage is not self._storage or self._bound._history != self._history:
             raise ValueError("function_tool_model_storage_changed")
-        if scope is not None:
-            self._storage.require_participants(scope)
-        self._storage.history.require_current(self._history, scope=scope)
+        self._storage.require_phase(phase)
 
     @contextmanager
     def _snapshot(self):
-        with self._storage.read_snapshot():
-            self._require_storage()
-            yield
-            self._require_storage()
+        """Lifecycle and rejection inspection; model start has no receipt read."""
+        with self._storage.read("model_move_readback") as phase:
+            self._require_storage(phase)
+            yield phase
+            self._require_storage(phase)
 
-    def _captured_policy(self):
-        return self._storage.agent_run_policy.read_captured(
+    def _captured_policy(self, phase):
+        return phase.session.agent_run_policy.read_captured(
             run_id=self._bound.identity.run_id, require_capture=True
         )
 
-    def _record_started(self, context):
-        with self._storage.transaction() as scope:
-            self._require_storage(scope)
-            started = record_model_invocation_started_event_in_current_transaction(
-                events=self._events, context=context
-            )
-            self._require_storage(scope)
-        try:
-            with self._snapshot():
-                if self._events.get_event(started.id) != started or matching_events(
-                    self._ledger,
-                    event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
-                    child_invocation_id=context.invocation_id,
-                ) != (started,):
-                    raise ValueError
-        except Exception:
-            raise SequentialMoveOutcomeUnknown(
-                "function_tool_model_start_readback_unknown"
-            ) from None
-        return started
+    def _runtime(self, phase):
+        session = phase.session
+        return RuntimeService(
+            runtime=session.runtime, events=session.events, transactions=session.transactions
+        )
+
+    def _ledger(self, phase):
+        session = phase.session
+        registry = BraneRegistryService(
+            branes=session.branes,
+            relations=session.relations,
+            events=session.events,
+            transactions=session.transactions,
+        )
+        return SequentialAgentModelFactLedgerAdapter(
+            transactions=session.transactions,
+            storage_phase=phase,
+            events=session.events,
+            relation_writer=registry,
+            relation_store=session.relations,
+        )
 
     def _now(self):
         value = self._utc_now()
@@ -299,20 +253,31 @@ class FunctionToolModelMoves:
                 else None,
             )
             context = self._bound.context()
-            move, prefix, parents, intent = self._start(layout, context)
+            move, prefix, parents, intent, started = self._start(layout, context)
             self._calls += 1
 
-            def require_move(scope, expected):
-                self._transactions.require_active(scope)
-                self._require_storage(scope)
+            def require_move(phase, expected):
+                phase.require()
+                self._require_storage(phase)
                 if self._closed:
                     raise SequentialAgentModelCallbackUnavailable("unavailable")
                 self._clock()
-                self._require_snapshot(prefix + (expected,), parents)
+                self._require_snapshot(phase, prefix + (expected,), parents)
 
-            started = result = response = reason = None
+            def require_closed_current(*, read_steering_inputs=False, context_request=None):
+                if self._closed or get_ident() != self._thread or self._storage.history != self._history:
+                    raise SequentialAgentModelCallbackUnavailable("unavailable")
+                self._clock()
+                facts = self._bound._require_closed_currentness(
+                    moves=prefix + (move,), parents=parents,
+                    model_policy=self._model_policy, model_round_ordinal=self._calls,
+                    read_steering_inputs=read_steering_inputs, context_request=context_request,
+                )
+                self._clock()
+                return facts
+
+            result = response = reason = None
             try:
-                started = self._record_started(context)
                 result, response, reason = self._bound.invoke_in_move(
                     move=move,
                     context=context,
@@ -323,8 +288,9 @@ class FunctionToolModelMoves:
                     now=self._clock(),
                     deadline=self._deadline,
                     require_move=require_move,
+                    require_closed_current=require_closed_current,
                 )
-            except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError:
+            except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
                 raise
             except ContextBudgetError:
                 reason = MODEL_CONTEXT_PREPARATION_FAILED_REASON
@@ -353,7 +319,7 @@ class FunctionToolModelMoves:
             if delivery is not True or self._closed:
                 raise SequentialAgentModelCallbackUnavailable("unavailable")
             return FunctionToolModelResult(terminal, response)
-        except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError:
+        except SequentialMoveOutcomeUnknown, TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
             self.close()
             raise SequentialMoveOutcomeUnknown("function_tool_model_outcome_unknown") from None
         except SequentialAgentModelCallbackUnavailable:
@@ -369,11 +335,12 @@ class FunctionToolModelMoves:
             self._busy = False
 
     def _start(self, layout, context):
-        scope = None
+        """Check and claim in the same serialized writer for every Run profile."""
+        phase = None
         try:
-            with runtime_currentness_transaction(self._storage) as scope:
-                self._require_storage(scope)
-                self._bound.require_current(scope)
+            with self._storage.model_start_writer() as phase:
+                self._require_storage(phase)
+                self._bound.require_current(phase)
                 identity = self._bound.identity
                 revision = self._bound.session.require_callback_delegation_revision(
                     run_id=identity.run_id,
@@ -381,11 +348,19 @@ class FunctionToolModelMoves:
                     delegation_scope_digest=identity.delegation_scope_digest,
                     binding_digest=identity.binding_digest,
                     worker_generation_id=identity.worker_generation_id,
+                    storage_phase=phase,
                 )
                 identity = replace(identity, delegation_revision_at_admission=revision)
-                prefix = self._completed_prefix()
-                parents = self._parents()
-                captured = self._captured_policy()
+                facts = phase.session.prepare_function_tool_model_start(
+                    job_id=identity.job_id, run_id=identity.run_id,
+                    delegation_id=identity.delegation_id, scope=phase.scope,
+                )
+                delegation = facts.delegation
+                if delegation is None or delegation.revision != revision:
+                    raise ValueError("function_tool_model_delegation_changed")
+                prefix = self._require_completed_prefix(phase, facts.prefix)
+                parents = self._require_parent_values(facts.job, facts.run)
+                captured = facts.captured_policy
                 if captured != self._model_policy:
                     raise ValueError("function_tool_model_policy_changed")
                 ordinal = 1 + sum(
@@ -395,77 +370,87 @@ class FunctionToolModelMoves:
                 if ordinal != self._calls + 1:
                     raise ValueError("function_tool_model_prefix_changed")
                 captured.policy.require_permits(model_round_ordinal=ordinal)
-                current_policy = self._storage.agent_run_policy.inspect()
+                current_policy = facts.current_policy
                 current_policy.policy.require_permits(model_round_ordinal=ordinal)
-                move = self._runtime.create_move_in_current_transaction(
-                    scope=scope,
-                    run_id=identity.run_id,
-                    move_type=AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
-                    payload=model_move_metadata(identity),
-                    actor_id=identity.agent_provider_plugin_id,
-                )
-                if move.sequence != len(prefix) + 1:
-                    raise ValueError
-                move = self._runtime.transition_move_in_current_transaction(
-                    scope=scope,
-                    move_id=move.id,
-                    state=MoveState.RUNNING,
-                    actor_id=identity.agent_provider_plugin_id,
-                )
-                selection = self._events.append(
-                    event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
-                    actor_id=identity.agent_provider_plugin_id,
-                    source=AGENT_RUN_EVENT_SOURCE,
-                    payload=model_input_selection_payload(
-                        identity=identity, move=move, layout=layout
+                command = FunctionToolModelStartCommand(
+                    self._history, *parents, delegation, prefix, captured, current_policy,
+                    ordinal, identity.agent_provider_plugin_id, model_move_metadata(identity),
+                    model_input_selection_fields(identity=identity, layout=layout),
+                    model_inference_intent_fields(
+                        identity=identity, child_model_invocation_id=context.invocation_id,
                     ),
+                    _started_event_payload(context),
                 )
-                intent = self._events.append(
-                    event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    actor_id=identity.agent_provider_plugin_id,
-                    source=AGENT_RUN_EVENT_SOURCE,
-                    payload=model_inference_intent_payload(
-                        identity=identity,
-                        move=move,
-                        child_model_invocation_id=context.invocation_id,
-                        selection_event_id=selection.id,
-                    ),
-                )
-                self._require_storage(scope)
-        except TransactionOutcomeUnknownError:
+                self._require_start_lifetime(identity)
+                result = self._storage.start_model_move(command, phase=phase)
+                self._require_storage(phase)
+        except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
             raise
         except Exception:
-            self._transactions.require_rolled_back(scope)
+            if phase is not None:
+                phase.require_rolled_back()
             raise SequentialAgentModelCallbackUnavailable("unavailable") from None
+        return self._acknowledge_start(result, prefix, parents)
+
+    def _require_start_lifetime(self, identity):
+        """Original local guards after writer admission; no database callbacks."""
+        self._clock()
+        admission = self._bound.admission
+        if admission._closed or admission._owner_thread != get_ident() or admission._checking:
+            raise SequentialAgentModelCallbackUnavailable("unavailable")
+        self._bound.custody.result_source_binding_digests()
+        if self._bound._configured_profile is not None:
+            self._bound._require_configured_model_identity()
+        self._bound.prepared._require_loaded_route(self._bound.document)
+        self._bound.session.require_model_start_lifetime(identity)
+
+    def _read_receipt(self, move, prefix, parents, invocation_id, *, settled=False, relation=None):
+        if self._bound._storage is not self._storage or self._bound._history != self._history:
+            raise ValueError("function_tool_model_storage_changed")
+        request = ModelMoveReceiptRequest(
+            self._history, parents[0].id, parents[1].id, move.id, invocation_id,
+            prefix + (move,), settled, relation,
+        )
+        facts = self._storage.model_move_receipt(request)
+        if (self._bound._storage is not self._storage or self._bound._history != self._history
+                or (facts.job, facts.run) != parents or facts.moves != request.expected_moves):
+            raise ValueError("function_tool_model_prefix_changed")
+        return facts
+
+    def _acknowledge_start(self, result, prefix, parents):
+        """Validate the committed command result without opening another reader."""
         try:
-            with self._snapshot():
-                self._require_snapshot(prefix + (move,), parents)
-                for event in (selection, intent):
-                    if self._events.get_event(event.id) != event or matching_events(
-                        self._ledger, event_types=(event.event_type,), move_id=move.id
-                    ) != (event,):
-                        raise ValueError
-                self._records.append(
-                    SequentialMoveRecord(
-                        callback_ordinal=move.sequence,
-                        role=SequentialMoveRole.MODEL_INFERENCE,
-                        move=move,
-                        intent=SequentialMoveIntentEvidence(
-                            role=SequentialMoveRole.MODEL_INFERENCE,
-                            intent_event_id=intent.id,
-                            supporting_event_ids=(selection.id,),
-                        ),
-                    )
-                )
+            result.require_exact_result()
+            move, selection, intent, started = (
+                result.move, result.selection, result.intent, result.started,
+            )
+            if result.command.prefix != prefix or (result.command.job, result.command.run) != parents:
+                raise ValueError("function_tool_model_start_receipt_invalid")
+            self._records.append(SequentialMoveRecord(
+                callback_ordinal=move.sequence,
+                role=SequentialMoveRole.MODEL_INFERENCE,
+                move=move,
+                intent=SequentialMoveIntentEvidence(
+                    role=SequentialMoveRole.MODEL_INFERENCE,
+                    intent_event_id=intent.id,
+                    supporting_event_ids=(selection.id,),
+                ),
+            ))
         except Exception:
             raise SequentialMoveOutcomeUnknown(
-                "function_tool_model_intent_readback_unknown"
+                "function_tool_model_start_result_unavailable"
             ) from None
-        return move, prefix, parents, intent
+        return move, prefix, parents, intent, started
 
-    def _parents(self):
+    def _parents(self, phase):
         identity = self._bound.identity
-        job, run = self._store.get_job(identity.job_id), self._store.get_run(identity.run_id)
+        job, run = (
+            phase.session.runtime.get_job(identity.job_id),
+            phase.session.runtime.get_run(identity.run_id),
+        )
+        return self._require_parent_values(job, run)
+
+    def _require_parent_values(self, job, run):
         if (
             job is None
             or run is None
@@ -477,7 +462,11 @@ class FunctionToolModelMoves:
             raise ValueError("function_tool_model_parents_invalid")
         return job, run
 
-    def _completed_prefix(self):
+    def _completed_prefix(self, phase):
+        moves = tuple(phase.session.runtime.list_moves_for_run(self._bound.identity.run_id))
+        return self._require_completed_prefix(phase, moves)
+
+    def _require_completed_prefix(self, phase, moves):
         move_types = MOVE_TYPES
         if self._bound.identity.execution_profile in {
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -485,14 +474,13 @@ class FunctionToolModelMoves:
             UNIFIED_FUNCTION_TOOLS_PROFILE,
         }:
             move_types = (*move_types, COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE)
-        moves = tuple(self._store.list_moves_for_run(self._bound.identity.run_id))
         if moves[: len(self._prefix)] != self._prefix:
             raise ValueError("function_tool_model_prefix_changed")
         for ordinal, move in enumerate(moves, 1):
             if move.sequence != ordinal or move.state is not MoveState.COMPLETED:
                 raise ValueError("function_tool_model_prefix_incomplete")
             if move.move_type == TOOL_INVOCATION_MOVE_TYPE:
-                record = self._tools.get(move.payload["invocation_id"])
+                record = phase.session.tool_invocations.get(move.payload["invocation_id"])
                 if (
                     record is None
                     or record.settlement is None
@@ -513,18 +501,19 @@ class FunctionToolModelMoves:
                 raise ValueError("function_tool_model_role_prefix_invalid")
         return moves
 
-    def _require_snapshot(self, moves, parents):
+    def _require_snapshot(self, phase, moves, parents):
         if (
-            self._parents() != parents
-            or tuple(self._store.list_moves_for_run(self._bound.identity.run_id)) != moves
+            self._parents(phase) != parents
+            or tuple(phase.session.runtime.list_moves_for_run(self._bound.identity.run_id)) != moves
         ):
             raise ValueError("function_tool_model_prefix_changed")
 
     def _settle(self, move, prefix, parents, context, started, intent, result, response, reason):
         try:
-            with (self._storage).transaction() as scope:
-                self._require_storage(scope)
-                self._require_snapshot(prefix + (move,), parents)
+            with self._storage.write("model_move_settle") as phase:
+                scope = phase.scope
+                self._require_storage(phase)
+                self._require_snapshot(phase, prefix + (move,), parents)
                 events, relation = (), None
                 if started is not None:
                     metadata = (
@@ -539,7 +528,7 @@ class FunctionToolModelMoves:
                         )
                     )
                     event = record_model_invocation_terminal_event_in_current_transaction(
-                        events=self._events,
+                        events=phase.session.events,
                         context=context,
                         terminal_state=metadata.terminal_state,
                         terminal_reason=metadata.terminal_reason,
@@ -575,7 +564,7 @@ class FunctionToolModelMoves:
                             )
                         )
                     )
-                    trace = self._events.append(
+                    trace = phase.session.events.append(
                         event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                         actor_id=context.caller_plugin_id,
                         source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
@@ -592,89 +581,41 @@ class FunctionToolModelMoves:
                         model_invocation_terminal_event_id=events[0].id,
                         model_inference_trace_event_id=events[1].id,
                     )
-                    require_relation_targets_unused(self._ledger, participants)
-                    relation = self._ledger.create_relation_in_current_transaction(
+                    require_relation_targets_unused(self._ledger(phase), participants)
+                    relation = self._ledger(phase).create_relation_in_current_transaction(
                         scope=scope,
                         relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
                         participants=participants,
                         actor_id=context.caller_plugin_id,
                     )
-                terminal = self._runtime.transition_move_in_current_transaction(
+                terminal = self._runtime(phase).transition_move_in_current_transaction(
                     scope=scope,
                     move_id=move.id,
                     state=MoveState.COMPLETED if response is not None else MoveState.FAILED,
                     actor_id=context.caller_plugin_id,
                 )
-                self._require_storage(scope)
-            with self._snapshot():
-                self._require_snapshot(prefix + (terminal,), parents)
-                if (
-                    matching_events(
-                        self._ledger,
-                        event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
-                        child_invocation_id=context.invocation_id,
-                    )
-                    != (() if started is None else (started,))
-                    or matching_events(
-                        self._ledger,
-                        event_types=(
-                            MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                            MODEL_INVOCATION_FAILED_EVENT_TYPE,
-                            MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
-                        ),
-                        child_invocation_id=context.invocation_id,
-                    )
-                    != events[:1]
-                    or matching_events(
-                        self._ledger,
-                        event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
-                        child_invocation_id=context.invocation_id,
-                    )
-                    != events[1:]
-                ):
-                    raise ValueError
-                for event in (*(() if started is None else (started,)), *events):
-                    if self._events.get_event(event.id) != event or matching_events(
-                        self._ledger,
-                        event_types=(event.event_type,),
-                        child_invocation_id=context.invocation_id,
-                    ) != (event,):
-                        raise ValueError
-                relations = self._relations.list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=move.id,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                    limit=2,
-                )
-                if relations != (() if relation is None else (relation,)):
-                    raise ValueError
-                if relation is not None:
-                    if self._relations.get_relation(relation.id) != relation:
-                        raise ValueError
-                    for participant in relation.participants:
-                        if (
-                            self._relations.list_relations_for_target_by_types(
-                                target_type=participant.target_type.value,
-                                target_id=participant.target_id,
-                                relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                                limit=2,
-                            )
-                            != relations
-                        ):
-                            raise ValueError
-                record = self._records[-1]
-                if record.move != move or record.intent.intent_event_id != intent.id:
-                    raise ValueError
-                self._records[-1] = replace(
-                    record,
-                    move=terminal,
-                    terminal=SequentialMoveTerminalEvidence(
-                        role=SequentialMoveRole.MODEL_INFERENCE,
-                        terminal_event_ids=tuple(event.id for event in events),
-                        relation_id=None if relation is None else relation.id,
-                    ),
-                )
-                return terminal
+                self._require_storage(phase)
+            facts = self._read_receipt(
+                terminal, prefix, parents, context.invocation_id, settled=True, relation=relation,
+            )
+            expected_relations = () if relation is None else (relation,)
+            if (facts.started != (() if started is None else (started,))
+                    or facts.terminal != events[:1] or facts.trace != events[1:]
+                    or any(values != expected_relations for _, _, values in facts.relations)):
+                raise ValueError("function_tool_model_settlement_receipt_invalid")
+            record = self._records[-1]
+            if record.move != move or record.intent.intent_event_id != intent.id:
+                raise ValueError
+            self._records[-1] = replace(
+                record,
+                move=terminal,
+                terminal=SequentialMoveTerminalEvidence(
+                    role=SequentialMoveRole.MODEL_INFERENCE,
+                    terminal_event_ids=tuple(event.id for event in events),
+                    relation_id=None if relation is None else relation.id,
+                ),
+            )
+            return terminal
         except Exception:
             raise SequentialMoveOutcomeUnknown(
                 "function_tool_model_settlement_readback_unknown"

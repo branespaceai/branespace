@@ -6,6 +6,14 @@ Date: 2026-08-21
 
 Accepted
 
+Owner-requested in-place clarification, 2026-10-25, coordinated with ADR-081/148:
+an exact model/deployment target explicitly configured for a provider-native
+protocol may appear as `adapter_supported`, never `account_available` without
+account evidence. This admits discoverable native-image candidates for services
+without account enumeration. It proves no image compatibility: v2 candidates
+remain unverified and use the existing explicit check before binding. Connection
+settings and their canonical revisions remain part of the check fingerprint.
+
 Owner-approved in-place amendment, 2026-10-25: shared model-aware compaction;
 see the dated amendment below and coordinated ADR-071/095 ownership.
 

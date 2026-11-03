@@ -25,7 +25,7 @@ from branespace.app.services.extensions.management.skills.provenance import (
 )
 from branespace.app.services.extensions.management.skills.run_resources import RunSkillResources
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -81,9 +81,8 @@ class PluginSkillsIntegrationTests(unittest.TestCase):
                     with storage.read_snapshot():
                         history = storage.history.current()
                     resources = RunSkillResources(
-                        storage_provider=provider,
                         home=home,
-                        roots=roots,
+                        skills=installed_skills(home, roots, storage_provider=provider),
                         goal=("$review check this",),
                         workspace=SimpleNamespace(inputs=inputs),
                         record=skill_provenance_recorder(
@@ -149,10 +148,9 @@ class PluginSkillsIntegrationTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "unavailable"):
                         RunSkillResources(
                             home=home,
-                            roots=roots,
+                            skills=installed_skills(home, roots, storage_provider=provider),
                             goal=("$review",),
                             record=lambda *_: None,
-                            storage_provider=provider,
                         )
                     with storage.read_snapshot():
                         events = storage.events.list_events()

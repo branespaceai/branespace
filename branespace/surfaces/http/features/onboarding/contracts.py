@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class OnboardingReaderUnavailable(RuntimeError):
@@ -53,6 +53,8 @@ class OnboardingProviderProjection(OnboardingPluginProjection):
     suggested_base_url: str | None
     connection_configured: bool
     default_connection_available: bool
+    connection_settings_schema: dict[str, Any]
+    connection_secret_requirements: dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +108,13 @@ class NativeToolCandidateProjection(NativeToolOptionProjection):
 
 
 @dataclass(frozen=True, slots=True)
+class NativeToolCandidatePageProjection:
+    options: tuple[NativeToolCandidateProjection, ...]
+    catalog_digest: str
+    next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class NativeToolCheckProjection:
     operation_id: str
     state: str
@@ -113,11 +122,30 @@ class NativeToolCheckProjection:
 
 
 class OnboardingReader(Protocol):
+    def runtime_setup_status(self) -> dict[str, Any]: ...
+
+    def runtime_setup_plan(
+        self, *, inference_model: str, embedding_model: str
+    ) -> dict[str, Any]: ...
+
+    def runtime_setup_approve(
+        self,
+        *,
+        operation_id: str,
+        plan_digest: str,
+        approve: bool,
+        acknowledge_interrupted: bool = False,
+    ) -> dict[str, Any]: ...
+
+    def runtime_setup_cancel(self, *, operation_id: str) -> dict[str, Any]: ...
+
     def inspect(self) -> OnboardingProjection: ...
 
     def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]: ...
 
-    def query_native_tool_options(self) -> tuple[NativeToolCandidateProjection, ...]: ...
+    def query_native_tool_options(
+        self, *, cursor: str | None = None
+    ) -> NativeToolCandidatePageProjection: ...
 
     def check_native_tool_compatibility(
         self,

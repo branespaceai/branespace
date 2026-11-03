@@ -44,6 +44,7 @@ from .schemas import (
     RelevanceIndexListResponse,
     RelevanceIndexResponse,
     RelevanceMaintenanceAuthorizationGrantRequest,
+    RelevanceMaintenanceAuthorizationInspectRequest,
     RelevanceMaintenanceAuthorizationListResponse,
     RelevanceMaintenanceAuthorizationRevokeRequest,
     RelevanceReindexRequest,
@@ -107,17 +108,26 @@ def _index_response(model, result):
     response_model=RelevanceMaintenanceAuthorizationListResponse,
 )
 def get_relevance_maintenance_authorizations(
+    request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
     caller_coordinate = require_authority(services, authorization)
+    pairs = request.query_params.multi_items()
+    if len(pairs) != len(dict(pairs)):
+        raise_http_error(422, "Indexing permission query is invalid.")
+    try:
+        query = RelevanceMaintenanceAuthorizationInspectRequest.model_validate(dict(pairs))
+    except ValidationError:
+        raise_http_error(422, "Indexing permission query is invalid.")
     projection = _call_authorization(
         services,
         lambda endpoint: endpoint.inspect_maintenance_authorizations(
             caller_coordinate=caller_coordinate,
+            **query.model_dump(exclude_none=True),
         ),
     )
-    return _maintenance_authorization_response(projection)
+    return _maintenance_authorization_response(projection, source_plugin_id=query.source_plugin_id)
 
 
 @router.post(
@@ -441,11 +451,15 @@ def _authorization_response(projection) -> JSONResponse:
     return JSONResponse(content=content, headers=NO_STORE_HEADERS)
 
 
-def _maintenance_authorization_response(projection) -> JSONResponse:
+def _maintenance_authorization_response(projection, *, source_plugin_id=None) -> JSONResponse:
     try:
         response = RelevanceMaintenanceAuthorizationListResponse.from_projection(projection)
     except TypeError, ValueError, ValidationError:
         raise_http_error(503, "Relevance maintenance authorization is unavailable.")
+    if source_plugin_id is not None and any(
+        route.source_plugin_id != source_plugin_id for route in response.routes
+    ):
+        raise_http_error(503, "Indexing permission response did not match the requested source.")
     content = response.model_dump(mode="json", exclude_none=True)
     if len(canonical_json_bytes(content)) > MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES:
         raise_http_error(503, "Relevance maintenance authorization is unavailable.")

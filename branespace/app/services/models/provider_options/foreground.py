@@ -16,11 +16,15 @@ def list_model_provider_options_from_local_operator(
     plugin_source_roots: Iterable[Path],
     provider_id: str,
     max_options: int,
+    storage_provider=None,
+    native_stats_repository=None,
 ) -> ModelProviderOptionsResult:
     source_roots = _snapshot_source_roots(plugin_source_roots)
     mounted_runtime = load_and_mount_plugin_runtime(
         home=home,
         plugin_source_roots=source_roots,
+        storage_provider=storage_provider,
+        native_stats_repository=native_stats_repository,
     )
     try:
         asyncio.run(mounted_runtime.start())

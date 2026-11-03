@@ -5,12 +5,12 @@ import pickle
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -81,6 +81,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.governance.computer_delegation_policy import ComputerDelegationPolicy
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
@@ -99,34 +100,63 @@ _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
 
 
 class SequentialAgentSessionInitializationTests(unittest.TestCase):
-    def test_start_failure_logs_safe_location_without_retrying_or_exposing_content(self):
+    def test_fixture_claim_uses_callers_provider_until_owner_closes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
+            with select_core_storage(app_home) as selected:
+                provider = selected.conversation_storage()
+                initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
+                self.assertIsNotNone(initialized.custody)
+                claim = initialized.custody.claim_for_worker_launch()
+                self.assertIs(claim._storage_provider, provider)
+                with (
+                    claim._storage_provider.session(readonly=True) as session,
+                    session.read_snapshot(),
+                ):
+                    self.assertEqual(session.runtime.get_job(claim.job.id), claim.job)
             with (
-                patch(
-                    "branespace.data_layer.sqlite.database.manager.connect_existing_database",
+                self.assertRaises(CoreStorageUnavailable),
+                claim._storage_provider.session(readonly=True),
+            ):
+                self.fail("Retired fixture owner admitted another session.")
+
+    def test_fixture_initialization_refuses_missing_provider(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = _initialized_home(Path(tmpdir))
+            with self.assertRaisesRegex(TypeError, "retained storage provider"):
+                _initialize(app_home, storage_provider=None, binding=_binding())
+
+    def test_start_failure_logs_safe_location_without_retrying_or_exposing_content(self):
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            app_home = _initialized_home(Path(tmpdir))
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+            with (
+                patch.object(
+                    type(provider),
+                    "session",
                     side_effect=RuntimeError("private provider data must not be logged"),
-                ) as connect,
+                ) as acquire,
                 self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
             ):
-                result = _initialize(app_home, binding=_binding())
+                result = _initialize(app_home, storage_provider=provider, binding=_binding())
             self.assertEqual(result.state, "unavailable")
             self.assertIsNone(result.custody)
-            connect.assert_called_once()
+            acquire.assert_called_once()
             self.assertIn("stage=initialization", captured.output[0])
             self.assertIn("preparation.session.initialization:", captured.output[0])
             self.assertNotIn("private provider data", captured.output[0])
 
     def test_current_policy_rejects_an_excessive_sealed_request_without_creating_lifecycle(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             binding = _binding()
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 SQLiteComputerDelegationPolicyStore(connection).replace_policy(
                     expected_revision=None,
                     policy=ComputerDelegationPolicy(maximum_computer_allowance=1),
                 )
-            result = _initialize(app_home, binding=binding)
+            result = _initialize(app_home, storage_provider=provider, binding=binding)
             self.assertEqual(result.state, "unavailable")
             self.assertIsNone(result.custody)
             with closing(connect_existing_database(database_path(app_home))) as connection:
@@ -137,12 +167,13 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 self.assertEqual(tuple(counts), (0, 0, 0))
 
     def test_initialization_atomically_starts_job_and_run_with_zero_moves(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 prior_events = SQLiteEventStore(connection).list_events()
             binding = _binding()
-            result = _initialize(app_home, binding=binding)
+            result = _initialize(app_home, storage_provider=provider, binding=binding)
 
             self.assertEqual(result.state, "initialized")
             assert result.custody is not None
@@ -221,9 +252,12 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             self.assertNotIn(forbidden, persisted.lower())
 
     def test_session_proof_types_reject_direct_construction(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+            app_home = _initialized_home(Path(tmpdir))
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             initialized = _initialize(
-                _initialized_home(Path(tmpdir)),
+                app_home,
+                storage_provider=provider,
                 binding=_binding(),
             )
             assert initialized.custody is not None
@@ -264,8 +298,9 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 )
 
     def test_invalid_prevalidated_lineage_rolls_back_without_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 events_before = SQLiteEventStore(connection).list_events()
             binding = _binding()
@@ -279,6 +314,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
 
             result = _initialize_sequential_agent_session_for_test_fixture(
                 app_home=app_home,
+                storage_provider=provider,
                 initiator=initiator,
                 binding=binding,
                 authority_scope=sequential_agent_run_authority_scope(
@@ -302,9 +338,10 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             self.assertEqual(count, 0)
 
     def test_delegation_revision_cas_revokes_then_closes_exactly_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, binding=_binding())
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+            initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
             assert initialized.custody is not None
             claim = initialized.custody.claim_for_worker_launch()
 
@@ -353,9 +390,10 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 self.assertEqual(persisted_closed.revision, 3)
 
     def test_custody_and_claim_reject_cross_thread_access(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, binding=_binding())
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+            initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
             assert initialized.custody is not None
             custody_errors: list[BaseException] = []
 
@@ -389,9 +427,10 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
     def test_move_and_frame_delivery_predicates_fail_after_revocation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, binding=_binding())
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+            initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
             assert initialized.custody is not None
             claim = initialized.custody.claim_for_worker_launch()
             with closing(connect_existing_database(database_path(app_home))) as connection:
@@ -498,9 +537,10 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 )
 
     def test_computer_admission_returns_the_exact_post_reservation_revision(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, binding=_binding())
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
+            initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
             assert initialized.custody is not None
             claim = initialized.custody.claim_for_worker_launch()
             with closing(connect_existing_database(database_path(app_home))) as connection:
@@ -522,8 +562,9 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
     def test_profile_limits_and_foreign_contract_identity_reject_before_job_creation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = _initialized_home(Path(tmpdir))
+            provider = resources.enter_context(select_core_storage(app_home)).conversation_storage()
             binding = _binding()
             for invalid_seed in (
                 replace(_scope_seed(binding), predicate_count=17),
@@ -534,6 +575,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 computer_policy, computer_limits = _computer_profile()
                 result = _initialize_sequential_agent_session_for_test_fixture(
                     app_home=app_home,
+                    storage_provider=provider,
                     initiator=initiator,
                     binding=binding,
                     authority_scope=sequential_agent_run_authority_scope(
@@ -594,11 +636,13 @@ def _initialize(
     app_home: Path,
     *,
     binding: SequentialAgentRunBinding,
+    storage_provider,
 ):
     initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
     computer_policy, computer_limits = _computer_profile()
     return _initialize_sequential_agent_session_for_test_fixture(
         app_home=app_home,
+        storage_provider=storage_provider,
         initiator=initiator,
         binding=binding,
         authority_scope=sequential_agent_run_authority_scope(

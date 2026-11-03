@@ -38,6 +38,9 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_ITEMS,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+    projection_request_digest,
+)
 from tests.unit.app.services.relevance._invocation_execution_fixture import local_execution_binding
 from tests.unit.app.services.relevance.invocation_fixtures import (
     _NOW_UNIX_MS,
@@ -256,6 +259,37 @@ class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
 
 
 class RelevanceProviderContextTests(unittest.TestCase):
+    def test_projection_request_digest_uses_fixed_canonical_json_vectors(self) -> None:
+        vectors = (
+            (
+                {"text": "line one\nline two"},
+                "sha256:e214f3e746ebda4e51ce1a09be2a0486293a42f01e50052665f1e0364665590a",
+            ),
+            (
+                {"text": "\b\f\n\r\t"},
+                "sha256:ab3e4661f73f1a95639178975bf22abca463eb40937bec9d44c66477fc729256",
+            ),
+            (
+                {"text": r"literal \n \t"},
+                "sha256:f4fd32d905c97c1110f7ffbd9d9c915459ae3d6c369d8d185ac7cb476794d095",
+            ),
+            (
+                {"z": -2, "a": 'quote=" slash=\\ line=\n e=é', "array": [True, False, None, 0]},
+                "sha256:f316f2b55a9e13d1c0e77f8f66bf1002b4aca2ebb4946e3d08c06bc699d196c8",
+            ),
+        )
+        for payload, expected in vectors:
+            with self.subTest(payload=payload):
+                self.assertEqual(projection_request_digest(payload), expected)
+                self.assertEqual(
+                    projection_request_digest(dict(reversed(payload.items()))), expected
+                )
+
+    def test_projection_request_digest_rejects_noncanonical_values(self) -> None:
+        for value in (1.0, 2**63, -(2**63) - 1, "\ud800"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                projection_request_digest({"text": value})
+
     def test_cross_route_seed_handoff_is_exact_closed_immutable_and_seed_only(self) -> None:
         base = _base_generation()
         handoff = _base_handoff(base)

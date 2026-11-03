@@ -6,6 +6,21 @@ Date: 2026-08-21
 
 Accepted
 
+In-place amended with ADR-081/146 on 2026-10-26 at the owner's request: add the
+exact vLLM local provider to the registration-only onboarding set. Its loopback
+connection and optional authentication retain ordinary provider authority.
+
+In-place amended with ADR-146 on 2026-10-26 at the owner's request: the closed
+onboarding set now includes the exact first-party context compaction runtime
+alongside the Agentic Engine, so new instances receive both foundations.
+ADR-095/097/138 retain compaction ownership, Profile consent and model egress;
+installation and runtime publication grant no compaction authority.
+
+In-place amended with ADR-081/146 on 2026-10-25 with owner approval: add the
+four exact cloud runtimes below and replace the unconditional Ollama management
+exclusion with a separately invoked, explicitly reviewed provider-owned setup
+capability. Registration and expansion themselves still perform no such effect.
+
 Accepted on 2026-08-21 after the owner required first-run provider discovery
 and Agentic readiness without a manual Core restart.
 
@@ -100,10 +115,16 @@ The operation may add only these first-party onboarding runtimes
 
 ```text
 ai.branespace.core.agentic_engine
+ai.branespace.context.compaction
 ai.branespace.provider.openai
 ai.branespace.provider.ollama
+ai.branespace.provider.vllm
 ai.branespace.provider.gemini
 ai.branespace.provider.anthropic
+ai.branespace.provider.bedrock
+ai.branespace.provider.azure
+ai.branespace.provider.vertex
+ai.branespace.provider.cloudflare
 ai.branespace.relevance.local_vector
 ai.branespace.scheduler.local
 ```
@@ -227,11 +248,13 @@ decision, but it is not part of the supported first-run flow.
 
 ### Ollama Boundary
 
-ADR-081 remains unchanged. Onboarding may suggest and explicitly probe the
-local Ollama endpoint and list models already exposed by that daemon. It does
-not install Ollama, start or supervise its daemon, pull or delete models, or
-turn a failed probe into a runtime-expansion failure. Those are separate
-external-effect and lifecycle decisions.
+Onboarding may suggest and explicitly probe the local Ollama endpoint and list
+models already exposed by that daemon. The coordinated 2026-10-25 ADR-081
+amendment separately admits an explicit setup operation for installation,
+startup and selected model acquisition. The transport-neutral application
+service composes that registered capability with ordinary provider preparation;
+authenticated HTTP exposes this transport-neutral operation. Merely selecting a
+provider, expanding a generation, or failing a model probe never starts setup.
 
 ## Alternatives Rejected
 
@@ -266,6 +289,6 @@ finish the Agentic defaults plus the first local spatial-neighborhood provider
 in one Shell session. Activation remains inert; only the host-owned onboarding
 command can request the separately validated process-local expansion. The cost
 is one narrow generation mechanism and dynamic snapshot capture in application
-endpoints. Generic hot reload, runtime replacement, plugin unload, Ollama
+endpoints. Generic hot reload, runtime replacement, plugin unload, general runtime
 management, alternate spatial providers, and arbitrary plugin expansion remain
 deliberately unavailable.

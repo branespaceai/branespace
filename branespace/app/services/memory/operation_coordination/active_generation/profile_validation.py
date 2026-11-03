@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
+)
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,
@@ -42,6 +45,9 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
+)
+from branespace.app.services.memory.operation_coordination.plans.runtime_evidence import (
+    _runtime_publications,
 )
 from branespace.app.services.memory.provider_databases.commands import (
     _MemoryProfileProviderDatabaseOperation,
@@ -674,15 +680,20 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             participant_seals=participant_seals,
         )
 
-    def _validate_runtime_currentness(self) -> None:
+    def _runtime_publications(self):
         self._validate_static_custody()
-        for ordinal, custody in enumerate(
-            self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
-        ):
-            self._validate_profile_lane_runtime_currentness_after_static(
-                custody=custody,
-                ordinal=ordinal,
-            )
+        return _runtime_publications(self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody)
+
+    def _validate_runtime_currentness(self, *, runtime_observation=None) -> None:
+        self._validate_static_custody()
+        custodies = self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
+        boundary = (observe_runtime_publications(_runtime_publications(custodies))
+                    if runtime_observation is None else nullcontext(runtime_observation))
+        with boundary as observed:
+            for ordinal, custody in enumerate(custodies):
+                self._validate_profile_lane_runtime_currentness_after_static(
+                    custody=custody, ordinal=ordinal, runtime_observation=observed,
+                )
 
     def _validate_profile_lane_runtime_currentness(
         self,
@@ -694,10 +705,14 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
 
         try:
             self._validate_static_custody()
-            self._validate_profile_lane_runtime_currentness_after_static(
-                custody=custody,
-                ordinal=ordinal,
-            )
+            owned = self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
+            if (type(ordinal) is not int or not 0 <= ordinal < len(owned)
+                    or owned[ordinal] is not custody):
+                raise _pin_unavailable()
+            with observe_runtime_publications(_runtime_publications((custody,))) as observed:
+                self._validate_profile_lane_runtime_currentness_after_static(
+                    custody=custody, ordinal=ordinal, runtime_observation=observed,
+                )
         except BaseException:
             try:
                 self._validate_static_custody()
@@ -715,6 +730,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         *,
         custody: _MemoryProfileLaneAdmissionCustody,
         ordinal: int,
+        runtime_observation,
     ) -> None:
         if (
             type(custody) is not _MemoryProfileLaneAdmissionCustody
@@ -749,6 +765,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             caller_activation=self._VolatileMemoryProfilePlanCoordinationCapsule__caller_activation,
             provider_currentness=admission.provider_currentness,
             _source_discovery=discovery,
+            runtime_observation=runtime_observation,
         )
         # Published metadata is separate from custody tokens. Dependency and
         # handler currentness still belong to this live operation boundary.
@@ -765,6 +782,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             else participant_snapshot.dependency_token,
             sealed_embedding_binding=None if embedding_seal is None else embedding_seal.binding,
             _source_discovery=discovery,
+            runtime_observation=runtime_observation,
         )
         if (
             (
@@ -797,6 +815,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                 plugin_source_roots=self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots,
                 runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
                 seal=embedding_seal,
+                runtime_observation=runtime_observation,
             )
         _require_memory_profile_resolver_current(
             runtime=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
@@ -968,6 +987,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         # plan's cardinality and identity checks inspect their fields.
         if plan_snapshot is None:
             final_plan.__post_init__()
+
 
 
 __all__: tuple[str, ...] = ()

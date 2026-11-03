@@ -1,6 +1,6 @@
 """Native direct-resource journal and coherent canonical history reads."""
 
-from branespace.data_layer.authorization_journal.direct_invocations import (
+from branespace.data_layer.authorization_journal.resource.direct_invocations import (
     DirectResourceInvocationJournal,
     replay_direct_resource_invocation,
 )
@@ -64,7 +64,8 @@ class OracleDirectResourceInvocationStore(
             self.connection, self.transactions, reservation, kind="capability"
         )
 
-    def _append(self, trace):
+    def _append(self, trace, *, _resource_projection=None):
         return OracleEventStore(self.connection, self.transactions).append(
-            event_type=EVENT, source=SOURCE, actor_id=trace["caller_plugin_id"], payload=trace
+            event_type=EVENT, source=SOURCE, actor_id=trace["caller_plugin_id"], payload=trace,
+            _resource_projection=_resource_projection,
         )

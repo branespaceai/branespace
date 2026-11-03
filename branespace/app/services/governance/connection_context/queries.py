@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
 from threading import Condition, Lock, get_ident
-from types import MappingProxyType
+from types import MappingProxyType, MethodType
 from typing import Any
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -37,6 +37,16 @@ from branespace.kernel.services.extensions.plugins.source_catalog import SourceP
 from .dtos import RuntimeConnectionResolutionError
 
 
+def _same_authority_guard(first, second):
+    """Compare callable ownership without invoking caller-defined equality."""
+    return first is second or (
+        type(first) is MethodType
+        and type(second) is MethodType
+        and first.__self__ is second.__self__
+        and first.__func__ is second.__func__
+    )
+
+
 class _OperationScope:
     """Revoke or reauthorize each new Core-mediated callback dispatch.
 
@@ -58,7 +68,7 @@ class _OperationScope:
             raise RuntimeConnectionResolutionError("provider operation unavailable") from None
         self._active = True
         self._authority_guard = authority_guard
-        self._callbacks: dict[int, Callable[[Any], Any]] = {}
+        self._callbacks: dict[int, tuple[Callable[[Any], Any], Callable | None]] = {}
         self._condition = Condition(Lock())
         self._in_flight = 0
         self._next_token = 0
@@ -70,12 +80,31 @@ class _OperationScope:
         *,
         unavailable_message: str,
     ) -> _OperationScopedCallback:
+        return self._register(callback, unavailable_message=unavailable_message)
+
+    def register_with_authority_owner(
+        self, callback, *, authority_guard, unavailable_message
+    ) -> _OperationScopedCallback:
+        """A trusted callback owns the same fresh guard before any effect/release.
+
+        This hands off one check; it retains no authorization result. The owner
+        must require an explicit True, retain the guard identity and reject
+        replacement implementations. A different scope guard remains additional.
+        Ordinary provider callbacks must use register().
+        """
+        if not callable(authority_guard):
+            raise RuntimeConnectionResolutionError(unavailable_message) from None
+        return self._register(
+            callback, unavailable_message=unavailable_message, authority_owner=authority_guard
+        )
+
+    def _register(self, callback, *, unavailable_message, authority_owner=None):
         with self._condition:
             if not self._active or get_ident() != self._owner_thread_id:
                 raise RuntimeConnectionResolutionError(unavailable_message) from None
             token = self._next_token
             self._next_token += 1
-            self._callbacks[token] = callback
+            self._callbacks[token] = callback, authority_owner
         return _OperationScopedCallback(
             operation_scope=self,
             token=token,
@@ -84,10 +113,13 @@ class _OperationScope:
 
     def invoke(self, token: int, payload: Any, *, unavailable_message: str) -> Any:
         with self._condition:
-            callback = self._callbacks.get(token)
-            if not self._active or get_ident() != self._owner_thread_id or callback is None:
+            registered = self._callbacks.get(token)
+            if not self._active or get_ident() != self._owner_thread_id or registered is None:
                 raise RuntimeConnectionResolutionError(unavailable_message) from None
+            callback, authority_owner = registered
             authority_guard = self._authority_guard
+            if authority_owner is not None and _same_authority_guard(authority_owner, authority_guard):
+                authority_guard = None
             self._in_flight += 1
 
         try:

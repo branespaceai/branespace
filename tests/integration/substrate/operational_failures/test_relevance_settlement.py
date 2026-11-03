@@ -315,8 +315,8 @@ class IndexingSettlementTests(TestCase):
         owner.abort_on_recovery = False
         return aborted, unresolved
 
-    def _promote(self, owner, generation):
-        successor = self._create(metadata(generation), target=1)
+    def _promote(self, owner, generation, **metadata_changes):
+        successor = self._create(metadata(generation, **metadata_changes), target=1)
         for _ in range(4):
             result = owner.run_once()
             if result.state is State.PROMOTED:
@@ -325,11 +325,11 @@ class IndexingSettlementTests(TestCase):
         self.assertEqual(result.job_id, successor.job_id)
         return self._record(successor.job_id)
 
-    def _retained_incident(self):
+    def _retained_incident(self, **metadata_changes):
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
         aborted, unresolved = self._abort(owner, 1)
         with patch.object(relevance, "_resolve_promotion"):
-            promoted = self._promote(owner, 2)
+            promoted = self._promote(owner, 2, **metadata_changes)
         failure = commands.read_active_failure(
             problem_key(aborted), storage_provider=sqlite_storage_provider(self.home)
         )
@@ -581,6 +581,68 @@ class IndexingSettlementTests(TestCase):
             self.assertEqual(history[0].payload["observation"]["outcome"], "outcome_unknown")
             self.assertEqual(history[-1].event_type, "core.operational_failure.resolved")
             self.assertEqual(len(history), 3)
+
+    def test_startup_repairs_missed_resolution_across_compatible_provider_release(self):
+        _, aborted, _, promoted, failure = self._retained_incident(runtime_character="6")
+        self.assertNotEqual(aborted.maintenance_route_digest, promoted.maintenance_route_digest)
+        self.assertEqual(problem_key(aborted), problem_key(promoted))
+        restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+
+        self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
+        self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
+
+        self.assertEqual(restarted.requests, [])
+        self.assertEqual(self._record(aborted.job_id), aborted)
+        self.assertEqual(self._record(promoted.job_id), promoted)
+        self.assertIsNone(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
+            history = SQLiteOperationalFailureStore(connection).history(failure.failure_id)
+        self.assertEqual(history[0].payload["observation"]["outcome"], "outcome_unknown")
+        self.assertEqual(history[-1].event_type, "core.operational_failure.resolved")
+        self.assertEqual(len(history), 3)
+
+    def test_startup_release_change_cannot_resolve_different_privacy_scope(self):
+        _, aborted, _, promoted, failure = self._retained_incident(
+            runtime_character="6", privacy_character="7"
+        )
+        self.assertNotEqual(problem_key(aborted), problem_key(promoted))
+        restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+
+        self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
+
+        self.assertEqual(restarted.requests, [])
+        self.assertEqual(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            ),
+            failure,
+        )
+
+    def test_startup_release_change_cannot_resolve_unsettled_historical_effect(self):
+        _, aborted, unresolved, _, failure = self._retained_incident(runtime_character="6")
+        restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        read = ProjectionStore.get
+        with patch.object(
+            ProjectionStore,
+            "get",
+            autospec=True,
+            side_effect=lambda store, job_id: (
+                unresolved if job_id == aborted.job_id else read(store, job_id)
+            ),
+        ):
+            self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
+
+        self.assertEqual(restarted.requests, [])
+        self.assertEqual(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            ),
+            failure,
+        )
 
     def test_successor_does_not_resolve_a_missing_or_unsettled_original_proof(self):
         owner, aborted, unresolved, promoted, failure = self._retained_incident()

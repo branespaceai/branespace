@@ -130,9 +130,15 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         options_query.assert_called_once_with(
             home=APP_HOME,
+            storage_provider=ANY,
+            native_stats_repository=None,
             plugin_source_roots=(SOURCE_ROOT,),
             provider_id=MODEL_PROVIDER_ID,
             max_options=7,
+        )
+        self.assertIs(
+            type(options_query.call_args.kwargs["storage_provider"]),
+            type(cli_main_module.conversation_storage(None)),
         )
         self.assertEqual(
             json.loads(stdout),

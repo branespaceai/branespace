@@ -216,7 +216,7 @@ class ContextualWorkerContract:
         if not hasattr(self, "destination"):
             from uuid import uuid4
 
-            from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+            from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
                 SQLiteConversationStorageProvider,
             )
             from branespace.data_layer.sqlite.runtime.initialization import (

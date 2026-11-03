@@ -5,6 +5,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -66,7 +67,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self._refresh_provider,
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -130,7 +131,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self._refresh_provider,
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -140,12 +141,16 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(result.lifecycle.state, "ready")
         self.assertEqual(result.binding, previous.binding)
         self.assertEqual(result.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1)
-        self.assertEqual(result.validations, interrupted.validations)
-        self.assertEqual(result.effects, interrupted.effects)
+        audited = self.inspect()
+        self.assertEqual(audited.validations, interrupted.validations)
+        self.assertEqual(audited.effects, interrupted.effects)
+        self.assert_durable_current(result, history=audited)
         self.assertEqual(len(self.sockets), 1)
 
     def test_known_cancellation_uses_committed_time_to_avoid_reviving_an_expired_credential(self):
-        from branespace.data_layer.authorization_journal.refresh import refresh_no_effect_target
+        from branespace.data_layer.authorization_journal.ceremony.commands.refresh import (
+            refresh_no_effect_target,
+        )
 
         validation = SimpleNamespace(
             digest="candidate",
@@ -294,7 +299,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         dns.assert_not_called()
 
     def initial(self, *, consent=True):
-        return self._exchange_case(
+        result = self._exchange_case(
             {
                 "access_token": "old.access.refresh.fixture",
                 "refresh_token": "old.refresh.fixture",
@@ -303,13 +308,22 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             },
             allow_refresh=consent,
         )
+        # Capture the initialized fixture's admission before the measured refresh;
+        # the deferred phase must never discover its own expected identity.
+        provider = sqlite_storage_provider(self.home)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        self._refresh_provider = replace(
+            provider, expected_identity=history.identity, expected_history=history
+        )
+        return result
 
     def refresh(self, previous, vault):
         with patch.object(
             refresh_attempt, "OAuthCredentialVault", side_effect=lambda: OAuthCredentialVault(vault)
         ):
             return refresh_attempt.refresh_oauth_authorization(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self._refresh_provider,
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -377,7 +391,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             )
             for secret in ("old.refresh.fixture", "new.access.refresh.fixture"):
                 self.assertNotIn(secret, rendered)
-        self.assertEqual(self.inspect(), result)
+        self.assert_durable_current(result)
 
     def test_dispatched_invalid_response_retains_the_old_pointer_and_unknown_owner_without_retry(
         self,
@@ -403,7 +417,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
 
         previous, vault = self.initial()
         query = dict(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self._refresh_provider,
             home=self.home,
             connection_id=previous.binding["connection_id"],
         )
@@ -430,7 +444,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             self.refresh(previous, vault)
         read.assert_not_called()
         dns.assert_not_called()
-        self.assertEqual(self.inspect(), previous)
+        self.assert_durable_current(previous)
 
     def test_refresh_token_without_operator_consent_is_not_shown_as_usable_refresh(self):
         from branespace.app.services.governance.authorizations.lifecycle.commands import (
@@ -440,7 +454,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         previous, _ = self.initial(consent=False)
         with patch("socket.getaddrinfo", side_effect=AssertionError("Status inspection used DNS")):
             status = inspect_oauth_authorization(
-                storage_provider=sqlite_storage_provider(self.home),
+                storage_provider=self._refresh_provider,
                 home=self.home,
                 connection_id=previous.binding["connection_id"],
             )

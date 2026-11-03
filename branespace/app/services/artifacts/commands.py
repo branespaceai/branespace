@@ -3,10 +3,11 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable
+from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.commands import (
@@ -103,48 +104,54 @@ def import_artifact(
     normalized_name = validate_artifact_display_name(display_name)
     normalized_media_type = validate_artifact_media_type(media_type)
     app_home = resolve_home(home)
-    provider = select_artifact_storage(app_home, storage_provider)
     _require_core_artifacts_source_contract(plugin_source_roots)
 
     committed = False
+    acknowledged = False
     try:
-        with provider.session() as session:
-            registry = BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session,
-            )
-            with session.transaction() as scope:
-                identity = session.local_identity.read()
-                if identity is None:
-                    raise LocalIdentityUnavailable("Personal artifact identity is unavailable.")
-                principal_scope = PrincipalScope(identity.principal_id, identity.private_space_id)
-                session.ownership.require_private_scope(principal_scope)
-                # Deletion holds this same writer lock while checking references.
-                try:
-                    stored_object = LocalObjectStore(root=app_home / "objects").put(
-                        normalized_content
+        with artifact_storage_scope(
+            app_home, storage_provider, preserve_result=lambda: acknowledged
+        ) as provider:
+            with provider.session() as session:
+                registry = BraneRegistryService(
+                    branes=session.branes,
+                    relations=session.relations,
+                    events=session.events,
+                    transactions=session,
+                )
+                with session.transaction() as scope:
+                    identity = session.local_identity.read()
+                    if identity is None:
+                        raise LocalIdentityUnavailable("Personal artifact identity is unavailable.")
+                    principal_scope = PrincipalScope(
+                        identity.principal_id, identity.private_space_id
                     )
-                except OSError, ObjectStoreIntegrityError:
-                    raise ArtifactImportError(
-                        "artifact content object could not be stored."
-                    ) from None
-                graph = record_artifact_graph_in_current_transaction(
-                    registry=registry,
-                    scope=scope,
-                    stored_object=stored_object,
-                    actor_id=actor_id,
-                )
-                record_resource_ownership(
-                    registry=registry,
-                    ownership=session.ownership,
-                    transaction_scope=scope,
-                    principal_scope=principal_scope,
-                    resource_id=graph.artifact.id,
-                    actor_id=actor_id,
-                )
-            committed = True
+                    session.ownership.require_private_scope(principal_scope)
+                    # Deletion holds this same writer lock while checking references.
+                    try:
+                        stored_object = LocalObjectStore(root=app_home / "objects").put(
+                            normalized_content
+                        )
+                    except OSError, ObjectStoreIntegrityError:
+                        raise ArtifactImportError(
+                            "artifact content object could not be stored."
+                        ) from None
+                    graph = record_artifact_graph_in_current_transaction(
+                        registry=registry,
+                        scope=scope,
+                        stored_object=stored_object,
+                        actor_id=actor_id,
+                    )
+                    record_resource_ownership(
+                        registry=registry,
+                        ownership=session.ownership,
+                        transaction_scope=scope,
+                        principal_scope=principal_scope,
+                        resource_id=graph.artifact.id,
+                        actor_id=actor_id,
+                    )
+                committed = True
+            acknowledged = True
     except TransactionOutcomeUnknownError as exc:
         raise ArtifactImportOutcomeUnknown(
             "artifact import outcome is unknown; inspect durable state before retrying."
@@ -239,13 +246,13 @@ def _require_command_allowed(command_origin: str | None, actor_id: str | None) -
     return decision.origin
 
 
-def select_artifact_storage(
-    app_home: Path, storage_provider: ConversationStorageProvider | None = None
-) -> ConversationStorageProvider:
-    if storage_provider is not None:
-        return storage_provider
+@contextmanager
+def artifact_storage_scope(app_home, storage_provider=None, *, preserve_result=None):
     try:
-        return select_core_storage(app_home).conversation_storage()
+        with conversation_storage_scope(
+            app_home, storage_provider, preserve_result=preserve_result
+        ) as provider:
+            yield provider
     except CoreStorageUnavailable:
         raise ArtifactImportError("Selected artifact storage is unavailable.") from None
 

@@ -9,10 +9,11 @@ from uuid import uuid4
 
 from psycopg import Error, sql
 
-from branespace.data_layer.postgresql.agents.composition.session import (
+from branespace.data_layer.postgresql.agents.composition.provider import (
     PostgreSQLConversationProofProvider,
 )
 from branespace.data_layer.postgresql.database.connection import (
+    PostgreSQLConnectionOwner,
     PostgreSQLDestination,
     open_connection,
 )
@@ -61,8 +62,13 @@ class NativePostgreSQLVectorFixture(NativeMessageVectorFixture):
             self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
         )
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.connections = PostgreSQLConnectionOwner(self.runtime, expected_revision=self.revision)
+        self.addCleanup(self.connections.close)
         self.provider = PostgreSQLConversationProofProvider(
-            self.runtime, self.initialization_identity.store_id, expected_revision=self.revision
+            self.runtime,
+            self.initialization_identity.store_id,
+            expected_revision=self.revision,
+            connection_owner=self.connections,
         )
         self.native_error = Error
         self.index_kind = (INDEX_KIND, INDEX_DIGEST)

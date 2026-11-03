@@ -4,7 +4,11 @@ from oracledb import Connection
 
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.oracle.database.statements import row as native_row
-from branespace.data_layer.oracle.relevance.projection_operations import _text
+from branespace.data_layer.oracle.relevance.projection_operations import (
+    _SOURCE_SELECT,
+    _long_clobs,
+    _text,
+)
 from branespace.data_layer.oracle.relevance.projection_records import COLUMNS, record_from_row
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,
@@ -32,12 +36,43 @@ def get_promoted_source_generation(
     provider_id: str,
     provider_plugin_id: str,
 ) -> RelevanceHostProjectionCoordinationRecord | None:
+    query, parameters = promoted_source_query(
+        source_authority_id=source_authority_id,
+        source_corpus_id=source_corpus_id,
+        source_plugin_id=source_plugin_id,
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+    )
     row = native_row(
         connection,
-        "SELECT "
+        query,
+        parameters,
+        clob_parameters=_long_clobs(
+            source_authority_id,
+            source_corpus_id,
+            source_plugin_id,
+            provider_id,
+            provider_plugin_id,
+        ),
+    )
+    return None if row is None else record_from_row(row)
+
+
+def promoted_source_query(
+    *,
+    source_authority_id,
+    source_corpus_id,
+    source_plugin_id,
+    provider_id,
+    provider_plugin_id,
+):
+    """The original finite source selector, also composable by a closed owner."""
+    return (
+        _SOURCE_SELECT
         + COLUMNS
         + (
             " FROM relevance_host_projection_coordination WHERE "
+            "source_coordinate_key=projection_source_coordinate(:1,:2,:3) AND "
             "DBMS_LOB.COMPARE(source_authority_id,:1)=0 AND "
             "DBMS_LOB.COMPARE(source_corpus_id,:2)=0 AND "
             "DBMS_LOB.COMPARE(JSON_VALUE(authorization_json, '$.source_plugin_id.stringOnly()' "
@@ -65,9 +100,7 @@ def get_promoted_source_generation(
                 )
             )
         ),
-        clob_parameters=("1", "2", "3", "4", "5"),
     )
-    return None if row is None else record_from_row(row)
 
 
 def require_matching_base(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,6 +16,7 @@ from branespace.app.services.extensions.runtime import (
     runtime_admission_unavailable_reason,
     runtime_inspection_from_loading_result,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
     _require_mounted_runtime_current,
@@ -56,15 +57,16 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_AUTHORITY_DENIED_REASON,
     MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-    MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
     MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
     MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
     MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
-    MODEL_EMBEDDING_RESPONSE_VALID_REASON,
     MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 
 from . import invocation_events as embedding_invocation_events
 from .bindings import (
@@ -79,9 +81,11 @@ from .invocation_events import ModelEmbeddingInvocationEventContext
 __all__: tuple[str, ...] = ()
 
 from .bound_storage import (
+    _EmbeddingParentRead,
     _exact_grant_state,
     embedding_storage_binding,
     record_bound_embedding_trace,
+    revalidate_owned_embedding_inputs,
 )
 from .bound_types import (
     _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON as _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON,
@@ -109,6 +113,8 @@ from .bound_types import (
     _CurrentEmbeddingChildState,
     _PresealedModelEmbeddingChild,
     _scope_from_binding,
+    _terminal_metadata,
+    _validate_child,
 )
 from .contract_dispatch import request_for_binding, response_for_binding
 from .multimodal_binding import (
@@ -131,14 +137,55 @@ def _invoke_presealed_model_embedding(
     before_provider_dispatch: Callable[[], str | None] | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
 ) -> _BoundModelEmbeddingInvocationResult:
+    result = None
+    with ExitStack() as owners:
+
+        def own(runtime):
+            owners.enter_context(
+                runtime_result_scope(
+                    runtime,
+                    owned=True,
+                    preserve_result=lambda: type(result) is _BoundModelEmbeddingInvocationResult,
+                )
+            )
+
+        result = _invoke_current_model_embedding(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            child=child,
+            text_inputs=text_inputs,
+            material_inputs=material_inputs,
+            command_origin=command_origin,
+            vault=vault,
+            pre_provider_revalidation=pre_provider_revalidation,
+            before_provider_dispatch=before_provider_dispatch,
+            _mounted_runtime=_mounted_runtime,
+            _own_runtime=own,
+        )
+        return result
+
+
+def _invoke_current_model_embedding(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    child: _PresealedModelEmbeddingChild,
+    text_inputs: tuple[str, ...] = (),
+    material_inputs: tuple | None = None,
+    command_origin: str,
+    vault: SecretVault | None,
+    pre_provider_revalidation: Callable[[], str | None],
+    before_provider_dispatch: Callable[[], str | None] | None = None,
+    _mounted_runtime: MountedPluginRuntime | None = None,
+    _own_runtime,
+) -> _BoundModelEmbeddingInvocationResult:
     """Invoke one exact child without accepting route, model, or purpose overrides.
 
-    The required host callback is the immediate outer-operation checkpoint and
-    is never supplied by a provider plugin. This executor independently
-    revalidates the exact child binding, runtime, handler, and grant immediately
-    before that callback, then performs one final exact grant read before
-    entering the typed provider sink. Origin preserves admitted-parent provenance;
-    public command admission belongs to the owning entry point.
+    The host checkpoint is never supplied by a provider plugin. An owned parent
+    read joins parent facts and the exact child grant in one current snapshot;
+    arbitrary host callbacks retain separate before/after validation. Every read
+    closes before dispatch. Origin preserves admitted-parent provenance; public
+    command admission belongs to the owning entry point.
     """
 
     try:
@@ -165,6 +212,7 @@ def _invoke_presealed_model_embedding(
         plugin_source_roots=source_roots,
         child=child,
         _mounted_runtime=_mounted_runtime,
+        _own_runtime=_own_runtime,
     )
     if current.state is not _CurrentEmbeddingChildState.READY:
         return _bound_result(
@@ -213,7 +261,7 @@ def _invoke_presealed_model_embedding(
             context=event_context,
             runtime_snapshot=prepared.runtime_loading_result,
         )
-    except TransactionOutcomeUnknownError:
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         _report_preflight_failure("start_event_outcome_unknown")
         return _bound_result_with_trace(
             prepared=prepared,
@@ -227,12 +275,19 @@ def _invoke_presealed_model_embedding(
             state="unavailable",
         )
 
+    parent_read = (
+        pre_provider_revalidation
+        if type(pre_provider_revalidation) is _EmbeddingParentRead
+        else None
+    )
     current = _inspect_current_embedding_child(
         app_home=resolved_home,
         plugin_source_roots=source_roots,
         child=child,
         _previous=current,
         _mounted_runtime=_mounted_runtime,
+        _parent_read=parent_read,
+        _own_runtime=_own_runtime,
     )
     if current.state is not _CurrentEmbeddingChildState.READY:
         return _terminal_revalidation_failure(
@@ -242,33 +297,35 @@ def _invoke_presealed_model_embedding(
             authority_denied=current.state is _CurrentEmbeddingChildState.DENIED,
         )
 
-    try:
-        outer_state = pre_provider_revalidation()
-    except Exception:
-        outer_state = "unavailable"
-    if outer_state is not None:
-        authority_denied = type(outer_state) is str and outer_state == "authority_denied"
-        return _terminal_revalidation_failure(
-            app_home=resolved_home,
-            prepared=prepared,
-            event_context=event_context,
-            authority_denied=authority_denied,
-        )
+    if parent_read is None:
+        try:
+            outer_state = pre_provider_revalidation()
+        except Exception:
+            outer_state = "unavailable"
+        if outer_state is not None:
+            authority_denied = type(outer_state) is str and outer_state == "authority_denied"
+            return _terminal_revalidation_failure(
+                app_home=resolved_home,
+                prepared=prepared,
+                event_context=event_context,
+                authority_denied=authority_denied,
+            )
 
-    current = _inspect_current_embedding_child(
-        app_home=resolved_home,
-        plugin_source_roots=source_roots,
-        child=child,
-        _previous=current,
-        _mounted_runtime=_mounted_runtime,
-    )
-    if current.state is not _CurrentEmbeddingChildState.READY:
-        return _terminal_revalidation_failure(
+        current = _inspect_current_embedding_child(
             app_home=resolved_home,
-            prepared=prepared,
-            event_context=event_context,
-            authority_denied=current.state is _CurrentEmbeddingChildState.DENIED,
+            plugin_source_roots=source_roots,
+            child=child,
+            _previous=current,
+            _mounted_runtime=_mounted_runtime,
+            _own_runtime=_own_runtime,
         )
+        if current.state is not _CurrentEmbeddingChildState.READY:
+            return _terminal_revalidation_failure(
+                app_home=resolved_home,
+                prepared=prepared,
+                event_context=event_context,
+                authority_denied=current.state is _CurrentEmbeddingChildState.DENIED,
+            )
 
     report_failure = embedding_invocation_events.capture_operational_failure(
         prepared, request.purpose
@@ -284,6 +341,7 @@ def _invoke_presealed_model_embedding(
                 outer_revalidation=pre_provider_revalidation,
                 _previous=current,
                 _mounted_runtime=_mounted_runtime,
+                _own_runtime=_own_runtime,
             ),
             before_provider_dispatch=before_provider_dispatch,
         )
@@ -313,7 +371,7 @@ def _invoke_presealed_model_embedding(
             runtime_snapshot=prepared.runtime_loading_result,
             **terminal,
         )
-    except TransactionOutcomeUnknownError:
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
             prepared=prepared,
@@ -347,8 +405,10 @@ def _bound_operation_is_current(
     outer_revalidation: Callable[[], str | None],
     _previous: _CurrentEmbeddingChild | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
+    _own_runtime,
 ) -> bool:
-    if not _outer_operation_is_current(outer_revalidation):
+    parent_read = outer_revalidation if type(outer_revalidation) is _EmbeddingParentRead else None
+    if parent_read is None and not _outer_operation_is_current(outer_revalidation):
         return False
     current = _inspect_current_embedding_child(
         app_home=app_home,
@@ -356,7 +416,11 @@ def _bound_operation_is_current(
         child=child,
         _previous=_previous,
         _mounted_runtime=_mounted_runtime,
+        _parent_read=parent_read,
+        _own_runtime=_own_runtime,
     )
+    if parent_read is not None:
+        return current.state is _CurrentEmbeddingChildState.READY
     return (
         current.state is _CurrentEmbeddingChildState.READY
         and _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=current.runtime)
@@ -379,12 +443,28 @@ def _inspect_current_embedding_child(
     child: _PresealedModelEmbeddingChild,
     _previous: _CurrentEmbeddingChild | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
+    _parent_read: _EmbeddingParentRead | None = None,
+    _own_runtime,
 ) -> _CurrentEmbeddingChild:
     stage = "child_validation"
     try:
         _validate_child(child)
         if _previous is not None and _previous._child is not child:
             raise ValueError
+        if (
+            _previous is not None
+            and _parent_read is not None
+            and _previous._binding_seal is not None
+        ):
+            return revalidate_owned_embedding_inputs(
+                home=app_home,
+                roots=plugin_source_roots,
+                child=child,
+                previous=_previous,
+                parent=_parent_read,
+                mounted=_mounted_runtime,
+            )
+        binding_seal = None
         publication = None if _previous is None else _previous._publication
         stage = "runtime_currentness"
         if _mounted_runtime is not None:
@@ -403,6 +483,7 @@ def _inspect_current_embedding_child(
             runtime = load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=plugin_source_roots
             )
+            _own_runtime(runtime)
         else:
             runtime = _previous.runtime
             publication._require_current(
@@ -433,7 +514,7 @@ def _inspect_current_embedding_child(
                 **binding_inputs, storage_provider=storage_provider
             )
         elif _mounted_runtime is not None or publication is not None:
-            current_binding, _binding_seal = (
+            current_binding, binding_seal = (
                 _resolve_profile_scoped_model_embedding_operation_binding(
                     **binding_inputs,
                     mounted_runtime=_mounted_runtime,
@@ -529,7 +610,11 @@ def _inspect_current_embedding_child(
     if current_binding != child.binding or current_scope != child.authority_scope:
         _report_preflight_failure("binding_changed")
         return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.DENIED)
-    grant_state = _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=runtime)
+    grant_state = (
+        _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=runtime)
+        if _parent_read is None
+        else _parent_read.read_child(app_home=app_home, child=child, runtime_snapshot=runtime)
+    )
     if grant_state is not _CurrentEmbeddingChildState.READY:
         _report_preflight_failure("embedding_authority")
         return _CurrentEmbeddingChild(grant_state)
@@ -557,6 +642,9 @@ def _inspect_current_embedding_child(
         runtime=runtime,
         _publication=publication,
         _child=child,
+        _binding_seal=binding_seal
+        if binding_seal is not None and binding_seal.binding == current_binding
+        else None,
     )
 
 
@@ -772,7 +860,7 @@ def _terminal_revalidation_failure(
             provider_error_reason=None,
             response_error=None,
         )
-    except TransactionOutcomeUnknownError:
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         return _bound_result_with_trace(
             prepared=prepared,
             state="outcome_unknown",
@@ -788,54 +876,6 @@ def _terminal_revalidation_failure(
         prepared=prepared,
         state=result_state,
     )
-
-
-def _terminal_metadata(result_state: str) -> dict[str, str | None]:
-    if result_state == "succeeded":
-        return {
-            "terminal_state": "completed",
-            "terminal_reason": MODEL_EMBEDDING_RESPONSE_VALID_REASON,
-            "provider_error_type": None,
-            "provider_error_reason": None,
-            "response_error": None,
-        }
-    if result_state == "outcome_unknown":
-        return {
-            "terminal_state": "failed",
-            "terminal_reason": MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-            "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-            "provider_error_reason": MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-            "response_error": None,
-        }
-    if result_state == "response_invalid":
-        return {
-            "terminal_state": "response_invalid",
-            "terminal_reason": MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
-            "provider_error_type": None,
-            "provider_error_reason": None,
-            "response_error": MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
-        }
-    if result_state == "unavailable":
-        return {
-            "terminal_state": "failed",
-            "terminal_reason": MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
-            "provider_error_type": None,
-            "provider_error_reason": None,
-            "response_error": None,
-        }
-    return {
-        "terminal_state": "failed",
-        "terminal_reason": MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
-        "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-        "provider_error_reason": MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
-        "response_error": None,
-    }
-
-
-def _validate_child(child: _PresealedModelEmbeddingChild) -> None:
-    if type(child) is not _PresealedModelEmbeddingChild:
-        raise ValueError
-    child.__post_init__()
 
 
 def _require_source_roots(plugin_source_roots: tuple[Path, ...]) -> tuple[Path, ...]:

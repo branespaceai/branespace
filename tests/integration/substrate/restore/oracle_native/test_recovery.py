@@ -6,7 +6,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.oracle.agents.composition.session import OracleConversationProofProvider
+from branespace.data_layer.oracle.agents.composition.provider import OracleConversationProofProvider
 from branespace.data_layer.oracle.agents.memory.initial_layout import initial_layout_name
 from branespace.data_layer.oracle.database.catalog import require_catalog
 from branespace.data_layer.oracle.database.connection import open_connection

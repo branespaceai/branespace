@@ -1,7 +1,7 @@
 """SQLite record-version vector persistence; SQL never leaves the adapter."""
 
-from branespace.data_layer.relevance_vectors.record_storage import RecordVectorStorage
-from branespace.data_layer.relevance_vectors.records import space_from_row
+from branespace.data_layer.relevance.vectors.record_storage import RecordVectorStorage
+from branespace.data_layer.relevance.vectors.records import space_from_row
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 
 
@@ -69,7 +69,7 @@ class SQLiteRecordVectorStore(RecordVectorStorage):
             (job_id, *(value for key in keys for value in key)),
         )
 
-    def _insert(self, facets, memberships, versions, vectors, terms):
+    def _insert(self, facets, memberships, versions, *, parent, vector_space, source_vectors):
         for statement, values in (
             (
                 "INSERT INTO relevance_vector_facets(facet_digest,source_plugin_id,facet_id) VALUES (?,?,?)",
@@ -86,28 +86,15 @@ class SQLiteRecordVectorStore(RecordVectorStorage):
                 ),
                 versions,
             ),
-            (
-                (
-                    "INSERT INTO relevance_record_vectors(job_id,version_id,facet_digest,vector_data) VALUES "
-                    "(?,?,?,?)"
-                ),
-                vectors,
-            ),
-            (
-                (
-                    "INSERT INTO "
-                    "relevance_record_lexical_terms(job_id,version_id,facet_digest,token,term_count) VALUES "
-                    "(?,?,?,?,?)"
-                ),
-                terms,
-            ),
         ):
             self._descriptors._execute_many(statement, values)
+        self._descriptors._artifacts.retain(parent, vector_space, source_vectors)
 
     def _count(self, job_id):
-        return self._descriptors._row(
+        result = self._descriptors._row(
             (
-                "SELECT COUNT(*) AS vector_count FROM relevance_record_vectors v JOIN "
+                "SELECT COUNT(*) AS vector_count,SUM(v.vector_data IS NULL) AS missing_payloads "
+                "FROM relevance_record_vectors v JOIN "
                 "relevance_vector_record_versions r ON r.version_id=v.version_id JOIN "
                 "relevance_vector_facets f ON f.facet_digest=v.facet_digest JOIN "
                 "plugin_domain_record_current c ON c.current_version_brane_id=r.version_id AND "
@@ -115,7 +102,10 @@ class SQLiteRecordVectorStore(RecordVectorStorage):
                 "c.declaring_plugin_id=f.source_plugin_id WHERE v.job_id=? AND c.lifecycle_state='active' "
             ),
             (job_id,),
-        )["vector_count"]
+        )
+        if result["missing_payloads"]:
+            raise MessageVectorStorageError("Live record vector artifact payload is unavailable.")
+        return result["vector_count"]
 
     def _space(self, job_id):
         row = self._descriptors._row(

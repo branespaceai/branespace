@@ -17,14 +17,17 @@ import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
 
 export function profileStatus(profile: RunProfile) {
   const { availability, availabilityReason } = profile.preset;
-  // A saved tool profile's listing does not inspect permissions. Its normal
-  // placeholder describes an active profile, not a failed availability check.
+  // A saved tool profile's listing does not inspect providers or permissions.
   const activeToolProfile = profile.family === "function-tools"
     && profile.preset.status === "active"
     && availability === "indeterminate"
     && availabilityReason === "function_tool_run_review_required";
-  if (availability === "available" || activeToolProfile)
-    return { label: "Active", state: "active", message: undefined };
+  if (availability === "available")
+    return { label: "Available", state: "available", message: undefined,
+      help: "The configured providers are available. Open profile details to review permissions." };
+  if (activeToolProfile)
+    return { label: "Saved", state: "saved", message: undefined,
+      help: "This profile is saved. Open profile details to check providers and permissions." };
   if (availability === "unavailable")
     return {
       label: "Unavailable", state: "unavailable",

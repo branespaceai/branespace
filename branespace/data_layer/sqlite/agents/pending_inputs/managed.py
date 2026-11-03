@@ -35,7 +35,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.ports.agents.pending_inputs import PendingInputHead
+from branespace.kernel.ports.agents.pending_inputs import PendingInputHead, PendingInputInspection
 
 FIELDS = tuple(PendingInput.__dataclass_fields__)
 _ACTIVE = "('pending','dispatching','running','applied','held')"
@@ -183,6 +183,13 @@ class SQLiteManagedPendingInputStore:
         return capture
 
     def get(self, session_id, input_id, *, scope):
+        return self._read_input(session_id, input_id, scope=scope)[0]
+
+    def inspect(self, session_id, input_id, *, scope):
+        fact, capture = self._read_input(session_id, input_id, scope=scope)
+        return None if fact is None else PendingInputInspection(fact, capture)
+
+    def _read_input(self, session_id, input_id, *, scope):
         self._require(scope)
         require_uuid(session_id)
         require_uuid(input_id)
@@ -193,7 +200,7 @@ class SQLiteManagedPendingInputStore:
         if row is None and first is None:
             if self.get_capture(session_id, input_id, scope=scope) is not None:
                 raise PendingInputConflict("Managed queue input is missing.")
-            return None
+            return None, None
         if row is None or latest is None:
             raise PendingInputConflict("Managed queue input projection needs repair.")
         try:
@@ -273,9 +280,12 @@ class SQLiteManagedPendingInputStore:
             ):
                 raise PendingInputConflict("Managed queue turn provenance is invalid.")
             self._require_relation(input_id, "turn", record.turn_id, linked["id"])
-        return PendingInputFact(record, latest.id, latest.sequence)
+        return PendingInputFact(record, latest.id, latest.sequence), capture
 
     def list_active(self, session_id, *, scope):
+        return tuple(item.input for item in self.list_active_inspections(session_id, scope=scope))
+
+    def list_active_inspections(self, session_id, *, scope):
         self._require(scope)
         require_uuid(session_id)
         rows = self._connection.execute(
@@ -291,10 +301,10 @@ class SQLiteManagedPendingInputStore:
         ).fetchall()
         if len(rows) > MAX_PENDING_INPUTS:
             raise PendingInputConflict("Managed queue exceeds its bounded capacity.")
-        facts = tuple(self.get(session_id, row["input_id"], scope=scope) for row in rows)
-        if any(fact is None or fact.record.state not in ACTIVE_INPUT_STATES for fact in facts):
+        facts = tuple(self.inspect(session_id, row["input_id"], scope=scope) for row in rows)
+        if any(fact is None or fact.input.record.state not in ACTIVE_INPUT_STATES for fact in facts):
             raise PendingInputConflict("Managed queue active projection is inconsistent.")
-        return tuple(sorted(facts, key=lambda fact: (fact.record.position, fact.record.input_id)))
+        return tuple(sorted(facts, key=lambda fact: (fact.input.record.position, fact.input.record.input_id)))
 
     def control(self, session_id, *, scope):
         self._require(scope)

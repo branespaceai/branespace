@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
 from branespace.app.runtime.computer.platforms import (
     UnsupportedComputerHostPlatform,
     resolve_local_computer_platform,
+)
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    report_storage_cleanup_failure,
 )
 from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
@@ -101,6 +106,32 @@ StandardSequentialPresetReconciliationState = Literal[
 ]
 
 
+@contextmanager
+def _reconciliation_storage(home, storage_context):
+    owned = storage_context is None
+    storage = select_sequential_profile_storage(home) if owned else storage_context
+    acknowledged = False
+
+    def acknowledge():
+        nonlocal acknowledged
+        acknowledged = True
+
+    try:
+        yield storage, acknowledge
+    except BaseException as error:
+        if owned:
+            close_selected_storage(storage, error=error)
+        raise
+    else:
+        if owned:
+            try:
+                storage.close()
+            except BaseException:
+                if not acknowledged:
+                    raise
+                report_storage_cleanup_failure()
+
+
 def reconcile_sequential_preset_computer_selections(
     *,
     home: Path | None,
@@ -108,12 +139,57 @@ def reconcile_sequential_preset_computer_selections(
     command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
     storage_context=None,
 ) -> bool:
+    try:
+        with _reconciliation_storage(home, storage_context) as (storage, acknowledge):
+            return _reconcile_sequential_preset_computer_selections(
+                home=home,
+                mounted_runtime=mounted_runtime,
+                command_origin=command_origin,
+                storage_context=storage,
+                acknowledge=acknowledge,
+            )
+    except (
+        ComputerExecutionQueryUnavailableError,
+        OSError,
+        ValueError,
+        *SEQUENTIAL_PRESET_STORAGE_ERRORS,
+    ):
+        return False
+
+
+def reconcile_standard_sequential_preset_resource_state(
+    *,
+    home: Path | None,
+    mounted_runtime: MountedPluginRuntime,
+    plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
+    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    storage_context=None,
+) -> StandardSequentialPresetReconciliationState:
+    with _reconciliation_storage(home, storage_context) as (storage, acknowledge):
+        return _reconcile_standard_sequential_preset_resource_state(
+            home=home,
+            mounted_runtime=mounted_runtime,
+            plugin_source_roots=plugin_source_roots,
+            vault=vault,
+            command_origin=command_origin,
+            storage_context=storage,
+            acknowledge=acknowledge,
+        )
+
+
+def _reconcile_sequential_preset_computer_selections(
+    *,
+    home: Path | None,
+    mounted_runtime: MountedPluginRuntime,
+    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    storage_context,
+    acknowledge,
+) -> bool:
     """Migrate each independently provable unfenced v4 profile to durable v5 intent."""
 
     try:
-        storage = (
-            select_sequential_profile_storage(home) if storage_context is None else storage_context
-        )
+        storage = storage_context
         quarantine_ids = durable_quarantined_computer_resource_lock_ids(
             home=home, storage_provider=storage.provider
         )
@@ -193,6 +269,7 @@ def reconcile_sequential_preset_computer_selections(
                 )
             except SequentialAgentRunCompositionPresetCommandError:
                 continue
+            acknowledge()
             changed = result.changed or changed
         next_after_preset_id = listing.next_after_preset_id
         if next_after_preset_id is None:
@@ -273,20 +350,19 @@ def reconcile_standard_sequential_preset_resource(
     )
 
 
-def reconcile_standard_sequential_preset_resource_state(
+def _reconcile_standard_sequential_preset_resource_state(
     *,
     home: Path | None,
     mounted_runtime: MountedPluginRuntime,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
-    storage_context=None,
+    storage_context,
+    acknowledge,
 ) -> StandardSequentialPresetReconciliationState:
     """Return a sanitized host outcome for managed-standard reconciliation."""
 
-    storage = (
-        select_sequential_profile_storage(home) if storage_context is None else storage_context
-    )
+    storage = storage_context
     if not storage._legacy_local_reads_allowed:
         return "blocked"
     inference_listing = list_agent_run_composition_presets(
@@ -410,6 +486,8 @@ def reconcile_standard_sequential_preset_resource_state(
 
     current = sequential
     changed = memory_state == "changed"
+    if changed:
+        acknowledge()
     if needs_preset_replace:
         try:
             replace_sequential_agent_run_composition_preset_v5(
@@ -436,6 +514,7 @@ def reconcile_standard_sequential_preset_resource_state(
             )
         except SequentialAgentRunCompositionPresetCommandError:
             return "blocked"
+        acknowledge()
         changed = True
     return "changed" if changed else "current"
 

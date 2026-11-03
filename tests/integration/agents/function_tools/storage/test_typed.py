@@ -1,5 +1,6 @@
 """Actual registered typed dispatch and grants on selected persistence."""
 
+import json
 import os
 import unittest
 from dataclasses import replace
@@ -7,9 +8,6 @@ from datetime import datetime
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,
@@ -19,7 +17,6 @@ from branespace.app.services.agents.tools.execution.custody import RunToolCustod
 from branespace.app.services.agents.tools.execution.local import LocalFunctionToolExecutor
 from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
 from branespace.app.services.agents.tools.preparation.tools import resolve_typed_tool_projection
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,
@@ -34,11 +31,8 @@ from tests.integration.agents.function_tools.storage import test_journal as jour
 
 class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
     authority_rows = authority.FunctionToolRunAdmissionTests.authority_rows
-    read_document = execution.LocalFunctionToolExecutionTests.read_document
     settlement_reader = staticmethod(execution.LocalFunctionToolExecutionTests.settlement_reader)
     invoke = execution.LocalFunctionToolExecutionTests.invoke
-    tool_move = execution.LocalFunctionToolExecutionTests.tool_move
-    record = execution.LocalFunctionToolExecutionTests.record
 
     def arrange(self):
         self.arrange_runtime()
@@ -53,16 +47,10 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.gate = self.new_gate()
         self.addCleanup(self.gate.close)
-        self.grants = ScopedPermissionGrantService(
-            grants=self.storage.scoped_permissions,
-            events=self.storage.events,
-            transactions=self.storage,
-        )
-        self.invocations = self.storage.tool_invocations
 
     def new_gate(self, **changes):
         arguments = dict(
-            storage=self.storage,
+            storage=self.run_storage,
             expected_history=self.history,
             binding=self.outer,
             job_id=self.parents["job_id"],
@@ -73,8 +61,8 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
         )
         return FunctionToolRunAdmission(**(arguments | changes))
 
-    def current_boundary(self, scope, selected_bindings):
-        self.storage.require_participants(scope)
+    def current_boundary(self, scope, selected_bindings, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
         self.assertTrue(set(selected_bindings) <= {item.digest for item in self.bindings.bindings})
         self.calls.append("outer_worker_and_selected_provider_currentness")
         if self.boundary_failure:
@@ -82,31 +70,42 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
         return self.evidence
 
     def grant(self, *, omit=(), caller=None):
-        for capability, risk, scope in self.authority_rows():
-            if scope.schema_id not in omit:
-                self.grants.grant(
-                    caller_plugin_id=caller or self.outer.payload["agent_provider_plugin_id"],
-                    capability_name=capability,
-                    risk_class=risk,
-                    authority_scope_schema_id=scope.schema_id,
-                    authority_scope_digest=scope.digest,
-                    authority_scope=scope.payload,
-                    actor_id="fixture.operator",
-                )
+        with self.run_storage.write("fixture_grants") as phase:
+            session = phase.session
+            service = ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            for capability, risk, scope in self.authority_rows():
+                if scope.schema_id not in omit:
+                    service.grant_in_current_transaction(
+                        scope=phase.scope,
+                        caller_plugin_id=caller or self.outer.payload["agent_provider_plugin_id"],
+                        capability_name=capability,
+                        risk_class=risk,
+                        authority_scope_schema_id=scope.schema_id,
+                        authority_scope_digest=scope.digest,
+                        authority_scope=scope.payload,
+                        actor_id="fixture.operator",
+                    )
 
     def derive(self):
-        with runtime_currentness_transaction(self.storage) as scope:
-            return self.gate.derive_requirements(scope=scope)
+        with self.run_storage.write("derive_tool_requirements") as phase:
+            return self.gate.derive_requirements(phase=phase, scope=phase.scope)
 
     def revoke(self, selected):
-        # A second real session changes canonical authority after this gate was
-        # created, proving that the retained gate does not cache grant status.
-        with self.reopen().session() as writer:
+        # A fresh session changes canonical authority after gate construction.
+        with self.run_storage.write("fixture_revoke") as phase:
+            session = phase.session
             service = ScopedPermissionGrantService(
-                grants=writer.scoped_permissions, events=writer.events, transactions=writer
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
             )
             for capability, risk, scope in selected:
-                service.revoke(
+                service.revoke_in_current_transaction(
+                    scope=phase.scope,
                     caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
                     capability_name=capability,
                     risk_class=risk,
@@ -115,8 +114,45 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
                     actor_id="fixture.operator",
                 )
 
+    def tool_move(self):
+        return self.move_rows()[-1]
+
+    def record(self):
+        with self.run_storage.read("fixture_invocation") as phase:
+            move = phase.session.runtime.list_moves_for_run(self.parents["run_id"])[-1]
+            return phase.session.tool_invocations.get(move.payload["invocation_id"])
+
     def revoke_leaf(self):
         self.revoke((self.authority_rows()[1],))
+
+    def parent_run(self):
+        with self.run_storage.read("fixture_parent_run") as phase:
+            return phase.session.runtime.get_run(self.parents["run_id"])
+
+    def parent_job(self):
+        with self.run_storage.read("fixture_parent_job") as phase:
+            return phase.session.runtime.get_job(self.parents["job_id"])
+
+    def read_document(self, request):
+        # Host test instrumentation observes the real registered handler boundary.
+        self.assertIsNone(self.run_storage._phase)
+        if getattr(self.provider, "connection_owner", None) is not None:
+            self.assertEqual(self.provider.connection_owner.state().active, 0)
+        with self.run_storage.read("fixture_handler_observation") as phase:
+            record = phase.session.tool_invocations.get(request.invocation_id)
+        self.assertIsNotNone(record.dispatch)
+        self.assertEqual(
+            self.approval_row(self.approved.payload["approval_id"]).payload["state"], "consumed"
+        )
+        self.provider_calls.append(request)
+        if self.behavior == "raise":
+            raise RuntimeError(execution.PRIVATE_DIAGNOSTIC)
+        return {
+            "schema_version": 1,
+            "text": False if self.behavior == "malformed" else execution.PRIVATE_TEXT,
+            "private_trace": execution.PRIVATE_DIAGNOSTIC,
+            "outcome": "succeeded" if self.behavior == "malformed" else self.behavior,
+        }
 
     def prepare_execution(self, *, with_fixture_approval=True):
         self.grant()
@@ -133,7 +169,7 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
         )
         self.approved = self.approve_via_presenter() if with_fixture_approval else self.prepared
         self.journal = FunctionToolInvocationJournal(
-            storage=self.storage,
+            storage=self.run_storage,
             expected_history=self.history,
             bindings=self.bindings,
             limits=RunToolLimits.from_bindings(
@@ -178,9 +214,10 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
         self.addCleanup(self.executor.close)
 
     def release(self, ordinal=1):
-        with runtime_currentness_transaction(self.storage) as scope:
+        with self.run_storage.write("model_release") as phase:
             self.gate.require_model_release(
-                scope=scope,
+                phase=phase,
+                scope=phase.scope,
                 source_binding_digests=self.custody.result_source_binding_digests(),
             )
         return self.custody.release_for_model(
@@ -197,9 +234,31 @@ class SelectedTypedContract(SelectedTypedFixture):
     def test_real_registered_read_settles_before_releasing_only_projected_fields(self):
         self.arrange()
         self.prepare_execution()
-        execution.LocalFunctionToolExecutionTests.test_registered_read_keeps_exact_agent_attribution_and_releases_only_projected_result(
-            self
+        result = self.invoke()
+        self.assertIs(type(result.result), execution.ToolResultHandle)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        self.assertEqual(len(self.provider_calls), 1)
+
+        request = self.provider_calls[0]
+        self.assertEqual(request.caller_plugin_id, self.outer.payload["agent_provider_plugin_id"])
+        self.assertNotEqual(request.caller_plugin_id, request.selected_provider_plugin_id)
+        self.assertEqual(
+            dict(request.payload), {"schema_version": 1, "document_id": "private-request-marker"}
         )
+        self.assertEqual(self.tool_move().state, execution.MoveState.COMPLETED)
+        self.assertEqual(self.record().settlement["settlement"], "succeeded")
+        exchange = self.release()
+        self.assertEqual([entry["kind"] for entry in exchange], ["proposal", "success"])
+        self.assertEqual(
+            json.loads(exchange[-1]["canonical_json_content"]), {"text": execution.PRIVATE_TEXT}
+        )
+        self.assertNotIn(execution.PRIVATE_DIAGNOSTIC, repr(exchange))
+        facts = repr([event.payload for event in self.event_rows()])
+        for marker in (execution.PRIVATE_TEXT, execution.PRIVATE_DIAGNOSTIC, "private-request-marker"):
+            self.assertNotIn(marker, facts)
+        with self.assertRaises(execution.ToolCustodyError):
+            self.invoke()
+        self.assertEqual(len(self.provider_calls), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             (record,) = reader.tool_invocations.list_for_run(self.parents["run_id"])
             self.assertEqual(record.settlement["settlement"], "succeeded")
@@ -227,7 +286,7 @@ class SelectedTypedContract(SelectedTypedFixture):
         self.grant()
         (requirement,) = self.derive()
         self.assertEqual(requirement.payload["capability_name"], "document.read")
-        self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 1)
+        self.assertEqual(len(self.move_rows()), 1)
         self.assertEqual(self.provider_calls, [])
 
     def test_host_and_provider_grants_cannot_substitute_for_the_agent_caller(self):
@@ -243,9 +302,9 @@ class SelectedTypedContract(SelectedTypedFixture):
 
     def test_projection_without_canonical_grant_event_cannot_authorize(self):
         self.arrange()
-        with self.storage.transaction():
+        with self.run_storage.write("fixture_incomplete_grant") as phase:
             for capability, risk, scope in self.authority_rows():
-                self.storage.scoped_permissions.grant(
+                phase.session.scoped_permissions.grant(
                     caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
                     capability_name=capability,
                     risk_class=risk,
@@ -254,10 +313,10 @@ class SelectedTypedContract(SelectedTypedFixture):
                     authority_scope=scope.payload,
                     granted_by="fixture.operator",
                 )
-        before = self.events.list_events()
+        before = self.event_rows()
         with self.assertRaisesRegex(FunctionToolAdmissionError, "^tool_run_admission_unavailable$"):
             self.derive()
-        self.assertEqual(self.events.list_events(), before)
+        self.assertEqual(self.event_rows(), before)
         self.assertEqual(self.provider_calls, [])
 
     def test_stale_provider_and_steward_evidence_cannot_derive_authority(self):
@@ -275,11 +334,11 @@ class SelectedTypedContract(SelectedTypedFixture):
     def test_currentness_callback_failure_is_redacted_before_any_tool_move(self):
         self.arrange()
         self.grant()
-        before = self.events.list_events()
+        before = self.event_rows()
         self.boundary_failure = True
         with self.assertRaisesRegex(FunctionToolAdmissionError, "^tool_run_admission_unavailable$"):
             self.derive()
-        self.assertEqual(self.events.list_events(), before)
+        self.assertEqual(self.event_rows(), before)
         self.assertEqual(self.provider_calls, [])
 
     def test_foreign_history_and_mixed_transaction_composition_cannot_construct_gate(self):
@@ -287,30 +346,47 @@ class SelectedTypedContract(SelectedTypedFixture):
         history = replace(
             self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
         )
-        with self.assertRaises(CoreStorageUnavailable):
+        with self.assertRaises(FunctionToolAdmissionError):
             self.new_gate(expected_history=history)
         with self.assertRaises(FunctionToolAdmissionError):
-            self.new_gate(transactions=self.storage.transactions)
+            self.new_gate(transactions=object())
 
     def test_foreign_scope_and_replaced_participants_cannot_check_authority(self):
         self.arrange()
         self.grant()
         with self.reopen().session() as other:
-            with other.transaction() as scope, self.assertRaises(TransactionScopeError):
-                self.gate.derive_requirements(scope=scope)
+            with other.transaction() as foreign_scope:
+                pass
             with (
-                patch.object(self.storage, "scoped_permissions", other.scoped_permissions),
+                self.run_storage.write("foreign_scope") as phase,
                 self.assertRaises(TransactionScopeError),
             ):
-                self.derive()
-            # The authority gate independently retains its exact participants;
-            # replacing one after the session admitted its writer also fails.
+                self.gate.derive_requirements(phase=phase, scope=foreign_scope)
             with (
-                runtime_currentness_transaction(self.storage) as scope,
-                patch.object(self.storage, "scoped_permissions", other.scoped_permissions),
-                self.assertRaises(FunctionToolAdmissionError),
+                self.assertRaises(TransactionScopeError),
+                self.run_storage.write("replaced_participant") as phase,
+                patch.object(phase.session, "scoped_permissions", other.scoped_permissions),
             ):
-                self.gate.derive_requirements(scope=scope)
+                self.gate.derive_requirements(phase=phase, scope=phase.scope)
+        self.assertEqual(self.provider_calls, [])
+
+    def test_expired_or_foreign_logical_phase_cannot_authorize(self):
+        self.arrange()
+        self.grant()
+        with self.run_storage.write("old_phase") as expired:
+            old_scope = expired.scope
+        with self.run_storage.write("next_phase") as phase:
+            with self.assertRaises(TransactionScopeError):
+                self.gate.derive_requirements(phase=expired, scope=old_scope)
+            foreign = type(self.run_storage)(self.provider, self.history)
+            self.addCleanup(foreign.close)
+            original = self.gate._storage
+            try:
+                self.gate._storage = foreign
+                with self.assertRaises(TransactionScopeError):
+                    self.gate.derive_requirements(phase=phase, scope=phase.scope)
+            finally:
+                self.gate._storage = original
         self.assertEqual(self.provider_calls, [])
 
     def test_history_is_rechecked_before_derivation(self):
@@ -319,7 +395,7 @@ class SelectedTypedContract(SelectedTypedFixture):
         self.gate._history = replace(
             self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
         )
-        with self.assertRaises(CoreStorageUnavailable):
+        with self.assertRaises(FunctionToolAdmissionError):
             self.derive()
         self.assertEqual(self.provider_calls, [])
 
@@ -327,10 +403,10 @@ class SelectedTypedContract(SelectedTypedFixture):
         self.arrange()
         with self.assertRaisesRegex(FunctionToolAdmissionError, "tool_model_session_invalid"):
             self.gate.require_model_session(
-                storage=self.storage,
+                storage=self.run_storage,
                 expected_history=self.history,
                 connection=None,
-                transactions=self.storage.transactions,
+                transactions=object(),
                 binding_digest=self.outer.digest,
                 job_id=self.parents["job_id"],
                 run_id=self.parents["run_id"],
@@ -354,16 +430,32 @@ class SelectedTypedContract(SelectedTypedFixture):
     def test_known_typed_failure_is_settled_before_model_release(self):
         self.arrange()
         self.prepare_execution()
-        execution.LocalFunctionToolExecutionTests.test_known_typed_failure_completes_move_and_is_normal_model_evidence(
-            self
-        )
+        self.behavior = "failed"
+        result = self.invoke()
+        self.assertIsNone(result.result)
+        self.assertEqual(result.observation.payload["failure_kind"], "provider_failed")
+        self.assertEqual(self.tool_move().state, execution.MoveState.COMPLETED)
+        self.assertEqual(self.record().settlement["effect_certainty"], "no_effect")
+        self.assertEqual(self.parent_run().state, execution.RunState.RUNNING)
+        exchange = self.release()
+        self.assertEqual(exchange[-1]["kind"], "failure")
+        self.assertEqual(exchange[-1]["recovery"], "continue")
+        self.assertNotIn(execution.PRIVATE_DIAGNOSTIC, repr(exchange))
 
     def test_unclassified_reply_stays_unresolved_and_cannot_retry(self):
         self.arrange()
         self.prepare_execution()
-        execution.LocalFunctionToolExecutionTests.test_unclassified_reply_preserves_running_prefix_and_never_retries(
-            self
-        )
+        self.behavior = "unknown"
+        with self.assertRaisesRegex(
+            execution.ToolInvocationOutcomeUnknown, "^tool_invocation_outcome_unknown$"
+        ):
+            self.invoke()
+        self.assertEqual(self.tool_move().state, execution.MoveState.RUNNING)
+        self.assertIsNone(self.record().settlement)
+        self.assertEqual(self.parent_job().state, execution.JobState.RUNNING)
+        with self.assertRaises(execution.LocalToolExecutionError):
+            self.invoke()
+        self.assertEqual(len(self.provider_calls), 1)
 
     def test_raw_exception_cannot_become_settlement_or_leak_private_diagnostic(self):
         self.arrange()
@@ -372,19 +464,50 @@ class SelectedTypedContract(SelectedTypedFixture):
             self
         )
 
-    def test_lost_dispatch_acknowledgement_cannot_call_provider(self):
+    def test_lost_dispatch_acknowledgement_cannot_use_cached_absence(self):
         self.arrange()
         self.prepare_execution()
-        execution.LocalFunctionToolExecutionTests.test_lost_dispatch_acknowledgement_cannot_use_cached_absence(
-            self
-        )
+        mark = self.journal.mark_dispatch_started
 
-    def test_lost_settlement_acknowledgement_erases_staged_result_without_replay(self):
+        def lost_acknowledgement(seal):
+            with patch.object(
+                self.journal, "_read_record", side_effect=RuntimeError(execution.PRIVATE_DIAGNOSTIC)
+            ):
+                return mark(seal)
+
+        with (
+            patch.object(self.journal, "mark_dispatch_started", side_effect=lost_acknowledgement),
+            self.assertRaises(execution.ToolInvocationOutcomeUnknown),
+        ):
+            self.invoke()
+        self.assertEqual(self.provider_calls, [])
+        self.assertIsNotNone(self.record().dispatch)
+        self.assertIsNone(self.record().settlement)
+        self.assertEqual(self.tool_move().state, execution.MoveState.RUNNING)
+
+    def test_lost_settlement_acknowledgement_keeps_canonical_truth_and_erases_staged_result(self):
         self.arrange()
         self.prepare_execution()
-        execution.LocalFunctionToolExecutionTests.test_lost_settlement_acknowledgement_keeps_canonical_truth_and_erases_staged_result(
-            self
-        )
+        settle = self.journal.settle
+
+        def lost_acknowledgement(seal, **kwargs):
+            with patch.object(
+                self.journal, "_read_record", side_effect=RuntimeError(execution.PRIVATE_DIAGNOSTIC)
+            ):
+                return settle(seal, **kwargs)
+
+        with (
+            patch.object(self.journal, "settle", side_effect=lost_acknowledgement),
+            self.assertRaisesRegex(
+                execution.LocalToolSettlementUnavailable, "^local_tool_settlement_unavailable$"
+            ),
+        ):
+            self.invoke()
+        self.assertEqual(self.tool_move().state, execution.MoveState.COMPLETED)
+        self.assertEqual(self.record().settlement["settlement"], "succeeded")
+        self.assertFalse(self.custody._results)
+        self.assertIsNone(self.custody._staged_result)
+        self.assertEqual(len(self.provider_calls), 1)
 
 
 class SQLiteTypedTests(SelectedTypedContract, unittest.TestCase):

@@ -220,6 +220,29 @@ class BusinessPluginDmlTests(unittest.TestCase):
                 storage_provider=sqlite_storage_provider(self.home),
             )
 
+    def test_editor_prepares_each_business_tool_once_per_current_observation(self):
+        with patch(
+            "branespace.app.services.agents.tools.preparation.options.prepare_tool_services",
+            wraps=prepare_tool_services,
+        ) as prepare:
+            snapshot = self.catalog.issue(**fixture.QUERY)
+            self.assertEqual(prepare.call_count, 2)
+            bindings = self.catalog.resolve(
+                tool_options_snapshot_id=snapshot.tool_options_snapshot_id,
+                binding_ids=[
+                    item.binding_id
+                    for item in snapshot.options
+                    if item.public_name in {"crm_dml", "erp_dml"}
+                ],
+                **fixture.QUERY,
+            )
+            self.assertEqual(prepare.call_count, 4)
+        self.assertEqual(len(bindings.bindings), 2)
+        self.assertEqual(
+            {item.payload["public_name"] for item in bindings.bindings},
+            {"crm_dml", "erp_dml"},
+        )
+
     def test_crm_general_reference_query_mutations_conflict_and_tombstone(self):
         schema, receipt, effects = self.invoke("crm_dml", {"operation": "schema"})
         self.assertEqual(
@@ -230,7 +253,7 @@ class BusinessPluginDmlTests(unittest.TestCase):
                 "crm.contact_account_relationship.v1",
                 "crm.opportunity.v1",
                 "crm.activity.v1",
-                "crm.query_report.v1",
+                "crm.query_report.v2",
             },
         )
         self.assertEqual(receipt["effect_certainty"], "no_effect")

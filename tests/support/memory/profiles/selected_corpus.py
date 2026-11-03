@@ -88,7 +88,7 @@ def initialize_generations(fixture):
     Observe and Recall one stable vector generation without fabricating tables,
     bypassing constraints or weakening pinned-read checks.
     """
-    provider = select_core_storage(fixture.app_home).conversation_storage()
+    provider = fixture.runtime._publication_metadata.storage_provider
     for number in (1, 2):
         plugin_id = operation_plans._provider_plugin_id(number)
         binding = resolve_model_embedding_operation_binding(
@@ -126,9 +126,12 @@ def initialize_generations(fixture):
 
 
 def seed_item(home, plugin_id, text):
-    provider = select_core_storage(home).conversation_storage()
     owner = MemoryCorpusOwner(plugin_id, SCOPE_ID)
-    with provider.session() as session, session.transaction() as scope:
+    with (
+        select_core_storage(home) as selected,
+        selected.conversation_storage().session() as session,
+        session.transaction() as scope,
+    ):
         generation = session.memory_corpus.snapshot(owner=owner).generation
         if generation is None:
             raise AssertionError("Fixture corpus has no prepared generation")
@@ -155,8 +158,11 @@ def _retain(store, owner, generation, memory_id, text, scope):
 def read_items(home, plugin_id):
     if (home / "data" / "plugins").exists():
         raise AssertionError("Profile fixture created a private database")
-    provider = select_core_storage(home).conversation_storage()
-    with provider.session(readonly=True) as session, session.read_snapshot():
+    with (
+        select_core_storage(home) as selected,
+        selected.conversation_storage().session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
         return tuple(
             sorted(
                 item.proposition for item in session.memory_corpus.query_items(plugin_id=plugin_id)

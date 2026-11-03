@@ -305,6 +305,42 @@ without downloading again. This is staging R&D, not release qualification.
 
 ### Plan or apply first-run onboarding from the CLI
 
+The first-run provider selection supports OpenAI, Anthropic, Google Gemini,
+Ollama, vLLM, AWS Bedrock, Azure OpenAI, Google Cloud Vertex AI and Cloudflare Workers
+AI when their plugin sources are supplied. The form follows each plugin's declared
+connection settings and credentials. Azure uses an exact deployment name; Vertex
+uses an exact publisher model ID. Use manual model entry when a provider does not
+list the intended model. Other provider plugins can be installed from the Plugin
+Registry after onboarding. Embeddings can use OpenAI, Gemini, local Ollama or
+a configured vLLM embedding deployment.
+
+vLLM connects to an existing server on the computer running Core, normally
+`http://127.0.0.1:8000`. Optional key authentication keeps the key in the secret
+vault. Serve a compatible chat or vision model, then fetch its exact model ID.
+Embedding deployments need their exact model, dimensions and deployment revision
+configured because the model catalogue does not report vector-space identity.
+Their server URL and optional key are separate from inference; the default
+embedding URL is `http://127.0.0.1:8001`.
+The adapter does not install vLLM or download models. See the
+[vLLM serving documentation](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/).
+
+Image understanding is available through compatible models in these providers.
+OpenAI, Gemini, Azure, Bedrock, Vertex and Cloudflare also expose a separate
+Image generation role in Profiles. Select an exact model and complete its
+explicit compatibility check; provider-specific protocols and account access
+still apply. Anthropic, local vLLM and the integrated Ollama API provide image understanding
+without a native image-generation role. See the
+[provider implementation notes](docs/design/agents/provider-onboarding.md)
+for supported image paths and development verification.
+
+Web onboarding offers a separate reviewed Ollama setup workflow. It identifies
+the computer running Core, verifies an official runtime download when needed,
+and acquires the chosen local inference and embedding models only after explicit
+approval. Refresh reads the saved operation; it never retries an installation.
+Cancellation does not undo files or model downloads. Inspect an interrupted
+operation before requesting a fresh review. Runtime setup remains separate from
+ordinary provider permissions and from the CLI onboarding apply command below.
+
 CLI and Web onboarding are consumers of the same transport-neutral application
 service. Compile a plan without changing local state:
 
