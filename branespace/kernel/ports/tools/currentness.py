@@ -44,7 +44,7 @@ from branespace.kernel.ports.models.currentness import (
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ModelMoveReceiptRequest:
-    """An independent committed observation, never authority for another effect."""
+    """Exact receipt selectors; provisional inside a writer, never effect authority."""
 
     history: CoreHistoryAdmission
     job_id: str

@@ -6,6 +6,13 @@ Date: 2026-07-26
 
 Accepted
 
+Amended 2026-11-04 with ADR-095/175 under the approved operation-owned storage
+plan: model settlement owns its terminal facts, Context-generation use and exact
+receipt validation in one writer. The writer consumes the terminal event it just
+appended; no later terminal lookup or Context-use transaction is required. Pure
+receipt validation cannot mutate the writer. Only acknowledged commit and confirmed
+cleanup release the result; an attempted effect is never replayed after uncertainty.
+
 Amended 2026-11-03 with ADR-175 under the approved operation-owned storage plan:
 aggregate Run completion owns cancellation observation, the current delegation
 revision, acknowledged-prefix validation, terminal writes and exact receipt in

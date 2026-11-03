@@ -348,10 +348,15 @@ class ContextJournal:
         return ContextPublication(*result)
 
     def record_model_use(self, prepared, terminal):
-        """Record actual derived input after the exact model terminal is durable.
+        """Standalone settlement for callers that do not own a model writer."""
+        with _journal_transaction(self.provider) as (session, scope):
+            self.record_model_use_in_session(prepared, terminal, session=session, scope=scope)
 
-        This records an already-attempted effect. Cancellation after dispatch
-        cannot erase its provenance or authorize another inference.
+    def record_model_use_in_session(self, prepared, terminal, *, session, scope):
+        """Join actual input provenance to the caller's original model settlement.
+
+        Facts remain provisional until that owner commits and closes cleanly.
+        Cancellation after dispatch cannot erase provenance or authorize replay.
         """
         from branespace.kernel.domain.model_context.persistence import (
             CONTEXT_GENERATION_USED,
@@ -365,78 +370,77 @@ class ContextJournal:
             parse_model_invocation_terminal_payload,
         )
 
-        with _journal_transaction(self.provider) as (session, scope):
-            session.require_participants(scope)
-            self._require_owned(session)
-            if session.events.get_event(terminal.id) != terminal or (
-                terminal.source != MODEL_INVOCATION_EVENT_SOURCE
-                or terminal.event_type
-                not in {
-                    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                    MODEL_INVOCATION_FAILED_EVENT_TYPE,
-                    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
-                }
-            ):
-                raise ContextBudgetError("model terminal evidence changed")
-            value = parse_model_invocation_terminal_payload(terminal.payload)
-            if (
-                value["selected_provider_id"] != prepared.proof.budget.target.provider_id
-                or value["selected_model_id"] != prepared.proof.budget.target.model_id
-                or value["caller_plugin_id"] != self.actor_id
-            ):
-                raise ContextBudgetError("model terminal target does not match prepared context")
-            publications = session.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_PUBLISHED,),
-                operation_id=self.operation_id,
-            )
-            if len(publications) != 1 or (
-                publications[0].payload["generation_id"] != prepared.generation_id
-                or publications[0].payload["request_digest"]
-                != prepared.proof.measurement.request_digest
-            ):
-                raise ContextBudgetError("prepared context publication mismatch")
-            uses = session.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_USED,),
-                invocation_id=value["invocation_id"],
-            )
-            use = {
-                "operation_id": self.operation_id,
-                "generation_id": prepared.generation_id,
-                "invocation_id": value["invocation_id"],
-                "terminal_event_id": terminal.id,
-                "request_digest": prepared.proof.measurement.request_digest,
+        session.require_participants(scope)
+        self._require_owned(session)
+        if session.events.get_event(terminal.id) != terminal or (
+            terminal.source != MODEL_INVOCATION_EVENT_SOURCE
+            or terminal.event_type
+            not in {
+                MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+                MODEL_INVOCATION_FAILED_EVENT_TYPE,
+                MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
             }
-            if uses:
-                if (
-                    len(uses) != 1
-                    or uses[0].source != CONTEXT_EVENT_SOURCE
-                    or uses[0].payload != use
-                ):
-                    raise ContextBudgetError(
-                        "model invocation already has different context evidence"
-                    )
-                from .readback import _require_link
-
-                _require_link(
-                    session,
-                    GENERATION_MODEL_INPUT,
-                    (
-                        ("generation", "brane", prepared.generation_id),
-                        ("model_invocation", "event", terminal.id),
-                    ),
+        ):
+            raise ContextBudgetError("model terminal evidence changed")
+        value = parse_model_invocation_terminal_payload(terminal.payload)
+        if (
+            value["selected_provider_id"] != prepared.proof.budget.target.provider_id
+            or value["selected_model_id"] != prepared.proof.budget.target.model_id
+            or value["caller_plugin_id"] != self.actor_id
+        ):
+            raise ContextBudgetError("model terminal target does not match prepared context")
+        publications = session.events.list_events_by_type(
+            event_types=(CONTEXT_GENERATION_PUBLISHED,),
+            operation_id=self.operation_id,
+        )
+        if len(publications) != 1 or (
+            publications[0].payload["generation_id"] != prepared.generation_id
+            or publications[0].payload["request_digest"]
+            != prepared.proof.measurement.request_digest
+        ):
+            raise ContextBudgetError("prepared context publication mismatch")
+        uses = session.events.list_events_by_type(
+            event_types=(CONTEXT_GENERATION_USED,),
+            invocation_id=value["invocation_id"],
+        )
+        use = {
+            "operation_id": self.operation_id,
+            "generation_id": prepared.generation_id,
+            "invocation_id": value["invocation_id"],
+            "terminal_event_id": terminal.id,
+            "request_digest": prepared.proof.measurement.request_digest,
+        }
+        if uses:
+            if (
+                len(uses) != 1
+                or uses[0].source != CONTEXT_EVENT_SOURCE
+                or uses[0].payload != use
+            ):
+                raise ContextBudgetError(
+                    "model invocation already has different context evidence"
                 )
-                return
-            _append(
+            from .readback import _require_link
+
+            _require_link(
                 session,
-                CONTEXT_GENERATION_USED,
-                self.actor_id,
-                use,
-            )
-            _link(
-                session,
-                scope,
                 GENERATION_MODEL_INPUT,
-                self.actor_id,
-                ("generation", "brane", prepared.generation_id),
-                ("model_invocation", "event", terminal.id),
+                (
+                    ("generation", "brane", prepared.generation_id),
+                    ("model_invocation", "event", terminal.id),
+                ),
             )
+            return
+        _append(
+            session,
+            CONTEXT_GENERATION_USED,
+            self.actor_id,
+            use,
+        )
+        _link(
+            session,
+            scope,
+            GENERATION_MODEL_INPUT,
+            self.actor_id,
+            ("generation", "brane", prepared.generation_id),
+            ("model_invocation", "event", terminal.id),
+        )

@@ -2560,7 +2560,14 @@ commit and confirmed cleanup, without a separate preflight or normal receipt rea
 Other owners retain independent readback until converted. A known precommit failure
 rolls back all start records; unknown commit, invalid result or failed cleanup permits
 neither provider dispatch nor automatic retry. Known commit remains committed despite
-cleanup failure. Terminal provenance and its receipt remain later operations.
+cleanup failure. Terminal provenance remains a later operation. Under the
+2026-11-04 settlement amendment, that writer also records the exact Context
+generation's use when present and validates the complete terminal/trace/relation
+receipt before commit. The supplied terminal is checked against the same writer;
+no later terminal lookup or journal transaction is required. Receipt validation
+cannot mutate storage or replace the transaction. Local ledger acknowledgement
+and result release follow acknowledged commit and confirmed cleanup only. Any
+settlement uncertainty preserves the attempted effect and forbids replay.
 
 `agent.run.sequential.model_input_selection.v1` contains exactly:
 

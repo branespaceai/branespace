@@ -252,7 +252,6 @@ class SelectedStorageLifecycleTests(unittest.TestCase):
 
         for name, arguments in (
             ("runtime_catalog_facts", {"expected_history": self.history.admission}),
-            ("model_move_receipt", {"request": SimpleNamespace(history=self.history.admission)}),
             ("agent_work_availability", {"due_at": "inert"}),
             ("pending_input_work_available", {}),
             ("queued_turn_work_available", {}),

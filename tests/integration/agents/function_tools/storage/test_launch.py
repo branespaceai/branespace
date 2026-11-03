@@ -311,7 +311,7 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
 
         custody = self.consume()
         start, write = RunStorage.start_model_move, RunStorage.write
-        read, receipt = RunStorage.read, RunStorage.model_move_receipt
+        read, receipt = RunStorage.read, RunStorage.inspect_model_move_receipt
         commands = []
 
         def observed(owner, command, *, phase):
@@ -340,15 +340,15 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
             with read(owner, operation) as phase:
                 yield phase
 
-        def settlement_only(owner, request):
+        def settlement_only(owner, request, *, phase):
             self.assertTrue(request.settled)
-            return receipt(owner, request)
+            return receipt(owner, request, phase=phase)
 
         with (
             patch.object(RunStorage, "start_model_move", observed),
             patch.object(RunStorage, "write", no_generic_start),
             patch.object(RunStorage, "read", no_start_read),
-            patch.object(RunStorage, "model_move_receipt", settlement_only),
+            patch.object(RunStorage, "inspect_model_move_receipt", settlement_only),
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "succeeded", result.reason_code)

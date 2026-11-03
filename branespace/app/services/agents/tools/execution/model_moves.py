@@ -301,7 +301,6 @@ class FunctionToolModelMoves:
             terminal = self._settle(
                 move, prefix, parents, context, started, intent, result, response, reason
             )
-            self._bound.record_context_use(context)
             self._prefix = prefix + (terminal,)
             if response is None:
                 raise SequentialAgentModelCallbackUnavailable(
@@ -404,14 +403,14 @@ class FunctionToolModelMoves:
         self._bound.prepared._require_loaded_route(self._bound.document)
         self._bound.session.require_model_start_lifetime(identity)
 
-    def _read_receipt(self, move, prefix, parents, invocation_id, *, settled=False, relation=None):
+    def _read_receipt(self, move, prefix, parents, invocation_id, *, phase, settled=False, relation=None):
         if self._bound._storage is not self._storage or self._bound._history != self._history:
             raise ValueError("function_tool_model_storage_changed")
         request = ModelMoveReceiptRequest(
             self._history, parents[0].id, parents[1].id, move.id, invocation_id,
             prefix + (move,), settled, relation,
         )
-        facts = self._storage.model_move_receipt(request)
+        facts = self._storage.inspect_model_move_receipt(request, phase=phase)
         if (self._bound._storage is not self._storage or self._bound._history != self._history
                 or (facts.job, facts.run) != parents or facts.moves != request.expected_moves):
             raise ValueError("function_tool_model_prefix_changed")
@@ -594,18 +593,22 @@ class FunctionToolModelMoves:
                     state=MoveState.COMPLETED if response is not None else MoveState.FAILED,
                     actor_id=context.caller_plugin_id,
                 )
+                self._bound.record_context_use(context, terminal=events[0] if events else None, phase=phase)
                 self._require_storage(phase)
-            facts = self._read_receipt(
-                terminal, prefix, parents, context.invocation_id, settled=True, relation=relation,
-            )
-            expected_relations = () if relation is None else (relation,)
-            if (facts.started != (() if started is None else (started,))
-                    or facts.terminal != events[:1] or facts.trace != events[1:]
-                    or any(values != expected_relations for _, _, values in facts.relations)):
-                raise ValueError("function_tool_model_settlement_receipt_invalid")
-            record = self._records[-1]
-            if record.move != move or record.intent.intent_event_id != intent.id:
-                raise ValueError
+                checkpoint = phase.session.transactions.phase_checkpoint(scope)
+                facts = self._read_receipt(
+                    terminal, prefix, parents, context.invocation_id, phase=phase,
+                    settled=True, relation=relation,
+                )
+                expected_relations = () if relation is None else (relation,)
+                if (facts.started != (() if started is None else (started,))
+                        or facts.terminal != events[:1] or facts.trace != events[1:]
+                        or any(values != expected_relations for _, _, values in facts.relations)):
+                    raise ValueError("function_tool_model_settlement_receipt_invalid")
+                record = self._records[-1]
+                if record.move != move or record.intent.intent_event_id != intent.id:
+                    raise ValueError("function_tool_model_settlement_custody_changed")
+                phase.session.transactions.require_phase_unchanged(scope, checkpoint)
             self._records[-1] = replace(
                 record,
                 move=terminal,

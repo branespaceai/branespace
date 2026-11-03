@@ -26,6 +26,12 @@ with ADR-175: Context begin and publication admit their own current authority
 inside their serialized writer. Host policy consumes that writer's detached
 facts once; a separate pre-write or post-write authority read is not required.
 Native mutation guards and acknowledged commit/cleanup remain mandatory.
+Amended 2026-11-04 with ADR-123/175: an owning model settlement may append the
+exact generation-use event and lineage relation in the same transaction as its
+model terminal. This records the attempted effect, including a known failure;
+revocation or cancellation cannot erase its provenance. Context ownership,
+publication identity and exact terminal validation remain mandatory. Standalone
+consumers retain their explicit journal writer until their settlement owns it.
 
 ## Context
 

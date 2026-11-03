@@ -666,6 +666,16 @@ class ConversationStorageSession(ContextStorageSession, Protocol):
         """
         ...
 
+    def inspect_model_move_receipt(
+        self, request: ModelMoveReceiptRequest, *, scope: TransactionScope,
+    ) -> ModelMoveReceiptFacts:
+        """Inspect exact receipt facts inside this writer without another acquisition.
+
+        The caller validates these provisional facts before commit. They grant no
+        continuation until the writer confirms commit and native cleanup.
+        """
+        ...
+
     def observe_core_writer_reads(self, *, scope: TransactionScope) -> CoreWriterReadObservation:
         """Compare fixed-Core facts within the exact original selected writer.
 
@@ -861,10 +871,6 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         The request contains one runtime cursor and one ordinary permission
         selector only. Policy decisions remain with the consuming kernel owner.
         """
-        ...
-
-    def model_move_receipt(self, request: ModelMoveReceiptRequest) -> ModelMoveReceiptFacts:
-        """Read a bounded independent committed receipt; no callback or authority escapes."""
         ...
 
     def function_tool_currentness_facts(

@@ -193,25 +193,21 @@ class RunStorage:
             raise TransactionScopeError("Provisional model start returned different facts.")
         return result
 
-    def model_move_receipt(self, request):
-        self._require_available("model_move_receipt")
-        if type(request) is not ModelMoveReceiptRequest or request.history != self._history:
-            raise TransactionScopeError("Model receipt differs from its selected Run history.")
-        self._observing = True
-        try:
-            with plugin_runtime_callback_gate():
-                facts = self._provider.model_move_receipt(request)
-            if (type(facts) is not ModelMoveReceiptFacts or facts.request != request
-                    or tuple((kind, target) for kind, target, _ in facts.relations) != request.targets):
-                raise TransactionScopeError("Model receipt differs from its exact selectors.")
-        finally:
-            self._observing = False
-        self._require_available("model_move_receipt")
-        return facts
-
     def model_start_writer(self):
         """Current claim checks and fixed writes share one serialized owner."""
         return self._admitted_writer("model_move_start_command")
+
+    def inspect_model_move_receipt(self, request, *, phase):
+        """Provisional facts belong to this writer, never an independent readback."""
+        self.require_phase(phase)
+        if type(request) is not ModelMoveReceiptRequest or request.history != self._history:
+            raise TransactionScopeError("Model receipt differs from its selected Run history.")
+        facts = phase.session.inspect_model_move_receipt(request, scope=phase.scope)
+        self.require_phase(phase)
+        if (type(facts) is not ModelMoveReceiptFacts or facts.request != request
+                or tuple((kind, target) for kind, target, _ in facts.relations) != request.targets):
+            raise TransactionScopeError("Model receipt differs from its exact selectors.")
+        return facts
 
     def native_intent_writer(self):
         return self._admitted_writer("move.intent")

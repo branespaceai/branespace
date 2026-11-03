@@ -1476,3 +1476,86 @@ revocation, and proves the subsequent authority callback refuses access. The
 claim supplies no reusable credential/effect permission. Final recapture after
 review still reports 102 boundaries, 91 acquisitions and 1,005 executes; the
 ratchet passes and the original target assertion fails.
+
+## Model settlement and Context lineage ownership — 2026-11-04
+
+R&D continuation from `5db8ece60`. Model settlement previously used five database
+boundaries: its writer, an independent receipt reader, two acquisitions to fetch
+the terminal event again, and a separate Context-use writer. It now appends the
+model terminal, trace, relation, Move terminal and Context-use lineage inside one
+writer, then validates the exact receipt before commit. The Context owner receives
+the terminal event from that writer. Native mutation guards keep receipt validation
+read-only; local acknowledgement follows confirmed commit and cleanup. Failure
+cannot replay the already attempted model call.
+
+The old independent model-receipt acquisition API is removed from Run storage,
+the provider interface, the managed-history wrapper and all five adapters. The
+bounded fact query now requires the caller's exact live writer and history.
+Standalone Context consumers retain their explicit journal writer; they are not
+silently joined to an ambient transaction. ADR-123/095/175, the current spine and
+the existing ADR-123 companion record the coordinated ownership amendment. Product
+Python source shrinks by 20 lines; no new kernel abstraction or plugin facet is
+introduced.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Database boundaries | 102 | 98 |
+| Acquisitions | 91 | 87 |
+| Read/transaction starts | 102 | 98 |
+| Unbudgeted acquisitions | 53 | 49 |
+| Python `execute()` | 1,005 | 999 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete Memory fixture passes with zero unattributed acquisitions
+and zero observer errors. The ratchet requires one `model.settle` acquisition and
+cut, forbids the removed receipt/terminal-read phases, and passes. The original
+acceptance assertion still fails (`98 > 19`). This is a modest statement reduction
+and an atomicity correction, not completion of the operation-ownership goal.
+
+Six portable settlement checks pass on SQLite, PostgreSQL, MySQL, Oracle and
+SQL Server: one acquisition including Context lineage; invalid receipt rollback;
+receipt-validator mutation rollback; lineage-write failure rolling back the model
+terminal; lost acknowledgement preserving both committed facts without replay;
+and a real grant revocation after provider return withholding delivery while
+preserving the actual model outcome and lineage. PostgreSQL/MySQL/SQL Server ran
+the six checks in 78.143/168.998/229.721 seconds. Oracle passed five in its initial
+group; the sixth failed during fixture preparation at the unchanged 240-second
+group deadline. That case passed alone in 38.640 seconds. The initial failure is
+preserved, no timeout was changed, and every disposable container was removed.
+
+The revocation case retains an existing limitation: the worker classifies the
+enclosing withheld callback as `outcome_unknown` although model completion and
+Context use are durably known. An expectation of a known failed turn fails on both
+this tree and the exact unchanged archive. The new regression checks preserve the
+current worker classification while proving no output delivery and exact durable
+model/Context evidence. It does not claim that classification problem is fixed.
+
+Focused verification additionally passed six updated receipt-integrity checks,
+36 launch/history-lifecycle checks, and the Basic Inference three-turn compaction
+workflow. The Context-journal/package/ADR group passed 101 of 102 checks. Its
+ownership-read-count failure (`7 != 4`) reproduces on the unchanged archive; no
+assertion was weakened. The final model-ownership/storage-ADR group passed all
+15 checks. These are focused R&D results, not release qualification or a native
+full-turn statement measurement.
+
+Exact commands, source archive, failure evidence, per-engine launchers/logs and
+the complete final census are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-context-ownership-t7slnqkg/`.
+`final-budget.log` contains both the passing ratchet and failing 19-operation test;
+`final-census.json` and `comparison.json` retain the full attribution. Ruff, diff
+whitespace and scoped source/test structure checks pass.
+
+With all native runners stopped, three alternating uninstrumented baseline/current
+pairs measured medians of 1.490 → 1.499 seconds for the complete action and
+0.474 → 0.456 seconds for the model phase. Fixtures and assertions are excluded.
+This small local sample establishes no whole-turn latency improvement; it is not
+a Shell or native-engine latency claim.
+
+The next whole owner is final turn publication: its writer consumes 124 executes
+and is followed by an independent 51-execute Run inspection. Completion already
+validates the Run inside its writer; the later normal-path receipt needs ownership
+there, rather than another full inspection. The 15 Run currentness acquisitions
+(11 around model/Context), 11 Memory participant reads and eight pair checks also
+remain. Provider preparation may disclose data, so removing its authority reads
+requires explicit disclosure ownership, not treating every preparation callback
+as pure host computation.

@@ -1,4 +1,4 @@
-"""One callback-free readback for model start and settlement on every adapter."""
+"""Bounded model receipt facts inside the owning writer on every adapter."""
 
 from importlib import import_module
 
@@ -12,48 +12,28 @@ from branespace.data_layer.agent_custody.turns.graph import (
     _PARTICIPANT_FIELDS,
     _RELATION_FIELDS,
 )
-from branespace.data_layer.transactions.fact_readers import (
-    MAX_FACT_ROWS,
-    installed_fact_components,
-)
-from branespace.data_layer.transactions.observations import detached, fixed_storage_acquisition
-from branespace.data_layer.transactions.phase import read_history_pin, require_observation
+from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.currentness import ModelMoveReceiptFacts, ModelMoveReceiptRequest
 
 
-def read_model_receipt(provider, request, *, dialect):
+def inspect_model_receipt(session, request, *, scope, dialect):
+    """Read provisional receipt facts without acquiring or advancing a snapshot."""
+    session.require_participants(scope)
     if type(request) is not ModelMoveReceiptRequest:
         raise ValueError("Model receipt requires typed selectors.")
     request = detached(request)
     request.__post_init__()
-    history = read_history_pin(provider.expected_history, request.history)
-    components = installed_fact_components(dialect)
+    if request.history != session.admitted_history:
+        raise TransactionScopeError("Model receipt belongs to another admitted history.")
     bound = len(request.expected_moves) + 110
-    parts = receipt_parts(request, dialect=dialect)
-    with fixed_storage_acquisition(
-        provider, dialect=dialect, expected_history=history, single_statement=True,
-    ) as session:
-        if components.storage_acquire is not None:
-            admission = components.storage_acquire(
-                read=lambda sql, values: components.read(session._connection, sql, values),
-                expected_history=history,
-            )
-        else:
-            parts = (components.storage_parts(expected_history=history), *parts)
-            admission = None
-        sql, parameters = statement(parts, dialect=dialect, maximum_rows=bound + MAX_FACT_ROWS)
-        records = _read(session._connection, sql, parameters, dialect=dialect, bound=bound + MAX_FACT_ROWS)
-        if admission is None:
-            admission = tuple(row for row in records if row["record_role"].startswith("storage_"))
-        observed = components.storage_decode(admission, expected_identity=history.identity,
-            expected_revision=provider.expected_revision, expected_history=history, cursor=None)
-        require_observation(observed, identity=history.identity,
-                            revision=provider.expected_revision, history=history)
-        records = tuple(row for row in records if not row["record_role"].startswith("storage_"))
-        result = _decode(records, request, dialect=dialect)
+    sql, parameters = statement(receipt_parts(request, dialect=dialect),
+                                dialect=dialect, maximum_rows=bound)
+    records = _read(session._connection, sql, parameters, dialect=dialect, bound=bound)
+    result = _decode(records, request, dialect=dialect)
+    session.require_participants(scope)
     return result
 
 

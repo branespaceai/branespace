@@ -820,32 +820,19 @@ class _BoundFunctionToolModel:
             self._pending_context = (context.invocation_id, native, context_journal)
         return classified
 
-    def record_context_use(self, context):
+    def record_context_use(self, context, *, terminal, phase):
+        """Join exact Context lineage to its model settlement's original writer."""
+        self._storage.require_phase(phase)
         pending, self._pending_context = self._pending_context, None
         if pending is None:
             return
         invocation_id, native, journal = pending
-        if invocation_id != context.invocation_id:
+        if invocation_id != context.invocation_id or journal.provider is not self._storage.provider:
             raise SequentialMoveOutcomeUnknown("context_model_identity_changed")
-        from branespace.kernel.domain.models.model_invocations import (
-            MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-            MODEL_INVOCATION_FAILED_EVENT_TYPE,
-            MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
-        )
-
-        with self._storage.read("model_context_terminal") as phase:
-            terminal = phase.session.events.list_events_by_type(
-                event_types=(
-                    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                    MODEL_INVOCATION_FAILED_EVENT_TYPE,
-                    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
-                ),
-                invocation_id=invocation_id,
-            )
-        if len(terminal) != 1:
+        if terminal is None or terminal.payload.get("invocation_id") != invocation_id:
             raise SequentialMoveOutcomeUnknown("context_model_terminal_unknown")
         try:
-            journal.record_model_use(native, terminal[0])
+            journal.record_model_use_in_session(native, terminal, session=phase.session, scope=phase.scope)
         except Exception:
             raise SequentialMoveOutcomeUnknown("context_model_lineage_unknown") from None
 

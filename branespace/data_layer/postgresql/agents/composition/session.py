@@ -869,6 +869,13 @@ class PostgreSQLConversationSession:
 
         return apply_native_move(self, command, scope=scope, dialect='postgresql')
 
+    def inspect_model_move_receipt(self, request, *, scope):
+        from branespace.data_layer.agent_custody.currentness.model_receipt import (
+            inspect_model_receipt,
+        )
+
+        return inspect_model_receipt(self, request, scope=scope, dialect="postgresql")
+
     def observe_core_writer_reads(self, *, scope):
         from branespace.data_layer.transactions.observations import (
             observe_core_writer_reads,

@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/095/175's 2026-11-04 model-settlement amendment joins the terminal,
+Context-generation use and exact receipt validation in the original writer.
+No helper terminal lookup or separate Context-use transaction follows. Native
+guards keep receipt validation pure; acknowledgement and release follow confirmed
+commit and cleanup. The existing ADR-123 companion records the order.
+
 ADR-121/175's 2026-11-04 bound-embedding clarification joins current parent/child
 authority and the started fact in the claim, then outcome/trace and release
 validation in settlement. Parent-sealed metadata grants no permission. Provider

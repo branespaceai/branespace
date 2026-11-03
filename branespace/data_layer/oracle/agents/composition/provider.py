@@ -292,11 +292,6 @@ class OracleConversationProofProvider:
 
         return acquire_permission_admission(self, request, dialect="oracle")
 
-    def model_move_receipt(self, request):
-        from branespace.data_layer.agent_custody.currentness.model_receipt import read_model_receipt
-
-        return read_model_receipt(self, request, dialect="oracle")
-
     def function_tool_currentness_facts(self, request):
         from branespace.data_layer.agent_custody.currentness.read import (
             acquire_function_tool_currentness,

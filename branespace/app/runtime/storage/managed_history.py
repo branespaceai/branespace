@@ -135,12 +135,6 @@ class HistoryBoundStorage:
         with admitted_history(self.binding):
             return self.native.function_tool_currentness_facts(request)
 
-    def model_move_receipt(self, request):
-        if request.history != self.binding.admission:
-            raise CoreStorageUnavailable("Model receipt differs from admitted history.")
-        with admitted_history(self.binding):
-            return self.native.model_move_receipt(request)
-
     @contextmanager
     def managed_conversation_entry(self, request, *, namespace):
         from dataclasses import replace

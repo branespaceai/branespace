@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 102
-BEST_ACQUISITIONS = 91
-BEST_CUTS = 102
-BEST_EXECUTES = 1005
+BEST_DATABASE_UNITS = 98
+BEST_ACQUISITIONS = 87
+BEST_CUTS = 98
+BEST_EXECUTES = 999
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -87,7 +87,7 @@ def name_operations(meter):
                     return original(owner, *args, **kwargs)
             return read
 
-        for name, row in (("currentness_facts", "model.context.inputs"), ("model_move_receipt", None)):
+        for name, row in (("currentness_facts", "model.context.inputs"),):
             patches.enter_context(patch.object(RunStorage, name, facts_wrapper(getattr(RunStorage, name), name, row)))
 
         def embedding_wrapper(original, row):
@@ -221,19 +221,20 @@ def assert_ratchet(case, report):
                          "memory_observation_claim_readback", "memory_observation_effect_readback",
                          "memory_observation_terminal_readback", "memory_observation_dispatch",
                          "memory_observe_provider_readback", "run.terminal.delegation",
-                         "run_terminal_readback", "model_move_readback"})
+                         "run_terminal_readback", "model_move_readback",
+                         "model_move_receipt", "model_context_terminal"})
         if (row["budget_row"] in {"recall.claim", "observe.claim", "observe.settle",
                                   "observe.generation", "observe.reserve_decline",
                                   "context.begin", "context.publish", "worker.terminal",
-                                  "embedding.claim", "embedding.settle"}
+                                  "embedding.claim", "embedding.settle", "model.settle"}
                 or row["name"] in {"currentness_facts", "callback.delivery"}):
             case.assertEqual(len(row["acquisitions"]), 1, row["budget_row"])
             case.assertEqual(len(row["cuts"]), 1, row["budget_row"])
         if row["name"] == "callback.delivery":
             case.assertIsNone(row["budget_row"], "Separate delivery is still outside the 19-row budget")
     case.assertEqual([row["budget_row"] for row in report["operations"]
-                      if row["budget_row"] in {"embedding.claim", "embedding.settle"}],
-                     ["embedding.claim", "embedding.settle"])
+                      if row["budget_row"] in {"embedding.claim", "embedding.settle", "model.settle"}],
+                     ["embedding.claim", "embedding.settle", "model.settle"])
     memory_events = [row for row in report["acquisitions"] if row["owner"] ==
         "branespace/app/services/memory/operation_authority/invocation_events.py:_append_and_confirm"]
     case.assertEqual(memory_events, [], "Observe intent/outcome belong to claim/settlement")

@@ -3,7 +3,6 @@
 import json
 import os
 import unittest
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -58,50 +57,49 @@ class ModelMoveReceiptContract:
             PortableDriverCalls,
         )
 
-        original, captured = RunStorage.model_move_receipt, []
+        original, captured = RunStorage.inspect_model_move_receipt, []
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
 
-        def observed(owner, request):
+        def observed(owner, request, *, phase):
             if before is not None:
-                before(owner, request)
+                before(phase, request)
             with meter.enabled(), meter.measure("settled" if request.settled else "started"):
-                facts = original(owner, request)
+                facts = original(owner, request, phase=phase)
             captured.append((request, facts))
             if compare:
-                self.compare_receipt(owner.provider, request, facts)
+                self.compare_receipt(phase.session, request, facts)
             return facts
 
-        with patch.object(RunStorage, "model_move_receipt", observed):
+        with patch.object(RunStorage, "inspect_model_move_receipt", observed):
             result = SelectedLaunchContract.launch(self)
         self.assertTrue(meter.report()["valid"])
         return result, captured, meter.report()
 
-    def compare_receipt(self, provider, request, facts):
+    def compare_receipt(self, reader, request, facts):
         from branespace.data_layer.agent_custody.currentness.receipt_parts import EVENT_GROUPS
         from branespace.kernel.domain.agents.runs.agent_run_primitives import (
             AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
         )
 
-        with provider.session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(facts.job, reader.runtime.get_job(request.job_id))
-            self.assertEqual(facts.run, reader.runtime.get_run(request.run_id))
-            self.assertEqual(facts.moves, tuple(reader.runtime.list_moves_for_run(request.run_id)))
-            for role, kinds in EVENT_GROUPS.items():
-                if (not request.settled and role in ("terminal", "trace")) or (request.settled and role == "selection"):
-                    continue
-                values = {"move_id" if role == "selection" else "invocation_id":
-                          request.move_id if role == "selection" else request.invocation_id}
-                self.assertEqual(getattr(facts, role), reader.events.list_events_by_type(
-                    event_types=kinds, limit=3 if role == "selection" else 2, **values,
-                ))
-            self.assertEqual(tuple((kind, target) for kind, target, _ in facts.relations), request.targets)
-            for kind, target, relations in facts.relations:
-                self.assertEqual(relations, reader.relations.list_relations_for_target_by_types(
-                    target_type=kind, target_id=target,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,), limit=2,
-                ))
-                for relation in relations:
-                    self.assertEqual(reader.relations.get_relation(relation.id), relation)
+        self.assertEqual(facts.job, reader.runtime.get_job(request.job_id))
+        self.assertEqual(facts.run, reader.runtime.get_run(request.run_id))
+        self.assertEqual(facts.moves, tuple(reader.runtime.list_moves_for_run(request.run_id)))
+        for role, kinds in EVENT_GROUPS.items():
+            if (not request.settled and role in ("terminal", "trace")) or (request.settled and role == "selection"):
+                continue
+            values = {"move_id" if role == "selection" else "invocation_id":
+                      request.move_id if role == "selection" else request.invocation_id}
+            self.assertEqual(getattr(facts, role), reader.events.list_events_by_type(
+                event_types=kinds, limit=3 if role == "selection" else 2, **values,
+            ))
+        self.assertEqual(tuple((kind, target) for kind, target, _ in facts.relations), request.targets)
+        for kind, target, relations in facts.relations:
+            self.assertEqual(relations, reader.relations.list_relations_for_target_by_types(
+                target_type=kind, target_id=target,
+                relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,), limit=2,
+            ))
+            for relation in relations:
+                self.assertEqual(reader.relations.get_relation(relation.id), relation)
 
     def test_model_receipts_match_complete_repository_evidence(self):
         result, captured, report = self.launch_receipts(compare=True)
@@ -120,14 +118,14 @@ class ModelMoveReceiptContract:
             MODEL_INVOCATION_STARTED_EVENT_TYPE,
         )
 
-        def duplicate(owner, request):
-            with owner.provider.session() as writer, writer.transaction():
-                event, = writer.events.list_events_by_type(
-                    event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
-                    invocation_id=request.invocation_id, limit=2,
-                )
-                writer.events.append(event_type=event.event_type, actor_id=event.actor_id,
-                                     source=event.source, payload=event.payload)
+        def duplicate(phase, request):
+            writer = phase.session
+            event, = writer.events.list_events_by_type(
+                event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
+                invocation_id=request.invocation_id, limit=2,
+            )
+            writer.events.append(event_type=event.event_type, actor_id=event.actor_id,
+                                 source=event.source, payload=event.payload)
 
         result, captured, _ = self.launch_receipts(before=duplicate)
         self.assertNotEqual(result.state, "succeeded")
@@ -135,8 +133,7 @@ class ModelMoveReceiptContract:
         self.assertEqual(len(captured), 1)
         self.assertEqual(len(captured[0][1].started), 2)
 
-    def test_receipt_rejects_foreign_history_and_unconfirmed_cleanup(self):
-        from branespace.data_layer.agent_custody.currentness import model_receipt
+    def test_receipt_rejects_foreign_history_and_expired_scope(self):
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -145,34 +142,26 @@ class ModelMoveReceiptContract:
         provider, request = self.reopen(), captured[-1][0]
         foreign = replace(request, history=replace(request.history,
             identity=replace(request.history.identity, store_id=str(uuid4()))))
-        with self.assertRaises((ValueError, TransactionScopeError, CoreStorageUnavailable)):
-            provider.model_move_receipt(foreign)
-        original = model_receipt.fixed_storage_acquisition
-
-        @contextmanager
-        def failed_cleanup(*args, **kwargs):
-            with original(*args, **kwargs) as session:
-                yield session
-            raise TransactionScopeError("Synthetic unconfirmed receipt cleanup")
-
-        with (patch.object(model_receipt, "fixed_storage_acquisition", failed_cleanup),
-              self.assertRaises(TransactionScopeError)):
-            provider.model_move_receipt(request)
+        with (provider.phase_session() as owner, owner.transaction() as (session, scope),
+              self.assertRaises((ValueError, TransactionScopeError, CoreStorageUnavailable))):
+            session.inspect_model_move_receipt(foreign, scope=scope)
+        with self.assertRaises(TransactionScopeError):
+            session.inspect_model_move_receipt(request, scope=scope)
 
     def test_unexpected_move_tail_prevents_successful_settlement(self):
         from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
-        def add_tail(owner, request):
+        def add_tail(phase, request):
             if not request.settled:
                 return
-            with owner.provider.session() as writer, writer.transaction() as scope:
-                service = RuntimeService(runtime=writer.runtime, events=writer.events,
-                                         transactions=writer.transactions)
-                current = request.expected_moves[-1]
-                service.create_move_in_current_transaction(
-                    scope=scope, run_id=request.run_id, move_type=current.move_type,
-                    payload=current.payload, actor_id="fixture.receipt",
-                )
+            writer = phase.session
+            service = RuntimeService(runtime=writer.runtime, events=writer.events,
+                                     transactions=writer.transactions)
+            current = request.expected_moves[-1]
+            service.create_move_in_current_transaction(
+                scope=phase.scope, run_id=request.run_id, move_type=current.move_type,
+                payload=current.payload, actor_id="fixture.receipt",
+            )
 
         result, captured, _ = self.launch_receipts(before=add_tail)
         self.assertNotEqual(result.state, "succeeded")
@@ -185,22 +174,22 @@ class ModelMoveReceiptContract:
         )
         from branespace.kernel.services.branes.service import BraneRegistryService
 
-        def conflict(owner, request):
+        def conflict(phase, request):
             if not request.settled:
                 return
-            with owner.provider.session() as writer, writer.transaction() as scope:
-                relation = request.relation
-                selection, = writer.events.list_events_by_type(
-                    event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,), move_id=request.move_id, limit=2,
-                )
-                registry = BraneRegistryService(branes=writer.branes, relations=writer.relations,
-                    events=writer.events, transactions=writer.transactions)
-                registry.create_relation_in_current_transaction(
-                    scope=scope, relation_type=relation.relation_type,
-                    participants=(*relation.participants[:-1],
-                        replace(relation.participants[-1], target_id=selection.id)),
-                    actor_id="fixture.receipt",
-                )
+            writer = phase.session
+            relation = request.relation
+            selection, = writer.events.list_events_by_type(
+                event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,), move_id=request.move_id, limit=2,
+            )
+            registry = BraneRegistryService(branes=writer.branes, relations=writer.relations,
+                events=writer.events, transactions=writer.transactions)
+            registry.create_relation_in_current_transaction(
+                scope=phase.scope, relation_type=relation.relation_type,
+                participants=(*relation.participants[:-1],
+                    replace(relation.participants[-1], target_id=selection.id)),
+                actor_id="fixture.receipt",
+            )
 
         result, captured, _ = self.launch_receipts(before=conflict)
         self.assertNotEqual(result.state, "succeeded")
@@ -210,13 +199,13 @@ class ModelMoveReceiptContract:
     def test_missing_reverse_inventory_cannot_be_a_successful_receipt(self):
         from branespace.data_layer.agent_custody.currentness import model_receipt
 
-        original = model_receipt.read_model_receipt
+        original = model_receipt.inspect_model_receipt
 
         def incomplete(provider, request, **values):
             facts = original(provider, request, **values)
             return replace(facts, relations=()) if request.settled else facts
 
-        with patch.object(model_receipt, "read_model_receipt", incomplete):
+        with patch.object(model_receipt, "inspect_model_receipt", incomplete):
             result, captured, _ = self.launch_receipts()
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(len(self.source.requests()), 1)

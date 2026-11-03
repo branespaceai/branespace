@@ -6,6 +6,18 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_model_settlement_owns_context_use_and_provisional_receipt(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("model settlement owns its terminal facts, Context-generation use", records["123"])
+        self.assertIn("revocation or cancellation cannot erase its provenance", records["095"])
+        self.assertIn("Native guards protect pure receipt validation", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("2026-11-04 settlement amendment", companion)
+        self.assertIn("model-settlement amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_embedding_claim_and_settlement_keep_provider_and_authority_boundaries(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Sealed metadata is never a retained permission verdict", records["121"])
@@ -117,7 +129,7 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("canonical-event, model-start and shared Move T1/T2 owners", records["175"])
         companion = (ADR_DIRECTORY / "companions" /
             "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
-        self.assertIn("Terminal provenance and its receipt remain later operations", companion)
+        self.assertIn("Terminal provenance remains a later operation", companion)
         self.assertIn("2026-11-03 model-start amendment", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_baseline_cutover_is_bounded_by_the_accepted_storage_decisions(self):
