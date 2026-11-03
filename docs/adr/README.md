@@ -337,7 +337,13 @@ native cleanup; actual callback and effect boundaries retain their freshness che
 Its owner-approved 2026-11-03 command-result amendment replaces routine independent
 canonical-event and model-start receipt reads with exact results after acknowledged commit and confirmed
 scope cleanup. Known commit and cleanup failure remain separate; unknown acknowledgement
-permits no replay. ADR-123's terminal Move/Run receipts and current effect authority remain.
+permits no replay. ADR-123's aggregate Run receipts and current effect/delivery authority remain.
+The coordinated ADR-122/123/175 Move-receipt amendment validates the shared lifecycle's
+exact T1/T2 facts inside each writer. Only acknowledged commit and confirmed cleanup
+permit post-commit custody notification, effect dispatch or known settlement. Receipt
+validation cannot mutate storage. Inert lifecycle construction and prefix staging open
+no storage; the claim validates the complete durable prefix. Direct-supervised Computer
+execution and separate current delivery authority retain their existing contracts.
 The coordinated observation clarification makes one coherent read's observation point
 explicit for pure validators after cleanup. A subsequent mutation is observed at the
 next operation; facts never carry authority across an actual callback or effect boundary.

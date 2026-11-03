@@ -6,10 +6,20 @@ Date: 2026-07-26
 
 Accepted
 
+Amended 2026-11-03 with ADR-122/175 under the approved operation-owned storage
+plan: the shared Move lifecycle validates its exact T1/T2 rows and receipts inside
+their serialized writer. Acknowledged commit and confirmed cleanup replace a
+separate normal-path receipt acquisition. Post-commit custody notifications run
+only afterward; validation cannot release an effect or acknowledge settlement.
+Unknown outcomes, separate current delivery authority and aggregate Run receipts
+retain their existing meaning. Lifecycle construction and acknowledged-prefix
+staging are inert; the claim writer validates the complete durable prefix.
+
 Amended 2026-11-03 with owner approval: model-start authority and conditional
 writes belong to one serialized writer. An exact closed-command result after
 acknowledged commit and confirmed cleanup replaces its routine start readback.
-Terminal Move/Run receipts and subsequent effect authority remain separate.
+Terminal settlement and subsequent effect authority remain separate. Shared Move
+receipt ownership follows the amendment above; aggregate Run receipts remain.
 
 Clarified 2026-11-03: content sealing and its empty acknowledgement are local
 protocol operations, with no storage acquisition or grant of effect authority.
@@ -465,8 +475,12 @@ commit and confirmed cleanup; no separate preflight, database-wide change compar
 or normal start reread is required. Other start owners retain independent readback
 until they provide that contract. Failure before commit rolls back the whole start;
 unknown commit or failed cleanup forbids dispatch and retry. A known commit remains
-committed even when cleanup fails. Terminal receipts and later effect authority
-remain separate; the exact companion states the order.
+committed even when cleanup fails. The shared Move lifecycle applies the same
+acknowledgement rule to its T1/T2 receipts: exact validation remains inside each
+writer, while custody acknowledgement follows commit and confirmed cleanup. Receipt
+validators cannot mutate storage, including through rolled-back savepoints. These
+receipts grant no later delivery authority and do not replace aggregate Run receipts;
+the exact companion states the order.
 
 Core imposes no successful Move-count ceiling and carries no agent token,
 monetary-cost, inference-cost, or time budget. Generic sequence overflow,

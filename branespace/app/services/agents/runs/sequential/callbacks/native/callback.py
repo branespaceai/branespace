@@ -279,7 +279,10 @@ class SequentialNativeToolMoveFacts:
             if storage_phase is not None:
                 raise ValueError("Legacy native-tool facts cannot receive a Run storage phase.")
             return self._ledger
-        self._storage.require_phase(storage_phase, scope=scope)
+        if scope is None:
+            self._storage.require_phase(storage_phase)
+        else:
+            self._storage.require_phase(storage_phase, scope=scope)
         return self._ledger_for_phase(storage_phase)
 
     def append_image_generation_intent_in_current_transaction(self, **values: Any):

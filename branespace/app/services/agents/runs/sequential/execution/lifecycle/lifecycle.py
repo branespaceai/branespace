@@ -76,7 +76,8 @@ class SequentialAgentMoveLifecycleOwner:
     """Own sequential Memory/model/computer callback admission for one live Run.
 
     Function-tool composition supplies a logical Run storage owner; repositories
-    are acquired only inside explicit intent, terminal and readback phases.
+    are acquired inside intent, terminal and delivery phases. Exact receipts
+    are validated before commit and acknowledged only after native cleanup.
     Legacy sequential composition retains its explicit participant path. The
     session predicate serializes delegation admission within the owned phase.
     Provider selection, role effects, role facts, and aggregate terminalization
@@ -192,7 +193,6 @@ class SequentialAgentMoveLifecycleOwner:
         self._memory_recall_attempted = False
         self._records: list[SequentialMoveRecord] = []
         self._frozen_snapshot: SequentialMoveLifecycleSnapshot | None = None
-        self._require_initial_readback()
 
     def invoke_memory_recall[ValueT](
         self,
@@ -278,6 +278,8 @@ class SequentialAgentMoveLifecycleOwner:
                 None,
             ),
             execute_effect=execute_effect,
+            after_intent_commit=getattr(facts, "acknowledge_intent_commit", False),
+            after_terminal_commit=getattr(facts, "acknowledge_terminal_commit", False),
         )
 
     def invoke_image_generation[ValueT](
@@ -360,6 +362,7 @@ class SequentialAgentMoveLifecycleOwner:
                 facts, "require_computer_artifact_acquisition_terminal_readback", None
             ),
             execute_effect=execute_effect,
+            after_terminal_commit=getattr(facts, "acknowledge_terminal_commit", False),
         )
 
     def freeze(self) -> SequentialMoveLifecycleSnapshot:
@@ -404,6 +407,8 @@ class SequentialAgentMoveLifecycleOwner:
         append_terminal: _AppendTerminal | None,
         read_terminal: _ReadTerminal | None,
         execute_effect: _ExecuteEffect | None,
+        after_intent_commit=None,
+        after_terminal_commit=None,
     ) -> SequentialMoveCallbackResult[ValueT]:
         callback_ordinal = self._enter_callback(role)
         try:
@@ -414,7 +419,10 @@ class SequentialAgentMoveLifecycleOwner:
                 read_terminal,
                 execute_effect,
             )
-            if not all(callable(method) for method in methods):
+            if not all(callable(method) for method in methods) or any(
+                hook is not None and not callable(hook)
+                for hook in (after_intent_commit, after_terminal_commit)
+            ):
                 self._raise_unavailable()
             try:
                 normalized_metadata = validate_retained_move_metadata_payload(move_metadata)
@@ -434,6 +442,7 @@ class SequentialAgentMoveLifecycleOwner:
                 move_metadata=normalized_metadata,
                 append_intent=append_intent,
                 read_intent=read_intent,
+                after_commit=after_intent_commit,
             )
             with self._lock:
                 record = SequentialMoveRecord(
@@ -476,6 +485,7 @@ class SequentialAgentMoveLifecycleOwner:
                 effect=effect,
                 append_terminal=append_terminal,
                 read_terminal=read_terminal,
+                after_commit=after_terminal_commit,
             )
             with self._lock:
                 self._records[-1] = SequentialMoveRecord(
@@ -530,6 +540,7 @@ class SequentialAgentMoveLifecycleOwner:
         move_metadata: Mapping[str, Any],
         append_intent: _AppendIntent,
         read_intent: _ReadIntent,
+        after_commit=None,
     ) -> tuple[Move, SequentialMoveIntentEvidence]:
         started: Move | None = None
         intent: SequentialMoveIntentEvidence | None = None
@@ -539,7 +550,8 @@ class SequentialAgentMoveLifecycleOwner:
             command = self._native_intent_command(append_intent, role, move_metadata)
             with self._write_storage("move.intent", native_command=command) as (storage_phase, scope):
                 runtime = self._runtime_for(storage_phase)
-                self._require_completed_prefix_in_current_transaction(storage_phase)
+                with self._receipt_validation(storage_phase, scope):
+                    self._require_completed_prefix_in_current_transaction(storage_phase)
                 proven_revision = self._session.require_callback_admission_in_current_transaction(
                     scope=scope,
                     role=role,
@@ -583,6 +595,10 @@ class SequentialAgentMoveLifecycleOwner:
                     )
                 if type(intent) is not SequentialMoveIntentEvidence or intent.role is not role:
                     raise _SequentialMoveStructuralInvalid
+                with self._receipt_validation(storage_phase, scope):
+                    self._require_t1_readback(started=started, storage_phase=storage_phase)
+                    read_intent(move=started, evidence=intent,
+                                **self._phase_arguments(storage_phase))
         except TransactionOutcomeUnknownError:
             self._raise_outcome_unknown()
         except Exception:
@@ -591,13 +607,8 @@ class SequentialAgentMoveLifecycleOwner:
         if started is None or intent is None:
             self._raise_outcome_unknown()
         try:
-            with self._read_storage("move.intent.readback") as storage_phase:
-                self._require_t1_readback(started=started, storage_phase=storage_phase)
-                read_intent(
-                    move=started,
-                    evidence=intent,
-                    **self._phase_arguments(storage_phase),
-                )
+            if after_commit is not None:
+                after_commit(move=started, intent=intent)
         except Exception:
             self._raise_outcome_unknown()
         return started, intent
@@ -648,6 +659,7 @@ class SequentialAgentMoveLifecycleOwner:
         effect: SequentialMoveEffect[Any],
         append_terminal: _AppendTerminal,
         read_terminal: _ReadTerminal,
+        after_commit=None,
     ) -> tuple[Move, SequentialMoveTerminalEvidence]:
         terminal_move: Move | None = None
         terminal: SequentialMoveTerminalEvidence | None = None
@@ -672,6 +684,10 @@ class SequentialAgentMoveLifecycleOwner:
                     state=effect.terminal_state,
                     actor_id=self._actor_id,
                 )
+                with self._receipt_validation(storage_phase, scope):
+                    self._require_t2_readback(expected=terminal_move, storage_phase=storage_phase)
+                    read_terminal(move=terminal_move, intent=intent, effect=effect,
+                                  terminal=terminal, **self._phase_arguments(storage_phase))
         except TransactionOutcomeUnknownError:
             self._raise_outcome_unknown()
         except Exception:
@@ -680,15 +696,8 @@ class SequentialAgentMoveLifecycleOwner:
         if terminal_move is None or terminal is None:
             self._raise_outcome_unknown()
         try:
-            with self._read_storage("move.terminal.readback") as storage_phase:
-                self._require_t2_readback(expected=terminal_move, storage_phase=storage_phase)
-                read_terminal(
-                    move=terminal_move,
-                    intent=intent,
-                    effect=effect,
-                    terminal=terminal,
-                    **self._phase_arguments(storage_phase),
-                )
+            if after_commit is not None:
+                after_commit(move=terminal_move, intent=intent, terminal=terminal)
         except Exception:
             self._raise_outcome_unknown()
         return terminal_move, terminal
@@ -713,30 +722,23 @@ class SequentialAgentMoveLifecycleOwner:
                 self._poison_locked(outcome_unknown=self._effect_started)
                 raise _unavailable()
             if self._read_acknowledged_prefix is not None:
-                # The function-tool composition has separate model/tool journals.
-                # It supplies their acknowledged, read-back prefix, never raw Move rows.
+                # Stage acknowledged host records without opening storage. T1
+                # compares the complete prefix inside its serialized writer.
                 try:
-                    with self._read_storage("move.prefix") as storage_phase:
-                        records = self._read_acknowledged_prefix(
-                            **self._phase_arguments(storage_phase)
+                    records = self._read_acknowledged_prefix()
+                    if (
+                        type(records) is not tuple
+                        or records[: len(self._records)] != tuple(self._records)
+                        or any(
+                            type(record) is not SequentialMoveRecord
+                            or record.move.state is not MoveState.COMPLETED
+                            or record.terminal is None
+                            or record.move.run_id != self._run.id
+                            or record.move.sequence != ordinal
+                            for ordinal, record in enumerate(records, 1)
                         )
-                        if (
-                            type(records) is not tuple
-                            or records[: len(self._records)] != tuple(self._records)
-                            or any(
-                                type(record) is not SequentialMoveRecord
-                                or record.move.state is not MoveState.COMPLETED
-                                or record.terminal is None
-                                or record.move.run_id != self._run.id
-                                or record.move.sequence != ordinal
-                                for ordinal, record in enumerate(records, 1)
-                            )
-                            or tuple(record.move for record in records)
-                            != tuple(
-                                self._store_for(storage_phase).list_moves_for_run(self._run.id)
-                            )
-                        ):
-                            raise ValueError
+                    ):
+                        raise ValueError
                     self._records = list(records)
                     self._attempt_count = self._callback_return_count = len(records)
                 except Exception:
@@ -751,23 +753,19 @@ class SequentialAgentMoveLifecycleOwner:
             self._in_flight = True
             return self._attempt_count
 
-    def _require_initial_readback(self) -> None:
-        try:
-            with self._read_storage("move.initial") as storage_phase:
-                store = self._store_for(storage_phase)
-                job = store.get_job(self._job.id)
-                run = store.get_run(self._run.id)
-                moves = store.list_moves_for_run(self._run.id)
-        except Exception:
-            self._poison_initial()
-        if job != self._job or run != self._run or moves:
-            self._poison_initial()
-
     def _require_completed_prefix_in_current_transaction(self, storage_phase=None) -> None:
         store = self._store_for(storage_phase)
         job = store.get_job(self._job.id)
         run = store.get_run(self._run.id)
         if job != self._job or run != self._run:
+            raise _SequentialMoveStructuralInvalid
+        if self._read_acknowledged_prefix is not None and self._read_acknowledged_prefix(
+            **self._phase_arguments(storage_phase)
+        ) != tuple(self._records):
+            raise _SequentialMoveStructuralInvalid
+        if tuple(store.list_moves_for_run(self._run.id)) != tuple(
+            record.move for record in self._records
+        ):
             raise _SequentialMoveStructuralInvalid
         if any(
             record.move.state is not MoveState.COMPLETED or record.terminal is None
@@ -853,6 +851,14 @@ class SequentialAgentMoveLifecycleOwner:
             raise _SequentialMoveStructuralInvalid
 
     @contextmanager
+    def _receipt_validation(self, storage_phase, scope):
+        """Validate provisional facts without allowing the reader to mutate them."""
+        manager = self._transactions if storage_phase is None else storage_phase.session.transactions
+        checkpoint = manager.phase_checkpoint(scope)
+        yield
+        manager.require_phase_unchanged(scope, checkpoint)
+
+    @contextmanager
     def _read_storage(self, operation):
         if self._storage is None:
             yield None
@@ -908,11 +914,6 @@ class SequentialAgentMoveLifecycleOwner:
                 storage_phase.require_rolled_back()
         except Exception:
             self._raise_outcome_unknown()
-
-    def _poison_initial(self) -> NoReturn:
-        with self._lock:
-            self._poison_locked(outcome_unknown=False)
-        raise _unavailable()
 
     def _raise_unavailable(self) -> NoReturn:
         with self._lock:

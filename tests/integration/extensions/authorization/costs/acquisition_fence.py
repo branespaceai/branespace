@@ -393,7 +393,7 @@ class AcquisitionFence(NativeCallMeter):
             acquisitions=self.acquisitions, operations=self.operations, cuts=self.cuts,
             violations=self.violations,
             counts=dict(acquisitions=len(acquisitions),
-                        logical_operations=sum(max(1, len(r["cuts"])) for r in acquisitions),
+                        database_units=sum(max(1, len(r["cuts"])) for r in acquisitions),
                         cuts=sum(c["actor"] == "turn" for c in self.cuts),
                         unattributed=sum(r["owner"] is None for r in acquisitions),
                         unbudgeted=sum(r["source"] != "managed" or r["operation"] is None or

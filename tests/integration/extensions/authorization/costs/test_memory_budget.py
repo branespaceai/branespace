@@ -26,7 +26,7 @@ class MemoryOperationBudgetTests(unittest.TestCase):
     def test_memory_turn_reaches_19_operations(self):
         assert_complete_census(self, self.report)
         self.assertLessEqual(
-            self.report["counts"]["logical_operations"], TARGET_OPERATIONS,
+            self.report["counts"]["database_units"], TARGET_OPERATIONS,
             f"Outstanding operation-ownership defects: {self.report['counts']}",
         )
         self.assertEqual(self.report["violations"], [], "Every acquisition needs its real operation owner")

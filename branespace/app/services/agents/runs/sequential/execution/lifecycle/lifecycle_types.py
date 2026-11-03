@@ -324,6 +324,13 @@ class SequentialModelInferenceMoveFacts(Protocol):
 class SequentialComputerExecutionMoveFacts(Protocol):
     """Exact computer fact/relation adapter; it owns no resource execution."""
 
+    def acknowledge_intent_commit(self, *, move: Move, intent: SequentialMoveIntentEvidence) -> None: ...
+
+    def acknowledge_terminal_commit(
+        self, *, move: Move, intent: SequentialMoveIntentEvidence,
+        terminal: SequentialMoveTerminalEvidence,
+    ) -> None: ...
+
     def append_computer_execution_intent_in_current_transaction(
         self,
         *,
@@ -434,6 +441,11 @@ class SequentialWebSearchMoveFacts(Protocol):
 
 class SequentialComputerArtifactAcquisitionMoveFacts(Protocol):
     """Exact computer-artifact acquisition fact adapter; it owns no provider dispatch."""
+
+    def acknowledge_terminal_commit(
+        self, *, move: Move, intent: SequentialMoveIntentEvidence,
+        terminal: SequentialMoveTerminalEvidence,
+    ) -> None: ...
 
     def append_computer_artifact_acquisition_intent_in_current_transaction(
         self,

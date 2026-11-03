@@ -194,7 +194,7 @@ class AcquisitionFenceTests(unittest.TestCase):
                 db.execute("ROLLBACK")
 
         report = self.run_fence(work, strict=False)
-        self.assertEqual(report["counts"]["logical_operations"], 2)
+        self.assertEqual(report["counts"]["database_units"], 2)
         self.assertEqual(report["counts"]["acquisitions"], 1)
         self.assertEqual(report["counts"]["executes"], 4)
         row, = report["acquisitions"]
@@ -212,7 +212,7 @@ class AcquisitionFenceTests(unittest.TestCase):
 
         report = self.run_fence(work, strict=False)
         self.assertIn("missing_provider_hook", {r["code"] for r in report["violations"]})
-        self.assertEqual(report["counts"]["logical_operations"], 1)
+        self.assertEqual(report["counts"]["database_units"], 1)
 
     def test_independent_mutation_actor_is_separate_and_measured(self):
         def work(meter, owner, _):

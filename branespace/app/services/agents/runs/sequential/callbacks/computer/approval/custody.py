@@ -220,9 +220,11 @@ class SequentialComputerOperationApprovalCustody:
         return consumed
 
     def require_consumed_readback(self, *, storage_phase=None) -> None:
-        """Prove the approval consumption after the surrounding T1 commit."""
+        """Validate exact consumption; the lifecycle acknowledges the T1 commit."""
 
-        participants = self._persistence.for_phase(storage_phase)
+        participants = self._persistence.for_phase(
+            storage_phase, scope=None if storage_phase is None else storage_phase.scope,
+        )
         with self._lock:
             self._require_owner_thread()
             consumed = self._consumed

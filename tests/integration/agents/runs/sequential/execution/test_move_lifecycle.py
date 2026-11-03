@@ -200,6 +200,12 @@ class _RoleFacts:
     ) -> None:
         self._require_intent(move=move, evidence=evidence)
 
+    def acknowledge_intent_commit(self, **_values):
+        assert not self._transactions._connection.in_transaction
+
+    def acknowledge_terminal_commit(self, **_values):
+        assert not self._transactions._connection.in_transaction
+
     def append_memory_recall_terminal_in_current_transaction(
         self,
         *,

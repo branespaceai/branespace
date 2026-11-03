@@ -177,10 +177,10 @@ masquerade as scoped work. Otherwise full auditing remains required; DBA/rollbac
 A fixed callback-free acquisition composes bounded typed facts under one selected history, private scope and snapshot; a cache miss does not open a second visibility cut.
 Consumers validate raw facts after native cleanup at that acquisition's coherent observation point. Nested pure validators share it; mutations require fresh acquisition for later operations, and no SELECT restarts a snapshot's freshness.
 Host metadata validation inside an existing owned transaction uses that same selected history and scope. Its provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
-Closed canonical-event and model-start commands return exact validated facts after acknowledged commit and confirmed scope cleanup, without a second snapshot to reread it. Provisional results cannot escape before commit.
+Closed canonical-event, model-start and shared Move T1/T2 owners return exact validated facts after acknowledged commit and confirmed scope cleanup, without a second snapshot to reread them. Provisional results cannot escape before commit.
 Lost commit acknowledgement remains unknown; known commit with unconfirmed cleanup remains committed,
 withholds continuation and retires the transport. Neither permits replay. Independent observation is reserved
-for required uncertainty classification. This replaces routine event/start reads; ADR-123 retains terminal Move/Run receipts and current effect authority.
+for required uncertainty classification. This replaces routine event/start and owned Move receipt reads; ADR-123 retains aggregate Run receipts and current effect/delivery authority.
 Inert operation owners and plugin database handles use captured metadata and local custody; creating or checking a handle grants no data access and opens no storage. Fresh database authority belongs to actual use, after any wait.
 Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. Observations grant no later effect after reentry, waiting or expiry.
 An independent exact committed receipt may share acquisition with current authority. A proven commit

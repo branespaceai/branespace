@@ -689,7 +689,10 @@ class SequentialModelMoveFacts:
             if storage_phase is not None:
                 raise ValueError("legacy model facts cannot borrow another storage phase.")
             return self._ledger
-        self._storage.require_phase(storage_phase, scope=scope)
+        if scope is None:
+            self._storage.require_phase(storage_phase)
+        else:
+            self._storage.require_phase(storage_phase, scope=scope)
         from .ledger import SequentialAgentModelFactLedgerAdapter
 
         ledger = self._ledger_for_phase(storage_phase)

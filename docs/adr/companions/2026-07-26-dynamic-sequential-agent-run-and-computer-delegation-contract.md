@@ -2497,6 +2497,21 @@ pre-effect intent. A valid persisted Move can therefore never remain pending.
 The parent ids, exact type, sequence, metadata variant, actor, and ordered
 creation/running lifecycle events must strictly match.
 
+The 2026-11-03 Move-receipt amendment applies to the shared lifecycle's T1/T2
+readback requirements below. Exact Move, event, relation, reservation and delegation
+facts are validated inside their original writer. Receipt validation is read-only
+even inside that writer; writes or transaction replacement invalidate it. The owner
+returns those exact facts only after acknowledged commit and confirmed native cleanup.
+No separate normal-path receipt acquisition is required. Post-commit custody flags
+and acknowledgements are set only afterward, never during provisional validation.
+Failed T1 validation rolls back before any effect. Failed T2 validation cannot erase
+an already attempted external effect and forbids replay. Lost commit acknowledgement
+remains unknown; acknowledged commit with failed cleanup remains committed and
+withholds continuation. Subsequent delivery authority, aggregate Run receipts and
+the independent direct-supervised Computer contract remain unchanged. Lifecycle
+construction and acknowledged-prefix staging are inert; T1 validates the complete
+durable prefix before appending the next Move.
+
 ### 9.1 Memory recall Move
 
 This entire subsection is available only in bound mode. A Memory Move, ADR-121

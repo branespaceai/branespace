@@ -162,6 +162,9 @@ class _Facts:
         assert self.events.get_event(self.terminal.id) == self.terminal
         assert self.relations.get_relation(self.relation.id) == self.relation
 
+    def acknowledge_terminal_commit(self, **_kwargs):
+        assert not self.harness.connection.in_transaction
+
     def evidence(self, move):
         return SequentialMoveFactEvidence(
             move=move,
@@ -360,7 +363,7 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
                     invocation_id=result.move.payload["invocation_id"],
                 )
 
-    def test_lost_terminal_readback_preserves_acknowledged_read_but_poisoned_run(self):
+    def test_invalid_terminal_receipt_rolls_back_without_replaying_external_read(self):
         with (
             tempfile.TemporaryDirectory() as directory,
             _lifecycle_harness(
@@ -378,8 +381,9 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
                     ),
                 )
             (move,) = harness.runtime_store.list_moves_for_run(harness.run_id)
-            self.assertEqual(move.state, MoveState.COMPLETED)
-            facts.validate(move)
+            self.assertEqual(move.state, MoveState.RUNNING)
+            self.assertIsNone(facts.events.get_event(facts.terminal.id))
+            self.assertIsNone(facts.relations.get_relation(facts.relation.id))
             self.assertTrue(harness.owner.freeze().outcome_unknown)
 
 
@@ -439,8 +443,10 @@ class ArtifactAcquisitionModelPrefixTests(unittest.TestCase):
         )
         owner._bound = SimpleNamespace(identity=identity)
         owner._prefix = ()
-        owner._store = SimpleNamespace(list_moves_for_run=lambda _: (move,))
-        self.assertEqual(owner._completed_prefix(), (move,))
+        phase = SimpleNamespace(session=SimpleNamespace(
+            runtime=SimpleNamespace(list_moves_for_run=lambda _: (move,)),
+        ))
+        self.assertEqual(owner._completed_prefix(phase), (move,))
         for changed in (
             replace(move, state=MoveState.RUNNING),
             replace(move, sequence=2),
@@ -450,10 +456,10 @@ class ArtifactAcquisitionModelPrefixTests(unittest.TestCase):
             ),
         ):
             with self.subTest(changed=changed.state):
-                owner._store = SimpleNamespace(list_moves_for_run=lambda _, value=changed: (value,))
+                phase.session.runtime = SimpleNamespace(list_moves_for_run=lambda _, value=changed: (value,))
                 with self.assertRaises(ValueError):
-                    owner._completed_prefix()
-        owner._store = SimpleNamespace(list_moves_for_run=lambda _: (move,))
+                    owner._completed_prefix(phase)
+        phase.session.runtime = SimpleNamespace(list_moves_for_run=lambda _: (move,))
         identity.execution_profile = CONTEXTUAL_FUNCTION_TOOLS_PROFILE
         with self.assertRaises(ValueError):
-            owner._completed_prefix()
+            owner._completed_prefix(phase)

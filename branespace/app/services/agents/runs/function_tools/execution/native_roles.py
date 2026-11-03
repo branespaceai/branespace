@@ -38,7 +38,10 @@ from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 
-from .lifecycle import read_function_tool_lifecycle_records
+from .lifecycle import (
+    acknowledged_function_tool_lifecycle_records,
+    read_function_tool_lifecycle_records,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,12 +256,14 @@ class FunctionToolNativeRoles:
             self._callbacks._busy = False
 
     def _read_prefix(self, *, storage_phase=None):
-        return read_function_tool_lifecycle_records(
+        values = dict(
             model=self._callbacks._model,
             journal=self._callbacks._executor._journal,
             retained=tuple(self._lifecycle._records),
-            storage_phase=storage_phase,
         )
+        if storage_phase is None:
+            return acknowledged_function_tool_lifecycle_records(**values)
+        return read_function_tool_lifecycle_records(**values, storage_phase=storage_phase)
 
     def invoke(self, *, role, operation_ordinal, payload):
         if self._closed or role not in self._roles:

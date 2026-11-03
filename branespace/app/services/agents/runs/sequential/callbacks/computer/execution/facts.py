@@ -335,7 +335,9 @@ class SequentialComputerMoveFacts:
         evidence: SequentialMoveIntentEvidence,
         storage_phase=None,
     ) -> None:
-        persistence = self._persistence.for_phase(storage_phase, scope=None)
+        persistence = self._persistence.for_phase(
+            storage_phase, scope=None if storage_phase is None else storage_phase.scope,
+        )
         intent = self._captured_intent
         event = self._captured_intent_event
         operation = self._captured_operation
@@ -379,6 +381,13 @@ class SequentialComputerMoveFacts:
             self._approval_custody.require_consumed_readback(storage_phase=storage_phase)
         self._expected_delegation = delegation
         self._captured_reservation = reservation
+
+    def acknowledge_intent_commit(self, *, move, intent):
+        """Receive the lifecycle's acknowledged T1 only after native cleanup."""
+        if (self._captured_intent_event is None or self._captured_reservation is None
+                or intent.intent_event_id != self._captured_intent_event.id
+                or self._captured_operation.payload["move_id"] != move.id):
+            raise SequentialMoveOutcomeUnknown("sequential computer T1 receipt is unavailable.")
         self._t1_confirmed = True
 
     def execute_effect(
@@ -542,7 +551,9 @@ class SequentialComputerMoveFacts:
         terminal: SequentialMoveTerminalEvidence,
         storage_phase=None,
     ) -> None:
-        persistence = self._persistence.for_phase(storage_phase, scope=None)
+        persistence = self._persistence.for_phase(
+            storage_phase, scope=None if storage_phase is None else storage_phase.scope,
+        )
         known = _require_known_effect(effect, move=move, intent=intent)
         event = self._captured_terminal_event
         operation = self._captured_operation
@@ -601,6 +612,15 @@ class SequentialComputerMoveFacts:
                 raise SequentialMoveOutcomeUnknown(
                     "sequential computer relation target is uncertain."
                 )
+
+    def acknowledge_terminal_commit(self, *, move, intent, terminal):
+        """A proven terminal commit does not grant subsequent output delivery."""
+        if (self._captured_terminal_event is None or self._captured_relation is None
+                or terminal.terminal_event_ids != (self._captured_terminal_event.id,)
+                or terminal.relation_id != self._captured_relation.id
+                or intent.intent_event_id != self._captured_intent_event.id
+                or self._captured_operation.payload["move_id"] != move.id):
+            raise SequentialMoveOutcomeUnknown("sequential computer T2 receipt is unavailable.")
         self._t2_confirmed = True
 
     def _quarantine_uncertain_provider_effect(self) -> None:

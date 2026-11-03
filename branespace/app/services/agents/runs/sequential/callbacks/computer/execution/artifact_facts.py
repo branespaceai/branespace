@@ -185,10 +185,15 @@ class ComputerArtifactFacts:
             != (self.terminal,)
         ):
             raise SequentialMoveOutcomeUnknown("computer_artifact_terminal_unknown")
+
+    def acknowledge_terminal_commit(self, *, move, intent, terminal):
+        """Keep provisional receipt validation separate from committed custody."""
+        if (self.terminal is None or self.relation is None
+                or terminal.terminal_event_ids != (self.terminal.id,)
+                or terminal.relation_id != self.relation.id
+                or intent.intent_event_id != self.intent.id):
+            raise SequentialMoveOutcomeUnknown("computer_artifact_terminal_unknown")
         self.move = move
-        # The lifecycle calls this only after the T2 commit acknowledgement and
-        # exact terminal Move readback. A later cancellation may still withhold
-        # delivery, but cannot make this completed read uncertain again.
         self._settlement_acknowledged = True
 
     def require_acquired(

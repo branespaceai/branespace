@@ -26,6 +26,11 @@ visible within their owner. Driver submissions are not wire round trips. Record
 batch cardinality, opens/closes/live connections and uninstrumented latency
 separately. Fixture work and exceptional reconciliation have separate budgets.
 
+The census calls its measured counter `database_units`: each acquisition counts
+at least once, plus any additional transaction/snapshot starts within it. Earlier
+captures named this field `logical_operations`; those counts describe implemented
+database boundaries, not distinct business operations or justified budget rows.
+
 ## Target normal-path operation map
 
 The initial ceiling is 19 operations for this exact bounded scenario, on every
@@ -708,6 +713,85 @@ the adjacent `context-one-cut-*` logs, and
 native launcher and logs). The initial PostgreSQL check exposed nine executes
 instead of three; its failure log is preserved separately from the corrected run.
 Previously recorded fixture failures and SQLite ResourceWarnings remain open.
+
+## Shared Move claim and settlement receipts — 2026-11-03
+
+R&D continuation from `2b51e171c`. Shared Memory/model/Computer/native Move
+lifecycle construction and acknowledged-prefix staging now open no database.
+The claim writer validates the complete durable prefix. Exact T1/T2 receipt
+validation runs inside the original writer, without separate normal readbacks.
+Native mutation/transaction witnesses prevent a receipt validator from writing,
+including a write hidden behind a savepoint rollback.
+
+Computer and artifact custody acknowledgements are separate local notifications,
+sent only after acknowledged commit and confirmed cleanup. Validation cannot set
+the flags that release an effect or confirm settlement. A failed T1 validation
+rolls back before dispatch. A failed T2 validation preserves the already attempted
+effect's uncertainty and forbids replay. Lost acknowledgement and committed work
+with failed cleanup withhold continuation. Delivery authority and aggregate Run
+receipts retain their distinct owners. ADR-122/123/175 and the exact ADR-123
+companion record the coordinated bounded amendment.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database units | 195 | 187 |
+| Acquisitions | 184 | 176 |
+| Read/transaction starts | 195 | 187 |
+| Unbudgeted acquisitions | 132 | 124 |
+| Python `execute()` | 1,260 | 1,238 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The unchanged full SQLite fixture and its lowered ratchet pass. The ratchet also
+rejects reintroduction of `move.initial`, `move.prefix`, `move.intent.readback` and
+`move.terminal.readback` acquisitions. The target remains 19; it is not met.
+Recall claim still contains seven acquisitions: one writer, two Profile checks,
+one mounted-runtime check and three prepared-Memory runtime checks. Removing
+receipt boundaries does not resolve those nested owners or justify the total.
+
+The same full Memory scenario and a real receipt-validator DML fault pass on
+PostgreSQL (2 tests, 25.539 s), MySQL (2, 51.098 s), Oracle (2, 82.563 s) and
+SQL Server (2, 70.769 s). All owned disposable containers were removed. No native
+timeout or fixture workload was changed. These are focused contract checks,
+not per-engine SQL-count captures or release qualification.
+
+Focused SQLite checks cover shared prefix/receipt ownership, real Computer
+custody and cancellation, artifact settlement, grant revocation during the real
+resource resolver, rolled-back validator DML, lost acknowledgement and failed
+cleanup. The final shared-prefix plus Context-fact group passes 11 tests, the
+real Computer operation group passes three, and the amended ADR checks pass seven.
+Earlier focused groups pass 21 and 10 tests. The adversarial group passed its
+12 relevant checks; its three Computer-fixture errors were fixed by assigning
+fixture resources to the enclosing test cleanup, then those three tests passed.
+The shared-prefix fixture's previously missing `phase_session` delegation was
+also repaired. Source mutation, grant and plugin boundaries remain exercised.
+
+Commands and preserved diagnostic logs include:
+
+```text
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.execution.test_shared_move_prefix tests.integration.models.context.test_currentness.ClosedContextApplicationTests.test_cold_warm_and_changed_context_facts_use_one_native_snapshot
+.venv/bin/python -m unittest tests.architecture.governance.test_storage_baseline_adr
+.venv/bin/python -m unittest tests.integration.extensions.authorization.costs.test_acquisition_fence tests.architecture.governance.test_storage_baseline_adr tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries
+```
+
+The last group ran 78 checks: 76 passed, with two existing repository-wide
+failures: unsorted test-tier module assignments, and structural policy violations
+including expired exceptions, existing mixed directories and oversized fixtures.
+Those unrelated files and policy limits were not changed. Ruff, diff whitespace,
+and changed Python file/immediate-directory structural checks pass. Existing
+SQLite fixture ResourceWarnings remain. Exhaustive product/release gates were
+not run.
+
+Three alternating unprofiled baseline/current pairs used an exact `2b51e171c`
+archive and timed only the full turn. Total medians were 1.595 → 1.578 seconds;
+Recall medians were 0.246 → 0.241 seconds. This small sample does not establish
+a latency improvement. Fixtures, assertions and SQL instrumentation were excluded;
+no native containers or other test runners were active during these timings.
+
+Evidence: `/private/tmp/brane-move-owner-census-final.json` and
+`/private/tmp/brane-move-owner-*.log`. The native launchers, exact selected tests,
+logs, archived baseline and paired timings are under
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-move-receipts-2xkrbefa/`.
 
 ## Acceptance
 

@@ -244,7 +244,10 @@ class SequentialMemoryRecallFacts:
             if storage_phase is not None:
                 raise ValueError("Legacy Memory facts cannot receive a Run storage phase.")
             return self._ledger
-        self._storage.require_phase(storage_phase, scope=scope)
+        if scope is None:
+            self._storage.require_phase(storage_phase)
+        else:
+            self._storage.require_phase(storage_phase, scope=scope)
         session = storage_phase.session
         return SequentialMemoryRecallFactLedgerAdapter(
             transactions=session.transactions,

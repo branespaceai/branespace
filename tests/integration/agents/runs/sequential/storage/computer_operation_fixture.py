@@ -36,6 +36,7 @@ class SelectedComputerOperationFixture:
         initial = SelectedInitializationContract()
         initial.home, initial.provider = self.home, self.storage
         initial.assertEqual, initial.assertTrue = self.assertEqual, self.assertTrue
+        initial.enterContext = self.enterContext
         initial.arrange()
         result = initial.consume(initial.seal())
         self.assertEqual(result.state, "initialized", result.reason)
@@ -128,6 +129,7 @@ class SelectedComputerOperationFixture:
         with self.writer.transaction() as scope:
             self.move, self.intent = self.reserve_in(scope)
         self.facts.require_computer_execution_intent_readback(move=self.move, evidence=self.intent)
+        self.facts.acknowledge_intent_commit(move=self.move, intent=self.intent)
         self.effect = SequentialMoveEffect(
             terminal_state=MoveState.COMPLETED,
             value=KnownSequentialComputerEffect(
@@ -160,6 +162,7 @@ class SelectedComputerOperationFixture:
         self.facts.require_computer_execution_terminal_readback(
             move=self.move, intent=self.intent, effect=self.effect, terminal=terminal
         )
+        self.facts.acknowledge_terminal_commit(move=self.move, intent=self.intent, terminal=terminal)
 
     def operation(self):
         return self.writer.sequential_computer_operations.get_operation(self.operation_id)

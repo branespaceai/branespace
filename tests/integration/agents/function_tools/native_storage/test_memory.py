@@ -229,6 +229,34 @@ class SelectedMemoryContract(SelectedWorkerFixture):
     def test_recall_reaches_model_then_observe_and_private_conversation_publication(self):
         self.assert_published(self.execute())
 
+    def test_receipt_validator_write_rolls_back_before_recall_effect(self):
+        from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
+            SequentialMemoryRecallFacts,
+        )
+
+        custody = self.consume()
+        original = SequentialMemoryRecallFacts.require_memory_recall_intent_readback
+        attempted = []
+
+        def write_during_validation(facts, *, storage_phase, **values):
+            original(facts, storage_phase=storage_phase, **values)
+            event = storage_phase.session.events.append(
+                event_type="tests.receipt.unexpected_write", actor_id=None,
+                source="tests.receipt", payload={},
+            )
+            attempted.append(event.id)
+
+        with patch.object(SequentialMemoryRecallFacts, "require_memory_recall_intent_readback",
+                          write_during_validation):
+            turn = self.execute(custody)
+        self.assertEqual(len(attempted), 1)
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertFalse(self.memory_log.exists())
+        self.assertEqual(self.source.requests(), [])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIsNone(reader.events.get_event(attempted[0]))
+            self.assertEqual(tuple(reader.runtime.list_moves_for_run(turn.run_id)), ())
+
     def test_profile_observation_ends_before_computer_resource_resolver(self):
         from branespace.app.services.extensions.runtime.facets.computer_facets import (
             ComputerResourceResolverReference,

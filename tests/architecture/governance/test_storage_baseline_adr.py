@@ -39,19 +39,24 @@ class StorageBaselineDecisionTests(unittest.TestCase):
     def test_canonical_event_command_acknowledgement_is_distinct_from_cleanup(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         for clause in (
-            "without a second snapshot to reread it",
+            "without a second snapshot to reread them",
             "Lost commit acknowledgement remains unknown",
             "known commit with unconfirmed cleanup remains committed",
-            "ADR-123 retains terminal Move/Run receipts",
+            "ADR-123 retains aggregate Run receipts",
         ):
             self.assertIn(clause, records["175"])
+        self.assertIn(
+            "Receipt validators cannot mutate storage, including through rolled-back savepoints", records["123"]
+        )
+        self.assertIn("custody acknowledgement follows commit and confirmed cleanup", records["123"])
+        self.assertIn("Direct-supervised execution is unchanged", records["122"])
 
     def test_atomic_model_start_requires_acknowledged_commit_and_cleanup(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("unknown commit or failed cleanup forbids dispatch and retry", records["123"])
-        self.assertIn("closed canonical-event and model-start commands", records["175"])
+        self.assertIn("canonical-event, model-start and shared Move T1/T2 owners", records["175"])
         companion = (ADR_DIRECTORY / "companions" /
             "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
         self.assertIn("Terminal provenance and its receipt remain later operations", companion)

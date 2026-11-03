@@ -473,7 +473,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
                     ):
                         facts = provider.function_tool_currentness_facts(request)
                     report = meter.acquisition_report()
-                    for count in ("acquisitions", "logical_operations", "cuts"):
+                    for count in ("acquisitions", "database_units", "cuts"):
                         self.assertEqual(report["counts"][count], index)
                     self.assertEqual(report["violations"], [])
                     self.assertEqual(facts.grants[0].record.status.value,

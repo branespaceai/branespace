@@ -6,6 +6,12 @@ Date: 2026-07-22
 
 Accepted
 
+Amended with ADR-123/175 on 2026-11-03 only for the shared Run-bound Move lifecycle:
+exact T1/T2 receipt validation occurs in its writer; custody is acknowledged only
+after confirmed commit and cleanup, without a separate normal receipt acquisition.
+Physical reservations, approval consumption, uncertain outcomes and subsequent
+delivery authority remain unchanged. Direct-supervised execution is unchanged.
+
 Amended by ADR-175 on 2026-10-09 for selected Core persistence. Atomic consent,
 intent/reservation and terminal writes, exact fresh readback, one-attempt effect
 ordering and conservative uncertainty remain mandatory for every adapter.
