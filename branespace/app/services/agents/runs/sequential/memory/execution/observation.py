@@ -105,7 +105,7 @@ class SequentialMemoryObserveEffectResult:
 
 @dataclass(frozen=True, slots=True)
 class SequentialMemoryObservationWrite:
-    """Strict transaction/readback result from the lifecycle-owned ledger seam."""
+    """Exact acknowledged write result from the lifecycle-owned ledger seam."""
 
     state: str
     event: Event | None = None
@@ -161,7 +161,7 @@ class SequentialMemoryObservationResult:
 
 
 class _SequentialMemoryObservationClaimRevalidator:
-    """One exact claim-affine revalidation handle for a transferred Observe effect."""
+    """Local claim-affinity custody; actual Memory use owns current authorization."""
 
     __slots__ = (
         "_agent_terminal_state",
@@ -319,7 +319,9 @@ class SequentialMemoryObservationLedger(Protocol):
         identity: SequentialMemoryObservationIdentity,
         agent_terminal_state: str,
         claim_event: Event,
-    ) -> str | None: ...
+    ) -> str | None:
+        """Check the issuer's live acknowledged claim without acquiring storage."""
+        ...
 
     def append_terminal_and_readback(
         self,

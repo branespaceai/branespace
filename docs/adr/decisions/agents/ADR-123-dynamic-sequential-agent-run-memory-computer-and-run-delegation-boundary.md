@@ -14,6 +14,13 @@ replaces separate normal-path observation receipt snapshots; it does not replace
 aggregate Run receipts, current effect authority or at-most-once Observe custody.
 Receipt validation cannot mutate storage or acknowledge custody before commit.
 
+Clarified 2026-11-03: the live Observe ledger retains its exact acknowledged
+claim as local, thread-affine custody. Terminal Job/Run states and the claim
+event are immutable; repeated claim-affinity checks perform no database work.
+Only the issuing ledger may settle that claim, and a settlement attempt retires
+it. Current Memory grants, selected-history admission and provider dependencies
+remain with their actual effect/corpus owners; a claim is not permission.
+
 Amended 2026-11-03 with ADR-122/175 under the approved operation-owned storage
 plan: the shared Move lifecycle validates its exact T1/T2 rows and receipts inside
 their serialized writer. Acknowledged commit and confirmed cleanup replace a
@@ -537,6 +544,11 @@ confirmed cleanup; an independent normal receipt acquisition is unnecessary.
 The terminal writer validates the exact supplied Memory facts in the same cut.
 Known rollback, unknown commit and committed cleanup failure retain their
 distinct meanings and never permit replay or an unconfirmed result to escape.
+The live issuing ledger owns acknowledged claim custody, rather than reacquiring
+immutable terminal and claim facts at each helper boundary. Custody cannot be
+reconstructed from event IDs, copied to another ledger/thread, or reused after
+settlement begins. Memory still admits each actual effect and corpus operation
+against its selected history, current grants and provider dependencies.
 
 ### Finite trusted-host Run delegation
 

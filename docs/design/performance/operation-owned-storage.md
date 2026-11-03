@@ -972,6 +972,41 @@ The next ownership question is which immutable claim facts can belong to the
 live at-most-once custodian while actual Memory authority remains with each
 effect/corpus owner. A retained claim must never substitute for fresh grants.
 
+## Observe claim custody checkpoint — 2026-11-03
+
+R&D continuation from `39322cfb9`. The issuing observation ledger now retains its
+exact acknowledged claim for local, thread-affine checks. Four dispatch checks
+no longer open transactions to reread immutable terminal Run/Job and claim
+facts. Copied facts, another ledger, another thread, a closed Run owner and any
+second settlement attempt are rejected. Settlement retires custody before
+storage; rollback or uncertainty cannot restore it. Actual Memory effect and
+corpus admission still check current authority and selected history.
+
+The exact full Memory capture is 156 database units, 145 acquisitions, 156 cuts,
+1,157 Python executes and 22 batches, down from 160/149/160/1,194/22. There are
+105 unbudgeted acquisitions, zero unattributed acquisitions and zero observer
+errors. The fixed ratchet is lowered; the 19-operation acceptance remains
+unmet. These units count implemented database boundaries, not distinct business
+actions. Observe claim/intent and outcome/terminal still require consolidation.
+
+Adversarial review also reproduced two payload-substitution defects on the
+unchanged baseline: a claim payload for a different Run and a terminal payload
+for another claim were accepted. Both now fail before acquiring storage by
+comparing the payload to the exact requested live identity/result. This adds
+no SQL. A normal owner-path grant revocation committed immediately after claim
+acknowledgement still blocks the Observe provider.
+
+Evidence is under `/private/tmp/brane-observe-custody-hd3mqyiu/`:
+`payload-before.log` contains the two baseline failures; `first-checks.log`
+has 21 passing observation/full-turn checks; `custody-checks.log` has 14 passing
+custody and real revocation checks; `custody-faults.log` has five passing lost-ack,
+history, mutation and resolver-revocation checks; `custody-ratchet.log` has 75
+passing ratchet/fence/boundary/governance checks; `final-custody-checks.log`
+has 19 passing storage-phase and ADR structure checks. The complete census is
+`custody-calls.json`. No native engine or latency comparison was rerun for this
+local-custody change; the next complete Observe ownership conversion requires
+selected-engine evidence. No release qualification is claimed.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

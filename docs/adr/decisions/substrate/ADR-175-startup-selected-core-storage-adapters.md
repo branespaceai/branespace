@@ -187,6 +187,7 @@ Consumers validate raw facts after native cleanup at that acquisition's coherent
 Host metadata validation inside an existing owned transaction uses that same selected history and scope. Its provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
 Closed canonical-event, model-start and shared Move T1/T2 owners return exact validated facts after acknowledged commit and confirmed scope cleanup, without a second snapshot to reread them. Provisional results cannot escape before commit.
 Observe claim/terminal writers follow the same acknowledgement rule; exact Memory fact validation belongs to the terminal writer. Receipt validators retain native mutation guards, including rolled-back savepoint detection.
+An acknowledged Observe claim may support local at-most-once custody without rereading immutable terminal/claim facts. It grants no permission: actual Memory effect/corpus operations still admit the selected history and current authority. Only the live issuing ledger can settle it; settlement retires custody before entering storage.
 Lost commit acknowledgement remains unknown; known commit with unconfirmed cleanup remains committed,
 withholds continuation and retires the transport. Neither permits replay. Independent observation is reserved
 for required uncertainty classification. This replaces routine event/start and owned Move receipt reads; ADR-123 retains aggregate Run receipts and current effect/delivery authority.

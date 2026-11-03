@@ -409,6 +409,120 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
                 (),
             )
 
+    def test_observation_claim_rejects_payload_for_another_run_without_storage(self):
+        from uuid import uuid4
+
+        identity = self.terminal_identity()
+        ledger = SequentialMemoryObservationLedger(
+            storage=self.storage, expected_history=self.storage.history,
+        )
+        payload = dict(_observation_claim_payload(identity, recorded_at=observe_fixture._NOW))
+        payload["run_id"] = str(uuid4())
+        before = self.counter.opened
+        result = ledger.append_claim_and_readback(
+            identity=identity, agent_terminal_state="completed", payload=payload,
+        )
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(self.counter.opened, before)
+
+    def test_live_observation_claim_is_local_exact_and_retires_before_settlement(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
+            _observation_terminal_payload,
+        )
+
+        identity = self.terminal_identity()
+        ledger = SequentialMemoryObservationLedger(
+            storage=self.storage, expected_history=self.storage.history,
+        )
+        claim = ledger.append_claim_and_readback(
+            identity=identity, agent_terminal_state="completed",
+            payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
+        )
+        self.assertEqual(claim.state, "confirmed")
+        values = dict(identity=identity, agent_terminal_state="completed", claim_event=claim.event)
+        foreign = SequentialMemoryObservationLedger(
+            storage=self.storage, expected_history=self.storage.history,
+        )
+        effect = SequentialMemoryObserveEffectResult(
+            lane_state="failed", memory_intent_event_id=None, memory_outcome_event_id=None,
+        )
+        payload = _observation_terminal_payload(
+            identity, claim_event_id=claim.event.id, effect=effect, recorded_at=observe_fixture._NOW,
+        )
+        with patch.object(type(self.provider), "phase_session", side_effect=AssertionError("custody I/O")):
+            for _ in range(5):
+                self.assertIsNone(ledger.revalidate_claim_for_effect(**values))
+            for changed in ({"identity": replace(identity)}, {"claim_event": replace(claim.event)},
+                            {"agent_terminal_state": "failed"}):
+                self.assertEqual(ledger.revalidate_claim_for_effect(**(values | changed)), "unavailable")
+            self.assertEqual(foreign.revalidate_claim_for_effect(**values), "unavailable")
+            self.assertEqual(foreign.append_terminal_and_readback(
+                **values, effect=effect, payload=payload,
+            ).state, "unavailable")
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                self.assertEqual(workers.submit(ledger.revalidate_claim_for_effect, **values).result(),
+                                 "unavailable")
+        terminal = ledger.append_terminal_and_readback(**values, effect=effect, payload=payload)
+        self.assertEqual(terminal.state, "confirmed")
+        before = self.counter.opened
+        self.assertEqual(ledger.revalidate_claim_for_effect(**values), "unavailable")
+        self.assertEqual(ledger.append_terminal_and_readback(
+            **values, effect=effect, payload=payload,
+        ).state, "unavailable")
+        self.assertEqual(self.counter.opened, before)
+
+    def test_closed_run_owner_cannot_continue_its_observation_claim(self):
+        identity = self.terminal_identity()
+        ledger = SequentialMemoryObservationLedger(
+            storage=self.storage, expected_history=self.storage.history,
+        )
+        claim = ledger.append_claim_and_readback(
+            identity=identity, agent_terminal_state="completed",
+            payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
+        )
+        self.assertEqual(claim.state, "confirmed")
+        self.storage.close()
+        before = self.counter.opened
+        self.assertEqual(ledger.revalidate_claim_for_effect(
+            identity=identity, agent_terminal_state="completed", claim_event=claim.event,
+        ), "unavailable")
+        self.assertEqual(self.counter.opened, before)
+
+    def test_observation_terminal_rejects_payload_for_another_claim_without_storage(self):
+        from uuid import uuid4
+
+        from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
+            _observation_terminal_payload,
+        )
+
+        identity = self.terminal_identity()
+        ledger = SequentialMemoryObservationLedger(
+            storage=self.storage, expected_history=self.storage.history,
+        )
+        claim = ledger.append_claim_and_readback(
+            identity=identity, agent_terminal_state="completed",
+            payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
+        )
+        effect = SequentialMemoryObserveEffectResult(
+            lane_state="failed", memory_intent_event_id=None, memory_outcome_event_id=None,
+        )
+        payload = dict(_observation_terminal_payload(
+            identity, claim_event_id=claim.event.id, effect=effect, recorded_at=observe_fixture._NOW,
+        ))
+        payload["claim_event_id"] = str(uuid4())
+        before = self.counter.opened
+        result = ledger.append_terminal_and_readback(
+            identity=identity, agent_terminal_state="completed", claim_event=claim.event,
+            effect=effect, payload=payload,
+        )
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(ledger.revalidate_claim_for_effect(
+            identity=identity, agent_terminal_state="completed", claim_event=claim.event,
+        ), "unavailable")
+        self.assertEqual(self.counter.opened, before)
+
     def test_observation_receipt_rejects_rolled_back_validator_writes(self):
         from branespace.app.services.agents.runs.sequential.memory.execution import (
             observation_adapter,
@@ -466,7 +580,11 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(result.state, "outcome_unknown")
         self.assertIsNone(result.event)
         with self.storage.read("fixture_committed_claim") as phase:
-            self.assertEqual(len(phase.session.events.list_events_by_type(
+            claims = phase.session.events.list_events_by_type(
                 event_types=(observe_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
                 run_id=self.run.id,
-            )), 1)
+            )
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(ledger.revalidate_claim_for_effect(
+            identity=identity, agent_terminal_state="completed", claim_event=claims[0],
+        ), "unavailable")

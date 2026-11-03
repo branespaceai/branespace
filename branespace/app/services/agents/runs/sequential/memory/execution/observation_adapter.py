@@ -67,6 +67,8 @@ from .observation import (
     SequentialMemoryObservationUnavailable,
     SequentialMemoryObservationWrite,
     SequentialMemoryObserveEffectResult,
+    _observation_claim_payload,
+    _observation_terminal_payload,
     _SequentialMemoryObservationClaimRevalidator,
 )
 
@@ -357,12 +359,13 @@ class SequentialADR121MemoryObserveOwner:
 class SequentialMemoryObservationLedger:
     """Terminal-Run facts in explicit phases, or the retained legacy session."""
 
-    __slots__ = ("_storage", "_history", "_participants")
+    __slots__ = ("_storage", "_history", "_participants", "_claim", "_state", "_thread")
 
     def __init__(self, *, storage, expected_history):
         if type(expected_history) is not CoreHistoryAdmission:
             raise TypeError("observation ledger requires captured Core history.")
         self._storage, self._history = storage, expected_history
+        self._claim, self._state, self._thread = None, "ready", get_ident()
         if type(storage) is RunStorage:
             if storage.history != expected_history:
                 raise ValueError("observation ledger history changed.")
@@ -415,8 +418,15 @@ class SequentialMemoryObservationLedger:
         agent_terminal_state: str,
         payload: object,
     ) -> SequentialMemoryObservationWrite:
+        if get_ident() != self._thread or self._state != "ready":
+            return SequentialMemoryObservationWrite(state="unavailable")
+        self._state = "retired"
         try:
             exact_payload = validate_agent_run_sequential_observation_claim_payload(payload)
+            if exact_payload != _observation_claim_payload(
+                identity, recorded_at=exact_payload["recorded_at"],
+            ):
+                raise ValueError("Observation claim differs from its live identity.")
         except Exception:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
@@ -449,6 +459,8 @@ class SequentialMemoryObservationLedger:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         except Exception:
             return self._rollback_write(phase, scope)
+        self._claim = (identity, agent_terminal_state, written, self._storage, self._history)
+        self._state = "claimed"
         return SequentialMemoryObservationWrite(state="confirmed", event=written)
 
     def revalidate_claim_for_effect(
@@ -458,20 +470,24 @@ class SequentialMemoryObservationLedger:
         agent_terminal_state: str,
         claim_event: Event,
     ) -> str | None:
+        """Check local custody of this writer's receipt; Memory owns current authority."""
         try:
-            with self._transaction("memory_observation_dispatch") as (_, scope, session):
-                session.transactions.require_active(scope)
-                self._require_terminal(session, identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(session, identity)
-                if claims != (claim_event,) or terminals:
-                    raise ValueError
-                _require_exact_observation_event(
-                    session.events.get_event(claim_event.id),
-                    claim_event,
-                    event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                    actor_id=identity.agent_provider_plugin_id,
-                    payload=claim_event.payload,
-                )
+            if get_ident() != self._thread or self._state != "claimed":
+                return "unavailable"
+            known_identity, terminal, event, storage, history = self._claim
+            if (identity is not known_identity or terminal != agent_terminal_state
+                    or claim_event is not event or storage is not self._storage
+                    or history != self._history):
+                return "unavailable"
+            if type(storage) is RunStorage:
+                storage._require_available("memory_observation_custody")
+                if storage.history != history:
+                    return "unavailable"
+            elif any(current is not captured for current, captured in zip(
+                (storage.transactions, storage.history, storage.runtime, storage.events),
+                self._participants, strict=True,
+            )):
+                return "unavailable"
             return None
         except Exception:
             return "unavailable"
@@ -485,8 +501,18 @@ class SequentialMemoryObservationLedger:
         effect: SequentialMemoryObserveEffectResult,
         payload: object,
     ) -> SequentialMemoryObservationWrite:
+        if self.revalidate_claim_for_effect(
+            identity=identity, agent_terminal_state=agent_terminal_state, claim_event=claim_event,
+        ) is not None:
+            return SequentialMemoryObservationWrite(state="unavailable")
+        self._state, self._claim = "retired", None
         try:
             exact_payload = validate_agent_run_sequential_observation_terminal_payload(payload)
+            if exact_payload != _observation_terminal_payload(
+                identity, claim_event_id=claim_event.id, effect=effect,
+                recorded_at=exact_payload["recorded_at"],
+            ):
+                raise ValueError("Observation terminal differs from its live claim and result.")
         except Exception:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None

@@ -151,6 +151,10 @@ Exact receipt validation and terminal Memory-fact validation use the owning
 writer; acknowledged commit and confirmed cleanup precede result release.
 Current effect authority, aggregate Run receipts, native mutation guards and
 at-most-once custody remain. No new identity or normative companion is introduced.
+Its custody clarification keeps the exact acknowledged Observe claim in the live
+issuing ledger. Repeated immutable-fact checks open no storage; actual Memory
+effects/corpus operations retain selected-history and current-authority admission.
+Copied claims, another ledger/thread, settlement and restart grant no continuation.
 
 The owner-requested 2026-10-26 ADR-081/133/146 amendment admits the exact vLLM
 plugin to first-run onboarding. Its local identity connects only to a validated

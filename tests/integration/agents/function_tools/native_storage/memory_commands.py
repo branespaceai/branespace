@@ -10,15 +10,52 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
 )
 from branespace.app.services.memory.operation_authority import invocation_events
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE as INTENT,
 )
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE as OUTCOME,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 
 class MemoryWriteOwnershipContract:
+    def test_observe_grant_revoked_after_claim_still_blocks_provider(self):
+        custody = self.consume()
+        claim = observation_adapter.SequentialMemoryObservationLedger.append_claim_and_readback
+        binding, revoked = self.prepared.binding.payload, []
+
+        def revoke_after_claim(ledger, **values):
+            result = claim(ledger, **values)
+            self.assertEqual(result.state, "confirmed")
+            with self.provider.session() as writer:
+                changed = ScopedPermissionGrantService(
+                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                ).revoke(
+                    caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.observe",
+                    risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id="memory.observe.authority_scope.v1",
+                    authority_scope_digest=binding["memory_observe_authority_scope_digest"],
+                    actor_id="fixture.admin",
+                )
+            self.assertTrue(changed.grant_found)
+            self.assertFalse(changed.already_revoked)
+            revoked.append(True)
+            return result
+
+        with patch.object(observation_adapter.SequentialMemoryObservationLedger,
+                          "append_claim_and_readback", revoke_after_claim):
+            turn = self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(self.observations[0].observation_lane_state, "failed")
+        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=(INTENT,), capability_name="memory.observe",
+            ), ())
+
     def test_observe_writes_use_only_their_owning_transactions(self):
         custody = self.consume()
         append, read = invocation_events._append_and_confirm, RunStorage.read

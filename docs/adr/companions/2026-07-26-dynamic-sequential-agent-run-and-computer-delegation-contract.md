@@ -3196,6 +3196,15 @@ presealed envelope. ADR-121 fan-out uses
 `observation_id`, and the exact original-input snapshot. It creates no agent
 Move.
 
+The live issuing ledger retains this exact acknowledged claim for local
+thread-affine custody checks. Terminal Job/Run states and the claim event are
+immutable; repeating those checks opens no database operation. Another ledger
+cannot adopt the claim from durable IDs or copied values. Before its one terminal
+attempt, the issuer retires local custody; rollback or uncertainty does not
+restore it. Current Memory grants, selected-history admission and provider
+dependencies remain required at actual effect/corpus use. Local claim custody
+is neither an authorization verdict nor authority to recover or replay Observe.
+
 After that one fan-out result, one no-retry transaction appends
 `kernel.agent.run.sequential.observation_terminal_recorded` under source
 `kernel.agent.runtime` and the same selected agent-plugin actor. Its exact

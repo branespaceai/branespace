@@ -6,6 +6,13 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_observe_claim_custody_does_not_replace_memory_authority(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("repeated claim-affinity checks perform no database work", records["123"])
+        self.assertIn("a claim is not permission", records["123"])
+        self.assertIn("Only the live issuing ledger can settle it", records["175"])
+        self.assertIn("actual Memory effect/corpus operations still admit", records["175"])
+
     def test_observation_writers_own_receipts_without_granting_later_authority(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
