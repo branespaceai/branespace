@@ -199,7 +199,7 @@ from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessRequest,
     FunctionToolInvocationCurrentnessFacts,
     FunctionToolInvocationCurrentnessRequest,
-    FunctionToolNativeCurrentnessRequest,
+    FunctionToolMoveCurrentnessRequest,
     ModelMoveReceiptFacts,
     ModelMoveReceiptRequest,
 )
@@ -868,7 +868,7 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         ...
 
     def function_tool_currentness_facts(
-        self, request: FunctionToolCurrentnessRequest | FunctionToolNativeCurrentnessRequest
+        self, request: FunctionToolCurrentnessRequest | FunctionToolMoveCurrentnessRequest
     ) -> FunctionToolCurrentnessFacts:
         """Acquire exact selected Run facts and release native custody before returning.
 

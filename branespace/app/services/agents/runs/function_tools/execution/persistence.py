@@ -18,7 +18,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
-    FunctionToolNativeCurrentnessRequest,
+    FunctionToolMoveCurrentnessRequest,
     ModelMoveReceiptFacts,
     ModelMoveReceiptRequest,
 )
@@ -153,7 +153,7 @@ class RunStorage:
         """One closed acquisition; no fake phase or participant escapes cleanup."""
         self._require_available("model_currentness_facts")
         if (
-            type(request) not in (FunctionToolCurrentnessRequest, FunctionToolNativeCurrentnessRequest)
+            type(request) not in (FunctionToolCurrentnessRequest, FunctionToolMoveCurrentnessRequest)
             or request.history != self._history
         ):
             raise TransactionScopeError("Run observation differs from its captured history.")

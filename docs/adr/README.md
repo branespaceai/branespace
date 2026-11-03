@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/175's 2026-11-03 delivery clarification gives the release owner one
+coherent current Run/turn/Profile/runtime/grant and exact-prefix acquisition.
+Pure validators share its facts. Computer resolution belongs to effect admission;
+delivery retains current runtime/binding metadata, destination authority and the
+cancellation lock through enqueue. No new identity or companion is introduced.
+
 ADR-095/175's 2026-11-03 Context-writer amendment applies the approved operation
 ownership rule to begin and publication. Each writer acquires and validates its
 current private owner, Profile, runtime, settings and grants before fixed writes.

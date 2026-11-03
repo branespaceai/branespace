@@ -192,6 +192,7 @@ class SequentialFixtureComputerCurrentnessProof:
         cancellation_active_operation_id: str | None = None,
         runtime_observation=None,
         storage_session=None, transaction_scope=None,
+        resolve_resource=True,
     ) -> SequentialExecutionCurrentnessResult:
         if (
             binding is not self._binding
@@ -207,6 +208,8 @@ class SequentialFixtureComputerCurrentnessProof:
             )
             or host_generation_id != self._direct_binding.host_generation_id
             or output_flow_id != SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID
+            or type(resolve_resource) is not bool
+            or not resolve_resource and cancellation_active_operation_id is not None
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         try:
@@ -243,6 +246,7 @@ class SequentialFixtureComputerCurrentnessProof:
                 enforce_shared_quarantine=(cancellation_active_operation_id is not None),
                 runtime_observation=runtime_observation,
                 storage_session=storage_session, transaction_scope=transaction_scope,
+                resolve_resource=resolve_resource,
             )
 
     def inspect_initial_computer_currentness(
@@ -345,6 +349,7 @@ class SequentialFixtureComputerCurrentnessProof:
         enforce_shared_quarantine: bool,
         runtime_observation=None,
         storage_session=None, transaction_scope=None,
+        resolve_resource=True,
     ) -> SequentialExecutionCurrentnessResult:
         prepared: PreparedComputerResource | None = None
         try:
@@ -403,6 +408,16 @@ class SequentialFixtureComputerCurrentnessProof:
                     != self._runtime_artifact_paths
                 ):
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                if not resolve_resource:
+                    if (enforce_shared_quarantine or owned_active_operation_id is not None
+                            or self._run_resource._direct_binding_for_currentness() != self._direct_binding
+                            or not _sequential_binding_matches_direct(
+                                sequential=self._binding.computer_binding, direct=self._direct_binding)
+                            or not sequential_run_computer_resource_matches_profile(
+                                self._run_resource, binding=self._run_binding,
+                                policy=self._run_policy, limits=self._run_limits)):
+                        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                    return SEQUENTIAL_EXECUTION_CURRENT
                 durable_quarantine_ids = (
                     self._cancellation_quarantine_snapshot(
                         delegation=delegation,

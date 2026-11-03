@@ -46,7 +46,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
-    FunctionToolNativeCurrentnessRequest,
+    FunctionToolMoveCurrentnessRequest,
 )
 
 
@@ -135,7 +135,7 @@ def _decode_metadata(session, request, records, *, dialect, native_profiles, sel
 def acquire_function_tool_currentness(
     provider, request, *, dialect, graph_adapter, context_graph_adapter,
 ):
-    if type(request) not in (FunctionToolCurrentnessRequest, FunctionToolNativeCurrentnessRequest):
+    if type(request) not in (FunctionToolCurrentnessRequest, FunctionToolMoveCurrentnessRequest):
         raise ValueError("function_tool_currentness_request_invalid")
     # Detach mutable domain payloads before entering native custody. Validation
     # is repeated so a modified caller mapping cannot evade the typed boundary.

@@ -499,13 +499,11 @@ class SequentialAgentMoveLifecycleOwner:
                 if self._cancellation_revoked:
                     raise _unavailable()
                 try:
-                    with self._read_storage("move.delivery") as storage_phase:
-                        delivery_current = self._session.callback_delivery_is_current(
-                            role=role,
-                            callback_ordinal=callback_ordinal,
-                            move_id=terminal_move.id,
-                            **self._phase_arguments(storage_phase),
-                        )
+                    delivery_current = self._session.callback_delivery_is_current(
+                        role=role,
+                        callback_ordinal=callback_ordinal,
+                        move_id=terminal_move.id,
+                    )
                 except Exception:
                     self._poison_locked(outcome_unknown=True)
                     raise _outcome_unknown() from None
@@ -857,14 +855,6 @@ class SequentialAgentMoveLifecycleOwner:
         checkpoint = manager.phase_checkpoint(scope)
         yield
         manager.require_phase_unchanged(scope, checkpoint)
-
-    @contextmanager
-    def _read_storage(self, operation):
-        if self._storage is None:
-            yield None
-        else:
-            with self._storage.read(operation) as storage_phase:
-                yield storage_phase
 
     @contextmanager
     def _write_storage(self, operation, *, native_command=None):

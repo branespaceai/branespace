@@ -18,6 +18,9 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.contra
 from branespace.app.services.agents.runs.sequential.execution.currentness.durable import (
     _phase_states_match,
 )
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveRole,
+)
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
     require_private_turn_in_session,
@@ -61,7 +64,7 @@ from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessRequest,
     FunctionToolInvocationCurrentnessFacts,
     FunctionToolInvocationCurrentnessRequest,
-    FunctionToolNativeCurrentnessRequest,
+    FunctionToolMoveCurrentnessRequest,
 )
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
@@ -218,7 +221,7 @@ class SelectedFunctionToolCurrentness:
     def require_closed_facts(self, facts, *, request):
         """Validate detached scope and private facts after acquisition cleanup."""
         if (
-            type(request) not in (FunctionToolCurrentnessRequest, FunctionToolNativeCurrentnessRequest)
+            type(request) not in (FunctionToolCurrentnessRequest, FunctionToolMoveCurrentnessRequest)
             or type(facts) is not FunctionToolCurrentnessFacts
             or type(facts.request) is not type(request)
             or facts.request != request
@@ -276,8 +279,9 @@ class SelectedFunctionToolCurrentness:
             len(facts.moves) != request.callback_ordinal
             or any(move.run_id != request.run_id or move.sequence != ordinal
                    for ordinal, move in enumerate(facts.moves, 1))
-            or (facts.moves[-1].id, facts.moves[-1].move_type, facts.moves[-1].state)
-            != (request.move_id, request.move_type, request.move_state)
+            or (facts.moves[-1].id, facts.moves[-1].move_type)
+            != (request.move_id, request.move_type)
+            or facts.moves[-1].state not in request.move_states
         ):
             raise ValueError("function_tool_native_currentness_prefix_invalid")
         prefix = facts.move_prefix
@@ -408,8 +412,10 @@ class SelectedFunctionToolCurrentness:
             raise _ClosedCurrentnessNeedsGeneric("function_tool_runtime_observation_changed")
         return facts
 
-    def observe_native_currentness(self, live, *, role, move_id, callback_ordinal):
-        """The same raw owner, bounded by the native callback's original tail."""
+    def observe_move_currentness(
+        self, live, *, role, move_id, callback_ordinal, delivery=False, expected_moves=None,
+    ):
+        """Own current facts at the effect or delivery's exact callback tail."""
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolSessionUnavailable,
         )
@@ -424,6 +430,10 @@ class SelectedFunctionToolCurrentness:
         )
 
         profile, caller = live._profile, live._execution_facts.caller_plugin_id
+        if expected_moves is not None and (not delivery or type(expected_moves) is not tuple
+                or not expected_moves or any(type(move) is not Move for move in expected_moves)
+                or (expected_moves[-1].id, len(expected_moves)) != (move_id, callback_ordinal)):
+            raise FunctionToolSessionUnavailable("function_tool_session_delivery_prefix_changed")
         active_plugins = {caller, live._binding.payload["model_provider_plugin_id"]}
         if {item.plugin_id for item in profile._manifests if item.plugin_id in active_plugins} != active_plugins:
             raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
@@ -445,13 +455,14 @@ class SelectedFunctionToolCurrentness:
             mounted_runtime=profile.mounted_runtime, runtime=profile.agent.generation,
             include_source_inputs=False,
         ) as runtime:
-            for boundary in range(2):
+            pure_delivery = delivery and self._remote_context is None
+            for boundary in ((1,) if pure_delivery else (0, 1)):
                 runtime.require_current()
                 live._require_live_worker(allow_ready=False)
                 memory_request = self._memory_request(live)
                 observation = profile._capture_configuration_observation()
                 try:
-                    request = FunctionToolNativeCurrentnessRequest(
+                    request = FunctionToolMoveCurrentnessRequest(
                         acquisition_id=str(uuid4()), history=self.history,
                         job_id=live._job.id, run_id=live._run.id,
                         delegation_id=live._delegation.delegation_id,
@@ -463,8 +474,10 @@ class SelectedFunctionToolCurrentness:
                         profile_cursor=observation.cursor,
                         profile_dependencies=observation.dependency_keys,
                         runtime_cursor=self._runtime_cursor(runtime, memory_request), move_id=move_id,
-                        callback_ordinal=callback_ordinal, move_type=role.move_type,
-                        move_state=MoveState.RUNNING,
+                        callback_ordinal=callback_ordinal, move_type=(role.move_type if expected_moves is None
+                                                                    else expected_moves[-1].move_type),
+                        move_states=(MoveState.COMPLETED, MoveState.FAILED) if delivery
+                        else (MoveState.RUNNING,),
                     )
                 except BaseException:
                     profile._configuration.lease.fail_observation(observation)
@@ -476,10 +489,17 @@ class SelectedFunctionToolCurrentness:
                     live._require_parent_facts(facts.job, facts.run, facts.delegation)
                     if live._require_turn_claim_rows(rows) != live._turn:
                         raise ValueError("function_tool_session_turn_changed")
-                    live._require_model_move_facts(
-                        facts.moves[-1], facts.move_prefix, move_id, callback_ordinal,
-                        MoveState.RUNNING, role=role,
-                    )
+                    state = facts.moves[-1].state
+                    if delivery and (any(move.state is not MoveState.COMPLETED for move in facts.moves[:-1])
+                            or state is MoveState.FAILED and role is not SequentialMoveRole.MEMORY_RECALL):
+                        raise ValueError("function_tool_session_delivery_prefix_changed")
+                    if expected_moves is None:
+                        live._require_model_move_facts(
+                            facts.moves[-1], facts.move_prefix, move_id, callback_ordinal,
+                            state if delivery else MoveState.RUNNING, role=role,
+                        )
+                    elif facts.moves != expected_moves:
+                        raise ValueError("function_tool_session_delivery_prefix_changed")
                     for capability, schema, digest, payload in authorities:
                         require_grant_facts(
                             facts, caller, capability, RiskClass.HIGH, schema, digest, payload,
@@ -488,7 +508,12 @@ class SelectedFunctionToolCurrentness:
                     raise FunctionToolSessionUnavailable("function_tool_session_binding_changed") from None
                 live._require_live_worker(allow_ready=False)
                 if boundary == 0:
-                    self._require_callbacks_with_runtime(live, facts, (), runtime=runtime)
+                    self._require_callbacks_with_runtime(live, facts, (), runtime=runtime,
+                                                         resolve_computer=not delivery)
+                elif pure_delivery:
+                    with runtime.namespace_observation(facts.runtime_changes) as observed:
+                        self._require_participant_callbacks(live, facts.delegation, (),
+                            runtime_observation=observed, resolve_computer=False)
             return facts
 
     def _memory_request(self, live):
@@ -531,18 +556,21 @@ class SelectedFunctionToolCurrentness:
         if state is not SEQUENTIAL_EXECUTION_CURRENT:
             raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
 
-    def _require_callbacks_with_runtime(self, live, facts, sources, *, runtime):
+    def _require_callbacks_with_runtime(self, live, facts, sources, *, runtime, resolve_computer=True):
         callback = self._require_participant_callbacks
         # Memory already consumed this operation's facts without a callback.
         # Remote and customized readers retain their original fresh dispatch.
         if (self._remote_context is None and uses_original_invocation_currentness(live)
                 and getattr(callback, "__func__", None) is _ORIGINAL_PARTICIPANT_CALLBACKS):
             with runtime.namespace_observation(facts.runtime_changes) as observed:
-                callback(live, facts.delegation, sources, runtime_observation=observed)
+                callback(live, facts.delegation, sources, runtime_observation=observed,
+                         resolve_computer=resolve_computer)
         else:
-            callback(live, facts.delegation, sources)
+            callback(live, facts.delegation, sources, resolve_computer=resolve_computer)
 
-    def _require_participant_callbacks(self, live, delegation, sources, *, runtime_observation=None):
+    def _require_participant_callbacks(
+        self, live, delegation, sources, *, runtime_observation=None, resolve_computer=True,
+    ):
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolSessionUnavailable,
             _FunctionToolCurrentnessReadUnavailable,
@@ -562,6 +590,7 @@ class SelectedFunctionToolCurrentness:
             binding=live._binding, authority_scope=live._authority, delegation=delegation,
             run_id=live._run.id, host_generation_id=live._binding.payload["host_generation_id"],
             output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+            resolve_resource=resolve_computer,
             **({} if runtime_observation is None else {"runtime_observation": runtime_observation}),
         )
         if computer is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:

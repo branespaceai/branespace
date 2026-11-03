@@ -20,6 +20,9 @@ from branespace.app.services.agents.runs.function_tools.execution.native_roles i
 from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
     SequentialNativeToolMoveFacts,
 )
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveRole,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
@@ -344,24 +347,25 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
         )
-        from branespace.kernel.ports.tools.currentness import FunctionToolNativeCurrentnessRequest
+        from branespace.kernel.ports.tools.currentness import FunctionToolMoveCurrentnessRequest
 
-        observe = SelectedFunctionToolCurrentness.observe_native_currentness
+        observe = SelectedFunctionToolCurrentness.observe_move_currentness
         observed = []
 
         def inspect(owner, live, **values):
             facts = observe(owner, live, **values)
-            self.assertIs(type(facts.request), FunctionToolNativeCurrentnessRequest)
+            self.assertIs(type(facts.request), FunctionToolMoveCurrentnessRequest)
             self.assertEqual(facts.request.prefix_read_limit, values["callback_ordinal"] + 1)
             self.assertEqual(facts.moves[-1].id, values["move_id"])
             self.assertIsNone(live._storage._phase)
-            observed.append(facts)
+            if not values.get("delivery", False):
+                observed.append(facts)
             return facts
 
         custody = self.consume()
         with (
             closed_native_currentness(),
-            patch.object(SelectedFunctionToolCurrentness, "observe_native_currentness", inspect),
+            patch.object(SelectedFunctionToolCurrentness, "observe_move_currentness", inspect),
             patch.object(FunctionToolRunCurrentness, "_native_tool_effect_currentness_generic",
                          side_effect=AssertionError("unexpected generic fallback")),
         ):
@@ -392,7 +396,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             SequentialComputerCurrentnessProof,
         )
 
-        observe = SelectedFunctionToolCurrentness.observe_native_currentness
+        observe = SelectedFunctionToolCurrentness.observe_move_currentness
         computer = SequentialComputerCurrentnessProof.inspect_fixture_computer_currentness
         acquire = RunStorage.currentness_facts
         current, changed, mutation_errors, prefixes = [], [], [], []
@@ -454,7 +458,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         custody = self.consume()
         with (
             closed_native_currentness(),
-            patch.object(SelectedFunctionToolCurrentness, "observe_native_currentness", inspect),
+            patch.object(SelectedFunctionToolCurrentness, "observe_move_currentness", inspect),
             patch.object(RunStorage, "currentness_facts", acquired),
             patch.object(SequentialComputerCurrentnessProof,
                          "inspect_fixture_computer_currentness", mutate),
@@ -622,24 +626,22 @@ def handler(request, context):
         self.assertFalse(self.source.native_calls.exists())
 
     def test_revocation_after_settlement_withholds_search_result(self):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
+        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+            FunctionToolRunCurrentness,
         )
 
-        read = RunStorage.read
+        delivery = FunctionToolRunCurrentness._delivery_facts
         reached = []
 
-        @contextmanager
-        def revoke(owner, operation):
-            # Revoke after the settled receipt and before its independent
-            # delivery read; do not open a writer inside that readonly lease.
-            if operation == "move.delivery":
+        def revoke(owner, **values):
+            # Commit through the ordinary grant owner after settlement, before
+            # the fresh delivery observation acquires its database snapshot.
+            if values["role"] is SequentialMoveRole.WEB_SEARCH:
                 self.revoke_search()
                 reached.append(True)
-            with read(owner, operation) as phase:
-                yield phase
+            return delivery(owner, **values)
 
-        with patch.object(RunStorage, "read", revoke):
+        with patch.object(FunctionToolRunCurrentness, "_delivery_facts", revoke):
             result = execute_function_tool_cli_launch(self.consume())
         self.assertEqual(reached, [True])
         self.assertNotEqual(result.state, "succeeded")

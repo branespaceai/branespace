@@ -1171,6 +1171,94 @@ launchers/logs, `latency-medians.json`, and repeat commands. Ruff, diff whitespa
 and affected Python file/directory structure checks pass. This checkpoint closes
 two Context rows; the full ownership conversion remains incomplete.
 
+## Delivery fact ownership checkpoint — 2026-11-03
+
+R&D continuation from `c406ea067`. A delivery observation previously acquired
+Run storage, Profile changes, mounted-runtime currentness, Profile changes again,
+and Run confirmation separately. The shared Move owner and worker delivery owner
+each repeated that sequence. These are database boundaries, not distinct business
+operations. The earlier 242 count comprised 228 acquisitions and 14 additional
+snapshots/transactions; it did not represent 242 useful Memory actions.
+
+Delivery now consumes the existing bounded Run fact contract for its exact
+acknowledged tail. Current Run/delegation/private-turn/Profile/runtime/grant and
+Memory facts share one acquisition. Pure Computer binding/runtime validation no
+longer prepares a resource again while releasing an already settled result.
+Actual effects retain resource resolution and fresh post-resolver authority;
+remote destination callbacks retain their own checks. The cancellation lock
+still spans final validation and bounded enqueue. ADR-123/175, the current spine
+and the existing exact companion record this ownership clarification.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 147 | 131 |
+| Acquisitions | 136 | 120 |
+| Read/transaction starts | 147 | 131 |
+| Python `execute()` | 1,129 | 1,090 |
+| Python `executemany()` | 22 | 22 |
+
+The unchanged complete Memory turn passes with zero unattributed acquisitions
+and zero observer errors. Four delivery observations each use one acquisition
+and one snapshot. All four remain explicitly **unbudgeted** `callback.delivery`
+rows; they are not relabelled as `model.context.inputs`. There remain 84
+unbudgeted acquisitions. The ratchet is lowered from the verified complete
+capture; the unchanged acceptance assertion still fails (`131 > 19`). This is
+partial consolidation, not closure of a complete row in the 19-operation budget.
+
+Three focused SQLite contracts pass: one acquisition per delivery without a
+resource resolver or nested Run read; real grant revocation after model staging
+withholds the frame; and real grant revocation during a resource resolver blocks
+the following effect. Two closed Web Search currentness checks and two shared
+Move lifecycle checks pass. The Web Search release test initially failed because
+its injection targeted the removed `move.delivery` read. Moving the same normal
+grant-owner revocation to the actual delivery entry preserves all its effect,
+withheld-result and durable-state assertions; it passes. That check plus the
+storage ADR and six register/companion checks pass as an 18-test group.
+
+The broader delivery group ran 103 tests with 12 failure records, 15 errors and
+33 skips. Every failure/error reproduces on the exact unchanged checkpoint:
+13 old host fixtures supply a session where Run storage is required, a
+participant-substitution test still patches the old read/write entry points,
+and lock-order tests refer to removed helpers or their previous source shape.
+Five unified Computer tests first could not bind their disposable loopback
+server in the sandbox. With loopback access, all five fail during initial-consent
+fixture preparation, identically on the baseline. They do not verify the changed
+delivery path and remain open verification gaps; none is counted as a pass.
+
+Known repeat commands for this checkpoint include:
+
+```text
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_callback_delivery_owns_one_acquisition_without_resource_resolution tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_revocation_after_model_staging_withholds_memory_turn_frame tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_real_recall_revocation_during_resolver_blocks_following_effect
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_web_search.SQLiteWebSearchTests.test_closed_native_currentness_preserves_actual_worker_result tests.integration.agents.function_tools.native_storage.test_web_search.SQLiteWebSearchTests.test_closed_native_currentness_observes_callback_native_grant_revocation tests.integration.agents.function_tools.native_storage.test_web_search.SQLiteWebSearchTests.test_revocation_after_settlement_withholds_search_result
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.execution.test_move_lifecycle.SequentialAgentMoveLifecycleTests.test_memory_is_at_most_once_and_can_precede_repeated_model_moves tests.integration.agents.runs.sequential.execution.test_move_lifecycle.SequentialAgentMoveLifecycleTests.test_callback_first_then_cancel_terminalizes_but_suppresses_delivery
+.venv/bin/python -m unittest tests.integration.agents.function_tools.unified.test_computer
+.venv/bin/python -m unittest tests.architecture.governance.test_storage_baseline_adr
+```
+
+With other test runners stopped, three alternating uninstrumented pairs measured
+median full-turn latency 1.758 → 1.631 s. Recall/model/Observe medians were
+0.263/0.537/0.085 → 0.257/0.495/0.083 s. The two worker delivery windows fell from
+0.036/0.037 to 0.012/0.011 s. Fixture setup and assertions are excluded. This is
+a small local sample, not a Shell or native-engine latency claim.
+
+All five adapters use the same existing fact reader and typed request; no
+engine-specific policy or SQL was added. The portable delivery tests are inherited
+by all five Memory test classes. Native engines were not rerun for this partial
+conversion; their updated delivery contracts remain unverified. No timeout was
+tuned and no release qualification was run. Remaining large owners are combined
+Run facts (15 acquisitions), Run reads (14), Memory participant facts (12), Memory
+pair checks (10), permission reads (8), and Profile checks (7).
+
+Evidence is under
+`/private/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-delivery-owner-oaqq3_1q/`:
+`final-census.json`, `owned-delivery-contracts.log`, `delivery-regressions.log`,
+`consumer-regressions.log`, `final-focused.log`, baseline comparison logs and
+`latency-medians.json`. The exact capture used
+`/private/tmp/brane-claim-owner-s14p8adr/capture.py` with the repository root and
+`final-census.json` destination. Applying `assert_ratchet` to that complete capture
+passes; applying the target comparison fails as above. Ruff, diff whitespace and
+affected Python file/directory limits pass.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

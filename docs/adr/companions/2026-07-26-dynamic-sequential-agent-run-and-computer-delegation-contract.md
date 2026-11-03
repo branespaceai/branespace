@@ -2938,6 +2938,13 @@ or grant. If revocation/freeze/death won first, the parent sends neither a
 success nor error frame and discards the transient response. These delivery
 checks are destination and currentness checks, not output-specific authority.
 
+Under ADR-123/175's 2026-11-03 delivery clarification, pure Run, private-turn,
+Profile, runtime, Memory and grant checks consume one coherent delivery fact set,
+including the exact acknowledged Move prefix. They do not open helper snapshots
+or invoke a Computer resource resolver. Current captured binding/runtime metadata
+still must match; actual effect admission retains resource resolution and fresh
+post-resolver authority. Remote destination callbacks retain their authority checks.
+
 Provider exception, supervisor/IPC/custody loss, invalid response, dispatch
 ambiguity, cancellation-observation ambiguity, or a proven T2 rollback
 discards output, records no terminal or relation, never refunds or retries,

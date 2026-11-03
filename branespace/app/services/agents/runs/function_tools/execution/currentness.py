@@ -9,7 +9,6 @@ unused remote tools. No check here grants consent or terminalizes a Run.
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import replace
 from threading import Event, current_thread
 
@@ -635,7 +634,7 @@ class FunctionToolRunCurrentness:
                 raise FunctionToolSessionUnavailable("function_tool_session_unavailable")
             self._closed_observing = True
             try:
-                self._scope._run_while_active(lambda: self._selected.observe_native_currentness(
+                self._scope._run_while_active(lambda: self._selected.observe_move_currentness(
                     self, role=role, move_id=move_id, callback_ordinal=callback_ordinal,
                 ))
             finally:
@@ -687,30 +686,36 @@ class FunctionToolRunCurrentness:
 
     def callback_delivery_is_current(self, *, role, callback_ordinal, move_id, storage_phase=None):
         try:
-            self._check()
+            if storage_phase is not None:
+                raise FunctionToolSessionUnavailable("function_tool_delivery_requires_its_own_observation")
             if role is not SequentialMoveRole.MODEL_INFERENCE:
                 self._require_retained_role(role)
-            self._require_live_worker(allow_ready=False)
-            context = (
-                self._storage.read("run.callback.currentness")
-                if storage_phase is None
-                else nullcontext(storage_phase)
-            )
-            with context as phase:
-                self._storage.require_phase(phase)
-                scope = phase.scope
-                self.read_current_boundary(scope, (), phase=phase)
-                terminal_state = MoveState.COMPLETED
-                if role is SequentialMoveRole.MEMORY_RECALL:
-                    move = phase.session.runtime.get_move(move_id)
-                    if move is not None and move.state is MoveState.FAILED:
-                        # Return the exact failed receipt to the Memory adapter,
-                        # which raises its fatal typed result without any payload.
-                        terminal_state = MoveState.FAILED
-                self._model_move(move_id, callback_ordinal, terminal_state, phase=phase, role=role)
+            self._delivery_facts(role=role, move_id=move_id, callback_ordinal=callback_ordinal)
             return True
         except Exception:
             return False
+
+    def require_frame_delivery_currentness(self, moves):
+        """One fresh release observation of the original acknowledged prefix."""
+        if type(moves) is not tuple or not moves:
+            raise FunctionToolSessionUnavailable("function_tool_delivery_prefix_unavailable")
+        return self._delivery_facts(role=None, move_id=moves[-1].id,
+                                    callback_ordinal=len(moves), expected_moves=moves)
+
+    def _delivery_facts(self, **selectors):
+        self._check()
+        self._require_live_worker(allow_ready=False)
+        if self._closed_observing:
+            raise FunctionToolSessionUnavailable("function_tool_session_unavailable")
+        self._closed_observing = True
+        try:
+            facts = self._scope._run_while_active(lambda: self._selected.observe_move_currentness(
+                self, delivery=True, **selectors,
+            ))
+            self._require_live_worker(allow_ready=False)
+            return facts
+        finally:
+            self._closed_observing = False
 
     def _model_move(
         self, move_id, ordinal, state, *, phase, role=SequentialMoveRole.MODEL_INFERENCE

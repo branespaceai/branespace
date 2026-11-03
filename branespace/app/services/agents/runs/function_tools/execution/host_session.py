@@ -608,9 +608,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     # Sealing acknowledges only the worker's own bounded text.
                     # It discloses no stored result and grants no later effect.
                     if operation not in {"seal_base", "seal_transient"}:
-                        with self._currentness._storage.read("run.callback.delivery") as phase:
-                            self._currentness.read_current_boundary(phase.scope, (), phase=phase)
-                            current = self._callbacks._model._completed_prefix(phase) == pending[2]
+                        self._currentness.require_frame_delivery_currentness(pending[2])
                 except Exception:
                     current = False
             sent = False

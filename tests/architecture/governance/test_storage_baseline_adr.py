@@ -6,6 +6,18 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_delivery_owns_facts_without_repeating_effect_preparation(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("including the complete bounded Move prefix", records["123"])
+        self.assertIn("local cancellation lock spans the final decision and bounded enqueue", records["123"])
+        self.assertIn("does not borrow model-admission policy", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("post-resolver authority", companion)
+        self.assertIn("delivery clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_observe_claim_and_settlement_own_memory_facts_atomically(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("one claim transaction also appends the exact Memory intent", records["175"])

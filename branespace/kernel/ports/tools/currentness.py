@@ -9,10 +9,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
 )
-from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
-    AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
-    AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
-)
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
@@ -186,8 +182,8 @@ class FunctionToolCurrentnessRequest:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class FunctionToolNativeCurrentnessRequest:
-    """Exact running native callback tail, without a model-policy assumption.
+class FunctionToolMoveCurrentnessRequest:
+    """Exact role callback tail for admission or delivery, without model policy.
 
     The callback's already captured ordinal bounds the full ordered prefix plus
     one contradictory row. The host must prove that exact tail; the reader may
@@ -209,7 +205,7 @@ class FunctionToolNativeCurrentnessRequest:
     move_id: str
     callback_ordinal: int
     move_type: str
-    move_state: MoveState
+    move_states: tuple[MoveState, ...]
 
     def __post_init__(self):
         if (
@@ -222,11 +218,12 @@ class FunctionToolNativeCurrentnessRequest:
             or type(self.expected_turn) is not AgentSessionTurnRecord
             or type(self.expected_principal) is not PrincipalScope
             or type(self.callback_ordinal) is not int or not 0 < self.callback_ordinal < 2**63 - 1
-            or type(self.move_type) is not str or self.move_type not in {
-                AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
-                AGENT_RUN_SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
-            }
-            or self.move_state is not MoveState.RUNNING
+            or type(self.move_type) is not str or not self.move_type or len(self.move_type) > 128
+            or type(self.move_states) is not tuple or not self.move_states
+            or len(set(self.move_states)) != len(self.move_states)
+            or any(type(state) is not MoveState or state not in {
+                MoveState.RUNNING, MoveState.COMPLETED, MoveState.FAILED,
+            } for state in self.move_states)
             or type(self.grants) is not tuple
             or any(type(grant) is not ScopedPermissionGrant for grant in self.grants)
             or len(set(self.grants)) != len(self.grants)
@@ -289,7 +286,7 @@ class FunctionToolCurrentnessFacts:
     A missing, contradictory or additional row cannot become partial success.
     """
 
-    request: FunctionToolCurrentnessRequest | FunctionToolNativeCurrentnessRequest
+    request: FunctionToolCurrentnessRequest | FunctionToolMoveCurrentnessRequest
     history: CoreHistoryAdmission
     job: Job | None
     run: Run | None

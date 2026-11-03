@@ -41,7 +41,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
-    FunctionToolNativeCurrentnessRequest,
+    FunctionToolMoveCurrentnessRequest,
 )
 
 _MAX_ENTRIES = 64
@@ -76,11 +76,11 @@ class EventFactKey:
 class FunctionToolFactKey:
     """Full semantic selectors; the fresh acquisition UUID is not a dependency."""
 
-    request: FunctionToolCurrentnessRequest | FunctionToolNativeCurrentnessRequest
+    request: FunctionToolCurrentnessRequest | FunctionToolMoveCurrentnessRequest
 
     def __post_init__(self):
         if type(self.request) not in (
-            FunctionToolCurrentnessRequest, FunctionToolNativeCurrentnessRequest,
+            FunctionToolCurrentnessRequest, FunctionToolMoveCurrentnessRequest,
         ):
             raise ValueError("Selected Run fact key requires exact typed selectors.")
         self.request.__post_init__()

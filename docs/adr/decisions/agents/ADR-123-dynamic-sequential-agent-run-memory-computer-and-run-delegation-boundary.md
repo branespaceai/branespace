@@ -6,6 +6,14 @@ Date: 2026-07-26
 
 Accepted
 
+Clarified 2026-11-03 with ADR-175 under the approved operation-owned storage
+plan: result delivery owns one coherent acquisition of current Run, delegation,
+private turn, Profile, runtime, grants and exact acknowledged Move-prefix facts.
+Its pure validators share that observation. Computer resource resolution belongs
+to effect admission; delivery validates the captured binding and current runtime
+metadata without invoking a resource resolver again. Current authority at release,
+worker/cancellation exclusion and exact destination custody remain mandatory.
+
 Amended 2026-11-03 with ADR-175 under the approved operation-owned storage
 plan: Observe claim and terminal receipts are validated inside their owning
 serialized writers and released only after acknowledged commit and confirmed
@@ -504,6 +512,16 @@ writer, while custody acknowledgement follows commit and confirmed cleanup. Rece
 validators cannot mutate storage, including through rolled-back savepoints. These
 receipts grant no later delivery authority and do not replace aggregate Run receipts;
 the exact companion states the order.
+
+Result delivery acquires its current canonical and authority facts coherently,
+including the complete bounded Move prefix. Pure Run, Profile, runtime and Memory
+validators consume those facts without independent reads. Delivery inspects the
+captured Computer binding and current runtime metadata; it does not prepare a new
+Computer resource. Resource resolution and its post-callback authority check remain
+at actual effect admission. This avoids unrelated provider callbacks while releasing
+a settled result. Remote destination callbacks keep their own fresh authority checks.
+Revocation committed before the delivery observation withholds the result, and the
+local cancellation lock spans the final decision and bounded enqueue.
 
 Core imposes no successful Move-count ceiling and carries no agent token,
 monetary-cost, inference-cost, or time budget. Generic sequence overflow,

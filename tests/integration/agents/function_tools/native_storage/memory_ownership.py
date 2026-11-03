@@ -1,10 +1,16 @@
-"""Selected-engine contracts for Memory's owned event and observation writers."""
+"""Selected-engine contracts for Memory turn persistence and result delivery."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+    FunctionToolRunCurrentness,
+)
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
+    FunctionToolWorkerHostSession,
+)
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.memory.execution import observation_adapter
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
@@ -13,7 +19,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
 )
 from branespace.app.services.memory.operation_authority import invocation_events
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
-from branespace.kernel.domain.extensions.runtime import RunState
+from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE as INTENT,
@@ -25,7 +31,78 @@ from branespace.kernel.ports.substrate.transactions import TransactionCommitOutc
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 
-class MemoryWriteOwnershipContract:
+class MemoryOwnershipContract:
+    def test_callback_delivery_owns_one_acquisition_without_resource_resolution(self):
+        custody = self.consume()
+        delivery = FunctionToolRunCurrentness._delivery_facts
+        active, counts = [], []
+
+        def counted(acquire):
+            @contextmanager
+            def entered(provider, **kwargs):
+                if active:
+                    counts[-1] += 1
+                with acquire(provider, **kwargs) as owner:
+                    yield owner
+            return entered
+
+        def observed(live, **values):
+            active.append(True)
+            counts.append(0)
+            try:
+                with (patch.object(RunStorage, "read", side_effect=AssertionError("delivery reopened Run storage")),
+                      patch.object(type(live._computer), "_prepare_mounted_resource",
+                                   side_effect=AssertionError("delivery resolved a new resource"))):
+                    facts = delivery(live, **values)
+                    self.assertIsNone(live._storage._phase)
+                    return facts
+            finally:
+                active.pop()
+
+        with ExitStack() as patches:
+            for name in ("phase_session", "_resource_read_phase"):
+                acquire = getattr(type(self.provider), name, None)
+                if acquire is not None:
+                    patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
+            patches.enter_context(patch.object(FunctionToolRunCurrentness, "_delivery_facts", observed))
+            self.assert_published(self.execute(custody))
+        self.assertEqual(counts, [1, 1, 1, 1])
+
+    def test_revocation_after_model_staging_withholds_memory_turn_frame(self):
+        custody = self.consume()
+        delivery = FunctionToolWorkerHostSession.callback_delivery_window
+        denied = []
+
+        @contextmanager
+        def revoked(host, *, operation, operation_ordinal):
+            if operation == "tool_model_inference":
+                self.assertIsNotNone(host._pending_frame)
+                facts = host._currentness._execution_facts
+                authority = facts.context_scope
+                with self.provider.session() as writer:
+                    result = ScopedPermissionGrantService(grants=writer.scoped_permissions,
+                        events=writer.events, transactions=writer).revoke(
+                            caller_plugin_id=facts.caller_plugin_id, capability_name="model.infer",
+                            risk_class=RiskClass.HIGH, authority_scope_schema_id=authority.schema_id,
+                            authority_scope_digest=authority.digest, actor_id="fixture.admin")
+                self.assertTrue(result.grant_found)
+            with delivery(host, operation=operation, operation_ordinal=operation_ordinal) as current:
+                if not current:
+                    denied.append(operation)
+                yield current
+
+        with (patch.object(FunctionToolWorkerHostSession, "callback_delivery_window", revoked),
+              patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame") as materialize):
+            turn = self.execute(custody)
+        self.assertIsNot(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(denied, ["tool_model_inference"])
+        materialize.assert_not_called()
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            moves = reader.runtime.list_moves_for_run(turn.run_id)
+            self.assertEqual(len(moves), 2)
+            self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
+
     def test_observe_outcome_substitution_cannot_enter_settlement(self):
         custody = self.consume()
         invoke = observation_adapter.SequentialADR121MemoryObserveOwner.invoke_once

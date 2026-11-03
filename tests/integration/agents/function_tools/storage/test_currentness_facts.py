@@ -212,18 +212,18 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
     def test_native_request_cannot_consume_model_facts_or_alias_model_retention(self):
         from branespace.data_layer.agent_custody.currentness.retention import fact_key
         from branespace.kernel.domain.extensions.runtime import MoveState
-        from branespace.kernel.ports.tools.currentness import FunctionToolNativeCurrentnessRequest
+        from branespace.kernel.ports.tools.currentness import FunctionToolMoveCurrentnessRequest
 
         request = self.request_facts()
         facts = self.storage.currentness_facts(request)
-        native = FunctionToolNativeCurrentnessRequest(**{
+        native = FunctionToolMoveCurrentnessRequest(**{
             name: getattr(request, name) for name in (
                 "acquisition_id", "history", "job_id", "run_id", "delegation_id",
                 "expected_profile", "expected_turn", "expected_principal", "grants",
                 "profile_cursor", "profile_dependencies", "runtime_cursor",
             )
         }, move_id=request.expected_moves[-1].id, callback_ordinal=len(request.expected_moves),
-            move_type="agent.run.web_search.v1", move_state=MoveState.RUNNING)
+            move_type="agent.run.web_search.v1", move_states=(MoveState.RUNNING,))
         self.assertNotEqual(fact_key(native), fact_key(request))
         with self.assertRaises(ValueError):
             self.outer._selected.require_closed_facts(facts, request=native)
@@ -232,8 +232,8 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
             self.assertRaises(RuntimeError),
         ):
             self.storage.currentness_facts(native)
-        for values in ({"callback_ordinal": True}, {"move_type": "agent.run.model_inference.v1"},
-                       {"move_state": MoveState.COMPLETED}):
+        for values in ({"callback_ordinal": True}, {"move_type": ""},
+                       {"move_states": ()}, {"move_states": (MoveState.COMPLETED, MoveState.COMPLETED)}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 replace(native, **values)
 
