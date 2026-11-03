@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from threading import RLock, get_ident
@@ -15,7 +15,12 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
+from branespace.kernel.domain.memory.memory_operation_invocations import (
+    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+    parse_memory_operation_outcome_payload,
+)
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 SEQUENTIAL_AGENT_EXECUTION_PROFILE = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
 SEQUENTIAL_AGENT_EVENT_SOURCE = "kernel.agent.runtime"
@@ -101,6 +106,37 @@ class SequentialMemoryObserveEffectResult:
             raise ValueError("successful observation requires its exact Memory fact pair.")
         if self.lane_state == "failed" and intent_present != outcome_present:
             raise ValueError("failed observation requires both Memory facts or neither.")
+
+
+@dataclass(frozen=True, slots=True)
+class SequentialMemoryObserveEffectDraft:
+    """Content-free result awaiting the caller's atomic Memory/Observe settlement."""
+
+    invocation_state: str
+    memory_intent: Event
+    memory_outcome_payload: Mapping | None
+
+    def __post_init__(self):
+        if (type(self.memory_intent) is not Event
+                or self.memory_intent.event_type != MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE
+                or self.invocation_state not in {"succeeded", "outcome_unknown", "authority_denied",
+                                                 "unavailable", "provider_failed", "response_invalid",
+                                                 "request_invalid"}):
+            raise ValueError("Invalid observation outcome draft.")
+        if self.memory_outcome_payload is not None:
+            object.__setattr__(self, "memory_outcome_payload", freeze_json_like(
+                parse_memory_operation_outcome_payload(self.memory_outcome_payload),
+            ))
+
+    def resolve(self, outcome_event_id: str | None) -> SequentialMemoryObserveEffectResult:
+        if (outcome_event_id is None) != (self.memory_outcome_payload is None):
+            raise ValueError("Observation outcome receipt differs from its draft.")
+        return SequentialMemoryObserveEffectResult(
+            lane_state=_observe_lane_state(invocation_state=self.invocation_state,
+                                           intent=self.memory_intent, outcome=outcome_event_id),
+            memory_intent_event_id=self.memory_intent.id,
+            memory_outcome_event_id=outcome_event_id,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,7 +333,7 @@ class SequentialBoundMemoryObserveOwner(Protocol):
         causal_exclusion_id: str,
         claim_event: Event,
         revalidate: _SequentialMemoryObservationClaimRevalidator,
-    ) -> SequentialMemoryObserveEffectResult: ...
+    ) -> SequentialMemoryObserveEffectResult | SequentialMemoryObserveEffectDraft: ...
 
     def revoke(self) -> None: ...
 
@@ -329,8 +365,8 @@ class SequentialMemoryObservationLedger(Protocol):
         identity: SequentialMemoryObservationIdentity,
         agent_terminal_state: str,
         claim_event: Event,
-        effect: SequentialMemoryObserveEffectResult,
-        payload: object,
+        effect: SequentialMemoryObserveEffectResult | SequentialMemoryObserveEffectDraft,
+        recorded_at: str,
     ) -> SequentialMemoryObservationWrite: ...
 
 
@@ -458,7 +494,7 @@ class SequentialMemoryObservation:
                 claim_event=claim_event,
                 revalidate=revalidate,
             )
-            if type(effect) is not SequentialMemoryObserveEffectResult:
+            if type(effect) not in (SequentialMemoryObserveEffectResult, SequentialMemoryObserveEffectDraft):
                 raise ValueError("Observe owner returned an invalid result.")
         except Exception:
             effect = SequentialMemoryObserveEffectResult(
@@ -471,18 +507,20 @@ class SequentialMemoryObservation:
 
         terminal_payload: object | None = None
         try:
-            terminal_payload = _observation_terminal_payload(
-                identity,
-                claim_event_id=claim_event.id,
-                effect=effect,
-                recorded_at=self._now(),
-            )
+            recorded_at = self._now()
             terminal_write = ledger.append_terminal_and_readback(
                 identity=identity,
                 agent_terminal_state=agent_terminal_state,
                 claim_event=claim_event,
                 effect=effect,
-                payload=terminal_payload,
+                recorded_at=recorded_at,
+            )
+            if type(effect) is SequentialMemoryObserveEffectDraft:
+                if terminal_write.state != "confirmed":
+                    raise ValueError("Observation settlement has no acknowledged receipt.")
+                effect = effect.resolve(terminal_write.event.payload["memory_outcome_event_id"])
+            terminal_payload = _observation_terminal_payload(
+                identity, claim_event_id=claim_event.id, effect=effect, recorded_at=recorded_at,
             )
         except Exception:
             terminal_write = SequentialMemoryObservationWrite(state="outcome_unknown")
@@ -711,3 +749,20 @@ def _require_timestamp(value: str) -> None:
         or not value.endswith("Z")
     ):
         raise ValueError("timestamp must be an RFC-3339 UTC second value.")
+
+
+def _observe_lane_state(
+    *,
+    invocation_state: str,
+    intent: Event | None,
+    outcome: Event | str | None,
+) -> str:
+    if invocation_state == "succeeded":
+        return "succeeded" if intent is not None and outcome is not None else "outcome_unknown"
+    if invocation_state == "outcome_unknown":
+        return "outcome_unknown"
+    if invocation_state in {"authority_denied", "unavailable"}:
+        return "failed" if (intent is None) == (outcome is None) else "outcome_unknown"
+    if invocation_state in {"provider_failed", "response_invalid", "request_invalid"}:
+        return "failed" if intent is not None and outcome is not None else "outcome_unknown"
+    return "outcome_unknown"

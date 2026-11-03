@@ -14,6 +14,10 @@ remain owned here. The earlier physical private-database requirements yield to
 this amendment without making Memory public or granting cross-plugin SQL.
 Clarified with ADR-175 on 2026-11-03: constructing a database handle checks local custody;
 each actual callback acquires fresh authority after waiting. A handle grants no data access.
+Clarified with ADR-123/175 on 2026-11-03: a sequential Observe caller owns Memory
+intent/outcome persistence inside its observation claim/settlement transactions.
+Standalone callers retain their own writers. Content-free fact meaning, current
+effect/corpus authority, plugin behavior and no-replay semantics are unchanged.
 
 Accepted on 2026-07-17.
 

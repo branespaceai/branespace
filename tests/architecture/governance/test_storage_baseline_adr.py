@@ -6,6 +6,12 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_observe_claim_and_settlement_own_memory_facts_atomically(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("one claim transaction also appends the exact Memory intent", records["175"])
+        self.assertIn("observation terminal atomically", records["123"])
+        self.assertIn("Standalone callers retain their own writers", records["121"])
+
     def test_observe_claim_custody_does_not_replace_memory_authority(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("repeated claim-affinity checks perform no database work", records["123"])

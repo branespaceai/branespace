@@ -1,15 +1,19 @@
 """Selected-engine contracts for Memory's owned event and observation writers."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.memory.execution import observation_adapter
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
+    SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
 )
 from branespace.app.services.memory.operation_authority import invocation_events
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.extensions.runtime import RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE as INTENT,
@@ -17,10 +21,48 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE as OUTCOME,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 
 class MemoryWriteOwnershipContract:
+    def test_observe_outcome_substitution_cannot_enter_settlement(self):
+        custody = self.consume()
+        invoke = observation_adapter.SequentialADR121MemoryObserveOwner.invoke_once
+        write, settlements = RunStorage.write, []
+
+        def substituted(owner, **values):
+            result = invoke(owner, **values)
+            payload = dict(result.memory_outcome_payload)
+            payload["operation_id"] = str(uuid4())
+            return replace(result, memory_outcome_payload=payload)
+
+        @contextmanager
+        def counted(storage, operation):
+            if operation == "memory_observation_terminal":
+                settlements.append(operation)
+            with write(storage, operation) as phase:
+                yield phase
+
+        with (
+            patch.object(observation_adapter.SequentialADR121MemoryObserveOwner,
+                         "invoke_once", substituted),
+            patch.object(RunStorage, "write", counted),
+        ):
+            turn = self.execute(custody)
+        self.assertEqual(settlements, [])
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(self.observations[0].observation_lane_state, "outcome_unknown")
+        self.assertEqual(self.memory_log.read_text().splitlines(),
+                         ["recall provider call sentinel", "observe provider call sentinel"])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=(OUTCOME,), capability_name="memory.observe",
+            ), ())
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,), run_id=turn.run_id,
+            ), ())
+
     def test_observe_grant_revoked_after_claim_still_blocks_provider(self):
         custody = self.consume()
         claim = observation_adapter.SequentialMemoryObservationLedger.append_claim_and_readback
@@ -52,95 +94,100 @@ class MemoryWriteOwnershipContract:
         self.assertEqual(self.observations[0].observation_lane_state, "failed")
         self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.events.list_events_by_type(
+            (intent,) = reader.events.list_events_by_type(
                 event_types=(INTENT,), capability_name="memory.observe",
-            ), ())
+            )
+            (outcome,) = reader.events.list_events_by_type(
+                event_types=(OUTCOME,), operation_id=intent.payload["operation_id"],
+            )
+            self.assertEqual(outcome.payload["outcome_state"], "failed")
 
     def test_observe_writes_use_only_their_owning_transactions(self):
         custody = self.consume()
-        append, read = invocation_events._append_and_confirm, RunStorage.read
-        writes = []
+        append = invocation_events._append_memory_fact_in_transaction
+        write, read, phases, writes, acquisitions = RunStorage.write, RunStorage.read, [], [], []
 
-        def own_event(**values):
-            provider = values["storage_provider"]
-            phase_session, acquisitions = type(provider).phase_session, []
+        @contextmanager
+        def owned_write(storage, operation):
+            if not operation.startswith("memory_observation_"):
+                with write(storage, operation) as phase:
+                    yield phase
+                return
+            acquire = type(storage.provider).phase_session
 
             @contextmanager
-            def acquire(selected, **options):
-                acquisitions.append(options.get("readonly", False))
-                with phase_session(selected, **options) as owner:
+            def counted(provider, **values):
+                acquisitions.append(operation)
+                with acquire(provider, **values) as owner:
                     yield owner
 
-            with (
-                patch.object(type(provider), "phase_session", acquire),
-                patch.object(type(provider), "preparation_reader",
-                             side_effect=AssertionError("independent event confirmation")),
-            ):
-                event = append(**values)
-            self.assertEqual(acquisitions, [False])
-            writes.append(event.event_type)
-            return event
+            with (patch.object(type(storage.provider), "phase_session", counted),
+                  write(storage, operation) as phase):
+                phases.append(phase)
+                try:
+                    yield phase
+                finally:
+                    phases.pop()
+
+        def own_event(session, scope, **values):
+            self.assertIs(session, phases[-1].session)
+            self.assertIs(scope, phases[-1].scope)
+            writes.append((phases[-1].operation, values["event_type"]))
+            return append(session, scope, **values)
 
         @contextmanager
         def owned_receipt(storage, operation):
             self.assertNotIn(operation, {
                 "memory_observation_claim_readback", "memory_observation_effect_readback",
-                "memory_observation_terminal_readback",
+                "memory_observation_terminal_readback", "memory_observe_provider_readback",
             })
             with read(storage, operation) as phase:
                 yield phase
 
         with (
-            patch.object(invocation_events, "_append_and_confirm", own_event),
+            patch.object(invocation_events, "_append_memory_fact_in_transaction", own_event),
+            patch.object(invocation_events, "_append_and_confirm",
+                         side_effect=AssertionError("independent Memory writer")),
+            patch.object(RunStorage, "write", owned_write),
             patch.object(RunStorage, "read", owned_receipt),
         ):
             self.assert_published(self.execute(custody))
-        self.assertEqual(writes, [INTENT, OUTCOME])
+        self.assertEqual(writes, [("memory_observation_claim", INTENT),
+                                  ("memory_observation_terminal", OUTCOME)])
+        self.assertEqual(acquisitions, ["memory_observation_claim", "memory_observation_terminal"])
 
     def test_memory_receipt_validator_write_rolls_back_before_observe(self):
         custody = self.consume()
-        append = invocation_events._append_and_confirm
-        validate = invocation_events._require_exact_event
-        attempted = []
+        append = invocation_events._append_memory_fact_in_transaction
+        validate, attempted = invocation_events._require_exact_event, []
 
-        def own_event(**values):
-            provider = values["storage_provider"]
-            phase_session, sessions = type(provider).phase_session, []
-
-            @contextmanager
-            def acquire(selected, **options):
-                with phase_session(selected, **options) as owner:
-                    sessions.append(owner._session)
-                    try:
-                        yield owner
-                    finally:
-                        sessions.pop()
-
+        def own_event(session, scope, **values):
             def mutate(*args, **kwargs):
                 validate(*args, **kwargs)
                 if kwargs["expected"] is not None:
-                    event = sessions[-1].events.append(
+                    event = session.events.append(
                         event_type="tests.receipt.unexpected_write", actor_id=None,
                         source="tests.receipt", payload={},
                     )
                     attempted.append(event.id)
 
-            with (
-                patch.object(type(provider), "phase_session", acquire),
-                patch.object(invocation_events, "_require_exact_event", mutate),
-            ):
-                return append(**values)
+            with patch.object(invocation_events, "_require_exact_event", mutate):
+                return append(session, scope, **values)
 
-        with patch.object(invocation_events, "_append_and_confirm", own_event):
+        with patch.object(invocation_events, "_append_memory_fact_in_transaction", own_event):
             turn = self.execute(custody)
-        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(len(attempted), 1)
-        self.assertEqual(self.observations[0].observation_lane_state, "failed")
+        self.assertEqual(self.observations[0].observation_lane_state, "not_recorded")
         self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
             self.assertIsNone(reader.events.get_event(attempted[0]))
             self.assertEqual(reader.events.list_events_by_type(
                 event_types=(INTENT,), capability_name="memory.observe",
+            ), ())
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=(SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,), run_id=turn.run_id,
             ), ())
 
     def test_observe_terminal_receipt_write_rolls_back_without_replaying_effect(self):
@@ -178,5 +225,88 @@ class MemoryWriteOwnershipContract:
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIsNone(reader.events.get_event(attempted[0]))
             self.assertEqual(reader.events.list_events_by_type(
+                event_types=(OUTCOME,), capability_name="memory.observe",
+            ), ())
+            self.assertEqual(reader.events.list_events_by_type(
                 event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,), run_id=turn.run_id,
+            ), ())
+
+    def lose_observe_acknowledgement(self, event_type):
+        custody = self.consume()
+        write, lost = RunStorage.write, []
+        operation = "memory_observation_claim" if event_type == INTENT else "memory_observation_terminal"
+
+        @contextmanager
+        def uncertain(storage, name):
+            with write(storage, name) as phase:
+                yield phase
+                if name == operation:
+                    (event,) = phase.session.events.list_events_by_type(
+                        event_types=(event_type,), capability_name="memory.observe",
+                    )
+                    lost.append(event.id)
+            if name == operation:
+                raise TransactionCommitOutcomeUnknownError("synthetic lost Memory receipt")
+
+        with patch.object(RunStorage, "write", uncertain):
+            turn = self.execute(custody)
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(len(lost), 1)
+        self.assertEqual(self.observations[0].observation_lane_state, "outcome_unknown")
+        self.assertEqual(self.memory_log.read_text().splitlines(),
+                         ["recall provider call sentinel"]
+                         + (["observe provider call sentinel"] if event_type == OUTCOME else []))
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIsNotNone(reader.events.get_event(lost[0]))
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
+            claims = reader.events.list_events_by_type(
+                event_types=(SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,), run_id=turn.run_id,
+            )
+            terminals = reader.events.list_events_by_type(
+                event_types=(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,), run_id=turn.run_id,
+            )
+            self.assertEqual(len(claims), 1)
+            self.assertEqual(len(terminals), int(event_type == OUTCOME))
+
+    def test_lost_observe_intent_acknowledgement_never_dispatches_observe(self):
+        self.lose_observe_acknowledgement(INTENT)
+
+    def test_lost_observe_outcome_acknowledgement_preserves_uncertainty_without_retry(self):
+        self.lose_observe_acknowledgement(OUTCOME)
+
+    def test_wrong_history_at_observe_intent_refuses_dispatch(self):
+        custody = self.consume()
+        write, mismatched = RunStorage.write, []
+
+        @contextmanager
+        def wrong_history(storage, operation):
+            if operation != "memory_observation_claim":
+                with write(storage, operation) as phase:
+                    yield phase
+                return
+            acquire = type(storage.provider).phase_session
+
+            @contextmanager
+            def foreign(provider, **values):
+                history, history_id = values["expected_history"], str(uuid4())
+                values["expected_history"] = replace(
+                    history, identity=replace(history.identity, history_id=history_id), history_id=history_id,
+                )
+                mismatched.append(True)
+                with acquire(provider, **values) as owner:
+                    yield owner
+
+            with (patch.object(type(storage.provider), "phase_session", foreign),
+                  write(storage, operation) as phase):
+                yield phase
+
+        with patch.object(RunStorage, "write", wrong_history):
+            turn = self.execute(custody)
+        self.assertEqual(mismatched, [True])
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertNotEqual(self.observations[0].observation_lane_state, "succeeded")
+        self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=(INTENT,), capability_name="memory.observe",
             ), ())

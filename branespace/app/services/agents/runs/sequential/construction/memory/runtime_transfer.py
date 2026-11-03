@@ -683,7 +683,6 @@ def _build_sequential_response_construction_memory_runtime_owners(
             prepared_owner=observe_prepared_owner,
             command_origin=command_origin,
             vault=vault,
-            event_reader=event_reader,
             original_input=envelope.request.text_inputs,
             identity=SequentialMemoryObservationIdentity(
                 invocation_id=invocation_id,

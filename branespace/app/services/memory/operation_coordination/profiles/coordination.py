@@ -522,17 +522,18 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
 
     def _fanout_inputs(
         self,
-        *, runtime_observation=None,
+        *, runtime_observation=None, preparing_intent=False,
     ) -> tuple[
         PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
         tuple[_MemoryRecallProfileLaneExecutionCustody, ...]
         | tuple[_MemoryObserveProfileLaneExecutionCustody, ...],
         tuple[tuple[PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant, str], ...],
     ]:
-        """Read exact local inputs and refresh their runtime once before returning."""
+        """Inspect ready intent metadata or claimed fanout using the caller's facts."""
+        expected_state = "ready" if preparing_intent else "claimed"
         with _revoke_on_profile_coordination_failure(self):
             with self.__lock:
-                if self.__state != "claimed":
+                if self.__state != expected_state:
                     raise _unavailable()
                 app_home = self.__app_home
                 source_roots = self.__source_roots
@@ -556,7 +557,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             lane_custodies, identities = capsule._profile_fanout_inputs_structure(**arguments)
             # The collector invokes no provider or caller callback. Refresh after
             # collection, then fence only exact local custody again before return.
-            self.__revalidate_snapshot(expected_state="claimed", runtime_observation=runtime_observation)
+            self.__revalidate_snapshot(expected_state=expected_state, runtime_observation=runtime_observation)
             current_lanes, current_identities = capsule._profile_fanout_inputs_structure(
                 **arguments
             )
@@ -571,7 +572,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                 raise _unavailable()
             with self.__lock:
                 if (
-                    self.__state != "claimed"
+                    self.__state != expected_state
                     or self.__app_home != app_home
                     or self.__source_roots != source_roots
                     or self.__mounted_runtime is not mounted_runtime

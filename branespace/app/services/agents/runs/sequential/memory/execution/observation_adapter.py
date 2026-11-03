@@ -16,6 +16,15 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.currentne
     SequentialADR121MemoryPairCurrentness,
 )
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
+from branespace.app.services.memory.operation_authority import invocation_events
+from branespace.app.services.memory.operation_authority.authority_checks import (
+    _inspect_memory_plan_records,
+    _MemoryOperationAuthorityInspectionState,
+    _snapshot_expectations,
+)
 from branespace.app.services.memory.operation_contracts.execution_profiles import (
     _resolve_memory_observe_execution_profile,
 )
@@ -66,6 +75,7 @@ from .observation import (
     SequentialMemoryObservationIdentity,
     SequentialMemoryObservationUnavailable,
     SequentialMemoryObservationWrite,
+    SequentialMemoryObserveEffectDraft,
     SequentialMemoryObserveEffectResult,
     _observation_claim_payload,
     _observation_terminal_payload,
@@ -91,8 +101,10 @@ class SequentialADR121MemoryObserveOwner:
         "_app_home",
         "_command_origin",
         "_envelope",
-        "_event_reader",
         "_identity",
+        "_intent_draft",
+        "_intent",
+        "_intent_event",
         "_lock",
         "_mounted_runtime",
         "_original_input",
@@ -101,7 +113,6 @@ class SequentialADR121MemoryObserveOwner:
         "_plugin_source_roots",
         "_prepared_owner",
         "_state",
-        "_storage",
         "_vault",
     )
 
@@ -114,8 +125,6 @@ class SequentialADR121MemoryObserveOwner:
         prepared_owner: object,
         command_origin: str,
         vault: object | None,
-        event_reader: object = None,
-        storage: RunStorage | None = None,
         original_input: tuple[str, ...],
         identity: SequentialMemoryObservationIdentity,
         pair_currentness: SequentialADR121MemoryPairCurrentness | None = None,
@@ -126,11 +135,6 @@ class SequentialADR121MemoryObserveOwner:
             or type(plugin_source_roots) is not tuple
             or type(mounted_runtime) is not MountedPluginRuntime
             or type(prepared_owner) is not _PreparedMemoryObserveProfileCoordination
-            or (
-                not callable(getattr(event_reader, "list_events_by_type", None))
-                if storage is None
-                else type(storage) is not RunStorage or event_reader is not None
-            )
             or type(identity) is not SequentialMemoryObservationIdentity
             or (
                 presealed_envelope is not None
@@ -160,9 +164,8 @@ class SequentialADR121MemoryObserveOwner:
         self._prepared_owner = prepared_owner
         self._command_origin = command_origin
         self._vault = vault
-        self._event_reader = event_reader
-        self._storage = storage
         self._identity = identity
+        self._intent_draft = self._intent = self._intent_event = None
         self._pair_currentness = pair_currentness
         self._original_input = original_input
         self._envelope = envelope
@@ -181,6 +184,68 @@ class SequentialADR121MemoryObserveOwner:
             raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
         return self._identity
 
+    def prepare_intent(self, session, scope):
+        """Inspect content-free inputs and current authority inside the claim writer."""
+        self._require_ready()
+        if self._intent_draft is not None:
+            raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+        with observe_runtime_publications(
+            self._prepared_owner._runtime_publications(),
+            storage_session=session, transaction_scope=scope,
+        ) as observed:
+            _, _, plan, lanes, identities = _validate_profile_structural_inputs(
+                app_home=self._app_home, plugin_source_roots=self._plugin_source_roots,
+                mounted_runtime=self._mounted_runtime, prepared_owner=self._prepared_owner,
+                command_origin=self._command_origin, revalidate_outer_flow=lambda: None,
+                runtime_observation=observed, preparing_intent=True,
+            )
+            if len(plan.participants) != 1 or len(lanes) != 1 or len(identities) != 1:
+                raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+            participant, operation_id = identities[0]
+            snapshot = self._prepared_owner._participant_snapshot(participant)
+            metadata = participant if snapshot is None else snapshot._materialize()
+            self._require_participant_identity(metadata)
+            raw_plan, _ = self._prepared_owner._metadata_snapshot()
+            expectations = _snapshot_expectations(self._prepared_owner._plan_snapshot(), raw_plan)
+            records = session.scoped_permissions.get_current_set_with_event_revisions(
+                grants=tuple(grant for grant, _ in expectations),
+            )
+            if _inspect_memory_plan_records(
+                expectations, tuple(record for record, _ in records),
+            ) is not _MemoryOperationAuthorityInspectionState.READY:
+                raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+            draft = invocation_events._prepare_memory_operation_intent_draft(
+                app_home=self._app_home, operation_id=operation_id,
+                parent_operation_id=self._identity.invocation_id,
+                participant=participant, participant_snapshot=snapshot,
+            )
+            self._intent_draft = draft
+            actor, payload = invocation_events._memory_operation_intent_draft_values(draft)
+            return actor, payload, metadata
+
+    def accept_intent(self, event, *, history, provider=None):
+        """Receive the exact receipt only after the caller's claim commits cleanly."""
+        self._require_ready()
+        if self._intent is not None or self._intent_draft is None:
+            raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+        publication = self._mounted_runtime.loading_result._publication_metadata
+        if (publication is None or publication.history != history
+                or provider is not None and publication.storage_provider is not provider):
+            raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+        self._intent = invocation_events._prove_memory_operation_intent_draft(
+            draft=self._intent_draft, intent_event=event,
+            storage_provider=publication.storage_provider, storage_history=history,
+        )
+        self._intent_event = event
+
+    def _require_participant_identity(self, metadata):
+        if (metadata.binding.caller_plugin_id != self._identity.agent_provider_plugin_id
+                or metadata.provider.provider_id != self._identity.memory_observe_provider_id
+                or metadata.binding.digest != self._identity.memory_observe_binding_digest
+                or metadata.binding.payload["memory_scope_digest"] != self._identity.memory_scope_digest
+                or not _resolve_memory_observe_execution_profile(participant=metadata).persistence_admitted):
+            raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+
     def invoke_once(
         self,
         *,
@@ -189,8 +254,10 @@ class SequentialADR121MemoryObserveOwner:
         causal_exclusion_id: str,
         claim_event: Event,
         revalidate: _SequentialMemoryObservationClaimRevalidator,
-    ) -> SequentialMemoryObserveEffectResult:
+    ) -> SequentialMemoryObserveEffectDraft:
         self._require_ready()
+        if self._intent is None:
+            raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
         with self._lock:
             self._state = "invoked"
         if (
@@ -238,15 +305,9 @@ class SequentialADR121MemoryObserveOwner:
                 if participant_snapshot is None
                 else participant_snapshot.participant_token
             )
-            or metadata.binding.caller_plugin_id != self._identity.agent_provider_plugin_id
-            or metadata.provider.provider_id != self._identity.memory_observe_provider_id
-            or metadata.binding.digest != self._identity.memory_observe_binding_digest
-            or metadata.binding.payload["memory_scope_digest"] != self._identity.memory_scope_digest
-            or not _resolve_memory_observe_execution_profile(
-                participant=metadata
-            ).persistence_admitted
         ):
             raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
+        self._require_participant_identity(metadata)
         if self._pair_currentness is not None:
             self._pair_currentness._begin_observe_invocation(
                 wrapper=self,
@@ -264,31 +325,12 @@ class SequentialADR121MemoryObserveOwner:
             command_origin=self._command_origin,
             vault=self._vault,
             revalidate_outer_flow=exact_revalidate,
+            proven_intent=self._intent,
         )
         invocation_state, _disposition = _validated_observe_invocation_result(invocation)
-
-        def read_facts(events):
-            return _operation_fact_pair(
-                events,
-                operation_id=operation_id,
-                participant=metadata,
-                parent_operation_id=parent_operation_id,
-            )
-
-        if self._storage is None:
-            intent, outcome = read_facts(self._event_reader)
-        else:
-            with self._storage.read("memory_observe_provider_readback") as phase:
-                intent, outcome = read_facts(phase.session.events)
-        lane_state = _observe_lane_state(
-            invocation_state=invocation_state,
-            intent=intent,
-            outcome=outcome,
-        )
-        result = SequentialMemoryObserveEffectResult(
-            lane_state=lane_state,
-            memory_intent_event_id=None if intent is None else intent.id,
-            memory_outcome_event_id=None if outcome is None else outcome.id,
+        result = SequentialMemoryObserveEffectDraft(
+            invocation_state=invocation_state, memory_intent=self._intent_event,
+            memory_outcome_payload=invocation_events._take_memory_operation_outcome_draft(self._intent),
         )
         if self._pair_currentness is not None:
             self._pair_currentness._mark_observe_terminal(
@@ -344,8 +386,7 @@ class SequentialADR121MemoryObserveOwner:
             self._prepared_owner = None
             self._pair_currentness = None
             self._envelope = None
-            self._event_reader = None
-            self._storage = None
+            self._intent_draft = self._intent = self._intent_event = None
             self._identity = None
             self._original_input = ()
             self._vault = None
@@ -359,12 +400,17 @@ class SequentialADR121MemoryObserveOwner:
 class SequentialMemoryObservationLedger:
     """Terminal-Run facts in explicit phases, or the retained legacy session."""
 
-    __slots__ = ("_storage", "_history", "_participants", "_claim", "_state", "_thread")
+    __slots__ = ("_storage", "_history", "_participants", "_claim", "_state", "_thread",
+                 "_owner", "_memory_intent", "_memory_participant")
 
-    def __init__(self, *, storage, expected_history):
+    def __init__(self, *, storage, expected_history, owner=None):
         if type(expected_history) is not CoreHistoryAdmission:
             raise TypeError("observation ledger requires captured Core history.")
+        if owner is not None and type(owner) is not SequentialADR121MemoryObserveOwner:
+            raise TypeError("Observation requires its exact transferred Memory owner.")
         self._storage, self._history = storage, expected_history
+        self._owner, self._memory_intent = owner, None
+        self._memory_participant = None
         self._claim, self._state, self._thread = None, "ready", get_ident()
         if type(storage) is RunStorage:
             if storage.history != expected_history:
@@ -439,6 +485,13 @@ class SequentialMemoryObservationLedger:
                 claims, terminals = self._observation_facts(session, identity)
                 if claims or terminals:
                     raise ValueError
+                if self._owner is not None:
+                    if self._owner.identity is not identity:
+                        raise ValueError("Observation owner differs from its claim.")
+                    actor, intent_payload, participant = self._owner.prepare_intent(session, scope)
+                    invocation_events._require_operation_id_unused(
+                        session.events, operation_id=intent_payload["operation_id"],
+                    )
                 session.transactions.require_phase_unchanged(scope, checkpoint)
                 written = session.events.append(
                     event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
@@ -455,10 +508,25 @@ class SequentialMemoryObservationLedger:
                     payload=exact_payload,
                 )
                 session.transactions.require_phase_unchanged(scope, checkpoint)
+                if self._owner is not None:
+                    intent = invocation_events._append_memory_fact_in_transaction(
+                        session, scope, event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                        actor_id=actor, payload=intent_payload,
+                    )
         except TransactionOutcomeUnknownError:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         except Exception:
             return self._rollback_write(phase, scope)
+        if self._owner is not None:
+            try:
+                self._owner.accept_intent(
+                    intent, history=self._history,
+                    provider=self._storage.provider if type(self._storage) is RunStorage else None,
+                )
+            except Exception:
+                return SequentialMemoryObservationWrite(state="outcome_unknown")
+            self._memory_intent = intent
+            self._memory_participant = participant
         self._claim = (identity, agent_terminal_state, written, self._storage, self._history)
         self._state = "claimed"
         return SequentialMemoryObservationWrite(state="confirmed", event=written)
@@ -498,8 +566,8 @@ class SequentialMemoryObservationLedger:
         identity: SequentialMemoryObservationIdentity,
         agent_terminal_state: str,
         claim_event: Event,
-        effect: SequentialMemoryObserveEffectResult,
-        payload: object,
+        effect: SequentialMemoryObserveEffectResult | SequentialMemoryObserveEffectDraft,
+        recorded_at: str,
     ) -> SequentialMemoryObservationWrite:
         if self.revalidate_claim_for_effect(
             identity=identity, agent_terminal_state=agent_terminal_state, claim_event=claim_event,
@@ -507,12 +575,16 @@ class SequentialMemoryObservationLedger:
             return SequentialMemoryObservationWrite(state="unavailable")
         self._state, self._claim = "retired", None
         try:
-            exact_payload = validate_agent_run_sequential_observation_terminal_payload(payload)
-            if exact_payload != _observation_terminal_payload(
-                identity, claim_event_id=claim_event.id, effect=effect,
-                recorded_at=exact_payload["recorded_at"],
-            ):
-                raise ValueError("Observation terminal differs from its live claim and result.")
+            if type(effect) is SequentialMemoryObserveEffectDraft:
+                if self._memory_intent is None or effect.memory_intent is not self._memory_intent:
+                    raise ValueError("Observation outcome differs from its acknowledged intent.")
+                if effect.memory_outcome_payload is not None:
+                    invocation_events._require_matching_identity(
+                        intent_payload=self._memory_intent.payload,
+                        outcome_payload=effect.memory_outcome_payload,
+                    )
+            elif type(effect) is not SequentialMemoryObserveEffectResult:
+                raise ValueError("Invalid observation effect result.")
         except Exception:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
@@ -521,11 +593,32 @@ class SequentialMemoryObservationLedger:
         try:
             with self._transaction("memory_observation_terminal") as (phase, scope, session):
                 checkpoint = session.transactions.phase_checkpoint(scope)
-                _require_effect_memory_facts(session.events, identity=identity, effect=effect)
+                if self._memory_intent is not None:
+                    intent, outcome = _operation_fact_pair(
+                        session.events, operation_id=self._memory_intent.payload["operation_id"],
+                        participant=self._memory_participant, parent_operation_id=identity.invocation_id,
+                    )
+                    if intent != self._memory_intent or outcome is not None:
+                        raise ValueError("Observation settlement has conflicting Memory facts.")
                 self._require_terminal(session, identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(session, identity)
                 if claims != (claim_event,) or terminals:
                     raise ValueError
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+                if type(effect) is SequentialMemoryObserveEffectDraft:
+                    outcome = None
+                    if effect.memory_outcome_payload is not None:
+                        outcome = invocation_events._append_memory_fact_in_transaction(
+                            session, scope, event_type=MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+                            actor_id=identity.agent_provider_plugin_id,
+                            payload=effect.memory_outcome_payload, preceding=self._memory_intent,
+                        )
+                    effect = effect.resolve(None if outcome is None else outcome.id)
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                _require_effect_memory_facts(session.events, identity=identity, effect=effect)
+                exact_payload = _observation_terminal_payload(
+                    identity, claim_event_id=claim_event.id, effect=effect, recorded_at=recorded_at,
+                )
                 session.transactions.require_phase_unchanged(scope, checkpoint)
                 written = session.events.append(
                     event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
@@ -675,23 +768,6 @@ def _operation_fact_pair(
     if intents and outcomes and intents[0].sequence >= outcomes[0].sequence:
         raise ValueError
     return (intents[0] if intents else None, outcomes[0] if outcomes else None)
-
-
-def _observe_lane_state(
-    *,
-    invocation_state: str,
-    intent: Event | None,
-    outcome: Event | None,
-) -> str:
-    if invocation_state == "succeeded":
-        return "succeeded" if intent is not None and outcome is not None else "outcome_unknown"
-    if invocation_state == "outcome_unknown":
-        return "outcome_unknown"
-    if invocation_state in {"authority_denied", "unavailable"}:
-        return "failed" if (intent is None) == (outcome is None) else "outcome_unknown"
-    if invocation_state in {"provider_failed", "response_invalid", "request_invalid"}:
-        return "failed" if intent is not None and outcome is not None else "outcome_unknown"
-    return "outcome_unknown"
 
 
 def _require_effect_memory_facts(

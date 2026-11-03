@@ -3196,6 +3196,12 @@ presealed envelope. ADR-121 fan-out uses
 `observation_id`, and the exact original-input snapshot. It creates no agent
 Move.
 
+The claim writer also appends the exact ADR-121 Memory intent after checking
+current grants and runtime dependencies in that transaction. Preparing its
+content-free draft is permitted before commit and does not claim or invoke the
+lane. The acknowledged receipt supplies that intent to the one invocation;
+standalone Memory callers continue to own their own intent transaction.
+
 The live issuing ledger retains this exact acknowledged claim for local
 thread-affine custody checks. Terminal Job/Run states and the claim event are
 immutable; repeating those checks opens no database operation. Another ledger
@@ -3241,6 +3247,11 @@ fact to match participant, binding, authority, parent correlation, and
 cardinality. The writer validates those facts and its exact terminal receipt in
 the same native transaction. Acknowledged commit and confirmed cleanup precede
 reporting a terminal lane; no independent normal receipt snapshot is required.
+For caller-owned Observe, the live owner returns a content-free outcome draft.
+This transaction validates the acknowledged intent and zero prior Memory outcome,
+appends the available Memory outcome and observation terminal atomically, and
+derives their exact event references before commit. It replaces the separate
+Memory outcome writer and provider-fact readback, not current effect authority.
 Receipt validators cannot mutate storage, including through rolled-back savepoints.
 Proven rollback, commit uncertainty, or cleanup uncertainty causes no second append
 or fan-out; after owner revocation the durable claim without terminal

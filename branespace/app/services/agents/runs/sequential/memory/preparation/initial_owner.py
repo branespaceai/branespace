@@ -369,8 +369,6 @@ class SequentialBoundMemoryRunCustody:
                 prepared_owner=self._observe_owner,
                 command_origin=challenge.payload["command_origin"],
                 vault=vault,
-                event_reader=event_reader,
-                storage=storage,
                 original_input=self._envelope.request.text_inputs,
                 identity=SequentialMemoryObservationIdentity(
                     invocation_id=challenge.payload["invocation_id"],

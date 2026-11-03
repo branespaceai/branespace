@@ -8,6 +8,7 @@ from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.invocation_events import (
     _record_memory_observe_persistence_denied_outcome,
     _record_memory_operation_intent,
+    _require_caller_owned_memory_operation_intent,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _CertifiedUnpinnedMemoryObserveParticipant,
@@ -151,6 +152,7 @@ def _invoke_memory_observe_profile_participant(
     command_origin: str,
     vault: SecretVault | None,
     revalidate_outer_flow: Callable[[], str | None],
+    proven_intent=None,
 ) -> _MemoryObserveParticipantInvocationResult:
     """Consume one exact profile Observe lane through its capsule custody."""
 
@@ -256,6 +258,7 @@ def _invoke_memory_observe_profile_participant(
                 vault=vault,
                 revalidate_outer_flow=revalidate_outer_flow,
                 profile_revalidation=profile_revalidation,
+                proven_intent=proven_intent,
             )
     except Exception:
         result = _result("unavailable")
@@ -297,6 +300,7 @@ def _run_memory_observe_profile_participant(
     vault: SecretVault | None,
     revalidate_outer_flow: Callable[[], str | None],
     profile_revalidation: Callable[[], str | None],
+    proven_intent=None,
 ) -> _MemoryObserveParticipantInvocationResult:
     """Run one claimed profile Observe effect without generic rederivation."""
 
@@ -337,13 +341,21 @@ def _run_memory_observe_profile_participant(
     except Exception:
         return _result("unavailable")
 
+    if proven_intent is not None:
+        try:
+            intent = _require_caller_owned_memory_operation_intent(
+                intent=proven_intent, app_home=resolved_home, operation_id=operation_id,
+                parent_operation_id=envelope.causal_exclusion_id, participant=participant,
+                participant_snapshot=participant_snapshot,
+            )
+        except Exception:
+            return _result("unavailable")
+
     initial_state = _inspect_profile_revalidation(profile_revalidation)
     if initial_state is not _CurrentMemoryObserveState.READY:
-        return _result(
-            "authority_denied"
-            if initial_state is _CurrentMemoryObserveState.DENIED
-            else "unavailable"
-        )
+        state = "authority_denied" if initial_state is _CurrentMemoryObserveState.DENIED else "unavailable"
+        return (_result(state) if proven_intent is None
+                else _record_terminal_result(intent=intent, state=state))
 
     materialized = (
         admitted_lane if type(admitted_lane) is _MaterializedMemoryObserveParticipant else None
@@ -362,10 +374,11 @@ def _run_memory_observe_profile_participant(
         )
         document_embedding_child = _document_embedding_child(metadata)
     except Exception:
-        return _result("unavailable")
+        return (_result("unavailable") if proven_intent is None
+                else _record_terminal_result(intent=intent, state="unavailable"))
 
     try:
-        intent = _record_memory_operation_intent(
+        intent = intent if proven_intent is not None else _record_memory_operation_intent(
             app_home=resolved_home,
             operation_id=operation_id,
             parent_operation_id=envelope.causal_exclusion_id,

@@ -17,12 +17,12 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
     SequentialMemoryObservationWrite,
     SequentialMemoryObserveEffectResult,
     _observation_claim_payload,
+    _observe_lane_state,
     _SequentialMemoryObservationClaimRevalidator,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     SequentialADR121MemoryObserveOwner,
     SequentialMemoryObservationLedger,
-    _observe_lane_state,
     _require_effect_memory_facts,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -203,7 +203,6 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                         prepared_owner=observe_coordination,
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                         vault=None,
-                        event_reader=events,
                         original_input=original_input,
                         identity=identity,
                     )
@@ -347,7 +346,6 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     prepared_owner=observe_coordination,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=None,
-                    event_reader=events,
                     original_input=original_input,
                     identity=identity,
                 )
@@ -363,7 +361,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     owner=owner,
                     ledger=SequentialMemoryObservationLedger(
                         storage=storage,
-                        expected_history=storage.history.current(),
+                        expected_history=storage.history.current(), owner=owner,
                     ),
                     clock=lambda: _NOW,
                 )
@@ -655,8 +653,15 @@ class _Ledger:
         agent_terminal_state: str,
         claim_event: Event,
         effect: SequentialMemoryObserveEffectResult,
-        payload: object,
+        recorded_at: str,
     ) -> SequentialMemoryObservationWrite:
+        from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
+            _observation_terminal_payload,
+        )
+
+        payload = _observation_terminal_payload(
+            identity, claim_event_id=claim_event.id, effect=effect, recorded_at=recorded_at,
+        )
         self.calls.append("terminal")
         self._assert_identity(identity)
         if claim_event.id != _CLAIM_ID or agent_terminal_state not in {

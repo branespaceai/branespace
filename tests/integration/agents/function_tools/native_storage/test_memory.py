@@ -48,7 +48,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     prepare_function_tool_cli_roles,
 )
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
-from branespace.app.services.memory.operation_authority import invocation_events
 from branespace.app.services.memory.operation_coordination.active_generation import (
     profile_validation,
 )
@@ -65,7 +64,6 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE as OUTCOME,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_memory as memory_fixture,
@@ -874,71 +872,6 @@ class SelectedMemoryContract(MemoryWriteOwnershipContract, SelectedWorkerFixture
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.RUNNING)
             self.assertEqual(reader.runtime.list_moves_for_run(turn.run_id), ())
-
-    def lose_observe_acknowledgement(self, event_type):
-        custody = self.consume()
-        append = invocation_events._append_and_confirm
-        lost = []
-
-        def uncertain(**values):
-            result = append(**values)
-            if values["event_type"] == event_type:
-                lost.append(result.id)
-                raise TransactionCommitOutcomeUnknownError("synthetic lost Memory receipt")
-            return result
-
-        with patch.object(invocation_events, "_append_and_confirm", uncertain):
-            turn = self.execute(custody)
-        self.assertIs(
-            turn.state,
-            AgentSessionTurnState.OUTCOME_UNKNOWN
-            if event_type == OUTCOME
-            else AgentSessionTurnState.COMPLETED,
-        )
-        self.assertEqual(len(lost), 1)
-        self.assertEqual(self.observations[0].observation_lane_state, "outcome_unknown")
-        self.assertEqual(
-            self.memory_log.read_text().splitlines(),
-            ["recall provider call sentinel"]
-            + (["observe provider call sentinel"] if event_type == OUTCOME else []),
-        )
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIsNotNone(reader.events.get_event(lost[0]))
-            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
-
-    def test_lost_observe_intent_acknowledgement_never_dispatches_observe(self):
-        self.lose_observe_acknowledgement(INTENT)
-
-    def test_lost_observe_outcome_acknowledgement_preserves_uncertainty_without_retry(self):
-        self.lose_observe_acknowledgement(OUTCOME)
-
-    def test_wrong_history_at_observe_intent_refuses_dispatch(self):
-        custody = self.consume()
-        capture = invocation_events._capture_event_storage
-
-        def foreign(*args):
-            provider, history = capture(*args)
-            history_id = str(uuid4())
-            return provider, replace(
-                history,
-                identity=replace(history.identity, history_id=history_id),
-                history_id=history_id,
-            )
-
-        with patch.object(invocation_events, "_capture_event_storage", foreign):
-            turn = self.execute(custody)
-        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(self.observations[0].observation_lane_state, "failed")
-        self.assertEqual(
-            self.memory_log.read_text().splitlines(), ["recall provider call sentinel"]
-        )
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(
-                reader.events.list_events_by_type(
-                    event_types=(INTENT,), capability_name="memory.observe"
-                ),
-                (),
-            )
 
     def test_duplicate_recall_terminal_invalidates_whole_prefix_before_visible_page(self):
         turn = self.execute()

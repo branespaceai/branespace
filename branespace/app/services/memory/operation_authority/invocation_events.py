@@ -238,6 +238,8 @@ def _prove_memory_operation_intent_draft(
     *,
     draft: object,
     intent_event: Event,
+    storage_provider=None,
+    storage_history=None,
 ) -> _ProvenMemoryOperationIntent:
     """Bind one caller-written, strictly read event to its exact ADR-121 custody."""
 
@@ -253,7 +255,7 @@ def _prove_memory_operation_intent_draft(
         )
     except Exception:
         raise _unavailable() from None
-    return _ProvenMemoryOperationIntent(
+    proven = _ProvenMemoryOperationIntent(
         _guard=_PROVEN_INTENT_TOKEN_SENTINEL,
         app_home=inspected._app_home,
         operation_id=inspected._operation_id,
@@ -263,6 +265,11 @@ def _prove_memory_operation_intent_draft(
         intent_event=intent_event,
         caller_owned_outcome=True,
     )
+    if (storage_provider is None) != (storage_history is None):
+        raise _unavailable()
+    proven._storage_provider, proven._storage_history = storage_provider, storage_history
+    proven._seal = _intent_token_seal(proven)
+    return proven
 
 
 def _take_memory_operation_outcome_draft(
@@ -509,32 +516,10 @@ def _append_and_confirm(
                 checkpoint = session.transactions.phase_checkpoint(scope)
                 preceding = before_append(events)
                 session.transactions.require_phase_unchanged(scope, checkpoint)
-                written = events.append_in_current_transaction(
-                    scope=scope,
-                    event_type=event_type,
-                    actor_id=actor_id,
-                    source=MEMORY_OPERATION_EVENT_SOURCE,
-                    payload=payload,
+                readback = _append_memory_fact_in_transaction(
+                    session, scope, event_type=event_type, actor_id=actor_id,
+                    payload=payload, preceding=preceding,
                 )
-                checkpoint = session.transactions.phase_checkpoint(scope)
-                _require_exact_event(
-                    written,
-                    expected=None,
-                    event_type=event_type,
-                    actor_id=actor_id,
-                    payload=payload,
-                )
-                if type(preceding) is Event and written.sequence <= preceding.sequence:
-                    raise _MemoryOperationFactInvariantError
-                readback = events.get_event(written.id)
-                _require_exact_event(
-                    readback,
-                    expected=written,
-                    event_type=event_type,
-                    actor_id=actor_id,
-                    payload=payload,
-                )
-                session.transactions.require_phase_unchanged(scope, checkpoint)
             # A failed physical release after acknowledged commit cannot turn
             # the durable intent/outcome into an aborted or retryable command.
             commit_confirmed = True
@@ -548,6 +533,26 @@ def _append_and_confirm(
         if commit_confirmed:
             raise _outcome_unknown() from None
         raise _unavailable() from None
+
+
+def _append_memory_fact_in_transaction(
+    session, scope, *, event_type, actor_id, payload, preceding=None,
+):
+    """Append and validate a provisional Memory fact in its caller's writer."""
+    written = session.events.append_in_current_transaction(
+        scope=scope, event_type=event_type, actor_id=actor_id,
+        source=MEMORY_OPERATION_EVENT_SOURCE, payload=payload,
+    )
+    checkpoint = session.transactions.phase_checkpoint(scope)
+    _require_exact_event(written, expected=None, event_type=event_type,
+                         actor_id=actor_id, payload=payload)
+    if type(preceding) is Event and written.sequence <= preceding.sequence:
+        raise _MemoryOperationFactInvariantError
+    readback = session.events.get_event(written.id)
+    _require_exact_event(readback, expected=written, event_type=event_type,
+                         actor_id=actor_id, payload=payload)
+    session.transactions.require_phase_unchanged(scope, checkpoint)
+    return readback
 
 
 def _claim_intent(intent: object) -> _ProvenMemoryOperationIntent:

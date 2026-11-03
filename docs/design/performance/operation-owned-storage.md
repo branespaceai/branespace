@@ -1007,6 +1007,89 @@ has 19 passing storage-phase and ADR structure checks. The complete census is
 local-custody change; the next complete Observe ownership conversion requires
 selected-engine evidence. No release qualification is claimed.
 
+## Observe claim and settlement own Memory facts — 2026-11-03
+
+R&D continuation from `c72379793`. Observe now prepares its content-free intent
+inside the claim writer, using that writer's runtime and grant facts. The claim
+and Memory intent commit atomically. Only acknowledged commit and confirmed
+cleanup deliver the exact intent receipt to the live owner; preparation itself
+does not claim the lane or disclose input. The owner no longer retains a session
+or event reader with which to open an independent provider-fact readback.
+
+The existing caller-owned Memory intent/outcome mechanism now serves Observe as
+well as Recall. The plugin still runs outside storage. It returns an outcome
+draft to the caller; the settlement transaction validates canonical cardinality,
+appends the Memory outcome and observation terminal together, and derives their
+exact event references before commit. A known pre-effect denial after claim
+records a failed Memory outcome in that same settlement. Actual effect and corpus
+authority remain fresh. Standalone Memory callers retain their own writers,
+using the same provisional append/receipt validator. No adapter-specific SQL,
+plugin contract or kernel abstraction was added.
+
+| Observe persistence work | Previous acquisitions | Current acquisitions |
+| --- | ---: | ---: |
+| Observation claim plus Memory intent | 2 | 1 |
+| Independent provider-fact readback | 2 | 0 |
+| Memory outcome plus observation terminal | 2 | 1 |
+| **Total** | **6** | **2** |
+
+Each of the four named Observe rows (claim, generation, reserve/decline,
+settlement) now has one acquisition and one cut. Surrounding authority helpers
+still appear separately in the whole-turn census; these rows do not conceal them.
+
+| Whole-turn counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 156 | 152 |
+| Acquisitions | 145 | 141 |
+| Read/transaction starts | 156 | 152 |
+| Unbudgeted acquisitions | 105 | 101 |
+| Python `execute()` | 1,157 | 1,139 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The unchanged complete turn and fixed ratchet pass. The ratchet forbids the
+independent provider-fact readback and Memory intent/outcome sessions, and asserts
+one acquisition/cut for both claim and settlement. The 19-operation acceptance
+assertion still fails (`152 > 19`). This remains an incomplete structural refactor.
+
+Eight selected SQLite ownership/fault checks pass, including real grant
+revocation after claim, substituted outcome rejection before settlement,
+wrong-history admission, lost claim/settlement acknowledgement and rollback of
+both facts when a receipt validator writes. Lost acknowledgement prevents
+continuation/replay. A failed observation command can leave the surrounding turn
+unfinalized (`outcome_unknown`) while the already canonical Agent Run remains
+`completed`; the tests assert that distinction. The 23 observation/storage checks,
+seven additional fault/child-model checks, 83 ratchet/boundary/ADR checks and four
+standalone/profile-dispatch checks pass. Existing unclosed SQLite ResourceWarnings
+remain in the older profile fixture.
+
+Four contracts per native engine pass: the unchanged full turn with only owned
+Observe writers, claim receipt-validator mutation rollback, terminal-validator
+mutation rollback without replay, and real grant revocation during the resolver.
+PostgreSQL/MySQL/Oracle/SQL Server took 52.723/117.729/174.530/163.513 seconds.
+All owned fixtures were removed. No timeout was changed. These are behavioral
+conformance checks, not native statement-count captures or release qualification.
+
+The broader shared-event group has 37 passes, ten native skips and four errors in
+the old event-history fixture. All four errors reproduce on the exact unchanged
+`c72379793` archive: obsolete private-method signatures, an additional-read lease
+violation and an escaped SQLite runtime profile. They were not weakened or
+counted as passes; existing broader fixture/qualification gaps remain open.
+
+Three alternating uninstrumented baseline/current pairs, after native runners
+stopped, measured medians: total 1.698 → 1.648 s, Recall 0.246 → 0.247 s, model
+0.510 → 0.500 s and Observe 0.084 → 0.079 s. These small local samples do not
+establish a production latency guarantee. Fixture work and assertions are excluded.
+
+Evidence is under `/private/tmp/brane-observe-atomic-7taai8ln/`, including the
+complete `atomic-calls.json`, `owned-contracts-final.log`, `ratchet-boundaries.log`,
+`history-baseline.log`, native launchers/logs, `latency-medians.json` and exact
+verification commands. Ruff, diff whitespace and affected source/directory
+structure checks pass. The next ownership target is model/context preparation:
+13 combined currentness acquisitions still repeat around its callbacks and
+journal transitions. Other remaining owners include 22 Run-read acquisitions,
+15 Profile checks, 12 Memory participant reads and eight permission reads.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

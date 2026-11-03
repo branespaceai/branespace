@@ -147,6 +147,9 @@ otherwise it merely builds on the prior decision.
 
 ADR-123/175's 2026-11-03 Observe-receipt amendment applies the approved
 operation-owned acknowledgement rule to observation claim and terminal writers.
+Its coordinated ADR-121 clarification combines the Memory intent with the claim
+and the Memory outcome with terminal settlement. Preparing an inert draft grants
+no effect authority; canonical fact validation remains in the owning writer.
 Exact receipt validation and terminal Memory-fact validation use the owning
 writer; acknowledged commit and confirmed cleanup precede result release.
 Current effect authority, aggregate Run receipts, native mutation guards and

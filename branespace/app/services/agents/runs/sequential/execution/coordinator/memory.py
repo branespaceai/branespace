@@ -144,7 +144,7 @@ def _observation(
         original_input=prepared.original_input,
         owner=owner,
         ledger=(
-            SequentialMemoryObservationLedger(storage=storage, expected_history=expected_history)
+            SequentialMemoryObservationLedger(storage=storage, expected_history=expected_history, owner=owner)
         ),
         clock=clock,
     )

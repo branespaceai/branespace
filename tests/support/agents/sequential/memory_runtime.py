@@ -388,7 +388,6 @@ def build_sequential_bound_memory_runtime_owners(
         prepared_owner=coordination.observe_prepared_owner,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,
-        event_reader=event_reader,
         original_input=request.text_goals,
         identity=SequentialMemoryObservationIdentity(
             invocation_id=claim.delegation.scope.payload["invocation_id"],

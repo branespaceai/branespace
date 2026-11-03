@@ -58,6 +58,7 @@ def _observe_known_response_construction_launch_failure(
                     else SequentialMemoryObservationLedger(
                         storage=storage,
                         expected_history=session._history,
+                        owner=memory_runtime.observe_owner,
                     )
                 ),
                 clock=clock,

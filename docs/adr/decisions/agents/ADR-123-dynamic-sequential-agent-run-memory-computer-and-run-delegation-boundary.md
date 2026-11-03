@@ -21,6 +21,14 @@ Only the issuing ledger may settle that claim, and a settlement attempt retires
 it. Current Memory grants, selected-history admission and provider dependencies
 remain with their actual effect/corpus owners; a claim is not permission.
 
+Amended 2026-11-03 under the same approved operation-owned storage plan: the
+Observe claim writer also owns its exact content-free Memory intent, and the
+settlement writer owns the Memory outcome and observation terminal atomically.
+Inert intent preparation may precede claim commit; claiming the prepared lane or
+disclosing content may not. Current authority is checked in the claim writer and
+at actual effect/corpus use. The live owner supplies an outcome draft; no separate
+outcome write or provider-fact readback is required. Uncertainty permits no replay.
+
 Amended 2026-11-03 with ADR-122/175 under the approved operation-owned storage
 plan: the shared Move lifecycle validates its exact T1/T2 rows and receipts inside
 their serialized writer. Acknowledged commit and confirmed cleanup replace a
@@ -549,6 +557,15 @@ immutable terminal and claim facts at each helper boundary. Custody cannot be
 reconstructed from event IDs, copied to another ledger/thread, or reused after
 settlement begins. Memory still admits each actual effect and corpus operation
 against its selected history, current grants and provider dependencies.
+
+The claim transaction appends both its observation claim and exact Memory intent.
+The settlement transaction appends the Memory outcome, if known, and observation
+terminal together, deriving their event references inside that writer. Raw intent
+preparation is inert; it does not claim the lane, disclose input or admit an effect.
+The live owner returns a content-free outcome draft for settlement. Its acknowledged
+intent receipt and the settlement's canonical cardinality check replace independent
+provider-fact readback. Standalone Memory operations retain their own claim/settle
+owner through the same Memory intent/outcome contracts.
 
 ### Finite trusted-host Run delegation
 
