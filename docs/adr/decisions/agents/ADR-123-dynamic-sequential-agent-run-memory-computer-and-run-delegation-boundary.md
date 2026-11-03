@@ -6,6 +6,16 @@ Date: 2026-07-26
 
 Accepted
 
+Amended 2026-11-03 with ADR-175 under the approved operation-owned storage plan:
+aggregate Run completion owns cancellation observation, the current delegation
+revision, acknowledged-prefix validation, terminal writes and exact receipt in
+one transaction. This replaces separate normal cancellation/delegation/prefix
+reads and the post-commit receipt transaction. Local freeze only seals existing
+acknowledgements. Receipt validation precedes commit; release follows acknowledged
+commit and confirmed cleanup. Requested cancellation rolls back normal completion
+and transfers to the existing cancellation owner before closing local handoff
+admission. Terminal metadata validation does not resolve a Computer resource.
+
 Clarified 2026-11-03 with ADR-175 under the approved operation-owned storage
 plan: result delivery owns one coherent acquisition of current Run, delegation,
 private turn, Profile, runtime, grants and exact acknowledged Move-prefix facts.
@@ -512,6 +522,18 @@ writer, while custody acknowledgement follows commit and confirmed cleanup. Rece
 validators cannot mutate storage, including through rolled-back savepoints. These
 receipts grant no later delivery authority and do not replace aggregate Run receipts;
 the exact companion states the order.
+
+Aggregate Run completion applies the same writer-owned receipt rule. Its writer
+validates the frozen acknowledged prefix against canonical Move/provenance facts,
+checks the private turn for requested cancellation, selects the current delegation
+revision and uses that revision for the terminal CAS. Explicit cancellation
+callers still supply their exact reserved revision. A cancellation request observed
+before normal completion rolls back that writer and enters cancellation; neither
+path replays effects. Frozen local records cannot repair lost acknowledgements.
+Before/after receipt validators cannot mutate the transaction. Unknown commit or
+unconfirmed cleanup withholds the result without retry; known commit stays known.
+Only pure captured Computer binding/runtime metadata is checked at completion;
+resource resolution remains an actual-effect responsibility.
 
 Result delivery acquires its current canonical and authority facts coherently,
 including the complete bounded Move prefix. Pure Run, Profile, runtime and Memory

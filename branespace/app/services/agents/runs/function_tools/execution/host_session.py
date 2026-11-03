@@ -651,6 +651,8 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
         with self._lock:
             self._cancellation_revoked = self._frozen = True
+            if self._lifecycle_snapshot is not None:
+                self._lifecycle_snapshot = replace(self._lifecycle_snapshot, cancellation_revoked=True)
             self._clear_content()
             if self._native is not None:
                 self._native.revoke_for_cancellation(

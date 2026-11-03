@@ -23,7 +23,7 @@ from branespace.kernel.domain.extensions.runtime import MoveState
 def freeze_function_tool_lifecycle(
     *, model, journal, poisoned, outcome_unknown, cancellation_revoked, retained=()
 ):
-    """Read back live acknowledged facts; never recover a lost acknowledgement.
+    """Freeze existing acknowledgements without acquiring terminal authority.
 
     Counts refer to admitted Move attempts and their known completed returns.
     Pre-Move proposal refusals and other semantic operations are not Moves.
@@ -47,7 +47,7 @@ def freeze_function_tool_lifecycle(
     ):
         raise SequentialMoveOutcomeUnknown("function_tool_lifecycle_custody_unavailable")
     try:
-        records = read_function_tool_lifecycle_records(
+        records = acknowledged_function_tool_lifecycle_records(
             model=model, journal=journal, retained=retained
         )
         moves = tuple(record.move for record in records)

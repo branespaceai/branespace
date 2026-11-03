@@ -753,89 +753,93 @@ def _execute(
     provisional_response_ready=None,
 ):
     provider_result, failure = None, None
-    cancellation, cancel_requested = None, False
+    cancellation, terminal = None, None
     host.mark_worker_execution_started()
-    try:
-        if live_control_ready is not None:
-            live_control_ready(
-                _mint_sequential_agent_live_cancellation_control(
-                    app_home=live._profile.home,
-                    host_session=host,
-                    currentness=live,
-                    delegation=claim.delegation,
-                )
-            )
-        provider_result = worker.execute(semantic_input=semantic, host_callbacks=host)
-    except AgentRunSequentialWorkerAgentResultInvalidError:
-        failure = "agent_result_invalid"
-    except (
-        AgentRunSequentialWorkerProtocolInvalidError,
-        AgentRunSequentialWorkerCallbackInvalidError,
-    ):
-        failure = "worker_protocol_invalid"
-    except (
-        AgentRunSequentialWorkerUnavailableError,
-        AgentRunSequentialWorkerHandlerFailedError,
-        AgentRunSequentialWorkerCallbackFailedError,
-    ):
-        failure = (
-            "model_inference_failed"
-            if callbacks.failure_kind == "model_callback_failed"
-            else "memory_recall_failed"
-            if callbacks.failure_kind == "memory_recall_failed"
-            else "worker_failed"
-        )
-    finally:
+    with ExitStack() as returning:
+        returning.callback(host.mark_worker_execution_returned)
         try:
+            if live_control_ready is not None:
+                live_control_ready(
+                    _mint_sequential_agent_live_cancellation_control(
+                        app_home=live._profile.home,
+                        host_session=host,
+                        currentness=live,
+                        delegation=claim.delegation,
+                    )
+                )
+            provider_result = worker.execute(semantic_input=semantic, host_callbacks=host)
+        except AgentRunSequentialWorkerAgentResultInvalidError:
+            failure = "agent_result_invalid"
+        except (
+            AgentRunSequentialWorkerProtocolInvalidError,
+            AgentRunSequentialWorkerCallbackInvalidError,
+        ):
+            failure = "worker_protocol_invalid"
+        except (
+            AgentRunSequentialWorkerUnavailableError,
+            AgentRunSequentialWorkerHandlerFailedError,
+            AgentRunSequentialWorkerCallbackFailedError,
+        ):
+            failure = (
+                "model_inference_failed"
+                if callbacks.failure_kind == "model_callback_failed"
+                else "memory_recall_failed"
+                if callbacks.failure_kind == "memory_recall_failed"
+                else "worker_failed"
+            )
+        finally:
             try:
                 worker.close()
             except AgentRunSequentialWorkerUnavailableError:
                 worker.terminate()
                 failure = failure or "worker_failed"
             host.freeze_callbacks()
-            cancel_requested = host.cancellation_requested() or live._turn_cancellation_requested()
-            if cancel_requested:
-                cancellation = (
-                    _compose_sequential_agent_run_cancellation(
-                        storage=live._selected.storage, currentness=live, terminalizer=terminalizer
-                    )
-                    if host.cancellation_requested()
-                    else _begin_requested_cancellation(host, claim, live, terminalizer)
+        if not host.cancellation_requested():
+            mint = (
+                _mint_clean_sequential_worker_termination_proof
+                if failure is None
+                else _mint_known_sequential_worker_termination_proof
+            )
+            proof = mint(
+                session=worker,
+                runtime_evidence=worker.clean_termination_evidence
+                if failure is None
+                else worker.termination_evidence,
+                callbacks=host.freeze_callbacks(),
+            )
+            values = dict(
+                job_id=claim.job.id,
+                run_id=claim.run.id,
+                delegation_id=claim.delegation.delegation_id,
+                expected_delegation_revision=None,
+                lifecycle_owner=host,
+                worker=proof,
+                recorded_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
+            terminal = (
+                terminalizer.terminalize_success(**values, provider_result=provider_result)
+                if failure is None
+                else terminalizer.terminalize_failure(**values, reason_code=failure)
+            )
+        if terminal is None or terminal.state not in {"succeeded", "failed", "cancelled"}:
+            if host.cancellation_requested():
+                cancellation = _compose_sequential_agent_run_cancellation(
+                    storage=live._selected.storage, currentness=live, terminalizer=terminalizer
                 )
-        finally:
-            host.mark_worker_execution_returned()
-    if cancel_requested:
+            elif terminal is not None and terminal.reason_code == "cancellation_requested":
+                cancellation = _begin_requested_cancellation(host, claim, live, terminalizer)
+    if cancellation is not None:
         return _finish_requested_cancellation(host, claim, cancellation)
-    mint = (
-        _mint_clean_sequential_worker_termination_proof
-        if failure is None
-        else _mint_known_sequential_worker_termination_proof
-    )
-    proof = mint(
-        session=worker,
-        runtime_evidence=worker.clean_termination_evidence
-        if failure is None
-        else worker.termination_evidence,
-        callbacks=host.freeze_callbacks(),
-    )
-    with live._storage.read("run.terminal.delegation") as phase:
-        latest_delegation = phase.session.sequential_delegations.get(claim.delegation.delegation_id)
-    if latest_delegation is None:
+    if terminal is None:
         raise RuntimeError(_UNAVAILABLE)
-    values = dict(
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        delegation_id=claim.delegation.delegation_id,
-        expected_delegation_revision=latest_delegation.revision,
-        lifecycle_owner=host,
-        worker=proof,
-        recorded_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    )
-    terminal = (
-        terminalizer.terminalize_success(**values, provider_result=provider_result)
-        if failure is None
-        else terminalizer.terminalize_failure(**values, reason_code=failure)
-    )
+    # A concurrent cancellation can reserve while completion owns the writer.
+    # Drain its handoff after closing admission; a known no-effect loser clears
+    # the reservation. An uncertain result cannot authorize publication.
+    if host.cancellation_requested() and _claim_cancellation_continuation(host, claim) is not None:
+        return SequentialAgentRunExecutionResult(
+            state="outcome_unknown", reason_code="function_tool_cancellation_unknown",
+            job_id=claim.job.id, run_id=claim.run.id, terminalization=terminal,
+        )
     if terminal.state == "succeeded" and provisional_response_ready is not None:
         # A transient observer cannot alter known Run truth or skip Memory.
         with suppress(BaseException):
@@ -848,6 +852,10 @@ def _begin_requested_cancellation(host, claim, live, terminalizer):
     # before the existing worker-return linearizer closes cancellation admission.
     reservation = host.reserve_cancellation_attempt()
     if reservation is None:
+        if host.cancellation_requested():
+            return _compose_sequential_agent_run_cancellation(
+                storage=live._selected.storage, currentness=live, terminalizer=terminalizer
+            )
         raise RuntimeError(_UNAVAILABLE)
     cancellation = None
     try:
@@ -875,13 +883,17 @@ def _begin_requested_cancellation(host, claim, live, terminalizer):
     return cancellation
 
 
-def _finish_requested_cancellation(host, claim, cancellation):
+def _claim_cancellation_continuation(host, claim):
     remaining = (
         datetime.fromisoformat(claim.delegation.scope.expires_at) - datetime.now(UTC)
     ).total_seconds()
-    continuation = host.claim_cancellation_continuation(
+    return host.claim_cancellation_continuation(
         timeout_seconds=max(0.0, min(host._cancellation_handoff_max_seconds, remaining))
     )
+
+
+def _finish_requested_cancellation(host, claim, cancellation):
+    continuation = _claim_cancellation_continuation(host, claim)
     result = None if continuation is None else continuation.result
     if continuation is not None and continuation.custody is not None:
         result = cancellation.finish_cancellation(continuation.custody)

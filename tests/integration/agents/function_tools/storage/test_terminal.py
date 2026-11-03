@@ -23,9 +23,9 @@ from tests.integration.agents.function_tools.storage.test_host import SelectedHo
 
 
 class SelectedTerminalOwnerContract:
-    """Actual public launch contracts for terminal command and readback owners."""
+    """Actual public launch contracts for one terminal command and its receipt."""
 
-    def test_terminal_inspections_share_parents_and_private_turn_but_reacquire_after_commit(self):
+    def test_terminal_inspection_shares_parents_and_private_turn_in_its_writer(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
         )
@@ -57,20 +57,11 @@ class SelectedTerminalOwnerContract:
             result = self.launch()
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(tuple(name for name, _ in observations),
-                         ("run_terminal_commit", "run_terminal_readback"))
-        before, after = (facts for _, facts in observations)
-        self.assertEqual((before.run.state, after.run.state), (RunState.RUNNING, RunState.COMPLETED))
-        self.assertEqual(before.request, after.request)
-        self.assertIsNot(before, after)
+                         ("run_terminal_commit",))
+        self.assertIs(observations[0][1].run.state, RunState.RUNNING)
         self.assertEqual(len(self.source.requests()), 1)
 
     def test_terminal_inspection_rejects_foreign_private_scope_before_commit(self):
-        self._require_terminal_fact_refusal(reuse_before_commit=False)
-
-    def test_terminal_readback_rejects_precommit_facts_without_relabelling_commit(self):
-        self._require_terminal_fact_refusal(reuse_before_commit=True)
-
-    def _require_terminal_fact_refusal(self, *, reuse_before_commit):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
         )
@@ -85,8 +76,6 @@ class SelectedTerminalOwnerContract:
             def read(*args, **kwargs):
                 facts = acquire(*args, **kwargs)
                 observed.append(facts)
-                if reuse_before_commit:
-                    return observed[0]
                 return replace(facts, conversation_ownership=replace(
                     facts.conversation_ownership, principal_id=str(uuid4()),
                 ))
@@ -98,26 +87,10 @@ class SelectedTerminalOwnerContract:
             result = self.launch()
         self.assertNotEqual(result.state, "succeeded")
         self.assertIsNone(result.response)
-        self.assertEqual(len(observed), 2 if reuse_before_commit else 1)
+        self.assertEqual(len(observed), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            state = RunState.COMPLETED if reuse_before_commit else RunState.RUNNING
-            self.assertIs(reader.runtime.get_run(observed[0].run.id).state, state)
-        if reuse_before_commit:
-            self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+            self.assertIs(reader.runtime.get_run(observed[0].run.id).state, RunState.RUNNING)
         self.assertEqual(len(self.source.requests()), 1)
-
-    @contextmanager
-    def terminal_commit_candidate(self):
-        from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
-            SequentialAgentRunTerminalizer,
-        )
-
-        with (
-            patch.object(RunStorage, "terminal_commit_writer", RunStorage._admitted_terminal_commit_writer),
-            patch.object(SequentialAgentRunTerminalizer, "_persist_terminal",
-                         SequentialAgentRunTerminalizer._persist_terminal_fixed),
-        ):
-            yield
 
     def test_fixed_terminal_command_preserves_public_launch(self):
         from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
@@ -128,8 +101,7 @@ class SelectedTerminalOwnerContract:
             RUN_STATE_CHANGED_EVENT_TYPE,
         )
 
-        with self.terminal_commit_candidate():
-            result = self.launch()
+        result = self.launch()
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual((result.response["move_count"], len(self.source.requests())), (1, 1))
         self.assertTrue(self.custody._closed)
@@ -175,8 +147,7 @@ class SelectedTerminalOwnerContract:
                 caught.append(command)
                 return None
 
-        with (self.terminal_commit_candidate(),
-              patch.object(runtime_type, "update_run_state", fail_after_write),
+        with (patch.object(runtime_type, "update_run_state", fail_after_write),
               patch.object(_TerminalWrites, "apply", catch_fragment)):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
@@ -204,7 +175,7 @@ class SelectedTerminalOwnerContract:
                 actor_id=None, source="fixture", payload={},
             ))
 
-        with self.terminal_commit_candidate(), patch.object(
+        with patch.object(
             SequentialAgentRunTerminalIntegrityFence,
             "require_terminalizable_in_current_transaction", callback,
         ):
@@ -214,13 +185,6 @@ class SelectedTerminalOwnerContract:
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.get_run(parents[0].id), parents[0])
             self.assertIsNone(reader.events.get_event(inserted[0].id))
-
-    @contextmanager
-    def terminal_readback_candidate(self):
-        with patch.object(
-            RunStorage, "terminal_readback_writer", RunStorage._admitted_terminal_readback_writer,
-        ):
-            yield
 
     def test_admitted_terminal_readback_keeps_writer_exclusion_and_independent_readers(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -252,10 +216,10 @@ class SelectedTerminalOwnerContract:
                 self.assertTrue(started.wait(2))
                 self.assertFalse(admitted.wait(0.05))
                 with self.reopen().session(readonly=True) as session, session.read_snapshot():
-                    self.assertEqual(session.runtime.get_run(values["run"].id), values["run"])
+                    self.assertIs(session.runtime.get_run(values["run"].id).state, RunState.RUNNING)
                 return exact(fence, **values)
 
-            with self.terminal_readback_candidate(), patch.object(
+            with patch.object(
                 SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", read,
             ):
                 result = execute_function_tool_cli_launch(custody)
@@ -267,7 +231,7 @@ class SelectedTerminalOwnerContract:
         self.assertEqual(len(self.source.requests()), 1)
         self.assertTrue(self.custody._closed)
 
-    def test_admitted_terminal_readback_rejects_caught_callback_write_after_commit(self):
+    def test_admitted_terminal_readback_rejects_caught_callback_write_before_commit(self):
         self._require_terminal_readback_fault("raw")
 
     def test_admitted_terminal_readback_rejects_acknowledged_owned_callback_write(self):
@@ -330,17 +294,17 @@ class SelectedTerminalOwnerContract:
             except RuntimeError:
                 pass
 
-        with self.terminal_readback_candidate(), patch.object(
+        with patch.object(
             SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", mutate,
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(reached, [fault])
         self.assertEqual(len(inserted), int(fault in {"raw", "owned"}))
-        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        self.assertEqual(result.state, "unavailable", result.reason_code)
         self.assertIsNone(result.response)
         self.assertEqual(len(self.source.requests()), 1)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.RUNNING)
             for event_id in inserted:
                 self.assertIsNone(reader.events.get_event(event_id))
 
@@ -348,7 +312,7 @@ class SelectedTerminalOwnerContract:
         from types import SimpleNamespace
 
         custody = self.consume()
-        writer = RunStorage._admitted_terminal_readback_writer
+        writer = RunStorage.terminal_commit_writer
         sessions = []
 
         @contextmanager
@@ -367,7 +331,7 @@ class SelectedTerminalOwnerContract:
                 sessions.append(phase.session)
                 yield phase
 
-        with patch.object(RunStorage, "terminal_readback_writer", failed_cleanup):
+        with patch.object(RunStorage, "terminal_commit_writer", failed_cleanup):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(len(sessions), 1)
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)

@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 131
-BEST_ACQUISITIONS = 120
-BEST_CUTS = 131
-BEST_EXECUTES = 1090
+BEST_DATABASE_UNITS = 124
+BEST_ACQUISITIONS = 113
+BEST_CUTS = 124
+BEST_EXECUTES = 1066
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -208,10 +208,11 @@ def assert_ratchet(case, report):
                          "move.intent.readback", "move.terminal.readback",
                          "memory_observation_claim_readback", "memory_observation_effect_readback",
                          "memory_observation_terminal_readback", "memory_observation_dispatch",
-                         "memory_observe_provider_readback"})
+                         "memory_observe_provider_readback", "run.terminal.delegation",
+                         "run_terminal_readback", "model_move_readback"})
         if (row["budget_row"] in {"recall.claim", "observe.claim", "observe.settle",
                                   "observe.generation", "observe.reserve_decline",
-                                  "context.begin", "context.publish"}
+                                  "context.begin", "context.publish", "worker.terminal"}
                 or row["name"] in {"currentness_facts", "callback.delivery"}):
             case.assertEqual(len(row["acquisitions"]), 1, row["budget_row"])
             case.assertEqual(len(row["cuts"]), 1, row["budget_row"])

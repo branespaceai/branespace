@@ -1272,3 +1272,107 @@ affected Python file/directory limits pass.
   after known commit. None replays an uncertain external effect.
 - Use SQLite for the rapid loop, then verify the completed operation contract on
   all adapters. Timeout tuning and exhaustive release gates are outside this loop.
+
+
+## Aggregate terminal ownership checkpoint — 2026-11-03
+
+R&D continuation from `23d9a3945`. The normal completion path previously opened
+eight database boundaries: cancellation observation (two), delegation selection
+(two), local lifecycle freeze/readback (two), terminal commit and independent
+terminal readback (one each). The shared Run terminal writer now owns cancellation,
+the current delegation CAS revision, canonical acknowledged-prefix validation,
+terminal writes and receipt validation in one acquisition and transaction.
+
+Local freeze seals already acknowledged records without reopening storage. It
+cannot reconstruct a missing acknowledgement. An observed private-turn cancellation
+rolls back completion and transfers to the existing cancellation owner. A later
+cancellation CAS loser must settle its local handoff before result publication.
+If cancellation wins after local freeze, the frozen snapshot reflects revocation
+without changing its acknowledged records. Explicit cancellation revisions remain
+exact. Actual-effect resource resolution is preserved; completion checks only
+captured Computer binding/runtime metadata. Computer artifact cancellation polling
+retains its independent observation outside a terminal writer.
+
+The fixed terminal command is now the selected Run path. The separate terminal
+readback writer and candidate-only command wrapper are removed. Receipt validation
+runs before commit, with guards against both acknowledged callback writes and
+rolled-back savepoints. Release requires acknowledged commit and confirmed cleanup.
+Unknown acknowledgement or failed cleanup withholds the response and forbids replay;
+a known commit remains committed. ADR-123/175, their current spine and the existing
+exact companion record this bounded amendment. Feature/plugin contracts, raw SQL
+access and canonical ownership do not change.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 131 | 124 |
+| Acquisitions | 120 | 113 |
+| Read/transaction starts | 131 | 124 |
+| Unbudgeted acquisitions | 84 | 77 |
+| Python `execute()` | 1,090 | 1,066 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The unchanged complete Memory fixture passes. Its single `worker.terminal` row
+has one acquisition and one transaction; the ratchet asserts that and rejects
+the obsolete normal completion helpers. The full-turn ceiling is lowered from
+this exact capture. The original 19-operation assertion remains red (`124 > 19`),
+including the unresolved notification work described above. No fixture action,
+batch, callback, authority predicate or timing limit was removed to meet the count.
+
+Five portable completion contracts pass on SQLite, PostgreSQL, MySQL, Oracle and
+SQL Server: one acquisition without nested Run reads or resource resolution;
+normal turn-owner cancellation before completion; late live-cancellation loss
+and handoff; receipt mutation rollback; and lost commit acknowledgement without
+provider replay. Additional SQLite assertions exercise the no-argument polling
+consumer before and after the normal turn-owner mutation.
+
+Eleven public-launch terminal-owner tests pass, covering canonical terminal facts,
+foreign private scope, partial-write rollback, receipt callback failures, savepoint
+mutation, concurrent reader/writer visibility and unconfirmed cleanup. The
+independent reader now sees the committed running Run during provisional receipt
+validation; completion becomes visible after the writer commits. All 12 standard
+sequential-terminal tests, 18 storage-ADR/register checks and 44 package-boundary
+checks pass. A separate Memory concurrent reader/writer test also passes.
+
+The older delayed Recall-cancellation test fails with `outcome_unknown` instead
+of `revoked` on both this tree and the exact unchanged checkpoint. The three-test
+artifact-callback module has one pass, one failure and one error, reproduced on
+the same baseline: its expectations still refer to independent receipt behavior.
+These remain verification gaps, not passes. The terminal-specific tests above
+exercise actual owner mutation and durable state; no structural substitute or
+expected-failure marker was used. Exhaustive suites and release qualification
+were not run.
+
+Repeat commands, exact baseline archive, native launchers, test logs, before/after
+completion attribution and the complete action-only SQL census are under
+`/private/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-terminal-owner-jzdaylfq/`.
+The principal repeat commands are:
+
+```text
+.venv/bin/python -m unittest tests.integration.agents.runs.sequential.execution.test_terminalization
+.venv/bin/python -m unittest tests.architecture.governance.test_storage_baseline_adr tests.architecture.repository.test_import_and_core_boundaries
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_run_terminal_owns_one_acquisition_without_helper_reads_or_resolution tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_turn_cancellation_before_terminal_writer_wins_without_replaying_effects tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_completion_drains_late_cancellation_loser_without_replaying_effects tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_run_terminal_receipt_mutation_rolls_back_without_replaying_effects tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_run_terminal_commit_ack_loss_withholds_publication_without_replay
+.venv/bin/python -m unittest tests.integration.extensions.authorization.costs.test_memory_budget
+```
+
+For this checkpoint the budget assertions were applied directly to the saved
+complete census, avoiding another instrumented run of the identical fixture.
+The last command reproduces both the passing ratchet and outstanding target failure.
+
+
+With all other test runners stopped, three alternating uninstrumented pairs
+measured median full-turn latency **1.582 → 1.494 s**, excluding fixtures and
+assertions. Recall/model/Observe medians were 0.244/0.481/0.079 →
+0.241/0.486/0.078 s. This small local sample supports only this synthetic turn;
+it is not a Shell, remote-provider or native-engine latency claim.
+
+The five-test native groups took 69.7 s on PostgreSQL, 168.4 s on MySQL, 240.0 s
+on Oracle and 208.5 s on SQL Server. Because Oracle's group ended at its diagnostic
+alarm boundary, its last lost-acknowledgement case was also run alone: it passed
+in 39.6 s with the unchanged limit. All task-owned disposable native containers
+were removed. Ruff, diff whitespace and the affected 13 Python files/six immediate
+directories pass the existing file/structure limits. Review found and corrected
+the frozen-cancellation transition, late cancellation handoff, and standalone
+artifact-poll consumer before this checkpoint. Remaining Memory, permission,
+Profile, runtime and turn-publication ownership work remains outside this row;
+this checkpoint does not establish whole-turn closure.

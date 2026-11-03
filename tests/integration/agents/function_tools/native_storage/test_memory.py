@@ -708,9 +708,9 @@ class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryOwnershipContr
                 futures.append(executor.submit(write))
                 self.assertTrue(started.wait(2))
                 self.assertFalse(admitted.wait(0.05))
-                # The real currentness owners also open independent readers.
+                # Other readers see the committed state until completion commits.
                 with self.provider.session(readonly=True) as session, session.read_snapshot():
-                    self.assertEqual(session.runtime.get_run(values["run"].id), values["run"])
+                    self.assertIs(session.runtime.get_run(values["run"].id).state, RunState.RUNNING)
                 return exact(fence, **values)
 
             with patch.object(

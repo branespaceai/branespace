@@ -172,8 +172,8 @@ class SelectedFunctionToolCurrentness:
     def lifecycle(self, live, *, phase, scope, job, run, delegation, storage_phase):
         """Acquire the terminal parents and private turn together, then validate.
 
-        The returned rows belong only to this lifecycle inspection. Commit and
-        post-commit readback each acquire their own current facts.
+        The returned rows belong only to this lifecycle inspection. Receipt
+        validation observes terminal writes in the same owning transaction.
         """
         if phase not in {
             SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK,

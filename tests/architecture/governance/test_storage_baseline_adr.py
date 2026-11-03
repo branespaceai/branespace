@@ -6,6 +6,19 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_aggregate_terminal_writer_owns_cancellation_revision_and_receipt(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Aggregate Run completion applies the same writer-owned receipt rule", records["123"])
+        self.assertIn("Explicit cancellation callers still supply their exact reserved revision", records["123"])
+        self.assertIn("Frozen local records cannot repair lost acknowledgements", records["123"])
+        self.assertIn("Requested cancellation causes rollback and transfer", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("aggregate-terminal amendment", companion)
+        self.assertIn("aggregate-terminal amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_delivery_owns_facts_without_repeating_effect_preparation(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 
@@ -79,7 +92,7 @@ class StorageBaselineDecisionTests(unittest.TestCase):
             "without a second snapshot to reread them",
             "Lost commit acknowledgement remains unknown",
             "known commit with unconfirmed cleanup remains committed",
-            "ADR-123 retains aggregate Run receipts",
+            "ADR-123 retains exact aggregate receipt validation",
         ):
             self.assertIn(clause, records["175"])
         self.assertIn(

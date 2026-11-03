@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/175's 2026-11-03 aggregate-terminal amendment puts private-turn cancellation,
+delegation selection, exact acknowledged-prefix validation, terminal writes and
+receipt validation in one writer. Freezing an acknowledged local prefix performs
+no database read; exceptional uncertainty classification remains separate. Commit
+and cleanup precede release; a requested cancellation rolls back normal completion
+and enters the existing cancellation owner. No new identity or companion is added.
+
 ADR-123/175's 2026-11-03 delivery clarification gives the release owner one
 coherent current Run/turn/Profile/runtime/grant and exact-prefix acquisition.
 Pure validators share its facts. Computer resolution belongs to effect admission;

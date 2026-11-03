@@ -1,7 +1,9 @@
 """Selected-engine contracts for Memory turn persistence and result delivery."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -12,6 +14,15 @@ from branespace.app.services.agents.runs.function_tools.execution.host_session i
     FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
+    SequentialComputerCurrentnessProof,
+)
+from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
+    SequentialAgentRunTerminalIntegrityFence,
+)
+from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
+    SequentialAgentRunTerminalizer,
+)
 from branespace.app.services.agents.runs.sequential.memory.execution import observation_adapter
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
@@ -32,6 +43,155 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class MemoryOwnershipContract:
+    def test_run_terminal_owns_one_acquisition_without_helper_reads_or_resolution(self):
+        custody = self.consume()
+        terminal = SequentialAgentRunTerminalizer.terminalize_success
+        active, acquisitions = [], []
+
+        def counted(acquire):
+            @contextmanager
+            def entered(provider, **kwargs):
+                if active:
+                    acquisitions.append(True)
+                with acquire(provider, **kwargs) as owner:
+                    yield owner
+            return entered
+
+        def owned(owner, **values):
+            active.append(True)
+            try:
+                with (patch.object(RunStorage, "read", side_effect=AssertionError("terminal helper reopened storage")),
+                      patch.object(SequentialComputerCurrentnessProof, "_prepare_mounted_resource",
+                                   side_effect=AssertionError("terminal resolved a new resource"))):
+                    return terminal(owner, **values)
+            finally:
+                active.pop()
+
+        with ExitStack() as patches:
+            for name in ("phase_session", "_resource_read_phase"):
+                acquire = getattr(type(self.provider), name, None)
+                if acquire is not None:
+                    patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
+            patches.enter_context(patch.object(SequentialAgentRunTerminalizer, "terminalize_success", owned))
+            self.assert_published(self.execute(custody))
+        self.assertEqual(acquisitions, [True])
+
+    def test_turn_cancellation_before_terminal_writer_wins_without_replaying_effects(self):
+        custody = self.consume()
+        writer, requested = RunStorage.terminal_commit_writer, []
+        controls = []
+
+        def ready(control):
+            controls.append(control)
+            self.assertFalse(control._currentness._turn_cancellation_requested())
+
+        @contextmanager
+        def cancel(owner):
+            if not requested:
+                self.sessions.cancel_turn(session_id=self.turn.conversation_id, turn_id=self.turn.turn_id,
+                    command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+                    idempotency_key=str(uuid4()))
+                requested.append(True)
+                self.assertTrue(controls[0]._currentness._turn_cancellation_requested())
+            with writer(owner) as phase:
+                yield phase
+
+        with patch.object(RunStorage, "terminal_commit_writer", cancel):
+            turn = self.execute(custody, live_control_ready=ready)
+        self.assertEqual(requested, [True])
+        self.assertIs(turn.state, AgentSessionTurnState.CANCELLED)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.CANCELLED)
+            moves = reader.runtime.list_moves_for_run(turn.run_id)
+            self.assertEqual(len(moves), 2)
+            self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
+
+    def test_completion_drains_late_cancellation_loser_without_replaying_effects(self):
+        custody = self.consume()
+        controls, requests, results = [], [], []
+        reserved, publication, release = Event(), Event(), Event()
+        receipt = SequentialAgentRunTerminalIntegrityFence.require_terminal_readback
+        reserve = FunctionToolWorkerHostSession.reserve_cancellation_attempt
+        publish = FunctionToolWorkerHostSession.publish_cancellation_result
+        claim = FunctionToolWorkerHostSession.claim_cancellation_continuation
+
+        def reserve_once(host):
+            result = reserve(host)
+            if result is not None:
+                reserved.set()
+            return result
+
+        def complete(fence, **values):
+            receipt(fence, **values)
+            requests.append(pool.submit(controls[0].cancel, reason_code="operator_cancelled"))
+            self.assertTrue(reserved.wait(5))
+
+        def delayed(host, reservation, result):
+            results.append(result.state)
+            publication.set()
+            self.assertTrue(release.wait(5))
+            return publish(host, reservation, result)
+
+        def drain(host, **values):
+            self.assertTrue(publication.wait(5))
+            release.set()
+            return claim(host, **values)
+
+        with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", complete),
+              patch.object(FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserve_once),
+              patch.object(FunctionToolWorkerHostSession, "publish_cancellation_result", delayed),
+              patch.object(FunctionToolWorkerHostSession, "claim_cancellation_continuation", drain)):
+            try:
+                turn = self.execute(custody, live_control_ready=controls.append)
+            finally:
+                release.set()
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0].result(timeout=5).state, "already_terminal")
+        self.assertEqual(results, ["already_terminal"])
+        self.assert_published(turn)
+
+    def test_run_terminal_receipt_mutation_rolls_back_without_replaying_effects(self):
+        custody = self.consume()
+        receipt, inserted = SequentialAgentRunTerminalIntegrityFence.require_terminal_readback, []
+
+        def mutate(fence, **values):
+            receipt(fence, **values)
+            event = fence._events.append_in_current_transaction(scope=values["scope"],
+                event_type="fixture.terminal_receipt_mutation", actor_id="fixture.admin",
+                source="fixture", payload={})
+            inserted.append(event.id)
+
+        with patch.object(SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", mutate):
+            turn = self.execute(custody)
+        self.assertEqual(len(inserted), 1)
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.RUNNING)
+            self.assertIsNone(reader.events.get_event(inserted[0]))
+
+    def test_run_terminal_commit_ack_loss_withholds_publication_without_replay(self):
+        custody = self.consume()
+        writer, lost = RunStorage.terminal_commit_writer, []
+
+        @contextmanager
+        def lose_ack(owner):
+            with writer(owner) as phase:
+                yield phase
+            lost.append(True)
+            raise TransactionCommitOutcomeUnknownError("synthetic terminal commit acknowledgement loss")
+
+        with patch.object(RunStorage, "terminal_commit_writer", lose_ack):
+            turn = self.execute(custody)
+        self.assertEqual(lost, [True])
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
+        self.assertEqual(self.observations, [])
+
     def test_callback_delivery_owns_one_acquisition_without_resource_resolution(self):
         custody = self.consume()
         delivery = FunctionToolRunCurrentness._delivery_facts

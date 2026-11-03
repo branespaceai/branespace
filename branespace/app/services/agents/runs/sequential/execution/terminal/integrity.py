@@ -233,6 +233,10 @@ class SequentialTerminalCurrentnessUnavailable(RuntimeError):
     """The exact terminal currentness result could not be established."""
 
 
+class SequentialTerminalCancellationRequested(RuntimeError):
+    """The owning writer observed a request that must enter cancellation."""
+
+
 def _mint_clean_sequential_worker_termination_proof(
     *,
     session: AgentRunSequentialWorkerBootstrapSession,
@@ -463,6 +467,9 @@ class SequentialAgentRunTerminalIntegrityFence:
         self._transactions.require_active(scope)
         if self._storage_phase is not None:
             self._storage_phase.require(scope=scope)
+        if (terminal_kind != "cancelled" and self._function_tools is not None
+                and self._currentness._turn_cancellation_requested(storage_phase=self._storage_phase)):
+            raise SequentialTerminalCancellationRequested
         metadata = _require_root(job, run, delegation, terminal_kind, before_close=True)
         _require_currentness(
             self._currentness,
@@ -502,6 +509,11 @@ class SequentialAgentRunTerminalIntegrityFence:
         reason_code: str,
         terminal_event: Event,
     ) -> None:
+        """Validate provisional terminal facts in the already admitted writer.
+
+        Current authority was checked before its fixed writes. Re-observing
+        authority here would duplicate the same transaction's admission.
+        """
         self._transactions.require_active(scope)
         if self._storage_phase is not None:
             self._storage_phase.require(scope=scope)
@@ -511,17 +523,6 @@ class SequentialAgentRunTerminalIntegrityFence:
             or self._events.get_event(terminal_event.id) != terminal_event
         ):
             raise SequentialTerminalIntegrityError("terminal event readback changed.")
-        _require_currentness(
-            self._currentness,
-            scope=scope,
-            phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK,
-            job=job,
-            run=run,
-            delegation=delegation,
-            terminal_kind=terminal_kind,
-            reason_code=reason_code,
-            storage_phase=self._storage_phase,
-        )
         _require_no_pending_computer_approval(self._computer_approvals, run_id=run.id)
         _require_lifecycle_facts(
             events=self._events,

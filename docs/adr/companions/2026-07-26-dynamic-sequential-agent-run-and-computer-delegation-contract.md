@@ -2994,7 +2994,19 @@ are admission-only lifecycle changes and do not invalidate already completed
 effects or a final result. Success linearizes in one transaction against the
 same delegation revision used by cancellation: it appends one existing
 successful outer agent capability trace, changes the delegation to
-`closed/run_completed`, and completes Run and Job. Strict readback follows.
+`closed/run_completed`, and completes Run and Job. Strict receipt validation follows
+inside that writer under the 2026-11-03 aggregate-terminal amendment. Local freeze
+seals only the already acknowledged prefix; the writer compares it with canonical
+Move/provenance facts and selects the current delegation revision for its CAS.
+Exceptional uncertainty classification remains separate from this normal path.
+An explicitly reserved cancellation revision remains exact. The same transaction
+checks private-turn cancellation before normal completion. An observed request
+rolls back normal completion and transfers to the existing cancellation owner
+before local cancellation handoff closes. Pure terminal metadata checks do not
+resolve a new Computer resource. Validation cannot mutate storage, including via
+rolled-back savepoints. Acknowledged commit and confirmed cleanup precede result
+release; no separate normal readback transaction is required. Unknown commit or
+unconfirmed cleanup withholds the result and cannot authorize a retry.
 
 The success trace is exactly the existing direct-operator capability trace:
 

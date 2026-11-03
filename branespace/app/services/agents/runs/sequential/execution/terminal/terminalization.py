@@ -82,12 +82,14 @@ from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .integrity import (
+    SequentialTerminalCancellationRequested,
     SequentialTerminalCurrentnessUnavailable,
     SequentialWorkerTerminationEvidence,
 )
@@ -256,9 +258,7 @@ class SequentialAgentRunTerminalizer:
         phase = bound = None
         try:
             owner = (
-                self._storage.terminal_readback_writer()
-                if operation == "run_terminal_readback"
-                else self._storage.terminal_commit_writer()
+                self._storage.terminal_commit_writer()
                 if operation == "run_terminal_commit"
                 else self._storage.write(operation)
             )
@@ -296,7 +296,7 @@ class SequentialAgentRunTerminalizer:
         job_id: str,
         run_id: str,
         delegation_id: str,
-        expected_delegation_revision: int,
+        expected_delegation_revision: int | None,
         lifecycle_owner: SequentialLifecycleFreezer,
         worker: SequentialWorkerTerminationEvidence,
         provider_result: AgentRunProviderResult,
@@ -338,7 +338,7 @@ class SequentialAgentRunTerminalizer:
         job_id: str,
         run_id: str,
         delegation_id: str,
-        expected_delegation_revision: int,
+        expected_delegation_revision: int | None,
         lifecycle_owner: SequentialLifecycleFreezer,
         worker: SequentialWorkerTerminationEvidence,
         reason_code: str,
@@ -416,7 +416,7 @@ class SequentialAgentRunTerminalizer:
         job_id: str,
         run_id: str,
         delegation_id: str,
-        expected_delegation_revision: int,
+        expected_delegation_revision: int | None,
         snapshot: SequentialMoveLifecycleSnapshot,
         worker: SequentialWorkerTerminationEvidence,
         terminal_kind: str,
@@ -433,6 +433,9 @@ class SequentialAgentRunTerminalizer:
         try:
             with self._transaction("run_terminal_commit") as (bound, active_scope):
                 scope = active_scope
+                manager = (bound._transactions if bound._storage_phase is None
+                           else bound._storage_phase.session.transactions)
+                checkpoint = manager.phase_checkpoint(scope)
                 job, run, delegation, moves, metadata = bound._require_running_root(
                     job_id=job_id,
                     run_id=run_id,
@@ -501,14 +504,39 @@ class SequentialAgentRunTerminalizer:
                     terminal_reason=terminal_reason,
                     transitioned_at=recorded_at,
                 )
+                manager.require_phase_unchanged(scope, checkpoint)
                 terminal_event, closed, terminal_run, terminal_job = bound._persist_terminal(
                     scope=active_scope, job=job, run=run, delegation=delegation, closed=closed,
                     run_state=run_state, job_state=job_state, event_fields=event_fields,
                     run_actor=metadata["agent_provider_plugin_id"],
                     job_actor=metadata["initiator"]["actor_id"],
                 )
-        except TransactionOutcomeUnknownError, SequentialTerminalCurrentnessUnavailable:
+                checkpoint = manager.phase_checkpoint(scope)
+                moves = bound._runtime_store.list_moves_for_run(run_id)
+                if (
+                    bound._runtime_store.get_job(job_id) != terminal_job
+                    or bound._runtime_store.get_run(run_id) != terminal_run
+                    or bound._delegations.get(delegation_id) != closed
+                    or bound._events.get_event(terminal_event.id) != terminal_event
+                ):
+                    raise _SequentialTerminalStructuralInvalid
+                _require_moves_equal_snapshot(moves, snapshot)
+                bound._fence.require_terminal_readback(
+                    scope=scope, job=terminal_job, run=terminal_run, delegation=closed,
+                    moves=moves, lifecycle=snapshot, terminal_kind=terminal_kind,
+                    reason_code=reason_code, terminal_event=terminal_event,
+                )
+                manager.require_phase_unchanged(scope, checkpoint)
+        except (
+            TransactionOutcomeUnknownError, TransactionCommittedCleanupError, SequentialTerminalCurrentnessUnavailable,
+        ):
             return _outcome_unknown()
+        except SequentialTerminalCancellationRequested:
+            try:
+                bound._require_rolled_back(scope)
+            except Exception:
+                return _outcome_unknown()
+            return _unavailable("cancellation_requested")
         except SequentialRunDelegationCompareAndSetError:
             return self._classify_cas_loss(
                 job_id=job_id,
@@ -527,37 +555,6 @@ class SequentialAgentRunTerminalizer:
             return _unavailable()
         if any(value is None for value in (terminal_event, closed, terminal_job, terminal_run)):
             return _outcome_unknown()
-        assert terminal_event is not None
-        assert closed is not None
-        assert terminal_job is not None
-        assert terminal_run is not None
-        try:
-            # Re-admit after commit before reading the completed facts. Currentness
-            # owners may open independent readers; retaining writer exclusion keeps
-            # a waiting writer from blocking those readers behind this readback.
-            with self._transaction("run_terminal_readback") as (bound, readback_scope):
-                moves = bound._runtime_store.list_moves_for_run(run_id)
-                if (
-                    bound._runtime_store.get_job(job_id) != terminal_job
-                    or bound._runtime_store.get_run(run_id) != terminal_run
-                    or bound._delegations.get(delegation_id) != closed
-                    or bound._events.get_event(terminal_event.id) != terminal_event
-                ):
-                    raise _SequentialTerminalStructuralInvalid
-                _require_moves_equal_snapshot(moves, snapshot)
-                bound._fence.require_terminal_readback(
-                    scope=readback_scope,
-                    job=terminal_job,
-                    run=terminal_run,
-                    delegation=closed,
-                    moves=moves,
-                    lifecycle=snapshot,
-                    terminal_kind=terminal_kind,
-                    reason_code=reason_code,
-                    terminal_event=terminal_event,
-                )
-        except Exception:
-            return _outcome_unknown()
         return SequentialTerminalizationResult(
             state=("succeeded" if terminal_kind == "completed" else terminal_kind),
             reason_code=reason_code,
@@ -568,6 +565,16 @@ class SequentialAgentRunTerminalizer:
 
     def _persist_terminal(self, *, scope, job, run, delegation, closed, run_state,
                           job_state, event_fields, run_actor, job_actor):
+        phase = self._storage_phase
+        if phase is not None:
+            phase.owner.require_phase(phase, scope=scope)
+            command = SequentialRunTerminalCommand(phase.owner.history, job, run, delegation,
+                closed, run_state, job_state, event_fields["event_type"], event_fields["actor_id"],
+                event_fields["source"], event_fields["payload"], run_actor, job_actor)
+            result = phase.session.apply_sequential_terminal(command, scope=scope)
+            if type(result) is not SequentialRunTerminalResult or result.command is not command:
+                raise TransactionOutcomeUnknownError("Fixed terminal result differs from its command.")
+            return result.event, result.delegation, result.run, result.job
         event = self._events.append(**event_fields)
         closed = self._delegations.compare_and_set(scope=scope,
             expected_revision=delegation.revision, expected_state=delegation.state,
@@ -578,31 +585,19 @@ class SequentialAgentRunTerminalizer:
             scope=scope, job_id=job.id, state=job_state, actor_id=job_actor)
         return event, closed, run, job
 
-    def _persist_terminal_fixed(self, *, scope, job, run, delegation, closed, run_state,
-                                job_state, event_fields, run_actor, job_actor):
-        phase = self._storage_phase
-        if phase is None:
-            raise TypeError("Fixed terminal writes require the selected Run owner.")
-        phase.owner.require_phase(phase, scope=scope)
-        command = SequentialRunTerminalCommand(phase.owner.history, job, run, delegation,
-            closed, run_state, job_state, event_fields["event_type"], event_fields["actor_id"],
-            event_fields["source"], event_fields["payload"], run_actor, job_actor)
-        result = phase.session.apply_sequential_terminal(command, scope=scope)
-        if type(result) is not SequentialRunTerminalResult or result.command is not command:
-            raise TransactionOutcomeUnknownError("Fixed terminal result differs from its command.")
-        return result.event, result.delegation, result.run, result.job
-
     def _require_running_root(
         self,
         *,
         job_id: str,
         run_id: str,
         delegation_id: str,
-        expected_delegation_revision: int,
+        expected_delegation_revision: int | None,
         snapshot: SequentialMoveLifecycleSnapshot,
         terminal_kind: str,
     ) -> tuple[Job, Run, SequentialRunDelegation, tuple[Move, ...], Mapping[str, Any]]:
-        if type(expected_delegation_revision) is not int or expected_delegation_revision < 1:
+        if (expected_delegation_revision is not None
+                and (type(expected_delegation_revision) is not int or expected_delegation_revision < 1)
+                or terminal_kind == "cancelled" and expected_delegation_revision is None):
             raise _SequentialTerminalStructuralInvalid
         job = self._runtime_store.get_job(job_id)
         run = self._runtime_store.get_run(run_id)
@@ -619,7 +614,7 @@ class SequentialAgentRunTerminalizer:
             or delegation.scope.job_id != job.id
             or delegation.scope.run_id != run.id
             or delegation.delegation_id != delegation_id
-            or delegation.revision != expected_delegation_revision
+            or expected_delegation_revision is not None and delegation.revision != expected_delegation_revision
             or delegation.active_operation_id is not None
         ):
             raise _SequentialTerminalStructuralInvalid

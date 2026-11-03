@@ -226,17 +226,7 @@ class RunStorage:
         return result
 
     def terminal_commit_writer(self):
-        return self.write("run_terminal_commit")
-
-    def _admitted_terminal_commit_writer(self):
         return self._admitted_writer("run_terminal_commit")
-
-    def terminal_readback_writer(self):
-        """Retain the original writer exclusion until the candidate is proven."""
-        return self.write("run_terminal_readback")
-
-    def _admitted_terminal_readback_writer(self):
-        return self._admitted_writer("run_terminal_readback")
 
     @contextmanager
     def _admitted_writer(self, operation):
@@ -248,12 +238,7 @@ class RunStorage:
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
-                    boundary = (
-                        owner.admitted_readback_transaction()
-                        if operation == "run_terminal_readback"
-                        else owner.admitted_transaction()
-                    )
-                    with boundary as (session, scope, history):
+                    with owner.admitted_transaction() as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Run writer changed its history.")
                         phase = self._phase = RunStoragePhase(self, session, scope, operation)

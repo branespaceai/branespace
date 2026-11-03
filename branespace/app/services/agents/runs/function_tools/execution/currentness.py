@@ -316,6 +316,7 @@ class FunctionToolRunCurrentness:
         result_release=False,
         persistence=None,
         _remote_observations=None,
+        resolve_computer=True,
     ):
         profile = self._profile
         if (
@@ -357,6 +358,7 @@ class FunctionToolRunCurrentness:
             run_id=self._run.id,
             host_generation_id=self._binding.payload["host_generation_id"],
             output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+            resolve_resource=resolve_computer,
             cancellation_active_operation_id=delegation.active_operation_id
             if cancellation
             else None,
@@ -459,7 +461,8 @@ class FunctionToolRunCurrentness:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             scope = self._profile.mounted_runtime.open_operation_scope()
             scope._run_while_active(
-                lambda: self._read_composition(delegation, (), phase=storage_phase)
+                lambda: self._read_composition(delegation, (), phase=storage_phase,
+                    resolve_computer=phase is SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION)
             )
             return SEQUENTIAL_EXECUTION_CURRENT
         except _FunctionToolCurrentnessReadUnavailable:
@@ -794,13 +797,14 @@ class FunctionToolRunCurrentness:
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_lineage_changed")
 
-    def _turn_cancellation_requested(self):
+    def _turn_cancellation_requested(self, *, storage_phase=None):
         if current_thread() is not self._thread:
             raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
-        with self._storage.read("run.currentness.read") as phase:
-            scope = phase.scope
-            self._require_persistence(phase, scope)
-            turn = self._require_turn_current(phase=phase, allow_cancellation=True)
+        if storage_phase is None:
+            with self._storage.read("artifact.cancellation") as phase:
+                return self._turn_cancellation_requested(storage_phase=phase)
+        self._require_persistence(storage_phase, storage_phase.scope)
+        turn = self._require_turn_current(phase=storage_phase, allow_cancellation=True)
         return turn is not None and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
 
     def _require_turn_current(
