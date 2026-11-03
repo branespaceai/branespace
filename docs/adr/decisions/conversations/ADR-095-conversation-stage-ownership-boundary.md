@@ -21,6 +21,11 @@ selection; later read policy consumes explicit detached facts, not a private
 implementation fingerprint. Empty host tool exchange data performs no retention.
 With ADR-123/175, pure Context authority checks share one fresh Run/Context
 snapshot; Computer resource resolution remains at actual role admission.
+Amended 2026-11-03 under the approved operation-owned storage plan, coordinated
+with ADR-175: Context begin and publication admit their own current authority
+inside their serialized writer. Host policy consumes that writer's detached
+facts once; a separate pre-write or post-write authority read is not required.
+Native mutation guards and acknowledged commit/cleanup remain mandatory.
 
 ## Context
 
@@ -265,6 +270,17 @@ separate transitive source lineage under ADR-105. Summary publication is atomic
 against expected source/currentness; deleted or inaccessible sources invalidate
 reuse and expansion. The selected instance database stores normalized summary,
 coverage and operation records under ADR-175; no second SQLite store is admitted.
+
+Context begin and publication each own one serialized transaction. Current
+private ownership, turn/routing state, Profile, runtime, settings and exact grants
+are acquired and validated there, before the fixed canonical writes. Host source
+validators share that transaction; any unexpected mutation, including a rolled-back
+savepoint, aborts it. Callback-free writes use their own appended facts. Repeating
+authority reads before or after that write does not strengthen its atomicity.
+Only acknowledged commit and confirmed cleanup release the result; uncertainty
+does not permit retry. Provider/model callbacks remain outside database leases
+and retain their own disclosure authority. Persisting Context lineage does not
+itself authorize model inference or release of a prepared request.
 
 A scoped, content-free compaction operation reports preparation, summarization and
 fit checking plus completed/cancelled/failed/uncertain outcomes. Durable operation

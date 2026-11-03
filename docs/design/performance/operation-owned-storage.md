@@ -1090,6 +1090,87 @@ structure checks pass. The next ownership target is model/context preparation:
 journal transitions. Other remaining owners include 22 Run-read acquisitions,
 15 Profile checks, 12 Memory participant reads and eight permission reads.
 
+## Context writers own their authority — 2026-11-03
+
+R&D continuation from `717c4e557`. Context begin and publication now acquire
+their private owner, turn/routing, Profile, runtime, settings and exact grant
+facts inside their serialized writer. The host applies policy once before the
+fixed writes. The journal no longer holds a callback that opens a separate
+currentness read. Source validators share the writer and native guards reject
+unexpected mutations, including writes rolled back to a callback savepoint.
+Commit acknowledgement and confirmed cleanup still precede result release.
+
+The shared admitted-writer implementation also validates storage admission in
+its own serialized transaction, removing its independent confirmation transport.
+Read-phase confirmation and actual model/provider disclosure authority remain
+unchanged. The shared fact reader and fixed Context begin command serve all five
+adapters through the existing session contract. Ordinary tool-retention writers
+use the same raw-fact interface. No plugin receives a Core session, reusable
+authorization or new SQL access. ADR-095/175 and the register record the decision.
+
+Context begin and publication now each use one acquisition and one transaction;
+the portable ownership test asserts both the acquisition count and one host
+authority decision. Its confirmation factory fails if a writer tries to open a
+second transport. The whole-turn ratchet also asserts one cut for each row.
+
+| Whole-turn counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database boundaries | 152 | 147 |
+| Acquisitions | 141 | 136 |
+| Read/transaction starts | 152 | 147 |
+| Unbudgeted acquisitions | 101 | 100 |
+| Python `execute()` | 1,139 | 1,129 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The unchanged complete Memory turn and fixed regression ratchet pass. The
+19-operation acceptance assertion still fails (`147 > 19`); these are implemented
+database boundaries, not 147 distinct business operations. Remaining owners
+include 22 Run-read acquisitions, 15 Profile change reads, 12 Memory participant
+reads, 11 combined currentness acquisitions, ten mounted-runtime checks, ten
+Memory-pair observations and eight permission reads. Their separate ownership
+remains the structural defect. The four corpus callbacks and all surrounding
+coordination work remain in the measurement.
+
+All seven new SQLite Context writer contracts pass: one acquisition/decision for
+both writers, real scoped-grant revocation before each writer, unexpected
+authority-callback mutation rollback, and lost acknowledgement after a real
+commit. The latter withholds model dispatch and Observe without replay; a known
+failed Run still retains its separately authorized Observe lane. The currentness,
+Run/Memory phase and real resolver-revocation group has 48 passes and nine native
+skips. Basic Context and the two tool-retention consumers also pass. The two
+standard-Agent checks fail during runtime-facts fixture setup; both failures
+reproduce on the exact unchanged `717c4e557` archive with the same plugin catalog.
+
+Four contracts per native engine pass: ownership/count, real revocation before
+publication, begin authority-mutation rollback and publication acknowledgement
+loss. PostgreSQL/MySQL/Oracle took 50.470/131.559/163.230 seconds. SQL Server passed
+three checks in its first run; the ownership case failed before the operation
+with a fixture login timeout. That case passed alone in 41.749 seconds with the
+same timeout. The initial failure is retained. All owned native containers were
+removed. These are focused behavioral checks, not native statement measurements
+or release qualification; no timeout was tuned.
+
+Broader focused groups retain known failures: Context journal/source checks have
+57 passes, 40 skips and two failures; selected-owner checks have 44 passes, one
+failure and one error; architecture/ADR checks have 36 passes and three failures.
+Every failure/error reproduces on the exact baseline archive. They concern old
+read-count/observation assertions, selected-owner fixtures and the existing
+managed-recipient route allowlist. They were not weakened or counted as passes.
+
+After native runners stopped, three alternating uninstrumented baseline/current
+pairs measured medians: total 1.704 → 1.728 s, Recall 0.263 → 0.257 s, model
+0.535 → 0.544 s and Observe 0.083 → 0.082 s. This small local sample shows no
+latency improvement. Fixture work and assertions are excluded.
+
+Evidence is under
+`/private/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-context-writers-cnq5ngqt/`:
+`serialized-calls.json`, `ratchet-final.log`, `target-acceptance.log`,
+`writer-contracts-final.log`, focused and baseline failure logs, native
+launchers/logs, `latency-medians.json`, and repeat commands. Ruff, diff whitespace
+and affected Python file/directory structure checks pass. This checkpoint closes
+two Context rows; the full ownership conversion remains incomplete.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

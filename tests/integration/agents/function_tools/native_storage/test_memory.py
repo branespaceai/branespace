@@ -83,10 +83,11 @@ from tests.integration.models.context.agent_fixture import (
 )
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 
+from .context_commands import ContextWriteOwnershipContract
 from .memory_commands import MemoryWriteOwnershipContract
 
 
-class SelectedMemoryContract(MemoryWriteOwnershipContract, SelectedWorkerFixture):
+class SelectedMemoryContract(ContextWriteOwnershipContract, MemoryWriteOwnershipContract, SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
 
     def setup_memory(self, setup):

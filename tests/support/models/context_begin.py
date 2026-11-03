@@ -41,7 +41,7 @@ def _events(case):
 
 def _journal(case, operation_id):
     return ContextJournal(storage_provider=case.provider, principal=case.principal,
-        conversation_id=case.conversation, operation_id=operation_id, actor_id=None, require_current=lambda: None)
+        conversation_id=case.conversation, operation_id=operation_id, actor_id=None)
 
 
 def canonical_graph_without_intermediate_reads(case):
@@ -177,7 +177,8 @@ def caller_values_precede_native_entry(case):
     value = command(case)
     object.__setattr__(value, "profile_revision", SimpleNamespace(value=1))
 
-    def denied():
+    def denied(session, *, scope):
+        session.require_participants(scope)
         raise RuntimeError("authority rejected")
 
     with (patch.object(type(case.provider), "phase_session", side_effect=AssertionError("native entry")),
@@ -186,9 +187,10 @@ def caller_values_precede_native_entry(case):
     for changes in (dict(turn_id=None), dict(routing_attempt_id="route-1")):
         with case.assertRaises(ContextBudgetError):
             command(case, **changes)
-    with (patch.object(type(case.provider), "phase_session", side_effect=AssertionError("native entry")),
-          case.assertRaisesRegex(RuntimeError, "authority rejected")):
+    before = _events(case)
+    with case.assertRaisesRegex(RuntimeError, "authority rejected"):
         ContextJournal.begin(storage_provider=case.provider, principal=case.principal,
             conversation_id=case.conversation, actor_id=None, model_target=case.target,
             compaction_provider_id="compaction.provider", profile_revision="p1", turn_id="turn-1",
-            process_generation="process-1", require_current=denied)
+            process_generation="process-1", require_authority=denied)
+    case.assertEqual(_events(case), before)

@@ -58,9 +58,9 @@ def _owner_facts(session, request, *, graph=None):
     )
 
 
-def read_context_currentness(session, request, *, dialect, graph_adapter):
+def read_context_currentness(session, request, *, dialect, graph_adapter, scope=None):
     """Read the complete context set inside its caller's fixed acquisition."""
-    authority = acquire_runtime_authority(session, request.authority, dialect=dialect)
+    authority = acquire_runtime_authority(session, request.authority, dialect=dialect, scope=scope)
     graph = graph_adapter.acquire(session, request, identity=authority.identity)
     if graph is NotImplemented:
         graph = None
@@ -72,6 +72,27 @@ def read_context_currentness(session, request, *, dialect, graph_adapter):
     return ContextCurrentnessFacts(
         request, authority, ownership, conversation, creation, _owner_facts(session, request, graph=graph),
     )
+
+
+def read_context_writer_facts(session, request, *, scope, dialect, graph_adapter):
+    """Join the original serialized writer; no second lease or retained verdict."""
+    if type(request) is not ContextCurrentnessRequest:
+        raise ValueError("Context currentness requires exact typed selectors.")
+    request = detached(request)
+    request.__post_init__()
+    transactions, phase = session.transactions, session.transactions._storage_phase
+    if (scope is None or transactions._scope is not scope
+            or session._expected_history not in (None, request.history)):
+        raise TransactionScopeError("Context facts require their original writer.")
+    session.require_participants(scope)
+    checkpoint = transactions.phase_checkpoint(scope)
+    result = read_context_currentness(
+        session, request, dialect=dialect, graph_adapter=graph_adapter, scope=scope,
+    )
+    if session.transactions is not transactions or transactions._storage_phase is not phase:
+        raise TransactionScopeError("Context facts lost their original writer.")
+    transactions.require_phase_unchanged(scope, checkpoint)
+    return detached(result)
 
 
 def acquire_context_currentness(provider, request, *, dialect, graph_adapter):

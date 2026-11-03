@@ -95,29 +95,36 @@ def callback_input_mutation_is_rejected(case):
     case.assertIsNone(readback.read_generation(journal, read_source=case.read_source))
 
 
-def final_authority_sees_graph_and_can_abort(case):
+def publication_authority_belongs_to_its_writer(case):
     journal = case.begin()
     order = []
 
-    def authority(session, **_):
+    def authority(session, *, scope):
+        session.require_participants(scope)
         order.append("authority")
-        if len(order) > 1:
-            statuses = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STATUS,),
-                                                          operation_id=journal.operation_id)
-            case.assertEqual(statuses[-1].payload["phase"], "completed")
-            journal._require_owned(session)
-            raise RuntimeError("final authority denied")
+        statuses = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STATUS,),
+                                                      operation_id=journal.operation_id)
+        case.assertEqual(statuses[-1].payload["phase"], "measuring")
+        journal._require_owned(session)
 
     def source(session, scope, span):
         order.append("source")
         case.validate(session, scope, span)
 
-    with case.assertRaisesRegex(RuntimeError, "final authority denied"):
-        journal.publish((case.original,), (), case.measurement, budget=case.budget,
-                        validate_source=source, require_authority=authority)
-    case.assertEqual(order, ["authority", "source", "authority"])
-    case.assertEqual(journal.read_status().phase, "measuring")
-    case.assertIsNone(readback.read_generation(journal, read_source=case.read_source))
+    publication = journal.publish((case.original,), (), case.measurement, budget=case.budget,
+                                  validate_source=source, require_authority=authority)
+    case.assertEqual(order, ["authority", "source"])
+    case.assertEqual(journal.read_status(), publication.completion)
+
+    denied = case.begin()
+    def reject(session, *, scope):
+        session.require_participants(scope)
+        raise RuntimeError("authority denied")
+    with case.assertRaisesRegex(RuntimeError, "authority denied"):
+        denied.publish((case.original,), (), case.measurement, budget=case.budget,
+                       validate_source=source, require_authority=reject)
+    case.assertEqual(denied.read_status().phase, "measuring")
+    case.assertIsNone(readback.read_generation(denied, read_source=case.read_source))
 
 
 def original_acquisition_is_required(case):

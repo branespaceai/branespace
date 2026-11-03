@@ -525,8 +525,9 @@ class DeferredStorageSession:
     def admitted_transaction(self, *, defer_unstarted=False):
         """Admit one writer; owned commands acknowledge only their own changes.
 
-        The adapter independently confirms current storage before commit. The
-        phase rejects unacknowledged writes, including callback savepoint DML.
+        Serialized writer custody protects admission through commit. Final
+        storage validation stays in that writer, without a second transport.
+        The phase rejects unacknowledged writes, including callback savepoint DML.
         """
         with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted) as result:
             yield result
@@ -561,10 +562,10 @@ class DeferredStorageSession:
             or self._resource_only
             or self._thread != get_ident()
             or not callable(self._acquire_current)
-            or not callable(self._confirmation_factory)
+            or not writer and not callable(self._confirmation_factory)
         ):
             raise TransactionScopeError("Admitted storage phase is unavailable.")
-        if self._current_confirmation is None:
+        if not writer and self._current_confirmation is None:
             reader = self._confirmation_factory()
             try:
                 restrict = getattr(reader, "restrict_to_current_admission", None)
@@ -585,7 +586,8 @@ class DeferredStorageSession:
 
         def confirm(cursor):
             nonlocal confirmed
-            confirmed = self._current_confirmation.observe_current(cursor=cursor)
+            confirmed = (self._acquire_current() if writer else
+                         self._current_confirmation.observe_current(cursor=cursor))
             return confirmed
 
         with self.observation_phase(

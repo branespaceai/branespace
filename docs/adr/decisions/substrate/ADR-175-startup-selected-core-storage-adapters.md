@@ -14,6 +14,7 @@ unreleased v1 changes in place without legacy compatibility, retaining native/op
 Owner-approved 2026-10-31 with ADR-160: operation-owned detached facts, generation-bound admission and
 closed acquisitions/commands replace repeated helper-owned observations; typed maintenance-input recovery retains the custody rules below.
 Clarified 2026-11-02/03: composed typed fact sets and atomic model start with ADR-123; host metadata validators may join their caller's owned operation without publishing provisional frontiers. Amendments authorize implementation, not engine/artifact/deployment qualification.
+Clarified 2026-11-03 with ADR-095: Context begin and publication own current authority in their serialized writer, using detached facts and native mutation guards rather than separate authority snapshots.
 Owner-approved 2026-11-03 with ADR-123: closed canonical-event and model-start commands return exact acknowledged-commit results without routine independent readback; commit and cleanup outcomes remain distinct.
 Clarified 2026-11-03 with ADR-123/121 under the approved operation-owned storage plan: Observe claim/terminal writers own their Memory intent/outcome and exact receipt validation, with Memory fact validation in the terminal writer and no independent normal receipt acquisition.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-160, ADR-161, ADR-162, ADR-164, ADR-171, ADR-172
@@ -185,6 +186,7 @@ masquerade as scoped work. Otherwise full auditing remains required; DBA/rollbac
 A fixed callback-free acquisition composes bounded typed facts under one selected history, private scope and snapshot; a cache miss does not open a second visibility cut.
 Consumers validate raw facts after native cleanup at that acquisition's coherent observation point. Nested pure validators share it; mutations require fresh acquisition for later operations, and no SELECT restarts a snapshot's freshness.
 Host metadata validation inside an existing owned transaction uses that same selected history and scope. Its provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
+Context begin and publication acquire their exact owner/runtime/grant facts within that writer; policy runs before the fixed write, and native guards reject intervening callback mutations. No separate pre-write or post-write authority read is required. Commit and cleanup precede result release; model/provider disclosure remains independently admitted outside the lease.
 Closed canonical-event, model-start and shared Move T1/T2 owners return exact validated facts after acknowledged commit and confirmed scope cleanup, without a second snapshot to reread them. Provisional results cannot escape before commit.
 Observe claim/terminal writers follow the same acknowledgement rule; exact Memory fact validation belongs to the terminal writer. Receipt validators retain native mutation guards, including rolled-back savepoint detection.
 An acknowledged Observe claim may support local at-most-once custody without rereading immutable terminal/claim facts. It grants no permission: actual Memory effect/corpus operations still admit the selected history and current authority. Only the live issuing ledger can settle it; settlement retires custody before entering storage.
@@ -193,7 +195,7 @@ Lost commit acknowledgement remains unknown; known commit with unconfirmed clean
 withholds continuation and retires the transport. Neither permits replay. Independent observation is reserved
 for required uncertainty classification. This replaces routine event/start and owned Move receipt reads; ADR-123 retains aggregate Run receipts and current effect/delivery authority.
 Inert operation owners and plugin database handles use captured metadata and local custody; creating or checking a handle grants no data access and opens no storage. Fresh database authority belongs to actual use, after any wait.
-Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. Observations grant no later effect after reentry, waiting or expiry.
+Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. An admitted serialized writer validates storage admission within its own transaction, without a second transport observing the pre-commit state. Independently confirmed read phases retain their own visibility rules. Observations grant no later effect after reentry, waiting or expiry.
 An independent exact committed receipt may share acquisition with current authority. A proven commit
 followed by denial remains committed; withhold the next effect/release, never relabel abort or retry.
 

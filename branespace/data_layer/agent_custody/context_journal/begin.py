@@ -3,9 +3,8 @@
 from dataclasses import asdict
 from uuid import uuid4
 
-from branespace.data_layer.transactions.event_commands import _enter
 from branespace.data_layer.transactions.observations import detached
-from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+from branespace.data_layer.transactions.phase import StorageObservationPhase, _ClosedCommandPhase
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
     ResourceAuthorityError,
@@ -31,7 +30,6 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 from .graph import project_operation
-from .progress import _native_witness
 
 
 def begin_context_operation(provider, command, *, dialect, expected_history=None):
@@ -58,41 +56,47 @@ def begin_context_operation(provider, command, *, dialect, expected_history=None
 
 
 def _execute(owner, command, *, dialect):
-    session = _enter(owner, owner._session._expected_history)
-    transactions = session.transactions
+    with owner.admitted_transaction() as (session, scope, _):
+        return apply_context_begin(session, command, scope=scope, dialect=dialect)
+
+
+def apply_context_begin(session, command, *, scope, dialect):
+    """Append the fixed start graph after host policy in the same writer."""
+    admitted = session.transactions._storage_phase
+    if (type(admitted) is not StorageObservationPhase or admitted.session is not session
+            or scope is None or admitted.scope is not scope or session.transactions._scope is not scope):
+        raise TransactionScopeError("Context begin requires its original admitted writer.")
+    fixed = None
     try:
-        with transactions.transaction() as scope:
-            original = _native_witness(transactions, dialect)
-            observation = owner._acquire_current()
-            session.ownership.require_private_scope(command.principal)
-            if session.ownership.get_owned(
-                command.conversation_id, command.principal, brane_type="core.conversation",
-            ) is None:
-                raise ResourceAuthorityError("Context resource is unavailable.")
-            session._require_read_participants()
-            if _native_witness(transactions, dialect) != original:
-                raise TransactionScopeError("Context begin acquisition changed its own writer.")
-            phase = _ClosedCommandPhase(session, scope, observation, dialect)
-            phase._event_appenders = (session.events,)
-            transactions._storage_phase = phase
-            try:
-                operation_id = _write(phase, command, dialect=dialect)
-                session._require_read_participants()
-                witness = phase.witness()
-                if owner._closed:
-                    raise TransactionScopeError("Context begin owner closed before commit.")
-                if phase._exit_owner is not None:
-                    phase._exit_owner.seal(witness)
-            finally:
-                transactions._storage_phase = None
-                phase.close()
-        return operation_id
+        if type(command) is not ContextBeginCommand:
+            raise ValueError("Context begin requires its exact command.")
+        command.__post_init__()
+        command = detached(command)
+        command.__post_init__()
+        admitted.require_unchanged(scope, admitted._initial)
+        session.ownership.require_private_scope(command.principal)
+        if session.ownership.get_owned(
+            command.conversation_id, command.principal, brane_type="core.conversation",
+        ) is None:
+            raise ResourceAuthorityError("Context resource is unavailable.")
+        admitted.require_unchanged(scope, admitted._initial)
+        fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
+        fixed._event_appenders = (session.events,)
+        session.transactions._storage_phase = fixed
+        result = _write(fixed, command, dialect=dialect)
+        session._require_read_participants()
+        witness = fixed.witness()
+        session.transactions._storage_phase = admitted
+        admitted.require_scope(scope)
+        admitted._accepted = admitted, witness
+        return result
     except BaseException:
-        if session._idle_proof is not None:
-            session._idle_proof.fail()
+        admitted.close()
         raise
     finally:
-        owner._entered = False
+        if fixed is not None:
+            fixed.close()
+        session.transactions._storage_phase = admitted
 
 
 def _write(phase, command, *, dialect):

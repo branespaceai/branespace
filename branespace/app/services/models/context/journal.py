@@ -177,14 +177,13 @@ class ContextJournal:
         conversation_id,
         operation_id,
         actor_id,
-        require_current,
     ):
         self.provider, self.principal, self.conversation_id = (
             storage_provider,
             principal,
             conversation_id,
         )
-        self.operation_id, self.actor_id, self._current = operation_id, actor_id, require_current
+        self.operation_id, self.actor_id = operation_id, actor_id
 
     @classmethod
     def begin(
@@ -194,7 +193,7 @@ class ContextJournal:
         principal,
         conversation_id,
         actor_id,
-        require_current,
+        require_authority,
         model_target,
         compaction_provider_id,
         profile_revision,
@@ -203,21 +202,23 @@ class ContextJournal:
         compaction_revision=None,
         routing_attempt_id=None,
     ):
-        require_current()
-        operation_id = storage_provider.begin_context_operation(ContextBeginCommand(
+        command = ContextBeginCommand(
             principal=principal, conversation_id=conversation_id, actor_id=actor_id,
             model_target=model_target, compaction_provider_id=compaction_provider_id,
             profile_revision=profile_revision, process_generation=process_generation,
             turn_id=turn_id, routing_attempt_id=routing_attempt_id,
             compaction_revision=compaction_revision,
-        ))
+        )
+        with _journal_transaction(storage_provider, admitted=True) as (session, scope):
+            session.require_participants(scope)
+            require_authority(session, scope=scope)
+            operation_id = session.apply_context_begin(command, scope=scope)
         return cls(
             storage_provider=storage_provider,
             principal=principal,
             conversation_id=conversation_id,
             operation_id=operation_id,
             actor_id=actor_id,
-            require_current=require_current,
         )
 
     def record_progress(self, progress):
@@ -273,7 +274,6 @@ class ContextJournal:
         summary_sources maps already-published summary handles to their branes;
         a new summary's actual inputs remain distinct from transitive coverage.
         """
-        self._current()
         from .readback import require_summary_unit
 
         units, derivations, omitted_sources = tuple(units), tuple(derivations), tuple(omitted_sources)
@@ -292,10 +292,10 @@ class ContextJournal:
         request = ContextPublicationRequest(self.principal, self.conversation_id, self.operation_id, self.actor_id)
         captured = ContextPublicationCommand(request, captured_units, (), tuple(summaries.items()),
             omitted, replace(measurement), budget.commitment)
-        original_provider, original_current = self.provider, self._current
+        original_provider = self.provider
 
         def require_binding():
-            if (self.provider is not original_provider or self._current is not original_current
+            if (self.provider is not original_provider
                     or ContextPublicationRequest(self.principal, self.conversation_id,
                         self.operation_id, self.actor_id) != request):
                 raise ContextBudgetError("context publication owner changed")
@@ -344,7 +344,6 @@ class ContextJournal:
                 raise ContextBudgetError("context publication measurement changed")
             command = replace(captured, summaries=tuple(prepared))
             result = session.apply_context_publication(command, scope=scope)
-            require_authority(session, scope=scope)
             require_binding()
         return ContextPublication(*result)
 

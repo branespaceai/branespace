@@ -807,6 +807,19 @@ class SQLServerConversationSession:
 
         return read_memory_participant_facts(self, request, dialect="sqlserver", scope=scope)
 
+    def context_currentness_facts(self, request, *, scope):
+        from branespace.data_layer.agent_custody.context_currentness.read import (
+            read_context_writer_facts,
+        )
+
+        return read_context_writer_facts(self, request, scope=scope, dialect="sqlserver",
+                                         graph_adapter=_CONTEXT_GRAPH)
+
+    def apply_context_begin(self, command, *, scope):
+        from branespace.data_layer.agent_custody.context_journal.begin import apply_context_begin
+
+        return apply_context_begin(self, command, scope=scope, dialect="sqlserver")
+
     def prepare_context_publication(self, request, *, scope):
         from branespace.data_layer.agent_custody.context_journal.publication import (
             prepare_publication,

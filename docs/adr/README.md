@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-095/175's 2026-11-03 Context-writer amendment applies the approved operation
+ownership rule to begin and publication. Each writer acquires and validates its
+current private owner, Profile, runtime, settings and grants before fixed writes.
+Native mutation guards replace repeated pre/post authority reads; commit and
+cleanup precede result release. Provider callbacks retain independent disclosure
+admission outside transactions. No new identity or companion is introduced.
+
 ADR-123/175's 2026-11-03 Observe-receipt amendment applies the approved
 operation-owned acknowledgement rule to observation claim and terminal writers.
 Its coordinated ADR-121 clarification combines the Memory intent with the claim

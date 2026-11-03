@@ -61,7 +61,7 @@ def ownership_and_binding(case):
     ):
         wrong = ContextJournal(
             storage_provider=case.provider, principal=principal, conversation_id=conversation,
-            operation_id=journal.operation_id, actor_id=None, require_current=lambda: True,
+            operation_id=journal.operation_id, actor_id=None,
         )
         with case.assertRaises(ResourceAuthorityError):
             wrong.record_progress(progress)

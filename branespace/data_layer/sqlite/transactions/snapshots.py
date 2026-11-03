@@ -93,10 +93,11 @@ def _admitted_writer(transactions):
 
 @contextmanager
 def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
-    """Acquire once in a fresh owned phase and confirm on independent transport.
+    """Acquire once in a fresh owned phase and run its owner's confirmation.
 
     Acquisition is a trusted adapter participant returning (admission, facts).
-    The independent committed confirmer must return its validated observation.
+    A serialized writer may confirm admission in its own transaction; a read
+    phase requires an independent committed observation after its snapshot.
     Neither callback may be supplied by a feature plugin or public request.
     """
     from branespace.data_layer.transactions.phase import (
@@ -171,8 +172,8 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False):
                 session._require_read_participants()
                 phase.finish()
                 if writer:
-                    # This transport is independent of the writer's snapshot.
-                    # Rejection still aborts its unpublished local changes.
+                    # The owner selects confirmation. Rejection still aborts
+                    # its unpublished local changes under writer exclusion.
                     confirmed(observation)
                     # Confirmation is read-only with respect to this writer,
                     # including writes rolled back to a callback savepoint.

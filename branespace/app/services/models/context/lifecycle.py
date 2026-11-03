@@ -57,7 +57,6 @@ def remove_conversation_context(session, *, scope, principal, conversation_id):
             conversation_id=conversation_id,
             operation_id=operation_id,
             actor_id=None,
-            require_current=lambda: None,
         )
         journal._require_owned(session)
         after, seen = 0, set()

@@ -470,7 +470,7 @@ def _authority_settings_decode(rows, plugin_id, index, *, dialect):
     return module._snapshot(value)
 
 
-def acquire_runtime_authority(session, request, *, dialect):
+def acquire_runtime_authority(session, request, *, dialect, scope=None):
     """Finite authority records joined inside a concrete owner's existing snapshot.
 
     No policy or caller callback runs here. Each exact original publication
@@ -484,7 +484,7 @@ def acquire_runtime_authority(session, request, *, dialect):
     session.require_coherent_read()
     session._require_read_participants()
     session.require_observed_history(request.history)
-    result = _runtime_authority_records(session, request, dialect=dialect)
+    result = _runtime_authority_records(session, request, dialect=dialect, scope=scope)
     session.require_coherent_read()
     session._require_read_participants()
     return result
@@ -591,7 +591,7 @@ def decode_runtime_authority_records(
     ), settings, tuple(grants), ordinary, identity)
 
 
-def _runtime_authority_records(session, request, *, dialect):
+def _runtime_authority_records(session, request, *, dialect, scope=None):
     """Fixed SQL and pure decoders; its concrete caller owns visibility and release."""
     from branespace.data_layer.transactions.observations import detached
     from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
@@ -601,8 +601,10 @@ def _runtime_authority_records(session, request, *, dialect):
     request = detached(request)
     request.__post_init__()
     session._require_read_participants()
-    if session.transactions._scope is not None:
-        raise TransactionScopeError("Detached runtime authority requires a read owner.")
+    if session.transactions._scope is not scope:
+        raise TransactionScopeError("Detached runtime authority requires its exact owner.")
+    if scope is not None:
+        session.require_participants(scope)
     components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
     if components.dialect != dialect:
         raise TransactionScopeError("Runtime authority belongs to another adapter.")

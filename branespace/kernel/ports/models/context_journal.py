@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, fields
 from hashlib import sha256
+from typing import Protocol
 
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError, ModelContextTarget
@@ -15,6 +16,11 @@ from branespace.kernel.domain.model_context.preparation import (
     ModelRequestMeasurement,
     TokenCountKind,
 )
+from branespace.kernel.ports.models.currentness import (
+    ContextCurrentnessFacts,
+    ContextCurrentnessRequest,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,3 +189,38 @@ class ContextPublicationCommand:
         ) or type(self.budget_commitment) is not str or not self.budget_commitment:
             raise ContextBudgetError("context publication measurement is invalid")
         self.measurement.__post_init__()
+
+
+class ContextStorageSession(Protocol):
+    """Context facts and fixed commands in their caller-owned transaction."""
+
+    def context_currentness_facts(
+        self, request: ContextCurrentnessRequest, *, scope: TransactionScope,
+    ) -> ContextCurrentnessFacts:
+        """Read raw Context facts in this serialized writer, without another lease."""
+        ...
+
+    def apply_context_begin(self, command: ContextBeginCommand, *, scope: TransactionScope) -> str:
+        """Append fixed lineage after host policy in this pristine admitted writer.
+
+        Unexpected mutations poison the whole transaction. The result remains
+        provisional until its owner acknowledges commit and confirms cleanup.
+        """
+        ...
+
+    def prepare_context_publication(self, request: ContextPublicationRequest, *, scope: TransactionScope) -> None:
+        """Acquire canonical ownership/status in this pristine admitted writer.
+
+        Source callbacks follow this acquisition; any mutation invalidates it.
+        Its private one-use custody cannot survive the session or transaction.
+        """
+        ...
+
+    def apply_context_publication(self, command: ContextPublicationCommand, *, scope: TransactionScope):
+        """Consume the original acquisition and apply the fixed graph atomically.
+
+        Return generation ID, summary IDs and terminal progress, provisional
+        through native writer confirmation, commit and cleanup. Failure poisons
+        the complete writer even if caught. No supplied callback runs here.
+        """
+        ...

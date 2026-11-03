@@ -67,7 +67,6 @@ def _context_progress(
         conversation_id=conversation_id,
         operation_id=operation_id,
         actor_id=None,
-        require_current=lambda: None,
     )
     journal._require_owned(session)
     progress = _status(session, operation_id) or CompactionProgress(operation_id, "measuring")

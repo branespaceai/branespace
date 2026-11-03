@@ -105,7 +105,7 @@ def prepare_conversation_request(
         principal=owner.principal,
         conversation_id=owner.conversation_id,
         actor_id=request.caller_plugin_id,
-        require_current=compactor.require_current,
+        require_authority=compactor.require_in_session,
         model_target=model_budget.target,
         compaction_provider_id=document.compaction_provider_id,
         profile_revision=record.revision,

@@ -58,9 +58,9 @@ class ContextGraphFacts:
 class ContextGraphAdapter:
     """Original native readers, sharing raw facts without retaining authority.
 
-    Only a callback-free initial-history acquisition takes this path. Custom
+    Only callback-free acquisition in an admitted initial history takes this path. Custom
     readers, restored histories and attachments keep their ordinary dispatch.
-    The operation's admitted read owns the native entry and exit checkpoints.
+    The enclosing read or writer owns the native entry and exit checkpoints.
     """
 
     def __init__(self, dialect, *classes):
@@ -80,10 +80,13 @@ class ContextGraphAdapter:
         )
 
     def acquire(self, session, request, *, identity):
-        phase = owned_storage_phase(session.transactions, None)
+        scope = session.transactions._scope
+        phase = owned_storage_phase(session.transactions, scope)
+        if phase is None and scope is not None:
+            return NotImplemented
         if phase is None or phase.session is not session:
-            raise TransactionScopeError("Context graph requires its admitted read owner.")
-        phase.require_scope(None)
+            raise TransactionScopeError("Context graph requires its admitted owner.")
+        phase.require_scope(scope)
         owners = (
             session.personal_turns, session.turns, session.local_identity, session.history,
             session.ownership, session.branes, session.events, session.function_tool_turns,

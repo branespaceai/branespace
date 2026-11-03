@@ -316,7 +316,7 @@ class BoundCompactionProvider:
         return self.require_facts(facts, request=request, publication=publication)
 
     def require_facts(self, facts, *, request, publication):
-        """Apply current Context policy to detached facts after native cleanup."""
+        """Apply current Context policy to its owner's detached facts."""
         from branespace.app.services.agents.routing.context import RoutingContextOwner
         from branespace.kernel.ports.models.currentness import ContextCurrentnessFacts
 
@@ -357,11 +357,18 @@ class BoundCompactionProvider:
             raise ContextBudgetError("compaction runtime publication unavailable")
         return publication
 
-    def require_in_session(self, session, *, scope=None):
-        """Revalidate exact retention authority inside the source transaction."""
-        session.require_coherent_read()
-        self._context_owner.require_in_session(session, scope=scope)
-        return self._require_grant_in_session(session)
+    def require_in_session(self, session, *, scope):
+        """Admit current Context authority once in the effect's original writer."""
+        owner = self._context_owner
+        publication, request = self._context_request(owner)
+        facts = session.context_currentness_facts(request, scope=scope)
+        current_publication, current_request = self._context_request(
+            self._context_owner, acquisition_id=request.acquisition_id,
+        )
+        if (self._context_owner is not owner or current_publication is not publication
+                or current_request != request):
+            raise ContextBudgetError("context writer selectors changed")
+        return self.require_facts(facts, request=request, publication=publication)
 
     def _require_grant_in_session(self, session):
         grant, _ = session.scoped_permissions.get_current_with_event_revision(

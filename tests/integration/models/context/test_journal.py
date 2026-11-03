@@ -52,8 +52,8 @@ class ContextJournalTests(unittest.TestCase):
     def test_publication_rejects_changed_callback_input(self):
         context_publication.callback_input_mutation_is_rejected(self)
 
-    def test_publication_final_authority_can_abort_complete_graph(self):
-        context_publication.final_authority_sees_graph_and_can_abort(self)
+    def test_publication_authority_belongs_to_its_writer(self):
+        context_publication.publication_authority_belongs_to_its_writer(self)
 
     def test_publication_requires_original_one_use_acquisition(self):
         context_publication.original_acquisition_is_required(self)
@@ -369,7 +369,7 @@ class ContextJournalTests(unittest.TestCase):
             principal=self.principal,
             conversation_id=self.conversation,
             actor_id="compaction.provider",
-            require_current=lambda: None,
+            require_authority=lambda session, **_: session.require_coherent_read(),
             model_target=self.target,
             compaction_provider_id="compaction.provider",
             profile_revision="profile-r1",
@@ -412,7 +412,6 @@ class ContextJournalTests(unittest.TestCase):
             conversation_id=self.conversation,
             operation_id=journal.operation_id,
             actor_id="reader",
-            require_current=lambda: None,
         )
         self.assertEqual(reopened.read_status(), publication.completion)
         self.assertEqual(publication.completion.phase, "completed")
@@ -587,7 +586,8 @@ class ContextJournalTests(unittest.TestCase):
         selected, summary = self._publish_summary()
         other = ContextJournal.begin(
             storage_provider=self.provider, principal=self.principal,
-            conversation_id=self.conversation, actor_id="fixture", require_current=lambda: None,
+            conversation_id=self.conversation, actor_id="fixture",
+            require_authority=lambda session, **_: session.require_coherent_read(),
             model_target=self.target, compaction_provider_id="other.compactor",
             profile_revision="profile-r1", turn_id="other", process_generation="process",
         )
@@ -958,7 +958,8 @@ class SQLiteContextLookupWorkTests(unittest.TestCase):
                     ContextJournal.begin(
                         storage_provider=self.provider, principal=self.principal,
                         conversation_id=self.conversation, actor_id="fixture",
-                        require_current=lambda: None, model_target=self.target,
+                        require_authority=lambda session, **_: session.require_coherent_read(),
+                        model_target=self.target,
                         compaction_provider_id="other.compactor", profile_revision="other-profile",
                         turn_id=f"unrelated-{index}", process_generation="process",
                     )

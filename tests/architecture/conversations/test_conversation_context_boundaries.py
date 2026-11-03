@@ -69,6 +69,26 @@ def _without_managed_identity_selector(path: Path, route: str, method: str) -> s
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_context_writers_own_authority_without_independent_authority_reads(self):
+        from inspect import signature
+
+        from branespace.app.services.models.context.journal import ContextJournal
+        from branespace.kernel.ports.models.context_journal import ContextStorageSession
+
+        context = (PROJECT_ROOT / "docs/adr/decisions/conversations/"
+                   "ADR-095-conversation-stage-ownership-boundary.md").read_text()
+        storage = (PROJECT_ROOT / "docs/adr/decisions/substrate/"
+                   "ADR-175-startup-selected-core-storage-adapters.md").read_text()
+        register = (PROJECT_ROOT / "docs/adr/README.md").read_text()
+        self.assertIn("Context-writer amendment", register)
+        self.assertIn("Context begin and publication each own one serialized transaction", context)
+        self.assertIn("without a second transport observing the pre-commit state", storage)
+        self.assertIn("require_authority", signature(ContextJournal.begin).parameters)
+        for owner in (ContextJournal, ContextJournal.begin):
+            self.assertNotIn("require_current", signature(owner).parameters)
+        self.assertTrue(callable(ContextStorageSession.apply_context_begin))
+        self.assertTrue(callable(ContextStorageSession.context_currentness_facts))
+
     def test_native_measurement_owns_authority_and_preparation_is_not_dispatch(self):
         register = (PROJECT_ROOT / "docs/adr/README.md").read_text()
         model = (PROJECT_ROOT / "docs/adr/decisions/models/"

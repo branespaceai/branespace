@@ -167,7 +167,6 @@ def _require_summary_coverage(session, journal, summary_id, unit, text):
         conversation_id=journal.conversation_id,
         operation_id=operation_id,
         actor_id=journal.actor_id,
-        require_current=journal._current,
     )._require_owned(session)
 
 

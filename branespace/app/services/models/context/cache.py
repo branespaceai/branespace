@@ -60,7 +60,6 @@ def reusable_context(owner, units, *, target, compactor, profile_revision):
                     conversation_id=owner.conversation_id,
                     operation_id=operation,
                     actor_id=None,
-                    require_current=owner.require_current,
                 )
                 cached = readback._read_generation_in_session(
                     journal, session, read_source=owner.read_source, summaries_only=True

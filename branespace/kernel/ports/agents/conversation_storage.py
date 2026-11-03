@@ -122,8 +122,7 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
 from branespace.kernel.ports.models.context_journal import (
     ContextBeginCommand,
     ContextProgressCommand,
-    ContextPublicationCommand,
-    ContextPublicationRequest,
+    ContextStorageSession,
 )
 from branespace.kernel.ports.models.currentness import (
     ContextCurrentnessFacts,
@@ -419,7 +418,7 @@ class ConversationMetadataStore(Protocol):
         ...
 
 
-class ConversationStorageSession(Protocol):
+class ConversationStorageSession(ContextStorageSession, Protocol):
     def oauth_resource_reader(self) -> object:
         """Acquire ordinary OAuth facts within the selected observation phase.
 
@@ -627,23 +626,6 @@ class ConversationStorageSession(Protocol):
         The native owner validates caller-pinned admission before yielding facts.
         These host participants are never public request or plugin callbacks.
         A writer may request proven pre-admission contention as safe deferral.
-        """
-        ...
-
-    def prepare_context_publication(self, request: ContextPublicationRequest, *, scope: TransactionScope) -> None:
-        """Acquire canonical ownership/status in this pristine admitted writer.
-
-        Source callbacks follow this acquisition; any mutation invalidates it.
-        Its private one-use custody cannot survive the session or transaction.
-        """
-        ...
-
-    def apply_context_publication(self, command: ContextPublicationCommand, *, scope: TransactionScope):
-        """Consume the original acquisition and apply the fixed graph atomically.
-
-        Return generation ID, summary IDs and terminal progress, provisional
-        through final authority callback, commit and cleanup. Failure poisons
-        the complete writer even if caught. No supplied callback runs here.
         """
         ...
 

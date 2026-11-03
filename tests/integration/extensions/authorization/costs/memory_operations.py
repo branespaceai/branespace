@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 152
-BEST_ACQUISITIONS = 141
-BEST_CUTS = 152
-BEST_EXECUTES = 1139
+BEST_DATABASE_UNITS = 147
+BEST_ACQUISITIONS = 136
+BEST_CUTS = 147
+BEST_EXECUTES = 1129
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -112,11 +112,19 @@ def name_operations(meter):
                     return original(provider, *args, **kwargs)
             return command
 
-        for name, row in (("begin_context_operation", "context.begin"),
-                          ("record_context_progress", "context.progress")):
+        for name, row in (("record_context_progress", "context.progress"),):
             patches.enter_context(patch.object(SQLiteConversationStorageProvider, name,
                 command_wrapper(getattr(SQLiteConversationStorageProvider, name), row)))
 
+        begin = journal.ContextJournal.begin.__func__
+
+        @functools.wraps(begin)
+        def context_begin(cls, *, storage_provider, **kwargs):
+            with meter.operation("context.begin", owner=storage_provider, provider=storage_provider,
+                                 budget_row="context.begin"):
+                return begin(cls, storage_provider=storage_provider, **kwargs)
+
+        patches.enter_context(patch.object(journal.ContextJournal, "begin", classmethod(context_begin)))
         publish = journal.ContextJournal.publish
 
         @functools.wraps(publish)
@@ -192,7 +200,8 @@ def assert_ratchet(case, report):
                          "memory_observation_terminal_readback", "memory_observation_dispatch",
                          "memory_observe_provider_readback"})
         if (row["budget_row"] in {"recall.claim", "observe.claim", "observe.settle",
-                                  "observe.generation", "observe.reserve_decline"}
+                                  "observe.generation", "observe.reserve_decline",
+                                  "context.begin", "context.publish"}
                 or row["name"] == "currentness_facts"):
             case.assertEqual(len(row["acquisitions"]), 1, row["budget_row"])
             case.assertEqual(len(row["cuts"]), 1, row["budget_row"])

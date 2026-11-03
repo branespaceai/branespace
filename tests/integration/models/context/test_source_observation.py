@@ -249,7 +249,7 @@ class ContextSourceObservationContract:
         owner = ConversationContextOwner(provider, fixture.principal, turn, turn.claimed_generation_id)
         journal = ContextJournal(storage_provider=provider, principal=fixture.principal,
                                  conversation_id=turn.conversation_id, operation_id=str(uuid4()),
-                                 actor_id="local.node.operator", require_current=lambda: None)
+                                 actor_id="local.node.operator")
         return owner, journal, (
             ContextSourceSpan(turn.submitted_message_id, turn.submitted_content_object_id, 0, 12),
             ContextSourceSpan(message.message_id, content.object_id.value, 0, 13),
@@ -333,7 +333,7 @@ class ContextSourceObservationContract:
         journal = journals.ContextJournal.begin(
             storage_provider=owner.storage_provider, principal=owner.principal,
             conversation_id=owner.conversation_id, actor_id="local.node.operator",
-            require_current=lambda: None, model_target=target,
+            require_authority=lambda session, **_: session.require_coherent_read(), model_target=target,
             compaction_provider_id="compaction.provider",
             profile_revision=owner.claimed.selection.preset_revision,
             turn_id=owner.claimed.turn_id, process_generation=owner.generation_id,
