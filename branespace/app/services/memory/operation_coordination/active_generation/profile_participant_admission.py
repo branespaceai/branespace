@@ -704,7 +704,7 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
         fence.revalidate()
 
 
-def _inspect_profile_lane_authority(self, *, custody, ordinal):
+def _inspect_profile_lane_authority(self, *, custody, ordinal, storage_session=None, transaction_scope=None):
     """One closed acquisition owns this lane's runtime and exact grant facts."""
     from branespace.app.services.memory.operation_coordination.plans.participant_read import (
         _MemoryParticipantRead,
@@ -743,9 +743,14 @@ def _inspect_profile_lane_authority(self, *, custody, ordinal):
             storage_session=session, settings_observation=settings_observation,
         )
 
-    result = reader.inspect(
-        metadata, home=reader.home, roots=reader.roots, runtime=reader.runtime, validate=validate,
-    )
+    if storage_session is None:
+        if transaction_scope is not None:
+            raise _pin_unavailable()
+        result = reader.inspect(
+            metadata, home=reader.home, roots=reader.roots, runtime=reader.runtime, validate=validate,
+        )
+    else:
+        result = reader.inspect_in_session(storage_session, scope=transaction_scope, validate=validate)
     self._validate_static_custody()
     return result
 

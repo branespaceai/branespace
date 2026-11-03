@@ -108,6 +108,7 @@ class _MemoryParticipantRead:
             FULL_READ_REQUIRED,
             inspect_session_participant_facts,
             participant_settings_discovery,
+            publish_completed_participant_read,
         )
 
         if self._active or get_ident() != self._thread:
@@ -123,6 +124,7 @@ class _MemoryParticipantRead:
                 for publication in publications:
                     if publication is not None:
                         stack.enter_context(publication._currentness_read_scope())
+                completed = stack.enter_context(publish_completed_participant_read())
                 session = stack.enter_context(
                     permission_read_session(
                         self.home,
@@ -131,7 +133,8 @@ class _MemoryParticipantRead:
                     )
                 )
                 state = inspect_session_participant_facts(
-                    self, session, tuple(publications), discovery, validate=validate
+                    self, session, tuple(publications), discovery, validate=validate,
+                    after_cleanup=completed,
                 )
                 if state is FULL_READ_REQUIRED:
                     (self._require_participant if validate is None else validate)(session)
@@ -177,6 +180,36 @@ class _MemoryParticipantRead:
             with self.acquire(validate=validate) as (_, result):
                 pass
         return result
+
+    def inspect_in_session(self, session, *, scope=None, validate=None):
+        """Validate in the callback owner's snapshot; never acquire another one."""
+        from .participant_facts import (
+            FULL_READ_REQUIRED,
+            inspect_session_participant_facts,
+            participant_settings_discovery,
+        )
+
+        if self._active or get_ident() != self._thread:
+            raise _plan_unavailable()
+        self._active = True
+        try:
+            discovery = participant_settings_discovery(self)
+            with ExitStack() as locks:
+                publications = (self.publication,)
+                if self.embedding is not None:
+                    publications += (self.embedding._route._publication,)
+                if any(value is None for value in publications):
+                    raise _plan_unavailable()
+                for publication in publications:
+                    locks.enter_context(publication._currentness_read_scope())
+                result = inspect_session_participant_facts(
+                    self, session, publications, discovery, validate=validate, scope=scope,
+                )
+                if result is FULL_READ_REQUIRED:
+                    raise _plan_unavailable()
+                return result
+        finally:
+            self._active = False
 
 
 def _prepare_memory_participant_read(

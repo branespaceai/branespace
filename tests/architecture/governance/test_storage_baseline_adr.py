@@ -6,6 +6,11 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_inert_plugin_database_handles_do_not_acquire_authority(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("creating or checking a handle grants no data access and opens no storage", records["175"])
+        self.assertIn("each actual callback acquires fresh authority after waiting", records["121"])
+
     def test_owned_metadata_observations_preserve_transaction_and_plugin_boundaries(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         for clause in (

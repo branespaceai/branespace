@@ -89,7 +89,7 @@ class _SelectedMemoryTransactionController:
             raise unavailable()
         self._entered = True
         try:
-            self._check_authority()
+            self._check_authority(before_acquisition=True)
             self._active = True
             return self
         except Exception:
@@ -99,7 +99,7 @@ class _SelectedMemoryTransactionController:
             self._close_session()
             raise
 
-    def _check_authority(self, *, session=None, before_acquisition=False):
+    def _check_authority(self, *, session=None, scope=None, before_acquisition=False):
         from .commands import _MemoryProviderSessionAuthority
 
         try:
@@ -108,6 +108,8 @@ class _SelectedMemoryTransactionController:
                 and type(self._session_authority) is _MemoryProviderSessionAuthority
             ):
                 result = self._session_authority.require_selected_provider(self._provider)
+            elif session is not None and type(self._session_authority) is _MemoryProviderSessionAuthority:
+                result = self._session_authority(session, scope)
             else:
                 result = (
                     self._authority()
@@ -143,6 +145,12 @@ class _SelectedMemoryTransactionController:
         return (self._mode is Mode.READ
                 and type(self._session_authority) is _MemoryProviderSessionAuthority)
 
+    def _has_owned_writer(self):
+        from .commands import _MemoryProviderSessionAuthority
+
+        return (self._mode is Mode.WRITE
+                and type(self._session_authority) is _MemoryProviderSessionAuthority)
+
     @contextmanager
     def _transaction(self, read_completion):
         if self._has_admitted_read():
@@ -152,6 +160,13 @@ class _SelectedMemoryTransactionController:
                 self._session = session
                 yield None
                 read_completion.body_completed = True
+            return
+        if self._has_owned_writer():
+            self._session_manager = self._session_authority.session_owner(self._provider, readonly=False)
+            owner = self._session_manager.__enter__()
+            with owner.transaction() as (session, scope):
+                self._session = session
+                yield scope
             return
         self._session_manager = self._provider.session(readonly=self._mode is Mode.READ)
         self._session = self._session_manager.__enter__()
@@ -180,13 +195,14 @@ class _SelectedMemoryTransactionController:
             self._busy = True
         scope, entered, completed, view_active = None, False, False, False
         failed = False
+        cleanup_confirmed = False
         read_completion = _ReadCompletion()
         outcome = Outcome.OUTCOME_UNKNOWN
         try:
             with self._transaction(read_completion) as scope:
                 entered, view_active = True, True
                 self._require_live()
-                self._check_authority(session=self._session)
+                self._check_authority(session=self._session, scope=scope)
 
                 def dispatch(action, **kwargs):
                     if not view_active:
@@ -201,7 +217,10 @@ class _SelectedMemoryTransactionController:
                     # their original ordering. An admitted immutable read has no
                     # effect to commit: fresh release authority follows cleanup.
                     if not self._has_admitted_read():
-                        self._check_authority()
+                        # The selected writer excludes competing Core authority
+                        # changes until commit. Recheck local lifetime here;
+                        # authority was read after native admission above.
+                        self._check_authority(before_acquisition=self._has_owned_writer())
                 finally:
                     view_active = False
             if self._has_admitted_read():
@@ -212,15 +231,15 @@ class _SelectedMemoryTransactionController:
             if not self._has_admitted_read():
                 try:
                     self._close_session(strict=True)
+                    cleanup_confirmed = True
                 except BaseException as error:
-                    outcome = Outcome.OUTCOME_UNKNOWN
                     if not isinstance(error, Exception):
                         raise
                     raise TransactionOutcomeUnknownError(
                         "Memory database session release is unconfirmed."
                     ) from error
                 self._require_live()
-                self._check_authority()
+                self._check_authority(before_acquisition=self._has_owned_writer())
             return result
         except BaseException as error:
             failed = True
@@ -238,9 +257,7 @@ class _SelectedMemoryTransactionController:
                         pass
                     else:
                         outcome = Outcome.KNOWN_ROLLED_BACK
-            cleanup = getattr(self._session, "_fact_cleanup_receipt", None)
-            if (read_completion.body_completed and not read_completion.owner_closed
-                    or cleanup is not None and cleanup.confirmed is not True):
+            if read_completion.body_completed and not read_completion.owner_closed:
                 outcome = Outcome.OUTCOME_UNKNOWN
             with self._lock:
                 self._active = False
@@ -250,9 +267,14 @@ class _SelectedMemoryTransactionController:
         finally:
             view_active = False
             try:
+                releasing = self._session_manager is not None
                 self._close_session(strict=True)
+                if releasing:
+                    cleanup_confirmed = True
+                if self._has_admitted_read():
+                    cleanup_confirmed = read_completion.owner_closed
             except BaseException:
-                outcome = Outcome.OUTCOME_UNKNOWN
+                cleanup_confirmed = False
                 if not failed:
                     raise
             finally:
@@ -260,7 +282,7 @@ class _SelectedMemoryTransactionController:
                     # Include failed admission and unconfirmed physical cleanup.
                     self._sessions.append(
                         MemoryProviderDatabaseSessionSnapshot(
-                            len(self._sessions) + 1, self._mode, outcome
+                            len(self._sessions) + 1, self._mode, outcome, cleanup_confirmed
                         )
                     )
                     self._busy = False
@@ -273,7 +295,7 @@ class _SelectedMemoryTransactionController:
                 if self._busy:
                     sessions += (
                         MemoryProviderDatabaseSessionSnapshot(
-                            len(sessions) + 1, self._mode, Outcome.OUTCOME_UNKNOWN
+                            len(sessions) + 1, self._mode, Outcome.OUTCOME_UNKNOWN, False
                         ),
                     )
                 self._snapshot = MemoryProviderDatabaseOperationSnapshot(

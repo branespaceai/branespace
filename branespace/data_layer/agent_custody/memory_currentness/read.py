@@ -112,8 +112,8 @@ def acquire_memory_participant_facts(provider, request, *, dialect):
     return detached(result)
 
 
-def read_memory_participant_facts(session, request, *, dialect):
-    """Join only the caller's original admitted readonly native observation.
+def read_memory_participant_facts(session, request, *, dialect, scope=None):
+    """Join the caller's original admitted read or serialized writer.
 
     This method neither lends the session to a callback nor settles its lease.
     The enclosing owner retains its original callback and confirmation guards.
@@ -122,26 +122,50 @@ def read_memory_participant_facts(session, request, *, dialect):
         raise ValueError("Memory facts require exact participant selectors.")
     request = detached(request)
     request.__post_init__()
-    phase = session.transactions._storage_phase
-    if (type(phase) is not StorageObservationPhase or phase.session is not session
-            or phase.scope is not None or session.transactions._scope is not None
-            or session._expected_history != request.history):
-        raise TransactionScopeError("Memory facts require the original readonly admitted phase.")
-    original = phase._initial
-    phase.require_unchanged(None, original)
-    session.require_coherent_read()
-    require_observation(phase.observation, identity=request.history.identity,
-        revision=session._expected_revision, history=request.history)
+    transactions, phase = session.transactions, session.transactions._storage_phase
+    if session._expected_history != request.history or transactions._scope is not scope:
+        raise TransactionScopeError("Memory facts require their original admitted owner.")
+    if scope is None:
+        if type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is not None:
+            raise TransactionScopeError("Memory facts require an admitted read phase.")
+        original = phase._initial
+        phase.require_unchanged(None, original)
+        session.require_coherent_read()
+        observation = phase.observation
+        require_observation(observation, identity=request.history.identity,
+            revision=session._expected_revision, history=request.history)
+    else:
+        session.require_participants(scope)
+        original = transactions.phase_checkpoint(scope)
+        observation = None
     components = getattr(session, "_fact_components", None)
     if components is None:
         components = installed_fact_components(dialect)
     if type(components) is not FactComponents or components.dialect != dialect:
         raise TransactionScopeError("Memory facts belong to another native adapter.")
-    result = _acquire(session, request, components, expected_observation=phase.observation)
-    session.require_coherent_read()
-    if session.transactions._storage_phase is not phase:
-        raise TransactionScopeError("Memory facts lost their original read phase.")
-    phase.require_unchanged(None, original)
+    result = _acquire(session, request, components, expected_observation=observation)
+    if result.needs_full_read:
+        # Changed namespaces need actual keys, not another session. All reads
+        # retain this owner's original snapshot and its mutation witness.
+        changes = tuple(session.preparation_changes.read(cursor=cursor, runtime_only=True, scope=scope)
+                        for cursor in request.authority.runtime_cursors)
+        metadata = (None if request.embedding_metadata_cursor is None else
+                    session.preparation_changes.read(cursor=request.embedding_metadata_cursor, scope=scope))
+        at_head = replace(request, authority=replace(request.authority,
+            runtime_cursors=tuple(change.cursor for change in changes)),
+            embedding_metadata_cursor=None if metadata is None else metadata.cursor)
+        result = _acquire(session, at_head, components, expected_observation=observation)
+        if result.needs_full_read:
+            raise TransactionScopeError("Memory facts moved within their original snapshot.")
+        result = replace(result, request=request, metadata_changes=metadata,
+            authority=replace(result.authority, request=request.authority, runtime_changes=changes))
+    if session.transactions is not transactions or transactions._storage_phase is not phase:
+        raise TransactionScopeError("Memory facts lost their original owner.")
+    if scope is None:
+        session.require_coherent_read()
+        phase.require_unchanged(None, original)
+    else:
+        transactions.require_phase_unchanged(scope, original)
     return detached(result)
 
 

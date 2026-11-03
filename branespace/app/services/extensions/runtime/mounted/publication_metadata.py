@@ -176,6 +176,7 @@ class RuntimePublicationMetadata:
     memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = field(
         default=None, compare=False
     )
+    activation_event_ids: tuple[tuple[str, str], ...] = ()
     _manifests: _PublicationManifests = field(
         default_factory=_PublicationManifests, init=False, repr=False, compare=False,
     )
@@ -201,6 +202,7 @@ def capture_runtime_publication_metadata(
     history: CoreHistoryAdmission,
     activation_namespace: tuple[ActivatedPluginManifest, ...],
     activation_candidates: tuple[ActivationManifestCandidate, ...],
+    activation_statuses,
     native_stats_repository: NativeStatsRepository | None = None,
     memory_native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
 ) -> RuntimePublicationMetadata:
@@ -255,6 +257,10 @@ def capture_runtime_publication_metadata(
         ),
         activation_namespace=tuple(
             (item.plugin_id, item.manifest_digest, item.runtime_artifact_revision)
+            for item in activation_namespace
+        ),
+        activation_event_ids=tuple(
+            (item.plugin_id, activation_statuses[item.plugin_id].event_id)
             for item in activation_namespace
         ),
         activation_candidates=tuple(

@@ -740,12 +740,12 @@ class OracleConversationSession:
 
         return read_relevance_query_messages(self, request, dialect="oracle")
 
-    def memory_participant_facts(self, request):
+    def memory_participant_facts(self, request, *, scope=None):
         from branespace.data_layer.agent_custody.memory_currentness.read import (
             read_memory_participant_facts,
         )
 
-        return read_memory_participant_facts(self, request, dialect="oracle")
+        return read_memory_participant_facts(self, request, dialect="oracle", scope=scope)
 
     def prepare_context_publication(self, request, *, scope):
         from branespace.data_layer.agent_custody.context_journal.publication import (

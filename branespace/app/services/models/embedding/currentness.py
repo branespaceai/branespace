@@ -16,6 +16,9 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _PublishedRuntimeParticipant,
 )
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    _require_publication_changes,
+)
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
@@ -41,6 +44,24 @@ class _EmbeddingDefinitionObservation:
     cursor: object = None
     invalid: bool = False
 
+    def require_observed_current(self, changes, route):
+        """Validate supplied facts without publishing a provisional frontier."""
+        try:
+            _require_publication_changes(self.cursor, changes)
+            selected = {
+                route.caller_plugin_id,
+                route._static.provider_descriptor.provider_plugin_id,
+            }
+            if self.invalid or changes.invalidate_all or any(
+                (kind in {"plugin", "plugin_runtime"} and value in selected)
+                or (kind in {"connection", "connection_type"}
+                    and route._static.authority_snapshot.connection_type_id is not None)
+                for kind, value in changes.changed_keys
+            ):
+                raise ValueError("Embedding metadata configuration changed.")
+        except Exception:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+
     def require_current(self, session, route):
         if self.invalid:
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
@@ -49,21 +70,8 @@ class _EmbeddingDefinitionObservation:
             if self.cursor is None and changes.reason == "initial_snapshot":
                 self.cursor = changes.cursor
                 return
-            selected = {
-                route.caller_plugin_id,
-                route._static.provider_descriptor.provider_plugin_id,
-            }
-            self.invalid = changes.invalidate_all or any(
-                (kind in {"plugin", "plugin_runtime"} and value in selected)
-                or (
-                    kind in {"connection", "connection_type"}
-                    and route._static.authority_snapshot.connection_type_id is not None
-                )
-                for kind, value in changes.changed_keys
-            )
+            self.require_observed_current(changes, route)
             self.cursor = changes.cursor
-            if self.invalid:
-                raise ValueError("Embedding metadata configuration changed.")
         except Exception:
             self.invalid = True
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None

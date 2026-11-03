@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_OPERATIONS = 316
-BEST_ACQUISITIONS = 296
-BEST_CUTS = 316
-BEST_EXECUTES = 1593
+BEST_OPERATIONS = 242
+BEST_ACQUISITIONS = 228
+BEST_CUTS = 242
+BEST_EXECUTES = 1496
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -185,6 +185,10 @@ def assert_complete_census(case, report):
 
 def assert_ratchet(case, report):
     assert_complete_census(case, report)
+    for row in report["operations"]:
+        if row["budget_row"] in {"observe.generation", "observe.reserve_decline"}:
+            case.assertEqual(len(row["acquisitions"]), 1, row["budget_row"])
+            case.assertEqual(len(row["cuts"]), 1, row["budget_row"])
     for counter, maximum in (("logical_operations", BEST_OPERATIONS),
                              ("acquisitions", BEST_ACQUISITIONS), ("cuts", BEST_CUTS),
                              ("executes", BEST_EXECUTES), ("batches", BEST_BATCHES)):

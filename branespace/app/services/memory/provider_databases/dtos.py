@@ -26,6 +26,7 @@ class MemoryProviderDatabaseSessionSnapshot:
     ordinal: int
     mode: MemoryProviderDatabaseSessionMode
     outcome: MemoryProviderDatabaseSessionOutcome
+    cleanup_confirmed: bool = True
 
     def __post_init__(self) -> None:
         if (
@@ -33,6 +34,7 @@ class MemoryProviderDatabaseSessionSnapshot:
             or self.ordinal < 1
             or type(self.mode) is not MemoryProviderDatabaseSessionMode
             or type(self.outcome) is not MemoryProviderDatabaseSessionOutcome
+            or type(self.cleanup_confirmed) is not bool
             or (
                 self.mode is MemoryProviderDatabaseSessionMode.READ
                 and self.outcome is MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED

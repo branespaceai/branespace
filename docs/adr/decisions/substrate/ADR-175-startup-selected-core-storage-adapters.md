@@ -181,8 +181,8 @@ Closed canonical-event and model-start commands return exact validated facts aft
 Lost commit acknowledgement remains unknown; known commit with unconfirmed cleanup remains committed,
 withholds continuation and retires the transport. Neither permits replay. Independent observation is reserved
 for required uncertainty classification. This replaces routine event/start reads; ADR-123 retains terminal Move/Run receipts and current effect authority.
-Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup;
-no lease escapes between callbacks. Observations grant no later effect after reentry, waiting or expiry.
+Inert plugin database handles use captured release metadata and local custody; creating or checking a handle grants no data access and opens no storage. Fresh database authority belongs to actual use, after any wait.
+Generic phases and admitted database-only plugin callbacks retain witnesses, authority bracketing, scope and cleanup; no lease escapes between callbacks. Observations grant no later effect after reentry, waiting or expiry.
 An independent exact committed receipt may share acquisition with current authority. A proven commit
 followed by denial remains committed; withhold the next effect/release, never relabel abort or retry.
 

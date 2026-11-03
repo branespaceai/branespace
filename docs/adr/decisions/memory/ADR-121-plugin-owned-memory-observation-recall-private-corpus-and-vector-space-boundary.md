@@ -12,6 +12,8 @@ is a logical contract boundary, not separate SQLite custody. Native persistence
 belongs to the selected adapter; Memory behavior, grants and effect semantics
 remain owned here. The earlier physical private-database requirements yield to
 this amendment without making Memory public or granting cross-plugin SQL.
+Clarified with ADR-175 on 2026-11-03: constructing a database handle checks local custody;
+each actual callback acquires fresh authority after waiting. A handle grants no data access.
 
 Accepted on 2026-07-17.
 

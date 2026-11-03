@@ -1,6 +1,6 @@
 """Closed participant inspection; callback-bearing reads keep their original owner."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from threading import get_ident
 from uuid import uuid4
@@ -11,7 +11,6 @@ from branespace.app.services.extensions.management.settings.commands import (
 )
 from branespace.app.services.extensions.runtime.mounted.observations import (
     RuntimePublicationObservation,
-    require_unchanged_publication_changes,
 )
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _MemoryAuthorityRead,
@@ -114,7 +113,7 @@ class _MemoryParticipantObservation:
             or metadata.cursor != self._request.embedding_metadata_cursor
         ):
             raise _plan_unavailable()
-        require_unchanged_publication_changes(metadata.cursor, self._facts.metadata_changes)
+        metadata.require_observed_current(self._facts.metadata_changes, route)
 
     def database_configuration(self, *, home, roots, mounted_runtime, runtime, provider):
         from branespace.kernel.services.extensions.plugins.activation import (
@@ -144,13 +143,13 @@ class _MemoryParticipantObservation:
             self._discovery,
         )
 
-    def finish(self):
+    def finish(self, *, publish=True):
         self._require_open()
         owner = self._owner
         if owner.embedding is not None:
             self.require_embedding_current(owner.embedding._route)
-        self.runtime.finish()
-        if owner.embedding is not None:
+        self.runtime.finish(publish=publish)
+        if publish and owner.embedding is not None:
             owner.embedding._route._metadata_observation.cursor = (
                 self._facts.metadata_changes.cursor
             )
@@ -206,7 +205,21 @@ def _participant_request(owner, publications):
     ), authority
 
 
-def _inspect_facts(owner, request, authority, facts, publications, discovery, *, validate=None):
+@contextmanager
+def publish_completed_participant_read():
+    """Publish only after the enclosing read confirms and closes cleanly."""
+    observations = []
+    try:
+        yield observations
+        for observation in observations:
+            observation.finish()
+    finally:
+        for observation in observations:
+            observation.close()
+
+
+def _inspect_facts(owner, request, authority, facts, publications, discovery, *,
+                   validate=None, publish=True, after_cleanup=None):
     if type(facts) is not MemoryParticipantFacts or facts.request != request:
         raise _plan_unavailable()
     facts.__post_init__()
@@ -215,7 +228,11 @@ def _inspect_facts(owner, request, authority, facts, publications, discovery, *,
     observation = _MemoryParticipantObservation(owner, request, facts, publications, discovery)
     try:
         result = _consume_participant(owner, authority, facts, observation, validate=validate)
-        observation.finish()
+        if after_cleanup is None:
+            observation.finish(publish=publish)
+        else:
+            after_cleanup.append(observation)
+            observation = None
         return (
             None
             if result is _MemoryOperationAuthorityInspectionState.READY
@@ -224,21 +241,27 @@ def _inspect_facts(owner, request, authority, facts, publications, discovery, *,
             else "unavailable"
         )
     finally:
-        observation.close()
+        if observation is not None:
+            observation.close()
 
 
-def inspect_session_participant_facts(owner, session, publications, discovery, *, validate=None):
+def inspect_session_participant_facts(owner, session, publications, discovery, *,
+                                      validate=None, scope=None, after_cleanup=None):
     """Consume fixed raw inputs inside the existing guarded callback read.
 
-    The caller owns the original publication locks and admitted read lease. No
-    fact object or validator observation survives to the callback it will run.
+    The caller owns the original publication locks and admitted lease. A read
+    may publish its frontier after successful cleanup; a writer never publishes
+    provisional state. Neither the facts nor the observation reach plugin code.
     """
+    if scope is not None and after_cleanup is not None:
+        raise _plan_unavailable()
     selected = _participant_request(owner, publications)
     if selected is None:
         return FULL_READ_REQUIRED
     request, authority = selected
-    facts = session.memory_participant_facts(request)
-    return _inspect_facts(owner, request, authority, facts, publications, discovery, validate=validate)
+    facts = session.memory_participant_facts(request, scope=scope)
+    return _inspect_facts(owner, request, authority, facts, publications, discovery,
+                          validate=validate, publish=False, after_cleanup=after_cleanup)
 
 
 def inspect_participant_facts(owner, *, validate=None):

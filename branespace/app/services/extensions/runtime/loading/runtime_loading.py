@@ -203,6 +203,7 @@ def _load_plugin_runtime_providers(
             activated_plugins,
             activation_namespace=activation_namespace,
             activation_candidates=activation_candidates,
+            activation_statuses=activation_statuses,
             storage_provider=storage_provider,
             native_stats_repository=native_stats_repository,
             memory_native_vector_layouts=memory_native_vector_layouts,

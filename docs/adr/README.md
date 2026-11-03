@@ -338,6 +338,9 @@ next operation; facts never carry authority across an actual callback or effect 
 The 2026-11-03 clarification also permits host metadata validators to use their caller's
 owned transaction and exact history, without independent read sessions or publication
 of provisional frontiers. Plugin database callbacks retain their separate custody.
+The coordinated ADR-121/175 handle clarification keeps construction and local lifetime
+checks free of storage acquisitions. Captured release metadata conveys no authority;
+actual callbacks still acquire fresh authority after waiting and retain their guards.
 The owner-approved 2026-10-31 maintenance-input clarification permits only a typed
 record-preparation snapshot under full canonical operator admission when ordinary
 readiness is blocked. It binds the selected revision/history and one plugin's

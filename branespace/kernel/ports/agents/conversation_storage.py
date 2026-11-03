@@ -500,12 +500,13 @@ class ConversationStorageSession(Protocol):
         ...
 
     def memory_participant_facts(
-        self, request: MemoryParticipantFactsRequest,
+        self, request: MemoryParticipantFactsRequest, *, scope: TransactionScope | None = None,
     ) -> MemoryParticipantFacts:
-        """Read raw participant facts inside this exact admitted readonly phase.
+        """Read raw facts inside this admitted read or exact serialized writer.
 
-        The parent retains callback, snapshot and cleanup custody. Writers and
-        unadmitted sessions cannot use this join; no result carries authority.
+        The parent retains callback, snapshot and cleanup custody. Writers must
+        supply their exact scope. No result carries authority or advances a
+        publication frontier before the enclosing owner settles successfully.
         """
         ...
 

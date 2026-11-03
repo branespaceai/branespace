@@ -213,6 +213,7 @@ def _require_exact_one_shot_read_snapshot(
         or session.mode is not MemoryProviderDatabaseSessionMode.READ
         or type(session.outcome) is not MemoryProviderDatabaseSessionOutcome
         or session.outcome is not MemoryProviderDatabaseSessionOutcome.KNOWN_READ
+        or session.cleanup_confirmed is not True
     ):
         raise ValueError
 

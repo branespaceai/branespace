@@ -10,6 +10,9 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeUnavailable,
 )
+from branespace.kernel.domain.memory.memory_operations import (
+    revalidate_memory_provider_database_binding,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .corpus_binding import MemoryCorpusOperationBinding
@@ -24,6 +27,7 @@ from .queries import (
     MemoryProviderDatabaseFacetUnavailable,
     _PreparedMemoryProfileProviderDatabase,
     _PreparedMemoryProviderDatabase,
+    _require_memory_profile_database_binding,
     _revalidate_prepared_memory_profile_provider_database,
     _revalidate_prepared_memory_provider_database,
 )
@@ -33,25 +37,29 @@ from .rebuild_binding import MemoryRebuildOperationBinding
 class _MemoryProviderSessionAuthority:
     """Closed host check of the selected binding in its callback transaction."""
 
-    __slots__ = ("_prepared", "_scope", "_provider", "_runtime", "_publication")
+    __slots__ = ("_prepared", "_scope", "_provider", "_runtime", "_publication", "_lane_authority")
 
-    def __init__(self, prepared, scope):
+    def __init__(self, prepared, scope, *, lane_authority=None):
         from branespace.app.services.agents.tools.preparation.storage import (
             runtime_storage_provider,
         )
 
         if (
-            type(prepared) is not _PreparedMemoryProviderDatabase
+            type(prepared) not in (_PreparedMemoryProviderDatabase, _PreparedMemoryProfileProviderDatabase)
             or type(scope) is not PluginRuntimeOperationScope
         ):
             raise unavailable()
         self._prepared, self._scope = prepared, scope
+        self._lane_authority = lane_authority
         self._runtime = prepared._mounted_runtime.loading_result
         self._publication = self._runtime._publication_metadata
         self._provider = runtime_storage_provider(prepared._app_home, self._runtime)
 
     def require_selected_provider(self, provider):
         self._scope.ensure_active()
+        revalidate_memory_provider_database_binding(self._prepared.binding)
+        if type(self._prepared) is _PreparedMemoryProfileProviderDatabase:
+            _require_memory_profile_database_binding(self._prepared)
         if (provider is not self._provider
                 or self._prepared._mounted_runtime.loading_result is not self._runtime
                 or self._runtime._publication_metadata is not self._publication):
@@ -65,9 +73,7 @@ class _MemoryProviderSessionAuthority:
             raise unavailable()
         phase_completed = False
         try:
-            with provider.phase_session(
-                readonly=True, expected_history=publication.history
-            ) as owner:
+            with self.session_owner(provider, readonly=True) as owner:
                 with owner.admitted_read() as (session, history):
                     if history != publication.history:
                         raise unavailable()
@@ -88,9 +94,31 @@ class _MemoryProviderSessionAuthority:
             raise unavailable()
         self.require_selected_provider(provider)
 
-    def __call__(self, session):
+    def session_owner(self, provider, *, readonly):
+        self.require_selected_provider(provider)
+        if self._publication is None or self._publication.storage_provider is not provider:
+            raise unavailable()
+        return provider.phase_session(readonly=readonly, expected_history=self._publication.history)
+
+    def __call__(self, session, scope=None):
         self._scope.ensure_active()
-        _revalidate_prepared_memory_provider_database(self._prepared, storage_session=session)
+        if session is not None and self._lane_authority is not None:
+            self._lane_authority(session, scope)
+            return
+        if type(self._prepared) is _PreparedMemoryProfileProviderDatabase:
+            from branespace.app.services.extensions.runtime.mounted.observations import (
+                observe_runtime_publications,
+            )
+
+            publication = self._prepared._provider_currentness._published[0]
+            with observe_runtime_publications(
+                (publication,), storage_session=session, transaction_scope=scope,
+            ) as observed:
+                _revalidate_prepared_memory_profile_provider_database(
+                    self._prepared, runtime_observation=observed,
+                )
+        else:
+            _revalidate_prepared_memory_provider_database(self._prepared, storage_session=session)
 
 
 class MemoryProviderDatabaseContext:
@@ -114,6 +142,8 @@ class MemoryProviderDatabaseContext:
 class MemoryProviderDatabaseOperation:
     """Host-owned operation lifetime; only ``provider_context`` crosses boundary."""
 
+    _prepared_type = _PreparedMemoryProviderDatabase
+
     __slots__ = (
         "_closed",
         "_corpus_binding",
@@ -124,9 +154,10 @@ class MemoryProviderDatabaseOperation:
         "_provider_context",
         "_runtime_scope",
         "_snapshot",
+        "_lane_authority",
     )
 
-    def __init__(self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding) -> None:
+    def __init__(self, prepared: _PreparedMemoryProviderDatabase, *, corpus_binding, lane_authority=None) -> None:
         self._closed = False
         if type(corpus_binding) not in {
             MemoryCorpusOperationBinding,
@@ -141,6 +172,7 @@ class MemoryProviderDatabaseOperation:
         self._entered = False
         self._lock = RLock()
         self._prepared = prepared
+        self._lane_authority = lane_authority
         self._provider_context: MemoryProviderDatabaseContext | None = None
         self._runtime_scope: PluginRuntimeOperationScope | None = None
         self._snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
@@ -169,7 +201,7 @@ class MemoryProviderDatabaseOperation:
         """Run one exact host callback under this operation's runtime fence."""
 
         if (
-            type(prepared) is not _PreparedMemoryProviderDatabase
+            type(prepared) is not self._prepared_type
             or not callable(work)
             or _is_async_callable(work)
         ):
@@ -214,16 +246,18 @@ class MemoryProviderDatabaseOperation:
         controller: _SelectedMemoryTransactionController | None = None
         context: MemoryProviderDatabaseContext | None = None
         try:
-            if type(self._prepared) is not _PreparedMemoryProviderDatabase:
+            if type(self._prepared) is not self._prepared_type:
                 raise ValueError
             scope = self._prepared._mounted_runtime.open_operation_scope()
             scope.ensure_active()
 
             def revalidate() -> None:
                 scope.ensure_active()
-                _revalidate_prepared_memory_provider_database(self._prepared)
+                revalidate_in_session(None)
 
-            revalidate_in_session = _MemoryProviderSessionAuthority(self._prepared, scope)
+            revalidate_in_session = _MemoryProviderSessionAuthority(
+                self._prepared, scope, lane_authority=self._lane_authority,
+            )
 
             controller = self._open_controller(
                 revalidate=revalidate, revalidate_in_session=revalidate_in_session
@@ -329,111 +363,10 @@ class MemoryProviderDatabaseOperation:
 
 
 class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
-    """Task-7 lifetime bound to exact Memory-profile provider currentness."""
+    """The same callback lifetime, bound to exact profile preparation custody."""
 
     __slots__ = ()
-
-    def _run_host_work_while_runtime_active(
-        self,
-        *,
-        prepared: _PreparedMemoryProfileProviderDatabase,
-        work: Callable[[], Any],
-    ) -> Any:
-        if (
-            type(prepared) is not _PreparedMemoryProfileProviderDatabase
-            or not callable(work)
-            or _is_async_callable(work)
-        ):
-            raise MemoryProviderDatabaseFacetUnavailable(
-                MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
-            ) from None
-        with self._lock:
-            scope = self._runtime_scope
-            if (
-                not self._entered
-                or self._closed
-                or prepared is not self._prepared
-                or type(scope) is not PluginRuntimeOperationScope
-            ):
-                raise MemoryProviderDatabaseFacetUnavailable(
-                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
-                ) from None
-            work_started = False
-
-            def guarded_work() -> Any:
-                nonlocal work_started
-                work_started = True
-                return work()
-
-            try:
-                return scope._run_while_active(guarded_work)
-            except PluginRuntimeOperationScopeUnavailable:
-                if work_started:
-                    raise
-                raise MemoryProviderDatabaseFacetUnavailable(
-                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
-                ) from None
-
-    def __enter__(self) -> Self:
-        with self._lock:
-            if self._entered or self._closed:
-                raise MemoryProviderDatabaseFacetUnavailable(
-                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
-                ) from None
-            self._entered = True
-        scope: PluginRuntimeOperationScope | None = None
-        controller: _SelectedMemoryTransactionController | None = None
-        context: MemoryProviderDatabaseContext | None = None
-        try:
-            if type(self._prepared) is not _PreparedMemoryProfileProviderDatabase:
-                raise ValueError
-            scope = self._prepared._mounted_runtime.open_operation_scope()
-            scope.ensure_active()
-            _revalidate_prepared_memory_profile_provider_database(self._prepared)
-
-            def revalidate() -> None:
-                scope.ensure_active()
-                _revalidate_prepared_memory_profile_provider_database(self._prepared)
-
-            controller = self._open_controller(revalidate=revalidate)
-
-            def invoke(work: Callable[[Any], Any]) -> Any:
-                if context is None:
-                    raise unavailable() from None
-                return _invoke_provider_transaction(
-                    controller=controller,
-                    context=context,
-                    work=work,
-                )
-
-            context = MemoryProviderDatabaseContext(invoke)
-            with self._lock:
-                if self._closed:
-                    raise ValueError
-                self._runtime_scope = scope
-                self._controller = controller
-                self._provider_context = context
-        except Exception:
-            admitted = False
-        except BaseException:
-            _revoke_context_no_raise(context)
-            _interrupt_controller_no_raise(controller)
-            _revoke_scope_no_raise(scope)
-            with self._lock:
-                self._closed = True
-            raise
-        else:
-            admitted = True
-        if not admitted:
-            _revoke_context_no_raise(context)
-            _interrupt_controller_no_raise(controller)
-            _revoke_scope_no_raise(scope)
-            with self._lock:
-                self._closed = True
-            raise MemoryProviderDatabaseFacetUnavailable(
-                MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
-            ) from None
-        return self
+    _prepared_type = _PreparedMemoryProfileProviderDatabase
 
     def __repr__(self) -> str:
         return "<Memory profile provider database operation>"
@@ -453,10 +386,13 @@ def _open_memory_profile_provider_database(
     prepared: _PreparedMemoryProfileProviderDatabase,
     *,
     corpus_binding,
+    lane_authority=None,
 ) -> _MemoryProfileProviderDatabaseOperation:
     """Create an unentered Task-7 operation for one exact profile preparation."""
 
-    return _MemoryProfileProviderDatabaseOperation(prepared, corpus_binding=corpus_binding)
+    return _MemoryProfileProviderDatabaseOperation(
+        prepared, corpus_binding=corpus_binding, lane_authority=lane_authority,
+    )
 
 
 def _invoke_provider_transaction(

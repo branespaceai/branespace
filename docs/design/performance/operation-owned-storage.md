@@ -496,6 +496,93 @@ guards and surrounding lane checks must move into the declared operation owner.
 The bound callback witnesses and authority rules in ADR-175 still apply; simply
 removing those checks is not an operation conversion.
 
+## Memory callback ownership checkpoint — 2026-11-03
+
+R&D continuation from `6f3d9eaa5`. Profile database handles now use the loaded
+release's captured canonical coordinates. Construction, activation and local
+identity checks open no storage and confer no database access. The first actual
+callback checks current authority after the generation fence and native admission.
+Profile and standalone Memory operations share the same controller lifetime.
+
+Observe callbacks acquire their exact grant, runtime and metadata facts inside
+the existing serialized writer. Competing Core authority changes cannot pass
+that writer before its commit. Local custody checks remain before commit and
+release. Plugin code receives only its scoped corpus view. No database session,
+SQL interface or reusable authorization is added to the plugin contract.
+
+Both Observe callbacks now meet one acquisition and one transaction each.
+`observe.generation` uses a writer because the existing Observe callback API
+permits writes; it is not reported as a readonly snapshot. Recall still takes
+three acquisitions per callback: its original read/confirmation and release
+authority are not removed by this checkpoint.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Logical operations | 316 | 242 |
+| Acquisitions | 296 | 228 |
+| Read/transaction starts | 316 | 242 |
+| Unbudgeted acquisitions | 220 | 164 |
+| Python `execute()` | 1,593 | 1,496 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The same complete turn and original corpus action sequence passed. The ratchet
+now also asserts one acquisition and one cut for each Observe callback. The
+19-operation acceptance assertion remains red (`242 > 19`). The four direct
+coordination-file connections and their work remain included. No fixture,
+timing limit or acceptance target was reduced.
+
+Native commit outcome is now recorded separately from transport cleanup. A
+cleanup failure after acknowledged commit withholds continuation and revokes
+the callback context while preserving `known_committed`; it cannot turn the
+write into a known rollback or authorize replay. Changed metadata is checked
+against the selected embedding dependencies, so unrelated plugin changes remain
+valid. Transaction observations never advance retained frontiers. A completed
+read publishes only after its original lease closes successfully.
+
+Focused verification:
+
+```text
+BRANESPACE_MEMORY_PLUGIN_SOURCE=/Users/ivansivak/dev/projects/branespace_plugins/memory .venv/bin/python -m unittest tests.integration.memory.profile_coordination.test_closed_participant_read tests.architecture.models.embedding.test_bound_model_embedding_architecture tests.architecture.memory.test_memory_runtime_boundaries tests.architecture.repository.test_import_and_core_boundaries tests.architecture.governance.test_storage_baseline_adr
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_observe_grant_revoked_before_writer_admission_blocks_corpus_callback
+.venv/bin/python -m unittest tests.integration.memory.provider_database.test_memory_provider_database_facet.SQLiteMemoryCallbackTests
+.venv/bin/python -m unittest tests.integration.substrate.restore.contracts.test_memory_participant_facts.SQLiteMemoryParticipantFactsTests
+```
+
+The first group passed 76 checks after correcting the metadata/frontier
+regression. Focused callback and writer-fact checks passed. A normal scoped-grant
+revocation committed on another thread after lease acquisition, before writer
+admission, blocks the first corpus action. Failed cleanup leaves read frontiers
+unchanged, and rollback preserves the committed writer frontier. Ruff, diff
+whitespace and affected Python directory/file structure checks passed.
+
+The complete Memory workflow, normal revocation-before-writer-admission test and
+exact writer-scope/rollback contract each passed on PostgreSQL, MySQL, SQL Server
+and Oracle. Three checks per engine took 73.092, 70.720, 94.510 and 103.874 seconds
+respectively. PostgreSQL/MySQL preceded the final engine-independent metadata
+regression correction; that correction passed the SQLite real-plugin tests.
+The disposable SQL Server and Oracle checks used the corrected validator. This
+is focused conformance evidence, not release qualification.
+
+The older `test_memory_profile_provider_database_admission` fixture is still
+incompatible with the existing required `corpus_binding` argument: twelve errors
+and one dependent concurrent-test failure. The missing-argument error was
+reproduced on the unchanged `2b5aeb7aa` archive. These failures are not passes;
+the new tests exercise the actual selected callback interface. The previously
+recorded private-attribute embedding tests and SQLite ResourceWarning remain open.
+
+Evidence is under `/private/tmp/brane-memory-callback-iaemvj19/`: final census,
+focused test logs, native launchers/logs and three unprofiled action-only latency
+samples. With the native runners stopped, total times were 1.919, 1.934 and
+1.870 seconds (median 1.919). Median Recall/model/Observe times were 0.271/0.671/
+0.111 seconds. This small local sample establishes current phase costs; it does
+not establish a latency improvement over the prior checkpoint. The operation
+conversion remains incomplete. The largest remaining
+owners include Run reads (40 acquisitions), Memory pair currentness (32), mounted
+currentness (25), Profile change readers (23), and Run currentness facts (22).
+The next work must compose their pure checks inside the actual operation and
+keep real provider callbacks outside its storage lifetime.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

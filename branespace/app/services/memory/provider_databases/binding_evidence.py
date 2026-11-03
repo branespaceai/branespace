@@ -56,6 +56,45 @@ class _CurrentMemoryProviderDatabaseEvidence:
 _PROFILE_DATABASE_RELEASE_GUARD = object()
 
 
+def _published_memory_profile_database_evidence(*, mounted_runtime, currentness):
+    """Build inert binding coordinates from the already loaded canonical release.
+
+    This constructs a handle, not an authority verdict. Its actual database
+    callback must validate currentness in its own selected storage operation.
+    """
+    from branespace.app.services.memory.operation_coordination.plans.currentness import (
+        _MemoryProviderRuntimeCurrentness,
+    )
+
+    if type(currentness) is not _MemoryProviderRuntimeCurrentness or currentness._published is None:
+        raise ValueError
+    publication = mounted_runtime.loading_result._publication_metadata
+    participant, source, _ = currentness._published
+    participant._require_local_identity(
+        runtime_snapshot=mounted_runtime.loading_result, home=currentness._app_home,
+        plugin_source_roots=currentness._source_roots,
+    )
+    identity = currentness._identity
+    records = tuple(record for record in source.records
+                    if record.manifest.id == identity.provider_owner_plugin_id)
+    activations = tuple(event_id for plugin_id, event_id in publication.activation_event_ids
+                        if plugin_id == identity.provider_owner_plugin_id)
+    if len(records) != 1 or len(activations) != 1 or not activations[0]:
+        raise ValueError
+    manifest = records[0].manifest
+    if manifest.migrations:
+        raise ValueError("Memory storage schema belongs to the selected adapter.")
+    return _CurrentMemoryProviderDatabaseEvidence(
+        provider_id=identity.provider_id, provider_plugin_id=identity.provider_owner_plugin_id,
+        capability_name=identity.capability_name,
+        contract_steward_plugin_id=identity.contract_steward_plugin_id,
+        contract_id=identity.contract_id, contract_digest=identity.contract_digest,
+        plugin_version=manifest.version, activated_manifest_digest=identity.activated_manifest_digest,
+        runtime_artifact_revision=identity.runtime_artifact_revision,
+        activation_event_id=activations[0], migrations=(),
+    )
+
+
 class _MemoryProfileDatabaseRelease:
     """Preparation-private release facts; never a database or authority verdict."""
 
@@ -110,8 +149,8 @@ class _MemoryProfileDatabaseRelease:
 def _retain_memory_profile_database_release(
     *, currentness: Any, evidence: _CurrentMemoryProviderDatabaseEvidence
 ) -> _MemoryProfileDatabaseRelease | None:
-    # The caller has just validated this exact route and its full DB evidence.
-    # Legacy preparations never acquire reuse eligibility later.
+    # Retain only this loaded release's inert canonical coordinates. The
+    # database callback still owes current route and authority validation.
     if currentness._published is None:
         return None
     if type(evidence) is not _CurrentMemoryProviderDatabaseEvidence:
@@ -141,8 +180,8 @@ def _retain_memory_profile_database_release(
 def _current_memory_profile_database_release_evidence(
     *, release: _MemoryProfileDatabaseRelease, currentness: Any, identity: Any
 ) -> _CurrentMemoryProviderDatabaseEvidence:
-    # Exact host/route/handler and sticky publication checks must precede this
-    # call at every boundary. No mutable source DTO is retained or returned.
+    # Check inert binding identity; this function makes no currentness claim.
+    # No mutable source DTO is retained or returned.
     if (
         type(release) is not _MemoryProfileDatabaseRelease
         or release.currentness is not currentness

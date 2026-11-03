@@ -422,7 +422,7 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
             session._connection.execute("ROLLBACK")
             session._connection.execute("BEGIN")
 
-    def test_joined_changed_frontier_uses_full_getters_inside_the_same_read(self):
+    def test_joined_changed_frontier_publishes_only_after_its_original_read_closes(self):
         self.initialize_plugin()
         observed = self.materialize("observe")
         self.grant(observed, "observe")
@@ -437,6 +437,8 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
         )
         original_check = owner._require_participant
         full_sessions = []
+        metadata = owner.embedding._route._metadata_observation
+        before = (owner.publication._state.cursor, metadata.cursor)
 
         def check(session=None, **kwargs):
             if session is not None:
@@ -444,9 +446,36 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
             return original_check(session, **kwargs)
 
         with patch.object(owner, "_require_participant", check):
-            with owner.acquire() as (session, state):
-                self.assertIsNone(state)
-                self.assertEqual(full_sessions, [session])
             with owner.acquire() as (_, state):
                 self.assertIsNone(state)
-                self.assertEqual(len(full_sessions), 1)
+                self.assertEqual(full_sessions, [])
+                self.assertEqual((owner.publication._state.cursor, metadata.cursor), before)
+            self.assertGreater(owner.publication._state.cursor.sequence, before[0].sequence)
+            self.assertGreater(metadata.cursor.sequence, before[1].sequence)
+            with owner.acquire() as (_, state):
+                self.assertIsNone(state)
+                self.assertEqual(full_sessions, [])
+
+    def test_joined_changed_frontier_does_not_publish_after_failed_cleanup(self):
+        self.initialize_plugin()
+        observed = self.materialize("observe")
+        self.grant(observed, "observe")
+        result, _ = self.invoke(observed, "observe")
+        self.assertEqual(result.invocation_state, "succeeded")
+        _, owner = self.prepare_owner("recall")
+        metadata = owner.embedding._route._metadata_observation
+        before = (owner.publication._state.cursor, metadata.cursor)
+        disable_plugin(storage_provider=self.provider, home=self.home,
+            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+        read = participant_read.permission_read_session
+
+        @contextmanager
+        def failed_cleanup(*args, **kwargs):
+            with read(*args, **kwargs) as session:
+                yield session
+            raise RuntimeError("Read cleanup acknowledgement lost")
+
+        with (patch.object(participant_read, "permission_read_session", failed_cleanup),
+              self.assertRaises(RuntimeError), owner.acquire() as (_, state)):
+            self.assertIsNone(state)
+        self.assertEqual((owner.publication._state.cursor, metadata.cursor), before)

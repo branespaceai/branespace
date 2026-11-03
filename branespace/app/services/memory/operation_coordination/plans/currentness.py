@@ -545,6 +545,8 @@ def _inspect_memory_provider_runtime_currentness_for_host(
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     currentness: _MemoryProviderRuntimeCurrentness,
+    storage_session=None,
+    runtime_observation=None,
 ) -> tuple[_MemoryProviderRuntimeIdentity, _MemorySourceEvidence, SourcePluginDiscovery]:
     """Join a Memory route seal to its exact host before revalidation."""
 
@@ -557,6 +559,8 @@ def _inspect_memory_provider_runtime_currentness_for_host(
     return _inspect_memory_provider_runtime_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=currentness,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
     )
 
 

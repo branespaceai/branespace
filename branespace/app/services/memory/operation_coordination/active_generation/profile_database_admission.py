@@ -43,7 +43,6 @@ from branespace.app.services.memory.provider_databases.dtos import (
 from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_profile_provider_database,
     _PreparedMemoryProfileProviderDatabase,
-    _revalidate_prepared_memory_profile_provider_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_scope_fence,
@@ -254,10 +253,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
             )
             mounted_runtime = self._VolatileMemoryProfilePlanCoordinationCapsule__mounted_runtime
             runtime = self._VolatileMemoryProfilePlanCoordinationCapsule__runtime
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
         if mounted_runtime.loading_result is not runtime:
             raise _pin_unavailable()
         prepared = _prepare_memory_profile_provider_database(
@@ -267,7 +262,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
             provider_currentness=custody.provider_currentness,
             operation_binding_digest=participant.binding.digest,
         )
-        _revalidate_prepared_memory_profile_provider_database(prepared)
         _validate_memory_profile_provider_database_link(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -275,10 +269,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
             provider_currentness=custody.provider_currentness,
             participant=participant,
             prepared=prepared,
-        )
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
         )
         current_custody = self._profile_lane_admission_custody(
             prepared_owner=prepared_owner,
@@ -366,11 +356,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
                 self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots
             )
             mounted_runtime = self._VolatileMemoryProfilePlanCoordinationCapsule__mounted_runtime
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
-        _revalidate_prepared_memory_profile_provider_database(prepared)
         _validate_memory_profile_provider_database_link(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -387,10 +372,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
         )
         if current_custody is not custody:
             raise _pin_unavailable()
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             if (
                 self._VolatileMemoryProfilePlanCoordinationCapsule__state != "prepared"
@@ -466,18 +447,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
             mounted_runtime = self._VolatileMemoryProfilePlanCoordinationCapsule__mounted_runtime
         operation: _MemoryProfileProviderDatabaseOperation | None = None
         try:
-            self._require_current_profile_database_authority_for_claimed_effect(
-                _guard=_guard,
-                prepared_owner=prepared_owner,
-                lane_custody=lane_custody,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
-            self._validate_profile_lane_runtime_currentness(
-                custody=custody,
-                ordinal=ordinal,
-            )
-            _revalidate_prepared_memory_profile_provider_database(prepared)
             _validate_memory_profile_provider_database_link(
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
@@ -487,18 +456,22 @@ class _MemoryProfileDatabaseAdmissionMixin:
                 prepared=prepared,
             )
             corpus_binding.require_participant(participant)
+
+            def require_lane_authority(session, scope):
+                self._require_current_profile_database_authority_for_claimed_effect(
+                    _guard=_guard, prepared_owner=prepared_owner, lane_custody=lane_custody,
+                    participant_seal=participant_seal, ordinal=ordinal,
+                    storage_session=session, transaction_scope=scope,
+                )
+
             operation = _open_memory_profile_provider_database(
-                prepared, corpus_binding=corpus_binding
+                prepared, corpus_binding=corpus_binding, lane_authority=require_lane_authority,
             )
             operation.__enter__()
             current_custody = self._profile_lane_admission_custody(
                 prepared_owner=prepared_owner,
                 lane_custody=lane_custody,
                 participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
-            self._validate_profile_lane_runtime_currentness(
-                custody=custody,
                 ordinal=ordinal,
             )
             if current_custody is not custody:
@@ -581,11 +554,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
                 self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots
             )
             mounted_runtime = self._VolatileMemoryProfilePlanCoordinationCapsule__mounted_runtime
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
-        _revalidate_prepared_memory_profile_provider_database(prepared)
         _validate_memory_profile_provider_database_link(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -602,10 +570,6 @@ class _MemoryProfileDatabaseAdmissionMixin:
         )
         if current_custody is not custody:
             raise _pin_unavailable()
-        self._validate_profile_lane_runtime_currentness(
-            custody=custody,
-            ordinal=ordinal,
-        )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             if (
                 self._VolatileMemoryProfilePlanCoordinationCapsule__state != "prepared"
@@ -759,16 +723,8 @@ class _MemoryProfileDatabaseAdmissionMixin:
                     provider_plugin_id=prepared.binding.provider_plugin_id,
                     memory_scope_id=participant.selection.memory_scope.memory_scope_id,
                 )
-            # Fence acquisition can wait behind a preflight owner.  Recheck
-            # every mutable authority only after that wait and before the
-            # provider-private transaction begins.
-            self._require_current_profile_database_authority_for_claimed_effect(
-                _guard=_guard,
-                prepared_owner=prepared_owner,
-                lane_custody=lane_custody,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
+            # The controller checks authority inside its fresh database owner,
+            # after both this generation fence and native writer admission.
             self._revalidate_active_profile_provider_database_for_claimed_effect(
                 _guard=_guard,
                 prepared_owner=prepared_owner,
@@ -842,6 +798,8 @@ class _MemoryProfileDatabaseAdmissionMixin:
         lane_custody: object,
         participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
         ordinal: int,
+        storage_session=None,
+        transaction_scope=None,
     ) -> None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
@@ -853,7 +811,10 @@ class _MemoryProfileDatabaseAdmissionMixin:
         )
         from .profile_participant_admission import _inspect_profile_lane_authority
 
-        if _inspect_profile_lane_authority(self, custody=custody, ordinal=ordinal) is not None:
+        if _inspect_profile_lane_authority(
+            self, custody=custody, ordinal=ordinal,
+            storage_session=storage_session, transaction_scope=transaction_scope,
+        ) is not None:
             raise _pin_unavailable()
         current_custody = self._profile_lane_admission_custody(
             prepared_owner=prepared_owner,

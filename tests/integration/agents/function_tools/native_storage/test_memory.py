@@ -440,13 +440,16 @@ class SelectedMemoryContract(SelectedWorkerFixture):
 
         def inspect_once(owner, **kwargs):
             requests = []
+            session = kwargs.get("storage_session")
+            facts_owner = provider if session is None else type(session)
+            acquire_facts = acquire if session is None else facts_owner.memory_participant_facts
 
-            def read(selected, request):
+            def read(selected, request, **options):
                 requests.append(request)
-                return acquire(selected, request)
+                return acquire_facts(selected, request, **options)
 
             with (
-                patch.object(provider, "memory_participant_facts", read),
+                patch.object(facts_owner, "memory_participant_facts", read),
                 patch.object(provider, phase_name, autospec=True, side_effect=phase) as acquisitions,
                 patch.object(provider, "session", side_effect=AssertionError("Independent session")),
                 patch.object(reader_type, "read", side_effect=AssertionError("Independent runtime read")),
@@ -460,7 +463,7 @@ class SelectedMemoryContract(SelectedWorkerFixture):
             ):
                 result = inspect_lane(owner, **kwargs)
             self.assertEqual(len(requests), 1)
-            self.assertEqual(acquisitions.call_count, 1)
+            self.assertEqual(acquisitions.call_count, 1 if session is None else 0)
             calls.append(requests[0].authority.scoped_grants[0].capability_name)
             return result
 
@@ -479,6 +482,8 @@ class SelectedMemoryContract(SelectedWorkerFixture):
         calls = []
 
         def inspect_full(owner, **kwargs):
+            if kwargs.get("storage_session") is not None:
+                return inspect_lane(owner, **kwargs)
             # An unavailable retained frontier requires the full selected read;
             # it must validate the existing lane, including Observe's retention seal.
             with patch.object(participant_facts, "_participant_request", return_value=None):
@@ -490,6 +495,49 @@ class SelectedMemoryContract(SelectedWorkerFixture):
             self.assert_published(self.execute(custody))
         self.assertTrue(calls)
         self.assertTrue(all(state is None for state in calls))
+
+    def test_observe_grant_revoked_before_writer_admission_blocks_corpus_callback(self):
+        from branespace.app.services.memory.provider_databases import commands, corpus_controller
+
+        custody = self.consume()
+        binding = self.prepared.binding.payload
+        session_owner = commands._MemoryProviderSessionAuthority.session_owner
+        dispatch = corpus_controller.SelectedMemoryCorpusController._dispatch
+        revoked, actions = [], []
+
+        def revoke():
+            with self.provider.session() as writer:
+                return ScopedPermissionGrantService(
+                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                ).revoke(
+                    actor_id="fixture.admin", caller_plugin_id=binding["agent_provider_plugin_id"],
+                    capability_name="memory.observe", risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id="memory.observe.authority_scope.v1",
+                    authority_scope_digest=binding["memory_observe_authority_scope_digest"],
+                )
+
+        @contextmanager
+        def before_admission(authority, provider, *, readonly):
+            with session_owner(authority, provider, readonly=readonly) as owner:
+                if (not readonly and not revoked
+                        and authority._prepared.binding.capability_name == "memory.observe"):
+                    result = executor.submit(revoke).result(timeout=5)
+                    self.assertTrue(result.grant_found)
+                    self.assertFalse(result.already_revoked)
+                    revoked.append(True)
+                yield owner
+
+        def observed(controller, *args, **kwargs):
+            if controller.purpose == "observe":
+                actions.append(args[2])
+            return dispatch(controller, *args, **kwargs)
+
+        with (ThreadPoolExecutor(max_workers=1) as executor,
+              patch.object(commands._MemoryProviderSessionAuthority, "session_owner", before_admission),
+              patch.object(corpus_controller.SelectedMemoryCorpusController, "_dispatch", observed)):
+            self.execute(custody)
+        self.assertEqual(revoked, [True])
+        self.assertEqual(actions, [], "Revocation must precede every corpus action in the writer")
 
     def test_embedding_definition_is_resolved_once_during_the_turn(self):
         from branespace.app.services.models.embedding import bound_invocations

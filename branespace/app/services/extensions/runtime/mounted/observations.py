@@ -53,7 +53,7 @@ def require_unchanged_publication_changes(before, changes):
 
 
 @contextmanager
-def observe_runtime_publications(publications):
+def observe_runtime_publications(publications, *, storage_session=None, transaction_scope=None):
     """Acquire once for a callback-free phase; release native custody before use.
 
     All participants belong to one loaded generation. Reading from their oldest
@@ -87,18 +87,26 @@ def observe_runtime_publications(publications):
             )
         cursors = tuple(value._state.cursor for value in publications)
         cursor = min(cursors, key=lambda value: value.sequence)
-        reader = first._state.reader
-        changes = (
-            read_profile_preparation_changes(
-                first._state.publication.storage_provider, cursor=cursor, runtime_only=True
-            ) if reader is None else reader.read(cursor=cursor, runtime_only=True)
-        )
+        if storage_session is not None:
+            storage_session.require_observed_history(first._state.publication.history)
+            changes = storage_session.preparation_changes.read(
+                cursor=cursor, runtime_only=True, scope=transaction_scope,
+            )
+        else:
+            if transaction_scope is not None:
+                raise ValueError("runtime_observation_owner_changed")
+            reader = first._state.reader
+            changes = (
+                read_profile_preparation_changes(
+                    first._state.publication.storage_provider, cursor=cursor, runtime_only=True
+                ) if reader is None else reader.read(cursor=cursor, runtime_only=True)
+            )
         observation = RuntimePublicationObservation(
             publications, cursors, (changes,) * len(publications)
         )
         try:
             yield observation
-            observation.finish()
+            observation.finish(publish=storage_session is None)
         finally:
             observation.close()
 

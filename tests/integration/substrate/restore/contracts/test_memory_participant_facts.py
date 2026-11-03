@@ -301,6 +301,28 @@ class MemoryParticipantFactsContract:
         self.assertIsNone(acquired)
         self.assertFalse(self.selected.memory_participant_facts(self.request).needs_full_read)
 
+    def test_writer_facts_use_exact_scope_and_rollback_keeps_the_committed_frontier(self):
+        self.prepare_facts()
+        expected = self.selected.memory_participant_facts(self.request)
+        with (self.assertRaisesRegex(RuntimeError, "rollback fixture"),
+              self.selected.phase_session() as owner, owner.transaction() as (session, scope)):
+            for invalid in (None, object()):
+                with self.assertRaises(TransactionScopeError):
+                    session.memory_participant_facts(self.request, scope=invalid)
+            self.assertEqual(session.memory_participant_facts(self.request, scope=scope), expected)
+            session.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE, source=PLUGIN_EVENT_SOURCE,
+                actor_id="test-user", payload={"plugin_id": "test.unrelated"})
+            changed = session.memory_participant_facts(self.request, scope=scope)
+            self.assertFalse(changed.needs_full_read)
+            self.assertEqual(changed.request, self.request)
+            self.assertIn(("plugin_runtime", "test.unrelated"),
+                          changed.authority.runtime_changes[0].changed_keys)
+            expired = session.memory_participant_facts
+            raise RuntimeError("rollback fixture")
+        with self.assertRaises(TransactionScopeError):
+            expired(self.request, scope=scope)
+        self.assertEqual(self.selected.memory_participant_facts(self.request), expected)
+
 
 class SQLiteMemoryParticipantFactsTests(MemoryParticipantFactsContract, TestCase):
     dialect = "sqlite"

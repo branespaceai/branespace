@@ -737,6 +737,7 @@ def _classify_memory_recall_database_snapshot(
 
     if any(
         session.outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
+        or not session.cleanup_confirmed
         for session in snapshot.sessions
     ):
         return _MemoryRecallDatabaseEvidence(
@@ -773,7 +774,8 @@ def _classify_memory_observe_database_snapshot(
         )
 
     outcomes = tuple(session.outcome for session in snapshot.sessions)
-    if any(outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN for outcome in outcomes):
+    if (any(outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN for outcome in outcomes)
+            or any(not session.cleanup_confirmed for session in snapshot.sessions)):
         return _MemoryObserveDatabaseEvidence(
             state=_MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
         )
