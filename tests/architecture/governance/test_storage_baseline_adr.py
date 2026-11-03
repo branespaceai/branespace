@@ -6,6 +6,13 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_context_checks_and_retention_misses_have_one_observation_owner(self):
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Context preparation validates current Run/delegation", records["095"])
+        self.assertIn("does not re-resolve a Computer resource", records["095"])
+        self.assertIn("Computer resource resolution belongs to actual role admission", records["123"])
+        self.assertIn("a cache miss does not open a second visibility cut", records["175"])
+
     def test_inert_plugin_database_handles_do_not_acquire_authority(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("creating or checking a handle grants no data access and opens no storage", records["175"])

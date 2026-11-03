@@ -427,6 +427,6 @@ def open_function_tool_execution_storage(resources, prepared):
         raise ValueError("function_tool_execution_storage_unavailable")
     storage = RunStorage(provider, history)
     resources.callback(storage.close)
-    with storage.read("run.setup"):
-        pass
+    # Construction grants no access. The first real phase owns fresh admission;
+    # an empty preliminary snapshot proves nothing about that later operation.
     return FunctionToolExecutionStorage(provider, storage, history)

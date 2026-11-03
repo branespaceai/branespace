@@ -270,7 +270,7 @@ class SelectedFunctionToolCurrentness:
         self, live, *, admission, moves, parents, model_policy, model_round_ordinal,
         sources, selectors, read_steering_inputs=False, context_request=None,
     ):
-        """Explicit acquisition/callback/acquisition; no session facade over facts."""
+        """Context consumes one fresh read; role admission brackets its callbacks."""
         from branespace.app.services.agents.tools.authority.admission import (
             FunctionToolRuntimeEvidence,
         )
@@ -308,7 +308,13 @@ class SelectedFunctionToolCurrentness:
             mounted_runtime=profile.mounted_runtime, runtime=profile.agent.generation,
             include_source_inputs=False,
         ) as runtime:
-            for boundary in range(2):
+            # Pure Context checks share fresh model/Run/Memory/Context facts.
+            # They do not resolve a Computer resource. Retained tool sources
+            # and remote parents still own real callbacks; actual model
+            # admission also resolves participants before its final read.
+            pure_context = context_request is not None and not sources and self._remote_context is None
+            boundaries = (1,) if pure_context else (0, 1)
+            for boundary in boundaries:
                 runtime.require_current()
                 live._require_live_worker(allow_ready=False)
                 memory_request = self._memory_request(live)

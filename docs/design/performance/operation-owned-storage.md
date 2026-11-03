@@ -640,6 +640,75 @@ acquires facts twice around participant callbacks. Removing independent child
 reads alone cannot resolve this: actual effect/commit owners must take custody
 of their checks, and pure preparation must consume the operation's facts.
 
+## Pure Context checks and one-snapshot fact acquisition — 2026-11-03
+
+R&D continuation from `99682d5ca`. Pure local Context preparation with no retained
+tool-result source now consumes one fresh combined Run/model/Memory/Context read.
+It no longer invokes the Computer resource resolver on each preparation check.
+Actual model-role admission still brackets its participant callbacks with fresh
+authority observations. Remote-parent and retained-source callbacks remain where
+selected. The inert RunStorage constructor no longer opens an empty setup phase.
+
+SQLite and PostgreSQL now compare retained dependencies and load any missing facts
+inside the same snapshot. The previous warm-probe-then-cold-snapshot path is gone.
+PostgreSQL's fixed callback-free reader owns its native transaction directly;
+its pure child readers use that owner's witness without repeated transaction-state
+SQL. Generic callback phases retain their native transaction/mutation checks.
+On both adapters, an unchanged retained fact read costs three driver executes:
+BEGIN, the combined admission/change query, and ROLLBACK. Cold reads add their
+payload queries within that snapshot. Native cleanup still precedes publication.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database units | 209 | 195 |
+| Acquisitions | 195 | 184 |
+| Read/transaction starts | 209 | 195 |
+| Unbudgeted acquisitions | 134 | 132 |
+| Python `execute()` | 1,269 | 1,260 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The unchanged full SQLite fixture passed. The ratchet now additionally asserts
+one acquisition and one cut for every combined currentness-fact read. Cold, warm
+and independently revoked facts each pass the strict acquisition fence. The
+19-operation acceptance gate remains red; these are database units, not distinct
+business operations. Every direct coordination-file acquisition remains counted.
+
+Focused authority checks passed for compaction/model revocation at native
+consumption, revocation after a participant callback, and normal Memory-grant
+revocation during the actual Computer resolver. PostgreSQL passed nine focused
+checks in 54.862 seconds, including the full Memory workflow, the three-execute
+retained reads, projection-only invalidation, failed-cleanup rejection, callback
+revocation, transaction replacement and rolled-back temporary DML. Its disposable
+container was removed. MySQL, Oracle and SQL Server were not rerun for this
+checkpoint; their fixed native snapshot paths did not change.
+
+Final focused verification passed 53 checks:
+
+```text
+.venv/bin/python -m unittest tests.architecture.governance.test_storage_baseline_adr tests.architecture.repository.test_import_and_core_boundaries tests.integration.models.context.test_currentness.ClosedContextApplicationTests.test_cold_warm_and_changed_context_facts_use_one_native_snapshot tests.integration.agents.function_tools.storage.test_launch.SQLiteLaunchTests.test_public_launch_uses_closed_model_observations
+.venv/bin/python /private/tmp/brane-context-owner-9bldau85/native/postgresql.py
+```
+
+The second command selects the nine PostgreSQL checks listed in its preserved
+launcher. Ruff and diff whitespace passed; the changed Python files and their
+immediate directories satisfy the source-line, entry-count and layout limits.
+
+Three alternating unprofiled baseline/current pairs timed only the same complete
+turn, excluding fixture construction, assertions and SQL instrumentation. The
+exact baseline was an archive of `99682d5ca`. Median total time was 1.797 → 1.645
+seconds; median model/context phase was 0.657 → 0.502 seconds. Recall and Observe
+were essentially unchanged. These six local samples show an improvement for this
+fixture, not a production or Shell latency claim. No containers or other test
+runners were active during these timings.
+
+Evidence: `/private/tmp/brane-memory-callback-iaemvj19/context-one-cut-census.json`,
+the adjacent `context-one-cut-*` logs, and
+`/private/tmp/brane-context-owner-9bldau85/` (paired timing data, archived baseline,
+native launcher and logs). The initial PostgreSQL check exposed nine executes
+instead of three; its failure log is preserved separately from the corrected run.
+Previously recorded fixture failures and SQLite ResourceWarnings remain open.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

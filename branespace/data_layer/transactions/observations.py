@@ -178,19 +178,14 @@ def _currentness_fact_phase(owner, observation, *, witness, initial=None):
 
 @contextmanager
 def _currentness_cut(owner, components, *, reuse):
-    """Resolve retained facts or load their replacement under the same borrower.
+    """Compare retained facts and read any replacement in one native snapshot.
 
-    Native fixed probes already own an MVCC snapshot and can keep it for the
-    payload. SQLite/PostgreSQL's one-statement warm path remains cheap; a miss
-    starts a new coherent snapshot on that borrower and reacquires its clock.
-    The private reuse function compares detached DTOs only; no host callback or
-    effect is admitted by this storage program.
+    A cache miss never starts another observation. The private reuse function
+    compares detached DTOs only; no host callback or effect runs in this reader.
     """
     from branespace.data_layer.transactions.fact_readers import (
         _clock_witness,
         _current_clock,
-        _require_clock_witness,
-        closed_read_boundary,
     )
     from branespace.data_layer.transactions.fact_retention import FactNamespace
     from branespace.data_layer.transactions.phase import fixed_read_boundary
@@ -204,8 +199,10 @@ def _currentness_cut(owner, components, *, reuse):
         namespace = FactNamespace(observation.history, observation.revision, components.manifest)
         return reuse(observation, namespace, clock)
 
-    if (dialect in ("mysql", "oracle", "sqlserver")
-            and transactions._structural_profile_owner is not None):
+    if dialect == "postgresql" or (
+        dialect in ("mysql", "oracle", "sqlserver")
+        and transactions._structural_profile_owner is not None
+    ):
         native = import_module(f"branespace.data_layer.{dialect}.transactions.fixed_reads")
         with native.currentness_snapshot(session, components) as (observation, clock, witness):
             value = retained(observation, clock)
@@ -215,16 +212,6 @@ def _currentness_cut(owner, components, *, reuse):
                 with _currentness_fact_phase(owner, observation, witness=witness):
                     yield observation.history, clock, None
         return
-
-    if reuse is not None and dialect in ("sqlite", "postgresql"):
-        with closed_read_boundary(session, dialect):
-            eligible, witness = _clock_witness(session, components)
-            observation, clock = _current_clock(session, components, eligible=eligible)
-            _require_clock_witness(session, components, witness)
-        value = retained(observation, clock)
-        if value is not None:
-            yield observation.history, clock, value
-            return
 
     if dialect == "sqlite":
         adapter = import_module("branespace.data_layer.sqlite.transactions.fixed_reads")
@@ -245,7 +232,7 @@ def _currentness_cut(owner, components, *, reuse):
             raise TransactionScopeError("Fixed facts changed during acquisition.")
         with _currentness_fact_phase(owner, observation,
             witness=transactions._observation_witness, initial=initial):
-            yield observation.history, clock, None
+            yield observation.history, clock, retained(observation, clock)
 
 
 @contextmanager

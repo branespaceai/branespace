@@ -1,6 +1,7 @@
-"""Private fixed host reads; every consumed result has one statement snapshot."""
+"""Private fixed host reads own one statement or one coherent native snapshot."""
 
 from contextlib import contextmanager
+from threading import get_ident
 
 from psycopg.pq import TransactionStatus
 
@@ -11,6 +12,7 @@ from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLCleanupReceipt,
     PostgreSQLConnectionOwner,
 )
+from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.data_layer.transactions.fact_retention import retain_session_facts
 from branespace.data_layer.transactions.phase import DeferredStorageSession, read_history_pin
 from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
@@ -41,6 +43,47 @@ def read_boundary(session):
     require_statement_context(session)
     yield
     require_statement_context(session)
+
+
+@contextmanager
+def currentness_snapshot(session, components):
+    """One closed SELECT program; no callback or native handle leaves this owner.
+
+    The generic observation guard inspects transaction identity and local DML
+    around arbitrary callbacks. Here the adapter issues only its fixed reads,
+    so its private snapshot owner supplies the witness without repeated SQL.
+    """
+    from branespace.data_layer.transactions.fact_readers import _current_clock
+
+    require_statement_context(session)
+    transactions, connection = session.transactions, session._connection
+    thread, token = get_ident(), object()
+
+    def witness():
+        if (
+            session.transactions is not transactions or session._connection is not connection
+            or transactions._connection is not connection or get_ident() != thread
+            or transactions._scope is not None or transactions._uncertain
+            or transactions._observation_retired or not connection.autocommit
+            or connection.info.transaction_status != TransactionStatus.INTRANS
+        ):
+            raise TransactionScopeError("Fixed PostgreSQL facts lost their owned snapshot.")
+        return token
+
+    transactions.observations.clear()
+    try:
+        with postgresql_read_snapshot(connection, transactions=transactions):
+            witness()
+            observation, clock = _current_clock(session, components, eligible=True)
+            yield observation, clock, witness
+            witness()
+        require_statement_context(session)
+    except BaseException:
+        transactions._retire_observation()
+        raise
+    finally:
+        transactions.observations.clear()
+
 
 @retain_session_facts("postgresql", readonly=True)
 @contextmanager

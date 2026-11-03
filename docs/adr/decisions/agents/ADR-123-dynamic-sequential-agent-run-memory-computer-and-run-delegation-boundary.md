@@ -15,6 +15,12 @@ Clarified 2026-11-03: content sealing and its empty acknowledgement are local
 protocol operations, with no storage acquisition or grant of effect authority.
 Worker affinity, ordering, lifetime and cancellation exclusion still apply.
 
+Clarified 2026-11-03 with ADR-095/175: pure Context preparation validates fresh
+Run/model/Memory/Context facts in one acquisition. Computer resource resolution
+belongs to actual role admission; selected remote-parent and retained-source
+callbacks remain mandatory. Model dispatch still follows fresh participant
+resolution and authority observation, with no native transaction spanning it.
+
 Clarified 2026-11-02 with ADR-175's operation-owned command amendment: one
 atomic model start may include its child invocation-started fact. Exact intent
 and started receipts precede provider execution; no effect spans the transaction.

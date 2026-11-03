@@ -222,6 +222,12 @@ ADR-095's 2026-11-03 clarification assigns initial Profile/compactor selection t
 one coherent Context phase and uses one explicit detached-fact read contract.
 Empty host tool exchange data has no retention effect; nonempty retention and
 later disclosure retain their separate authority.
+With ADR-123/175, the same 2026-11-03 clarification assigns pure local Context
+preparation to one fresh Run/model/Memory/Context acquisition. Computer resource
+resolution stays at actual role admission; selected remote-parent and retained
+tool-source callbacks remain mandatory. Actual dispatch revalidates its bound
+participants. A retained-fact cache miss stays inside the original snapshot;
+constructing an inert operation owner opens no preliminary database phase.
 
 [ADR-176](decisions/extensions/ADR-176-authenticated-registry-publication-and-local-package-acquisition.md)
 admits TUF-authenticated publication and explicit local package acquisition into

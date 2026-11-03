@@ -419,7 +419,8 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
         self.assertTrue(report["valid"])
         self.assertGreater(report["windows"]["warm_facts"]["product"]["execute"], 0)
         if self.dialect in ("sqlite", "postgresql"):
-            self.assertEqual(report["windows"]["warm_facts"]["product"]["execute"], 1)
+            # The head comparison shares BEGIN/ROLLBACK with any payload miss.
+            self.assertEqual(report["windows"]["warm_facts"]["product"]["execute"], 3)
         # A different selected owner changes the private projection without an
         # event. The committed clock must force its original canonical reader.
         with self.reopen().session() as writer, writer.transaction():
@@ -494,7 +495,7 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
         report = meter.report()
         self.assertTrue(report["valid"])
         if self.dialect in ("sqlite", "postgresql"):
-            self.assertEqual(report["windows"]["same_returned_head"]["product"]["execute"], 1)
+            self.assertEqual(report["windows"]["same_returned_head"]["product"]["execute"], 3)
         for wrong in (replace(head, sequence=head.sequence + 1),
                       replace(head, event_id=str(uuid4()))):
             with self.subTest(cursor=wrong), patch.object(

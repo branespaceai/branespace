@@ -301,7 +301,7 @@ class ContextFactsContract(SelectedWorkerFixture):
         self.assertEqual(owner.require_closed_facts(repeated), self.profile.record)
         self.assertIsNot(repeated.owner.turn, facts.owner.turn)
         if self.dialect in {"sqlite", "postgresql"}:
-            self.assertEqual(meter.report()["windows"]["context_current"]["product"]["execute"], 1)
+            self.assertEqual(meter.report()["windows"]["context_current"]["product"]["execute"], 3)
         object.__setattr__(facts.owner.turn, "reason", "caller mutation must not survive")
         self.revoke_model()
         revoked = provider.context_currentness_facts(request)
@@ -449,6 +449,39 @@ class SQLServerContextFactsTests(_NativeFactsFixture, ContextFactsContract, SQLS
 
 
 class ClosedContextApplicationTests(unittest.TestCase):
+    def test_cold_warm_and_changed_context_facts_use_one_native_snapshot(self):
+        from tests.integration.extensions.authorization.costs.acquisition_fence import (
+            AcquisitionFence,
+        )
+
+        meter = AcquisitionFence(strict=True, budget_rows=("facts.cold", "facts.warm", "facts.revoked"))
+        case = SQLiteContextFactsTests("test_model_and_context_facts_share_one_fresh_acquisition")
+        # Install before fixture transport creation; only the three named calls
+        # enter a measured turn. Setup, revocation and cleanup remain outside it.
+        with meter.enabled():
+            case.setUp()
+            try:
+                model = CurrentnessFactsContract.request_facts(case)
+                owner, context = case.context_request(model)
+                provider = owner.storage_provider
+                request = replace(model, context=context)
+                for index, state in enumerate(("cold", "warm", "revoked"), 1):
+                    if state == "revoked":
+                        case.revoke_model()
+                    with self.subTest(state=state), meter.turn(provider), meter.operation(
+                        "context.facts", owner=self, provider=provider, budget_row="facts." + state,
+                    ):
+                        facts = provider.function_tool_currentness_facts(request)
+                    report = meter.acquisition_report()
+                    for count in ("acquisitions", "logical_operations", "cuts"):
+                        self.assertEqual(report["counts"][count], index)
+                    self.assertEqual(report["violations"], [])
+                    self.assertEqual(facts.grants[0].record.status.value,
+                                     "revoked" if state == "revoked" else "active")
+            finally:
+                case.tearDown()
+                case.doCleanups()
+
     def test_empty_host_tool_exchange_does_not_open_retention_writer(self):
         from branespace.app.services.models.context.tool_retention import RetainedToolContext
         from tests.integration.agents.function_tools.storage.test_launch import SQLiteLaunchTests

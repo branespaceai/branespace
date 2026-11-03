@@ -158,10 +158,12 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
         self.assertEqual(len(self.source.requests()), 1)
         self.assertTrue(custody._closed)
         self.assertGreater(len(callbacks), 0)
-        self.assertEqual(borrowed.call_count, len(callbacks))
+        context_reads = sum(request.context is not None for request in requests)
+        self.assertEqual(borrowed.call_count, len(callbacks) + context_reads)
         self.assertTrue(all(call.kwargs["include_source_inputs"] is False
                             for call in borrowed.call_args_list))
-        self.assertEqual(len(requests), 2 * len(callbacks))
+        self.assertEqual(len(requests), 2 * len(callbacks) + context_reads)
+        self.assertGreater(context_reads, 0)
         self.assertTrue(any(request.read_steering_inputs for request in requests))
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
@@ -179,7 +181,7 @@ class SelectedLaunchContract(SelectedTerminalOwnerContract, SelectedWorkerFixtur
                 yield phase
 
         def presenter(**kwargs):
-            self.assertEqual([item.operation for item in phases], ["run.setup", "run.initialize"])
+            self.assertEqual([item.operation for item in phases], ["run.initialize"])
             self.assertIsNone(phases[-1]._owner._phase)
             with self.assertRaises(TransactionScopeError):
                 phases[-1].require()

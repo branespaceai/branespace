@@ -19,6 +19,8 @@ does not repeat those checks around the same host measurement callback.
 Clarified 2026-11-03: Context admission owns one coherent Profile/compactor
 selection; later read policy consumes explicit detached facts, not a private
 implementation fingerprint. Empty host tool exchange data performs no retention.
+With ADR-123/175, pure Context authority checks share one fresh Run/Context
+snapshot; Computer resource resolution remains at actual role admission.
 
 ## Context
 
@@ -246,6 +248,16 @@ private methods. Writer-bound source retention and publication keep their own
 in-session authority. An empty host-validated tool exchange has no retention
 effect or callback to authorize; custom iterables are outside that value contract.
 This does not authorize subsequent source access or model disclosure.
+
+For a local Run with no retained tool-result source requiring participant
+callbacks, Context preparation validates current Run/delegation, model, Memory
+and Context facts in one coherent acquisition. It does not re-resolve a Computer
+resource on each preparation check. Actual model-role admission still resolves
+the bound participants and observes authority after those callbacks before
+dispatch. Remote-parent authority and retained-source callbacks remain mandatory
+where selected. Native measurement still checks fresh disclosure/result authority;
+this distinction neither reuses an allow decision nor admits a new effect from
+an earlier preparation observation.
 
 Summary generations are derived content with exact ordered source references and
 coverage watermarks. The invocation records the summary actually disclosed, with
