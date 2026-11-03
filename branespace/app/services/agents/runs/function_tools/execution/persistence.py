@@ -338,7 +338,7 @@ class RunStorage:
                             phase._rollback_proven = True
                     raise
             cleanup = getattr(session, "_fact_cleanup_receipt", None)
-            if cleanup is not None and cleanup.confirmed is not True:
+            if cleanup is None or cleanup.confirmed is not True:
                 raise TransactionOutcomeUnknownError("Committed Run cleanup is unconfirmed.")
         except TransactionOutcomeUnknownError:
             raise

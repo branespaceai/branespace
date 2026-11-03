@@ -408,3 +408,65 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
                 ),
                 (),
             )
+
+    def test_observation_receipt_rejects_rolled_back_validator_writes(self):
+        from branespace.app.services.agents.runs.sequential.memory.execution import (
+            observation_adapter,
+        )
+
+        identity = self.terminal_identity()
+        ledger = SequentialMemoryObservationLedger(
+            storage=self.storage, expected_history=self.storage.history,
+        )
+        validate, attempted = observation_adapter._require_exact_observation_event, []
+
+        def mutate(*args, **kwargs):
+            validate(*args, **kwargs)
+            session = self.storage._phase.session
+            session._connection.execute("SAVEPOINT receipt_probe")
+            attempted.append(session.events.append(
+                event_type="tests.receipt.write", actor_id=None, source="tests.receipt", payload={},
+            ).id)
+            session._connection.execute("ROLLBACK TO SAVEPOINT receipt_probe")
+            session._connection.execute("RELEASE SAVEPOINT receipt_probe")
+
+        with patch.object(observation_adapter, "_require_exact_observation_event", mutate):
+            result = ledger.append_claim_and_readback(
+                identity=identity, agent_terminal_state="completed",
+                payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
+            )
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(len(attempted), 1)
+        with self.storage.read("fixture_no_claim") as phase:
+            self.assertIsNone(phase.session.events.get_event(attempted[0]))
+            self.assertEqual(phase.session.events.list_events_by_type(
+                event_types=(observe_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
+                run_id=self.run.id,
+            ), ())
+
+    def test_missing_cleanup_withholds_acknowledgement_of_committed_observation(self):
+        identity = self.terminal_identity()
+        ledger = SequentialMemoryObservationLedger(
+            storage=self.storage, expected_history=self.storage.history,
+        )
+        acquire = type(self.provider).phase_session
+
+        @contextmanager
+        def missing_cleanup(selected, **options):
+            with acquire(selected, **options) as owner:
+                session = owner._session
+                yield owner
+            session._fact_cleanup_receipt = None
+
+        with patch.object(type(self.provider), "phase_session", missing_cleanup):
+            result = ledger.append_claim_and_readback(
+                identity=identity, agent_terminal_state="completed",
+                payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
+            )
+        self.assertEqual(result.state, "outcome_unknown")
+        self.assertIsNone(result.event)
+        with self.storage.read("fixture_committed_claim") as phase:
+            self.assertEqual(len(phase.session.events.list_events_by_type(
+                event_types=(observe_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
+                run_id=self.run.id,
+            )), 1)

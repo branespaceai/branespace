@@ -47,6 +47,7 @@ from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.json_values import detached_value
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.governance.authority_storage import (
@@ -666,7 +667,7 @@ def uses_original_invocation_currentness(live):
 
 @contextmanager
 def invocation_parent_rows(live, phase):
-    """Read fresh raw rows at each end of one built-in callback interval."""
+    """Share one set of raw rows within a native-guarded callback interval."""
     turn = live._turn
     if (turn is None or turn.attachments
             or not uses_original_invocation_currentness(live)):
@@ -689,6 +690,7 @@ class _InvocationParentRows:
         self.history = self.storage.history
         self.thread, self.closed, self.reading = get_ident(), False, False
         self.revision = None
+        self.facts, self.reader = None, None
         turn = live._turn
         self.turn, self.binding, self.profile = turn, live._binding, live._profile
         self.execution_profile = self.selected._execution_profile
@@ -726,15 +728,22 @@ class _InvocationParentRows:
             raise TransactionScopeError("Invocation facts cannot reenter their acquisition.")
         self.reading = True
         try:
-            facts = self.session.read_function_tool_invocation_currentness(
-                self.request, scope=self.scope, checkpoint=self.checkpoint,
-            )
+            reader = self.session.read_function_tool_invocation_currentness
+            if self.facts is None:
+                facts = reader(self.request, scope=self.scope, checkpoint=self.checkpoint)
+            else:
+                if reader != self.reader:
+                    raise TransactionScopeError("Invocation facts reader changed during its interval.")
+                self.require_native()
+                self.session.require_participants(self.scope)
+                facts = detached_value(self.facts)
             self.require_current()
             self.require_facts(facts)
             if self.revision is not None and facts.revision != self.revision:
                 raise TransactionScopeError("Invocation facts changed their storage revision.")
             if self.revision is None:
                 self.revision = replace(facts.revision, identity=replace(facts.revision.identity))
+                self.facts, self.reader = detached_value(facts), reader
             return facts
         finally:
             self.reading = False
@@ -746,6 +755,7 @@ class _InvocationParentRows:
 
     def close(self):
         self.closed, self.revision = True, None
+        self.facts, self.reader = None, None
 
 
 def _require_private_invocation_facts(facts, request, execution_profile):

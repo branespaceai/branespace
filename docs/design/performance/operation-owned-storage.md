@@ -523,7 +523,7 @@ authority are not removed by this checkpoint.
 
 | Counter | Previous checkpoint | Current fixed ceiling |
 | --- | ---: | ---: |
-| Logical operations | 316 | 242 |
+| Implemented database units | 316 | 242 |
 | Acquisitions | 296 | 228 |
 | Read/transaction starts | 316 | 242 |
 | Unbudgeted acquisitions | 220 | 164 |
@@ -884,6 +884,93 @@ Evidence: `/private/tmp/brane-claim-owner-s14p8adr/` contains paired baseline/cu
 call captures, final acquisition evidence, observer failure and correction logs,
 native launchers and tests, the exact baseline archive, and baseline-failure
 reproductions. Focused logs are `/private/tmp/brane-claim-owned-*.log`.
+
+## Observe writers own their receipts — 2026-11-03
+
+R&D continuation from `8379c03f9`. Four Observe persistence writes now validate
+their exact receipts inside their owning serialized transaction. Memory intent
+and outcome writes each use one acquisition instead of a writer, confirmation,
+receipt reader and confirmation. Observation claim no longer opens a subsequent
+receipt snapshot. Observation terminal validates its supplied Memory facts and
+its receipt inside its own writer. No transaction spans provider execution.
+
+| Persistence command | Previous acquisitions | Current acquisitions |
+| --- | ---: | ---: |
+| Memory Observe intent | 4 | 1 |
+| Memory Observe outcome | 4 | 1 |
+| Observation-lane claim | 3 | 1 |
+| Observation-lane terminal, including Memory-fact validation | 5 | 1 |
+| **Total** | **16** | **4** |
+
+Native mutation checkpoints bracket the precondition and receipt validators;
+even savepoint-rolled-back writes reject the command. Exact receipts cannot
+escape before acknowledged commit and confirmed cleanup. Missing cleanup proof
+withholds continuation; a committed fact is not relabeled rollback or retried.
+The coordinated ADR-123/175 amendment, decision spine, exact companion and
+executable governance checks record the observation-receipt ownership change.
+The same code serves every selected adapter and independent Memory callers.
+
+One native-guarded invocation interval also retains its combined parent rows
+instead of querying them twice. Consumers receive detached copies; changed
+native state, storage revision, reader, scope or thread rejects reuse. The copy
+routine already used by storage retention now lives with the inert value types
+for both consumers. No permission verdict or fact survives into a later interval.
+
+The unchanged full Memory turn now measures:
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database units | 172 | 160 |
+| Acquisitions | 161 | 149 |
+| Read/transaction starts | 172 | 160 |
+| Unbudgeted acquisitions | 121 | 109 |
+| Python `execute()` | 1,229 | 1,194 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The fixed ratchet passes and rejects reintroduced observation receipt sessions
+or more than one acquisition per Memory event write. The 19-operation acceptance
+gate remains unmet. Four writes owning four transactions does not yet merge the
+Memory intent/outcome with the surrounding observation claim/terminal budget
+rows. Nor does it eliminate repeated authority or dispatch observations.
+
+Focused SQLite evidence: 41 Memory event, observation, storage-phase and ADR
+checks pass; one additional missing-cleanup check passes; three real full-turn
+ownership/mutation checks pass. The earlier invocation-fact and retained-value
+group passes 33 checks. The ratchet, acquisition-fence and import/plugin-boundary
+group passes 66 checks. All four new selected-engine contracts pass on PostgreSQL
+(53.068 s), MySQL (120.107 s), Oracle (168.414 s) and SQL Server (153.575 s): owned
+normal writes, Memory receipt-validator mutation rollback, terminal receipt
+mutation rollback without replay, and real resolver-time grant revocation. All
+owned native containers were removed; no timeout was increased. These are
+focused conformance checks, not native statement-count captures or qualification.
+
+The older production-launch failure module still has five failures and three
+errors (three native-only skips). All eight reproduce on the exact `8379c03f9`
+archive before these changes. Their evidence remains separate from passing
+checks. An initial deep-copy experiment could not copy frozen mapping backing;
+its failed full-turn capture was discarded, and the existing inert-value copier
+resolved it. Existing broader fixture and qualification gaps remain open.
+
+Three alternating uninstrumented baseline/current pairs, after native runners
+stopped, measured median total time 1.711 → 1.615 seconds, Recall 0.285 → 0.243,
+model 0.529 → 0.499 and Observe 0.100 → 0.090. These are small local samples,
+not a production latency guarantee. Fixture activity and assertions are excluded.
+
+Evidence and exact commands are under `/private/tmp/brane-invocation-facts-jxdg1d2f/`:
+`observation-owner-calls.json`, `ratchet-boundaries.log`, `owned-focused.log`,
+`real-owner-checks.log`, `rows-final.log`, `missing-cleanup.log`, native launchers
+and logs, paired latency JSON, and the unchanged baseline failure reproduction.
+Ruff, diff whitespace and affected Python file/immediate-directory checks pass.
+Seven ADR structure, reference, spine and companion checks pass after restoring
+ADR-175's missing required Context section; its existing decision is unchanged.
+
+Remaining owners include 24 Run-read acquisitions, 15 Profile reads, 13 combined
+currentness reads and 12 Memory participant reads. Observe still enters four
+`memory_observation_dispatch` transactions to recheck its terminal Run and claim.
+The next ownership question is which immutable claim facts can belong to the
+live at-most-once custodian while actual Memory authority remains with each
+effect/corpus owner. A retained claim must never substitute for fresh grants.
 
 ## Acceptance
 

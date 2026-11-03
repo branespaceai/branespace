@@ -15,8 +15,16 @@ Owner-approved 2026-10-31 with ADR-160: operation-owned detached facts, generati
 closed acquisitions/commands replace repeated helper-owned observations; typed maintenance-input recovery retains the custody rules below.
 Clarified 2026-11-02/03: composed typed fact sets and atomic model start with ADR-123; host metadata validators may join their caller's owned operation without publishing provisional frontiers. Amendments authorize implementation, not engine/artifact/deployment qualification.
 Owner-approved 2026-11-03 with ADR-123: closed canonical-event and model-start commands return exact acknowledged-commit results without routine independent readback; commit and cleanup outcomes remain distinct.
+Clarified 2026-11-03 with ADR-123 under the approved operation-owned storage plan: Observe claim/terminal writers own their exact receipt validation, with Memory fact validation in the terminal writer and no independent normal receipt acquisition.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-134, ADR-143, ADR-150, ADR-156, ADR-158, ADR-160, ADR-161, ADR-162, ADR-164, ADR-171, ADR-172
 Builds on ADR-003, ADR-173 and ADR-174.
+
+## Context
+
+Core needs equivalent persistence behavior on bundled SQLite and selected server
+databases. Selecting the adapter cannot depend on the feature-plugin lifecycle
+that requires that database to be open. Storage replacement must preserve Core
+history, atomicity, authority and uncertain-outcome semantics.
 
 ## Admission Gate
 
@@ -178,6 +186,7 @@ A fixed callback-free acquisition composes bounded typed facts under one selecte
 Consumers validate raw facts after native cleanup at that acquisition's coherent observation point. Nested pure validators share it; mutations require fresh acquisition for later operations, and no SELECT restarts a snapshot's freshness.
 Host metadata validation inside an existing owned transaction uses that same selected history and scope. Its provisional observations cannot advance retained publication frontiers before successful owner settlement; plugin callbacks do not inherit this access.
 Closed canonical-event, model-start and shared Move T1/T2 owners return exact validated facts after acknowledged commit and confirmed scope cleanup, without a second snapshot to reread them. Provisional results cannot escape before commit.
+Observe claim/terminal writers follow the same acknowledgement rule; exact Memory fact validation belongs to the terminal writer. Receipt validators retain native mutation guards, including rolled-back savepoint detection.
 Lost commit acknowledgement remains unknown; known commit with unconfirmed cleanup remains committed,
 withholds continuation and retires the transport. Neither permits replay. Independent observation is reserved
 for required uncertainty classification. This replaces routine event/start and owned Move receipt reads; ADR-123 retains aggregate Run receipts and current effect/delivery authority.

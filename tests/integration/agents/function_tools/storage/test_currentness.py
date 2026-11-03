@@ -511,13 +511,17 @@ class InvocationRowsContract:
                             object.__setattr__(observed[0].job, "payload", {"fixture": "discard"})
                             second = self.outer._rows(phase=phase, row_read=rows)
                             if boundary_native is not None:
-                                # Each acquisition owns its two native checks;
-                                # host validators must not repeat them.
-                                self.assertEqual(boundary_native.call_count, 4)
-                        self.assertEqual(len(observed), 2)
-                        self.assertEqual(observed[1].job.payload, payload)
+                                # The first acquisition has two native checks;
+                                # reuse checks the original checkpoint once.
+                                self.assertEqual(boundary_native.call_count, 3)
+                            isolated = rows.read()
+                            self.assertEqual(isolated.job.payload, payload)
+                            object.__setattr__(isolated.job, "payload", {"fixture": "consumer edit"})
+                            self.assertEqual(rows.read().job.payload, payload)
+                        self.assertEqual(len(observed), 1)
                         self.assertEqual(first, second)
                         self.assertIsNot(first, second)
+                    self.assertIsNone(rows.facts)
                 with self.assertRaises(TransactionScopeError):
                     session.read_function_tool_invocation_currentness(request, scope=object())
             with self.assertRaises(TransactionScopeError):
@@ -572,7 +576,7 @@ class InvocationRowsContract:
                     return replace(acquire(*args, **kwargs), revision=revision)
 
                 with (patch.object(session, "read_function_tool_invocation_currentness", rebase),
-                      self.assertRaisesRegex(TransactionScopeError, "storage revision")):
+                      self.assertRaisesRegex(TransactionScopeError, "reader changed")):
                     rows.read()
                 for invalid in (None, replace(revision, identity=replace(
                     revision.identity, store_id=str(uuid4()),

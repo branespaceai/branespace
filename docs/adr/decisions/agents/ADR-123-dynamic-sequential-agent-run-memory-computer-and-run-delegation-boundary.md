@@ -6,6 +6,14 @@ Date: 2026-07-26
 
 Accepted
 
+Amended 2026-11-03 with ADR-175 under the approved operation-owned storage
+plan: Observe claim and terminal receipts are validated inside their owning
+serialized writers and released only after acknowledged commit and confirmed
+cleanup. The terminal writer also validates its supplied Memory facts. This
+replaces separate normal-path observation receipt snapshots; it does not replace
+aggregate Run receipts, current effect authority or at-most-once Observe custody.
+Receipt validation cannot mutate storage or acknowledge custody before commit.
+
 Amended 2026-11-03 with ADR-122/175 under the approved operation-owned storage
 plan: the shared Move lifecycle validates its exact T1/T2 rows and receipts inside
 their serialized writer. Acknowledged commit and confirmed cleanup replace a
@@ -522,6 +530,13 @@ agent Move. Observation uncertainty does not rewrite an already known agent
 outcome. Process or owner loss before claim may omit delivery, but that path
 cannot finalize or return the effect-owning terminal command and restart never
 redispatches it. Disabled mode reports its observation lane as `disabled`.
+
+The observation claim and terminal writers own exact receipt validation under
+native exclusion. Their facts become usable only after acknowledged commit and
+confirmed cleanup; an independent normal receipt acquisition is unnecessary.
+The terminal writer validates the exact supplied Memory facts in the same cut.
+Known rollback, unknown commit and committed cleanup failure retain their
+distinct meanings and never permit replay or an unconfirmed result to escape.
 
 ### Finite trusted-host Run delegation
 

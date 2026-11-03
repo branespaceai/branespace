@@ -42,6 +42,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
@@ -424,12 +425,12 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 self.assertEqual(_memory_events(fixture.app_home), ())
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
-    def test_false_writer_or_receipt_cleanup_is_unknown_without_repeating_append(self):
+    def test_false_or_missing_writer_cleanup_is_unknown_without_repeating_append(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
 
-        for readonly in (False, True):
-            with self.subTest(readonly=readonly), tempfile.TemporaryDirectory() as tmpdir:
+        for receipt in (None, SimpleNamespace(confirmed=False)):
+            with self.subTest(receipt=receipt), tempfile.TemporaryDirectory() as tmpdir:
                 fixture, observe, _ = self.fixture(Path(tmpdir))
                 provider = fixture.runtime._publication_metadata.storage_provider
                 original = type(provider).phase_session
@@ -437,14 +438,13 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
 
                 @contextmanager
                 def false_cleanup(
-                    selected, _original=original, _phases=phases, _readonly=readonly, **kwargs
+                    selected, _original=original, _phases=phases, _receipt=receipt, **kwargs
                 ):
                     with _original(selected, **kwargs) as owner:
                         session = owner._session
                         yield owner
                     _phases.append(kwargs.get("readonly", False))
-                    if kwargs.get("readonly", False) is _readonly:
-                        session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+                    session._fact_cleanup_receipt = _receipt
 
                 with (
                     patch.object(type(provider), "phase_session", false_cleanup),
@@ -457,13 +457,13 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                         parent_operation_id=_PARENT_OPERATION_ID,
                         participant=observe,
                     )
-                self.assertEqual(phases, [False, True] if readonly else [False])
+                self.assertEqual(phases, [False])
                 events = _memory_events(fixture.app_home)
                 self.assertEqual(len(events), 1)
                 self.assertEqual(events[0].event_type, MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE)
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
-    def test_lost_and_mismatched_post_commit_intent_readbacks_are_unknown(self) -> None:
+    def test_lost_and_mismatched_owned_intent_receipts_roll_back(self) -> None:
         for readback in ("lost", "mismatched"):
             with self.subTest(readback=readback), tempfile.TemporaryDirectory() as tmpdir:
                 fixture, observe, _recall = self.fixture(Path(tmpdir))
@@ -487,7 +487,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
 
                 with (
                     patch.object(SQLiteEventStore, "get_event", new=faulty_get_event),
-                    self.assertRaises(TransactionOutcomeUnknownError) as raised,
+                    self.assertRaises(_MemoryOperationInvocationFactUnavailable) as raised,
                 ):
                     _record_memory_operation_intent(
                         runtime_snapshot=fixture.runtime,
@@ -499,12 +499,9 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
 
                 self.assertEqual(
                     str(raised.exception),
-                    _MEMORY_OPERATION_INVOCATION_FACT_OUTCOME_UNKNOWN_REASON,
+                    _MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON,
                 )
-                self.assertEqual(
-                    tuple(event.event_type for event in _memory_events(fixture.app_home)),
-                    (MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,),
-                )
+                self.assertEqual(_memory_events(fixture.app_home), ())
 
     def test_mismatched_transactional_append_fact_rolls_back_as_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -539,6 +536,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
         for error_type in (
             TransactionCommitOutcomeUnknownError,
             TransactionRollbackOutcomeUnknownError,
+            TransactionCommittedCleanupError,
         ):
             with (
                 self.subTest(error_type=error_type.__name__),
@@ -594,7 +592,9 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 (MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,),
             )
 
-    def test_lost_outcome_confirmation_is_unknown_committed_and_non_retryable(self) -> None:
+    def test_lost_outcome_acknowledgement_is_unknown_committed_and_non_retryable(self) -> None:
+        from contextlib import contextmanager
+
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture, _observe, recall = self.fixture(Path(tmpdir))
             intent = _record_memory_operation_intent(
@@ -604,19 +604,17 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 parent_operation_id=_PARENT_OPERATION_ID,
                 participant=recall,
             )
-            original_get_event = SQLiteEventStore.get_event
+            provider = fixture.runtime._publication_metadata.storage_provider
+            original = type(provider).phase_session
 
-            def lose_confirmation(store, event_id):
-                event = original_get_event(store, event_id)
-                if (
-                    event is not None
-                    and event.event_type == MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE
-                ):
-                    return None
-                return event
+            @contextmanager
+            def lose_acknowledgement(owner, **options):
+                with original(owner, **options) as phase:
+                    yield phase
+                raise TransactionCommitOutcomeUnknownError("Fixture acknowledgement lost.")
 
             with (
-                patch.object(SQLiteEventStore, "get_event", new=lose_confirmation),
+                patch.object(type(provider), "phase_session", new=lose_acknowledgement),
                 self.assertRaises(TransactionOutcomeUnknownError) as raised,
             ):
                 _record_memory_operation_outcome(

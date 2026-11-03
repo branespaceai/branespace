@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/175's 2026-11-03 Observe-receipt amendment applies the approved
+operation-owned acknowledgement rule to observation claim and terminal writers.
+Exact receipt validation and terminal Memory-fact validation use the owning
+writer; acknowledged commit and confirmed cleanup precede result release.
+Current effect authority, aggregate Run receipts, native mutation guards and
+at-most-once custody remain. No new identity or normative companion is introduced.
+
 The owner-requested 2026-10-26 ADR-081/133/146 amendment admits the exact vLLM
 plugin to first-run onboarding. Its local identity connects only to a validated
 loopback server; optional credentials use existing scoped connection custody.

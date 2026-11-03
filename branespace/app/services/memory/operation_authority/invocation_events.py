@@ -26,7 +26,10 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 
 __all__: tuple[str, ...] = ()
 
@@ -479,8 +482,8 @@ def _capture_event_storage(app_home, runtime_snapshot):
             or type(publication.history) is not CoreHistoryAdmission):
         raise _unavailable()
     # These values are expectations, not a fresh authority result. Both callers
-    # immediately enter the admitted audit writer, which proves this exact pin
-    # before any append and retains independent committed acknowledgement.
+    # immediately enter the audit writer, which proves this exact pin before
+    # any append and retains native exclusion through commit.
     return publication.storage_provider, publication.history
 
 
@@ -499,11 +502,13 @@ def _append_and_confirm(
         if storage_provider is None or expected_history is None:
             raise _unavailable()
         with storage_provider.phase_session(expected_history=expected_history) as owner:
-            with owner.admitted_transaction() as (session, scope, history):
-                if history != expected_history:
+            with owner.transaction() as (session, scope):
+                if session.require_observed_history(expected_history) != expected_history:
                     raise _MemoryOperationFactInvariantError
                 events = session.events
+                checkpoint = session.transactions.phase_checkpoint(scope)
                 preceding = before_append(events)
+                session.transactions.require_phase_unchanged(scope, checkpoint)
                 written = events.append_in_current_transaction(
                     scope=scope,
                     event_type=event_type,
@@ -511,6 +516,7 @@ def _append_and_confirm(
                     source=MEMORY_OPERATION_EVENT_SOURCE,
                     payload=payload,
                 )
+                checkpoint = session.transactions.phase_checkpoint(scope)
                 _require_exact_event(
                     written,
                     expected=None,
@@ -520,36 +526,23 @@ def _append_and_confirm(
                 )
                 if type(preceding) is Event and written.sequence <= preceding.sequence:
                     raise _MemoryOperationFactInvariantError
+                readback = events.get_event(written.id)
+                _require_exact_event(
+                    readback,
+                    expected=written,
+                    event_type=event_type,
+                    actor_id=actor_id,
+                    payload=payload,
+                )
+                session.transactions.require_phase_unchanged(scope, checkpoint)
             # A failed physical release after acknowledged commit cannot turn
             # the durable intent/outcome into an aborted or retryable command.
             commit_confirmed = True
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
-        if cleanup is not None and cleanup.confirmed is not True:
+        if cleanup is None or cleanup.confirmed is not True:
             raise _outcome_unknown()
-        try:
-            with (
-                storage_provider.phase_session(
-                    readonly=True, expected_history=expected_history,
-                ) as owner,
-                owner.admitted_read() as (session, history),
-            ):
-                if history != expected_history:
-                    raise _MemoryOperationFactInvariantError
-                readback = session.events.get_event(written.id)
-            cleanup = getattr(session, "_fact_cleanup_receipt", None)
-            if cleanup is not None and cleanup.confirmed is not True:
-                raise _outcome_unknown()
-        except Exception as exc:
-            raise _outcome_unknown() from exc
-        _require_exact_event(
-            readback,
-            expected=written,
-            event_type=event_type,
-            actor_id=actor_id,
-            payload=payload,
-        )
         return readback
-    except TransactionOutcomeUnknownError:
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
         raise _outcome_unknown() from None
     except Exception:
         if commit_confirmed:

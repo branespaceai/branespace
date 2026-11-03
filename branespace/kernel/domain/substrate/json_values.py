@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import fields, is_dataclass
+from enum import Enum
 from types import MappingProxyType
 from typing import Any
 
@@ -44,6 +46,39 @@ class FrozenJsonArray(Sequence[Any]):
 
     def __repr__(self) -> str:
         return repr(list(self._values))
+
+
+class ValueDetachmentError(Exception):
+    """A value is outside the inert, already-validated record graph."""
+
+
+def detached_value(value, memo=None):
+    """Copy validated records and frozen JSON backing without repeating validation.
+
+    Storage observations and their host consumers share this pure value operation.
+    It neither validates untrusted data nor copies live resources or callbacks.
+    """
+    if memo is None:
+        memo = {}
+    if value is None or type(value) in (str, int, bool, float, bytes) or isinstance(value, Enum):
+        return value
+    if id(value) in memo:
+        return memo[id(value)]
+    if type(value) in (dict, MappingProxyType):
+        contents = {key: detached_value(item, memo) for key, item in value.items()}
+        result = MappingProxyType(contents) if type(value) is MappingProxyType else contents
+    elif type(value) in (tuple, frozenset):
+        result = type(value)(detached_value(item, memo) for item in value)
+    elif type(value) is FrozenJsonArray:
+        result = FrozenJsonArray(detached_value(item, memo) for item in value)
+    elif is_dataclass(value) and not isinstance(value, type):
+        result = object.__new__(type(value))
+        for field in fields(value):
+            object.__setattr__(result, field.name, detached_value(getattr(value, field.name), memo))
+    else:
+        raise ValueDetachmentError
+    memo[id(value)] = result
+    return result
 
 
 def validate_json_object(value: Any) -> None:

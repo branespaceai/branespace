@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 172
-BEST_ACQUISITIONS = 161
-BEST_CUTS = 172
-BEST_EXECUTES = 1229
+BEST_DATABASE_UNITS = 160
+BEST_ACQUISITIONS = 149
+BEST_CUTS = 160
+BEST_EXECUTES = 1194
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -187,11 +187,19 @@ def assert_ratchet(case, report):
     assert_complete_census(case, report)
     for row in report["operations"]:
         case.assertNotIn(row["name"], {"move.initial", "move.prefix",
-                         "move.intent.readback", "move.terminal.readback"})
+                         "move.intent.readback", "move.terminal.readback",
+                         "memory_observation_claim_readback", "memory_observation_effect_readback",
+                         "memory_observation_terminal_readback"})
         if (row["budget_row"] in {"recall.claim", "observe.generation", "observe.reserve_decline"}
                 or row["name"] == "currentness_facts"):
             case.assertEqual(len(row["acquisitions"]), 1, row["budget_row"])
             case.assertEqual(len(row["cuts"]), 1, row["budget_row"])
+    memory_events = [row for row in report["acquisitions"] if row["owner"] ==
+        "branespace/app/services/memory/operation_authority/invocation_events.py:_append_and_confirm"]
+    case.assertEqual(len(memory_events), 2, "One writer per Observe intent/outcome")
+    for row in memory_events:
+        case.assertEqual(len(row["cuts"]), 1)
+        case.assertFalse(row["readonly"])
     for counter, maximum in (("database_units", BEST_DATABASE_UNITS),
                              ("acquisitions", BEST_ACQUISITIONS), ("cuts", BEST_CUTS),
                              ("executes", BEST_EXECUTES), ("batches", BEST_BATCHES)):

@@ -424,28 +424,19 @@ class SequentialMemoryObservationLedger:
         scope: TransactionScope | None = None
         try:
             with self._transaction("memory_observation_claim") as (phase, scope, session):
+                checkpoint = session.transactions.phase_checkpoint(scope)
                 self._require_terminal(session, identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(session, identity)
                 if claims or terminals:
                     raise ValueError
+                session.transactions.require_phase_unchanged(scope, checkpoint)
                 written = session.events.append(
                     event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
                     source=SEQUENTIAL_AGENT_EVENT_SOURCE,
                     payload=exact_payload,
                 )
-        except TransactionOutcomeUnknownError:
-            return SequentialMemoryObservationWrite(state="outcome_unknown")
-        except Exception:
-            return self._rollback_write(phase, scope)
-        if written is None:
-            return SequentialMemoryObservationWrite(state="outcome_unknown")
-        try:
-            with self._snapshot("memory_observation_claim_readback") as session:
-                self._require_terminal(session, identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(session, identity)
-                if claims != (written,) or terminals:
-                    raise ValueError
+                checkpoint = session.transactions.phase_checkpoint(scope)
                 _require_exact_observation_event(
                     session.events.get_event(written.id),
                     written,
@@ -453,8 +444,11 @@ class SequentialMemoryObservationLedger:
                     actor_id=identity.agent_provider_plugin_id,
                     payload=exact_payload,
                 )
-        except Exception:
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+        except TransactionOutcomeUnknownError:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
+        except Exception:
+            return self._rollback_write(phase, scope)
         return SequentialMemoryObservationWrite(state="confirmed", event=written)
 
     def revalidate_claim_for_effect(
@@ -493,8 +487,6 @@ class SequentialMemoryObservationLedger:
     ) -> SequentialMemoryObservationWrite:
         try:
             exact_payload = validate_agent_run_sequential_observation_terminal_payload(payload)
-            with self._snapshot("memory_observation_effect_readback") as session:
-                _require_effect_memory_facts(session.events, identity=identity, effect=effect)
         except Exception:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
@@ -502,28 +494,20 @@ class SequentialMemoryObservationLedger:
         scope: TransactionScope | None = None
         try:
             with self._transaction("memory_observation_terminal") as (phase, scope, session):
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                _require_effect_memory_facts(session.events, identity=identity, effect=effect)
                 self._require_terminal(session, identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(session, identity)
                 if claims != (claim_event,) or terminals:
                     raise ValueError
+                session.transactions.require_phase_unchanged(scope, checkpoint)
                 written = session.events.append(
                     event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
                     actor_id=identity.agent_provider_plugin_id,
                     source=SEQUENTIAL_AGENT_EVENT_SOURCE,
                     payload=exact_payload,
                 )
-        except TransactionOutcomeUnknownError:
-            return SequentialMemoryObservationWrite(state="outcome_unknown")
-        except Exception:
-            return self._rollback_write(phase, scope)
-        if written is None:
-            return SequentialMemoryObservationWrite(state="outcome_unknown")
-        try:
-            with self._snapshot("memory_observation_terminal_readback") as session:
-                self._require_terminal(session, identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(session, identity)
-                if claims != (claim_event,) or terminals != (written,):
-                    raise ValueError
+                checkpoint = session.transactions.phase_checkpoint(scope)
                 _require_exact_observation_event(
                     session.events.get_event(written.id),
                     written,
@@ -531,8 +515,11 @@ class SequentialMemoryObservationLedger:
                     actor_id=identity.agent_provider_plugin_id,
                     payload=exact_payload,
                 )
-        except Exception:
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+        except TransactionOutcomeUnknownError:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
+        except Exception:
+            return self._rollback_write(phase, scope)
         return SequentialMemoryObservationWrite(state="confirmed", event=written)
 
     def _require_terminal(

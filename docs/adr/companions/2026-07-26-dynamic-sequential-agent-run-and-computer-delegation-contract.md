@@ -3155,7 +3155,7 @@ Run, the same live Memory owner transferred at consumption must enter exactly
 one observation attempt. The effect-owning start winner, and a cancellation
 winner that commits the terminal cancellation closure, may not finalize its
 idempotency row or return that known terminal result until the attempt has
-reached a strictly read terminal observation fact. Process or owner loss
+reached an exactly validated, acknowledged terminal observation fact. Process or owner loss
 before claim may leave `not_recorded`, but that path returns `outcome_unknown`,
 keeps any fresh idempotency row `in_progress`, and cannot produce the
 effect-owning terminal command result.
@@ -3180,14 +3180,16 @@ recorded_at
 
 The claim transaction requires the exact known terminal Run, live transferred
 owner, matching prepared Observe identity, and zero prior claim or observation
-terminal. Strict readback precedes owner claim or content disclosure. Proven
+terminal. Under the 2026-11-03 Observe-receipt amendment, exact receipt validation
+occurs in that writer. Acknowledged commit and confirmed cleanup precede owner
+claim or content disclosure; no independent normal receipt snapshot is required. Proven
 rollback revokes the owner, invokes no observer, permits no retry, and returns
 command `unavailable` with any fresh row finalized `failed` after strict proof.
-Commit/readback uncertainty instead revokes the owner, invokes no observer,
+Commit or cleanup uncertainty instead revokes the owner, invokes no observer,
 permits no retry, returns `outcome_unknown`, and keeps any fresh row
 `in_progress`.
 
-The sole readback winner claims its exact prepared Observe coordination and
+The sole acknowledged writer claims its exact prepared Observe coordination and
 presealed envelope. ADR-121 fan-out uses
 `parent_operation_id=invocation_id`,
 `causal_exclusion_id=invocation_id`, its preallocated opaque
@@ -3227,8 +3229,11 @@ intent. The profile's fixed persistence-admitted policy makes
 The terminal transaction requires the one exact claim, the still-canonical
 agent terminal, zero prior observation terminal, and every supplied Memory
 fact to match participant, binding, authority, parent correlation, and
-cardinality. Strict readback precedes reporting a terminal lane. Proven
-rollback, commit uncertainty, or readback uncertainty causes no second append
+cardinality. The writer validates those facts and its exact terminal receipt in
+the same native transaction. Acknowledged commit and confirmed cleanup precede
+reporting a terminal lane; no independent normal receipt snapshot is required.
+Receipt validators cannot mutate storage, including through rolled-back savepoints.
+Proven rollback, commit uncertainty, or cleanup uncertainty causes no second append
 or fan-out; after owner revocation the durable claim without terminal
 classifies `outcome_unknown`.
 
@@ -4247,8 +4252,9 @@ other state are metadata-only.
   `outcome_unknown`/in-progress; metadata-only results, duplicates, and restart
   never redispatch it. It creates no agent Move and never changes the agent
   terminal result.
-- Observation tests prove the claim transaction and strict readback precede
-  owner claim or disclosure, the sole terminal transaction and strict readback
+- Observation tests prove acknowledged claim commit and confirmed cleanup precede
+  owner claim or disclosure, the sole terminal transaction and exact receipt
+  validation under its native writer
   follow the one ADR-121 fan-out, exact Memory fact ids and nullability match
   the terminal state, both events use `kernel.agent.runtime` and the same
   selected agent-plugin actor, and neither transaction is replayed after

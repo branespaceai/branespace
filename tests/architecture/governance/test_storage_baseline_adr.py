@@ -6,6 +6,18 @@ from tests.support.architecture.adr_corpus import adr_records
 
 
 class StorageBaselineDecisionTests(unittest.TestCase):
+    def test_observation_writers_own_receipts_without_granting_later_authority(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY
+
+        records = {number: " ".join(text.split()) for number, _, text in adr_records()}
+        self.assertIn("Observe claim and terminal receipts are validated inside", records["123"])
+        self.assertIn("aggregate Run receipts, current effect authority", records["123"])
+        self.assertIn("Observe claim/terminal writers follow the same acknowledgement rule", records["175"])
+        companion = (ADR_DIRECTORY / "companions" /
+            "2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md").read_text()
+        self.assertIn("2026-11-03 Observe-receipt amendment", companion)
+        self.assertIn("Observe-receipt amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_context_checks_and_retention_misses_have_one_observation_owner(self):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         self.assertIn("Context preparation validates current Run/delegation", records["095"])

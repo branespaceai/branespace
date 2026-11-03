@@ -12,14 +12,22 @@ retaining records; their callers keep the original native mutation checkpoint.
 import json
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, fields, is_dataclass
-from enum import Enum
 from hashlib import sha256
 from importlib import import_module
 from sys import getsizeof
 from threading import get_ident
 from types import FunctionType, MappingProxyType
 
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, to_json_compatible
+from branespace.kernel.domain.substrate.json_values import (
+    FrozenJsonArray,
+    to_json_compatible,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    ValueDetachmentError as UnretainedObservation,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    detached_value as detached,
+)
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
 from branespace.kernel.ports.substrate.transactions import (
     CoreWriterReadObservation,
@@ -295,35 +303,6 @@ def retained_currentness_acquisition(provider, *, history, dialect, reuse=None):
 def fixed_currentness_acquisition(provider, *, history, dialect):
     with retained_currentness_acquisition(provider, history=history, dialect=dialect) as values:
         yield values[:3]
-
-
-class UnretainedObservation(Exception):
-    """An unrecognized or oversized value uses the ordinary reader."""
-
-
-def detached(value, memo=None):
-    """Detach the private validated DTO graph, including frozen JSON backing."""
-    if memo is None:
-        memo = {}
-    if value is None or type(value) in (str, int, bool, float, bytes) or isinstance(value, Enum):
-        return value
-    if id(value) in memo:
-        return memo[id(value)]
-    if type(value) in (dict, MappingProxyType):
-        contents = {key: detached(item, memo) for key, item in value.items()}
-        result = MappingProxyType(contents) if type(value) is MappingProxyType else contents
-    elif type(value) in (tuple, frozenset):
-        result = type(value)(detached(item, memo) for item in value)
-    elif type(value) is FrozenJsonArray:
-        result = FrozenJsonArray(detached(item, memo) for item in value)
-    elif is_dataclass(value) and not isinstance(value, type):
-        result = object.__new__(type(value))
-        for field in fields(value):
-            object.__setattr__(result, field.name, detached(getattr(value, field.name), memo))
-    else:
-        raise UnretainedObservation
-    memo[id(value)] = result
-    return result
 
 
 def retained_size(value, seen=None):
