@@ -324,6 +324,7 @@ def _require_mounted_runtime_current(
     require_unchanged_activation_namespace: bool = False,
     _source_discovery: SourcePluginDiscovery | None = None,
     runtime_observation=None,
+    storage_session=None, transaction_scope=None,
 ) -> PluginRuntimeLoadingResult:
     """Validate selected executable participants at this caller's boundary.
 
@@ -349,7 +350,8 @@ def _require_mounted_runtime_current(
             if runtime_observation is not None:
                 from .observations import _RuntimeNamespaceObservation
 
-                if type(runtime_observation) is not _RuntimeNamespaceObservation or _source_discovery is not None:
+                if (type(runtime_observation) is not _RuntimeNamespaceObservation
+                        or _source_discovery is not None or storage_session is not None):
                     raise ValueError("mounted_runtime_currentness_unavailable")
                 return scope._run_while_active(lambda: runtime_observation.consume(
                     home=home, roots=plugin_source_roots, mounted=mounted_runtime,
@@ -363,6 +365,7 @@ def _require_mounted_runtime_current(
                     selected_plugin_ids,
                     require_unchanged_activation_namespace=require_unchanged_activation_namespace,
                     source_discovery=_source_discovery,
+                    storage_session=storage_session, transaction_scope=transaction_scope,
                 )
             )
         except (
@@ -387,6 +390,7 @@ def _inspect(
     *,
     require_unchanged_activation_namespace,
     source_discovery=None,
+    storage_session=None, transaction_scope=None,
 ):
     runtime = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if type(runtime) is not PluginRuntimeLoadingResult or not runtime.active_capabilities.sealed:
@@ -404,6 +408,7 @@ def _inspect(
             runtime,
             selected_plugin_ids,
             require_unchanged_activation_namespace=require_unchanged_activation_namespace,
+            storage_session=storage_session, transaction_scope=transaction_scope,
         )
         if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not runtime:
             raise ValueError("mounted_runtime_generation_changed")
@@ -558,14 +563,14 @@ class _PublishedCurrentness:
             if self.reader is not None and self.owns_reader:
                 self.reader.close()
 
-    def require_current(self, selected, *, strict, storage_session=None):
+    def require_current(self, selected, *, strict, storage_session=None, transaction_scope=None):
         with self.lock:
             self._require_namespace_inputs()
             try:
                 if storage_session is not None:
                     storage_session.require_observed_history(self.publication.history)
                     changes = storage_session.preparation_changes.read(
-                        cursor=self.cursor, runtime_only=True
+                        cursor=self.cursor, runtime_only=True, scope=transaction_scope,
                     )
                 else:
                     changes = (
@@ -579,6 +584,11 @@ class _PublishedCurrentness:
                 # Do not erase the prior frontier or turn an unavailable read
                 # into a cached positive decision.
                 raise ValueError("mounted_runtime_currentness_unavailable") from None
+            if storage_session is not None:
+                from .observations import require_provisional_namespace_changes
+
+                require_provisional_namespace_changes(self, selected, strict=strict, changes=changes)
+                return
             self._apply_changes(changes)
             self._require_participant_state(selected, strict=strict)
 
@@ -626,10 +636,12 @@ class _PublishedCurrentness:
 
 
 def _require_published_currentness(
-    home, mounted, runtime, selected, *, require_unchanged_activation_namespace
+    home, mounted, runtime, selected, *, require_unchanged_activation_namespace,
+    storage_session=None, transaction_scope=None,
 ):
     state = _mounted_publication_state(home, mounted, runtime)
-    state.require_current(selected, strict=require_unchanged_activation_namespace)
+    state.require_current(selected, strict=require_unchanged_activation_namespace,
+                          storage_session=storage_session, transaction_scope=transaction_scope)
 
 
 def _mounted_publication_state(home, mounted, runtime):

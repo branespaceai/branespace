@@ -52,6 +52,24 @@ def require_unchanged_publication_changes(before, changes):
         raise ValueError("runtime_observation_unavailable")
 
 
+def require_provisional_namespace_changes(state, selected, *, strict, changes):
+    """Consume a writer's facts without publishing its provisional frontier."""
+    from .mounted_currentness import (
+        _MountedRuntimeNamespaceChanged,
+        _MountedRuntimeParticipantChanged,
+    )
+
+    _require_publication_changes(state.cursor, changes)
+    state._require_participant_state(selected, strict=strict)
+    changed = {value for kind, value in changes.changed_keys if kind == "plugin_runtime"}
+    if strict and (changes.invalidate_all or changed):
+        raise _MountedRuntimeNamespaceChanged("mounted_runtime_namespace_requires_reload")
+    if changes.invalidate_all or any(
+        not changed.isdisjoint(state.dependencies[plugin_id]) for plugin_id in selected
+    ):
+        raise _MountedRuntimeParticipantChanged("mounted_runtime_participant_changed")
+
+
 @contextmanager
 def observe_runtime_publications(publications, *, storage_session=None, transaction_scope=None):
     """Acquire once for a callback-free phase; release native custody before use.

@@ -470,14 +470,20 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                 raise _unavailable()
             return self.__capsule
 
-    def _claim_for_fanout(self) -> None:
+    def _runtime_publications(self):
+        with self.__lock:
+            if self.__state not in {"ready", "claimed"}:
+                raise _unavailable()
+            return self.__capsule._runtime_publications()
+
+    def _claim_for_fanout(self, *, runtime_observation=None) -> None:
         with _revoke_on_profile_coordination_failure(self):
-            self.__revalidate_snapshot(expected_state="ready")
+            self.__revalidate_snapshot(expected_state="ready", runtime_observation=runtime_observation)
             with self.__lock:
                 if self.__state != "ready":
                     raise _unavailable()
                 self.__state = "claimed"
-            self.__revalidate_snapshot(expected_state="claimed")
+            self.__revalidate_snapshot(expected_state="claimed", runtime_observation=runtime_observation)
 
     def _inspect_current_plan_authority(
         self,
@@ -516,6 +522,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
 
     def _fanout_inputs(
         self,
+        *, runtime_observation=None,
     ) -> tuple[
         PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
         tuple[_MemoryRecallProfileLaneExecutionCustody, ...]
@@ -549,7 +556,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             lane_custodies, identities = capsule._profile_fanout_inputs_structure(**arguments)
             # The collector invokes no provider or caller callback. Refresh after
             # collection, then fence only exact local custody again before return.
-            self.__revalidate_snapshot(expected_state="claimed")
+            self.__revalidate_snapshot(expected_state="claimed", runtime_observation=runtime_observation)
             current_lanes, current_identities = capsule._profile_fanout_inputs_structure(
                 **arguments
             )
@@ -733,7 +740,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
         if failed:
             raise _unavailable() from None
 
-    def __revalidate_snapshot(self, *, expected_state: str) -> None:
+    def __revalidate_snapshot(self, *, expected_state: str, runtime_observation=None) -> None:
         with self.__lock:
             if self.__state != expected_state:
                 raise _unavailable()
@@ -763,6 +770,7 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             participant_seals=participant_seals,
             plan=plan,
             legacy_backed=self.__legacy_backed,
+            runtime_observation=runtime_observation,
         )
         with self.__lock:
             if (

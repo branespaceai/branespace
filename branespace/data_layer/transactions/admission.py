@@ -106,6 +106,20 @@ def require_admitted_participants(session, scope):
     return True
 
 
+def observed_participant_history(session, expected):
+    """Use the generic writer's proved history while its exclusion is held."""
+    owner = getattr(session, "_participant_admission", None)
+    history = session.admitted_history
+    if owner is None or history is None or expected is None:
+        return None
+    if type(owner) is not _ParticipantAdmission:
+        raise TransactionScopeError("Participant admission owner is invalid.")
+    require_admitted_participants(session, owner.scope)
+    if type(expected) is not CoreHistoryAdmission or history != expected:
+        raise CoreStorageUnavailable("Core history differs from its admitted history.")
+    return history
+
+
 @dataclass(frozen=True, slots=True)
 class StorageReceiptEvidence:
     receipt: object

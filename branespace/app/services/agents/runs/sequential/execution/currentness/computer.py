@@ -191,6 +191,7 @@ class SequentialFixtureComputerCurrentnessProof:
         output_flow_id: str,
         cancellation_active_operation_id: str | None = None,
         runtime_observation=None,
+        storage_session=None, transaction_scope=None,
     ) -> SequentialExecutionCurrentnessResult:
         if (
             binding is not self._binding
@@ -241,6 +242,7 @@ class SequentialFixtureComputerCurrentnessProof:
                 owned_active_operation_id=cancellation_active_operation_id,
                 enforce_shared_quarantine=(cancellation_active_operation_id is not None),
                 runtime_observation=runtime_observation,
+                storage_session=storage_session, transaction_scope=transaction_scope,
             )
 
     def inspect_initial_computer_currentness(
@@ -342,6 +344,7 @@ class SequentialFixtureComputerCurrentnessProof:
         owned_active_operation_id: str | None = None,
         enforce_shared_quarantine: bool,
         runtime_observation=None,
+        storage_session=None, transaction_scope=None,
     ) -> SequentialExecutionCurrentnessResult:
         prepared: PreparedComputerResource | None = None
         try:
@@ -361,6 +364,9 @@ class SequentialFixtureComputerCurrentnessProof:
                         require_unchanged_activation_namespace=True,
                         **({} if runtime_observation is None else {
                             "runtime_observation": runtime_observation,
+                        }),
+                        **({} if storage_session is None else {
+                            "storage_session": storage_session, "transaction_scope": transaction_scope,
                         }),
                     )
                 except _MountedRuntimeNamespaceChanged:

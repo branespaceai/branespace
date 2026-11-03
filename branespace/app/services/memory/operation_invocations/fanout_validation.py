@@ -63,6 +63,7 @@ def _validate_profile_structural_inputs(
     | _PreparedMemoryObserveProfileCoordination,
     command_origin: str,
     revalidate_outer_flow: Callable[[], str | None],
+    runtime_observation=None,
 ) -> tuple[
     Path,
     tuple[Path, ...],
@@ -103,7 +104,7 @@ def _validate_profile_structural_inputs(
         raise ValueError
     if command_origin == "remote.channel":
         prepared_owner._require_remote_channel_origin()
-    final_plan, lane_custodies, identities = prepared_owner._fanout_inputs()
+    final_plan, lane_custodies, identities = prepared_owner._fanout_inputs(runtime_observation=runtime_observation)
     snapshot = prepared_owner._plan_snapshot()
     participants = final_plan.participants if snapshot is None else snapshot.participant_tokens
     if (

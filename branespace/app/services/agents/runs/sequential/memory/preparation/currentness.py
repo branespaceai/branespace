@@ -258,8 +258,9 @@ class SequentialADR121MemoryPairCurrentness:
         *,
         wrapper: object,
         prepared_owner: _PreparedMemoryRecallProfileCoordination,
+        runtime_observation=None,
     ) -> None:
-        self._claim_lane("recall", wrapper, prepared_owner)
+        self._claim_lane("recall", wrapper, prepared_owner, runtime_observation=runtime_observation)
 
     def _claim_observe_owner(
         self,
@@ -376,11 +377,11 @@ class SequentialADR121MemoryPairCurrentness:
             setattr(self, bound_name, True)
             setattr(self, wrapper_name, wrapper)
 
-    def _claim_lane(self, lane: str, wrapper: object, prepared_owner: object) -> None:
+    def _claim_lane(self, lane: str, wrapper: object, prepared_owner: object, *, runtime_observation=None) -> None:
         with self._lock:
             self._require_lane(lane, wrapper, prepared_owner, expected="ready")
             try:
-                prepared_owner._claim_for_fanout()
+                prepared_owner._claim_for_fanout(runtime_observation=runtime_observation)
             except BaseException:
                 self._set_lane_state(lane, "unavailable")
                 raise

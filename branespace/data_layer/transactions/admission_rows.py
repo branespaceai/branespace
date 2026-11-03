@@ -133,13 +133,14 @@ def read_current_grant_set(store, grants, *, dialect, native_reader=True):
 
 def read_current_preparation_frontier(
     connection, *, dialect, cursor, runtime_only, expected_store_id=None,
-    expected_identity=None, expected_revision=None, expected_history=None,
+    expected_identity=None, expected_revision=None, expected_history=None, observation=None,
 ):
-    """Prove an empty relevant suffix under the native confirmation owner's lease.
+    """Prove an empty relevant suffix within the caller's native observation.
 
     Ordinary Run events may advance the head without changing configuration.
     Both the old cursor's complete coordinates and the relevant suffix are
-    checked in the same committed observation as current storage admission.
+    checked together with current storage admission. A serialized writer may
+    also consume its own pending events; that result stays provisional.
     A nonempty or inconsistent suffix returns no shortcut; the original reader
     still validates payloads, invalidations, overflow and cursor replacement.
     """
@@ -168,7 +169,12 @@ def read_current_preparation_frontier(
                   expected_history=expected_history, cursor=None)
     if dialect != "sqlite":
         decode["expected_store_id"] = expected_store_id
-    if components.storage_acquire is not None:
+    if observation is not None:
+        # A caller-owned immutable snapshot already proved this exact admission.
+        # Read only the relevant suffix in that same snapshot.
+        sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
+        evidence = components.read(connection, sql, values)
+    elif components.storage_acquire is not None:
         # Oracle retains its native bounded locator/payload plan and snapshot.
         # Equal complete heads need no further suffix query on that engine.
         rows = components.storage_acquire(

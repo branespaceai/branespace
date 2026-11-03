@@ -229,6 +229,36 @@ class SelectedMemoryContract(SelectedWorkerFixture):
     def test_recall_reaches_model_then_observe_and_private_conversation_publication(self):
         self.assert_published(self.execute())
 
+    def test_recall_claim_uses_only_its_writer(self):
+        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+            RunStorage,
+        )
+
+        custody = self.consume()
+        reader = self.provider.preparation_reader()
+        reader_type = type(reader)
+        reader.close()
+        write, claims = RunStorage.write, []
+
+        @contextmanager
+        def owned(storage, operation):
+            with write(storage, operation) as phase:
+                if operation != "move.intent":
+                    yield phase
+                    return
+                claims.append(operation)
+                self.assertIsNotNone(phase.scope)
+                with (
+                    patch.object(reader_type, "read", side_effect=AssertionError("independent metadata read")),
+                    patch.object(type(self.provider), "phase_session",
+                                 side_effect=AssertionError("nested storage phase")),
+                ):
+                    yield phase
+
+        with patch.object(RunStorage, "write", owned):
+            self.assert_published(self.execute(custody))
+        self.assertEqual(claims, ["move.intent"])
+
     def test_receipt_validator_write_rolls_back_before_recall_effect(self):
         from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
             SequentialMemoryRecallFacts,

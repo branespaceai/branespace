@@ -626,6 +626,7 @@ class _Owner:
         self,
         *,
         parent_operation_id: str,
+        storage_phase=None,
     ) -> SequentialMemoryRecallIntentDraft:
         payload = {
             "schema_version": 1,

@@ -298,6 +298,7 @@ def _revalidate_prepared_coordination_route(
     | tuple[_MemoryObserveParticipantCallerSeal, ...],
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     legacy_backed: bool,
+    runtime_observation=None,
 ) -> None:
     if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
         raise _unavailable()
@@ -316,6 +317,7 @@ def _revalidate_prepared_coordination_route(
             authority_scope=authority_scope,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
+            runtime_observation=runtime_observation,
         )
         _revalidate_finalized_caller_route(
             caller_seal=caller_seal,
@@ -331,6 +333,7 @@ def _revalidate_prepared_coordination_route(
         caller_seal=caller_seal,
         participant_seals=participant_seals,
         final_plan=plan,
+        runtime_observation=runtime_observation,
     )
 
 

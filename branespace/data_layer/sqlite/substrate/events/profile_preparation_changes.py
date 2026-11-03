@@ -21,6 +21,7 @@ from branespace.data_layer.sqlite.substrate.events.store import (
 )
 from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.data_layer.transactions.admission_rows import read_current_preparation_frontier
 from branespace.data_layer.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
@@ -62,16 +63,7 @@ class SQLiteProfilePreparationSessionReader:
             _validate_parameters(cursor, 512, True)
             if cursor is None or self._transactions is None:
                 raise ValueError
-            self._transactions.require_active_for_connection(scope, connection=self._connection)
-            observation = _read(
-                self._connection,
-                cursor,
-                512,
-                True,
-                self._expected_identity,
-                self._expected_revision,
-                self._expected_history,
-            )
+            observation = self.read(cursor=cursor, max_events=512, runtime_only=True, scope=scope)
             if observation.invalidate_all or observation.changed_keys:
                 raise ValueError
         except Exception:
@@ -89,6 +81,17 @@ class SQLiteProfilePreparationSessionReader:
                 self._transactions.require_active_for_connection(scope, connection=self._connection)
             if not self._connection.in_transaction:
                 raise ValueError
+            observation = observed_preparation_cursor(self)
+            if cursor is not None and (
+                scope is not None or observation is not None and observation.cursor != cursor
+            ):
+                observation, changes = read_current_preparation_frontier(
+                    self._connection, dialect="sqlite", cursor=cursor, runtime_only=runtime_only,
+                    expected_identity=self._expected_identity, expected_revision=self._expected_revision,
+                    expected_history=self._expected_history, observation=observation,
+                )
+                if changes is not None:
+                    return changes
             return _read(
                 self._connection,
                 cursor,
@@ -97,7 +100,7 @@ class SQLiteProfilePreparationSessionReader:
                 self._expected_identity,
                 self._expected_revision,
                 self._expected_history,
-                observation=observed_preparation_cursor(self),
+                observation=observation,
                 cursor_head=lambda sequence: read_observed_record(
                     self, participant="preparation_changes", key=("cursor_head", sequence),
                     read=lambda: _cursor_head(self._connection, sequence),

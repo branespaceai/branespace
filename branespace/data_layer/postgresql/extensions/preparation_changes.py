@@ -11,6 +11,7 @@ from branespace.data_layer.postgresql.runtime.history import read_current_admiss
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.admission_rows import read_current_preparation_frontier
 from branespace.data_layer.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
@@ -53,16 +54,7 @@ class PostgreSQLProfilePreparationSessionReader:
         try:
             if type(cursor) is not ProfilePreparationChangeCursor or self._transactions is None:
                 raise ValueError
-            self._transactions.require_active_for_connection(scope, connection=self._connection)
-            observation = _read(
-                self._connection,
-                self._expected_store_id,
-                cursor,
-                512,
-                True,
-                self._expected_history,
-                expected_revision=self._expected_revision,
-            )
+            observation = self.read(cursor=cursor, max_events=512, runtime_only=True, scope=scope)
             if observation.invalidate_all or observation.changed_keys:
                 raise ValueError
         except Exception:
@@ -86,6 +78,17 @@ class PostgreSQLProfilePreparationSessionReader:
                 or type(runtime_only) is not bool
             ):
                 raise ValueError
+            observation = observed_preparation_cursor(self)
+            if cursor is not None and (
+                scope is not None or observation is not None and observation.cursor != cursor
+            ):
+                observation, changes = read_current_preparation_frontier(
+                    self._connection, dialect="postgresql", cursor=cursor, runtime_only=runtime_only,
+                    expected_store_id=self._expected_store_id, expected_revision=self._expected_revision,
+                    expected_history=self._expected_history, observation=observation,
+                )
+                if changes is not None:
+                    return changes
             return _read(
                 self._connection,
                 self._expected_store_id,
@@ -94,7 +97,7 @@ class PostgreSQLProfilePreparationSessionReader:
                 runtime_only,
                 self._expected_history,
                 expected_revision=self._expected_revision,
-                observation=observed_preparation_cursor(self),
+                observation=observation,
                 cursor_head=lambda sequence: read_observed_record(
                     self, participant="preparation_changes", key=("cursor_head", sequence),
                     read=lambda: _cursor_head(self._connection, sequence),

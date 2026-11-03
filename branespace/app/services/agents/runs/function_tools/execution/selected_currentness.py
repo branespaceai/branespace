@@ -124,6 +124,34 @@ class SelectedFunctionToolCurrentness:
         live._affinity(identity.run_id, identity.binding_digest, identity.worker_generation_id)
         live._require_live_worker(allow_ready=False)
 
+    def require_profile_configuration(self, live, *, cancellation=False, phase=None):
+        """Host metadata joins a serialized writer, never a plugin callback."""
+        from branespace.app.services.agents.tools.preparation.profile import (
+            FunctionToolProfileConfigurationChanged,
+            FunctionToolProfileUnavailable,
+        )
+
+        from .currentness import (
+            FunctionToolSessionUnavailable,
+            _FunctionToolCurrentnessReadUnavailable,
+        )
+
+        try:
+            if phase is not None and phase.scope is not None:
+                self.require(phase, phase.scope)
+                with live._profile._configuration_in_storage(
+                    phase.session, scope=phase.scope, cancellation=cancellation,
+                ):
+                    pass
+            elif cancellation:
+                live._profile._require_configuration_metadata_current()
+            else:
+                live._profile._require_configuration_current()
+        except FunctionToolProfileConfigurationChanged:
+            raise FunctionToolSessionUnavailable("function_tool_session_profile_changed") from None
+        except FunctionToolProfileUnavailable:
+            raise _FunctionToolCurrentnessReadUnavailable("function_tool_profile_unavailable") from None
+
     def turn(self, *, job_id, run_id, phase):
         self.storage.require_phase(phase)
         session = phase.session

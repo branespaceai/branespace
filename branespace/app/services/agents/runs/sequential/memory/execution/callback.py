@@ -302,6 +302,7 @@ class SequentialMemoryRecallFacts:
                 raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
             draft = self._owner.prepare_intent(
                 parent_operation_id=self._identity.invocation_id,
+                **({} if storage_phase is None else {"storage_phase": storage_phase}),
             )
             self._require_intent_draft(draft)
             self._operation_id = draft.payload["operation_id"]

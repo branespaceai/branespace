@@ -550,6 +550,18 @@ class HistorySessionContract:
             self.assertEqual(session.history.current(), history)
             legacy.assert_called_once()
 
+        # A serialized generic writer proved history at entry. Pure metadata
+        # helpers reuse that proof while its exact native scope remains active.
+        with (
+            provider.session() as session,
+            session.transaction(),
+            patch.object(session.history, "require_current",
+                         side_effect=AssertionError("Repeated writer history read")),
+        ):
+            self.assertEqual(session.require_observed_history(history), history)
+            with self.assertRaises(CoreStorageUnavailable):
+                session.require_observed_history(replace(history, history_id=str(uuid4())))
+
         restored = self.publish_next(history)
         with self.provider(restored).session(readonly=True) as session:
             self.assertEqual(session.history.current(), restored)

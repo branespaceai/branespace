@@ -204,6 +204,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     postgresql_read_snapshot,
 )
 from branespace.data_layer.transactions.admission import (
+    observed_participant_history,
     participant_admission,
     require_admitted_participants,
 )
@@ -254,6 +255,8 @@ class PostgreSQLConversationSession:
         """Check an exact phase observation, or inspect history outside an owned phase."""
         phase = self.transactions._storage_phase
         if phase is None:
+            if (history := observed_participant_history(self, expected)) is not None:
+                return history
             return self.history.require_current(expected)
         if phase.session is not self:
             raise TransactionScopeError("Storage observation belongs to another session.")

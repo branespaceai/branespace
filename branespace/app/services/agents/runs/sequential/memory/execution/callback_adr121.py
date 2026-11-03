@@ -10,6 +10,9 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.currentne
     SequentialADR121MemoryPairCurrentness,
 )
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime.mounted.observations import (
+    observe_runtime_publications,
+)
 from branespace.app.services.memory.operation_authority.invocation_events import (
     _memory_operation_intent_draft_values,
     _prepare_memory_operation_intent_draft,
@@ -133,63 +136,77 @@ class SequentialADR121MemoryRecallOwner:
         self,
         *,
         parent_operation_id: str,
+        storage_phase=None,
     ) -> SequentialMemoryRecallIntentDraft:
         self._require_state("ready")
         _require_uuid("parent_operation_id", parent_operation_id)
         try:
-            if self._pair_currentness is not None:
-                self._pair_currentness._claim_recall_owner(
-                    wrapper=self,
-                    prepared_owner=self._prepared_owner,
-                )
-            else:
-                self._prepared_owner._claim_for_fanout()
-            app_home, source_roots, plan, lanes, identities = _validate_profile_structural_inputs(
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-                mounted_runtime=self._mounted_runtime,
-                prepared_owner=self._prepared_owner,
-                command_origin=self._command_origin,
-                revalidate_outer_flow=self._revalidate,
-            )
-            if len(plan.participants) != 1 or len(lanes) != 1 or len(identities) != 1:
-                raise ValueError
-            participant, operation_id = identities[0]
-            participant_snapshot = self._prepared_owner._participant_snapshot(participant)
-            metadata = (
-                participant if participant_snapshot is None else participant_snapshot._materialize()
-            )
-            if (
-                type(participant) is not PreparedMemoryRecallParticipant
-                or participant
-                is not (
-                    plan.participants[0]
-                    if participant_snapshot is None
-                    else participant_snapshot.participant_token
-                )
-                or metadata.selection.participant_required is not True
-            ):
-                raise ValueError
-            draft = _prepare_memory_operation_intent_draft(
-                app_home=app_home,
-                operation_id=operation_id,
-                parent_operation_id=parent_operation_id,
-                participant=participant,
-                participant_snapshot=participant_snapshot,
-            )
-            actor_id, payload = _memory_operation_intent_draft_values(draft)
-            result = SequentialMemoryRecallIntentDraft(actor_id=actor_id, payload=payload)
-            with self._lock:
-                if self._state != "ready":
+            if self._storage is not None:
+                self._storage.require_phase(storage_phase)
+                if storage_phase.scope is None:
                     raise ValueError
-                self._app_home = app_home
-                self._plugin_source_roots = source_roots
-                self._participant = participant
-                self._lane_custody = lanes[0]
-                self._operation_id = operation_id
-                self._intent_draft = draft
-                self._state = "intent_prepared"
-            return result
+            elif storage_phase is not None:
+                raise ValueError
+            with observe_runtime_publications(
+                self._prepared_owner._runtime_publications(),
+                storage_session=None if storage_phase is None else storage_phase.session,
+                transaction_scope=None if storage_phase is None else storage_phase.scope,
+            ) as observed:
+                if self._pair_currentness is not None:
+                    self._pair_currentness._claim_recall_owner(
+                        wrapper=self,
+                        prepared_owner=self._prepared_owner,
+                        runtime_observation=observed,
+                    )
+                else:
+                    self._prepared_owner._claim_for_fanout(runtime_observation=observed)
+                app_home, source_roots, plan, lanes, identities = _validate_profile_structural_inputs(
+                    app_home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    mounted_runtime=self._mounted_runtime,
+                    prepared_owner=self._prepared_owner,
+                    command_origin=self._command_origin,
+                    revalidate_outer_flow=self._revalidate,
+                    runtime_observation=observed,
+                )
+                if len(plan.participants) != 1 or len(lanes) != 1 or len(identities) != 1:
+                    raise ValueError
+                participant, operation_id = identities[0]
+                participant_snapshot = self._prepared_owner._participant_snapshot(participant)
+                metadata = (
+                    participant if participant_snapshot is None else participant_snapshot._materialize()
+                )
+                if (
+                    type(participant) is not PreparedMemoryRecallParticipant
+                    or participant
+                    is not (
+                        plan.participants[0]
+                        if participant_snapshot is None
+                        else participant_snapshot.participant_token
+                    )
+                    or metadata.selection.participant_required is not True
+                ):
+                    raise ValueError
+                draft = _prepare_memory_operation_intent_draft(
+                    app_home=app_home,
+                    operation_id=operation_id,
+                    parent_operation_id=parent_operation_id,
+                    participant=participant,
+                    participant_snapshot=participant_snapshot,
+                )
+                actor_id, payload = _memory_operation_intent_draft_values(draft)
+                result = SequentialMemoryRecallIntentDraft(actor_id=actor_id, payload=payload)
+                with self._lock:
+                    if self._state != "ready":
+                        raise ValueError
+                    self._app_home = app_home
+                    self._plugin_source_roots = source_roots
+                    self._participant = participant
+                    self._lane_custody = lanes[0]
+                    self._operation_id = operation_id
+                    self._intent_draft = draft
+                    self._state = "intent_prepared"
+                return result
         except Exception:
             self.revoke()
             raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON) from None

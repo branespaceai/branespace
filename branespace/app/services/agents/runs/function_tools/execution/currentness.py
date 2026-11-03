@@ -60,7 +60,6 @@ from branespace.app.services.agents.tools.preparation.agent import (
 )
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileConfigurationChanged,
-    FunctionToolProfileUnavailable,
     PreparedFunctionToolProfile,
     _require_typed_authorizations,
 )
@@ -325,7 +324,7 @@ class FunctionToolRunCurrentness:
             != self._execution_facts.binding_digest
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_binding_changed")
-        self._require_profile_configuration(cancellation=cancellation)
+        self._require_profile_configuration(cancellation=cancellation, phase=phase)
         if self._memory is not None:
             memory = self._memory.currentness.inspect_bound_memory_pair_currentness(
                 binding=self._binding,
@@ -362,6 +361,9 @@ class FunctionToolRunCurrentness:
             cancellation_active_operation_id=delegation.active_operation_id
             if cancellation
             else None,
+            **({} if phase.scope is None else {
+                "storage_session": phase.session, "transaction_scope": phase.scope,
+            }),
         )
         if computer is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
             raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
@@ -398,25 +400,15 @@ class FunctionToolRunCurrentness:
                 active_plugins.add(remote.binding.payload["provider_plugin_id"])
         # The Computer resource resolver is a plugin callback; inspect current
         # configuration again after it and the remaining participant callbacks.
-        self._require_profile_configuration(cancellation=cancellation)
+        self._require_profile_configuration(cancellation=cancellation, phase=phase)
         self._require_model_grants(phase=phase, connection=connection, persistence=persistence)
         manifests = tuple(item for item in profile._manifests if item.plugin_id in active_plugins)
         if {item.plugin_id for item in manifests} != active_plugins:
             raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
         return FunctionToolRuntimeEvidence(profile.agent.generation, manifests)
 
-    def _require_profile_configuration(self, *, cancellation=False):
-        try:
-            if cancellation:
-                self._profile._require_configuration_metadata_current()
-            else:
-                self._profile._require_configuration_current()
-        except FunctionToolProfileConfigurationChanged:
-            raise FunctionToolSessionUnavailable("function_tool_session_profile_changed") from None
-        except FunctionToolProfileUnavailable:
-            raise _FunctionToolCurrentnessReadUnavailable(
-                "function_tool_profile_unavailable"
-            ) from None
+    def _require_profile_configuration(self, *, cancellation=False, phase=None):
+        self._selected.require_profile_configuration(self, cancellation=cancellation, phase=phase)
 
     def inspect_lifecycle_currentness(
         self, *, phase, job, run, delegation, transaction_scope=None, storage_phase

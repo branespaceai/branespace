@@ -230,7 +230,7 @@ def _seed_memory_generation(harness, runtime, *, storage_provider=None):
     """Seed synthetic facts through the selected adapter, with real model identity."""
     import struct
 
-    from branespace.app.runtime.storage.selection import select_core_storage
+    from branespace.app.runtime.storage.selection import conversation_storage_scope
     from branespace.app.services.models.embedding.bindings import (
         resolve_model_embedding_operation_binding,
     )
@@ -241,39 +241,39 @@ def _seed_memory_generation(harness, runtime, *, storage_provider=None):
         MemoryRetainedItem,
     )
 
-    provider = storage_provider or select_core_storage(harness.home).conversation_storage()
-    binding = resolve_model_embedding_operation_binding(
-        home=harness.home,
-        plugin_source_roots=(harness.root,),
-        runtime_snapshot=runtime,
-        storage_provider=provider,
-        caller_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
-        provider_id=dependencies.MODEL_EMBED_PROVIDER_ID,
-        model_id=dependencies.MODEL_ID,
-    )
-    owner = MemoryCorpusOwner(memory.PROVIDER_ONE_PLUGIN_ID, "fixture.memory.scope.v1")
-    with provider.session() as session, session.transaction() as scope:
-        current = session.settings.get(plugin_id=memory.PROVIDER_ONE_PLUGIN_ID)
-        assert current is not None
-        store = session.memory_corpus
-        assert store.snapshot(owner=owner).generation is None
-        generation = MemoryCorpusGeneration(str(uuid4()), binding.vector_space, current.revision)
-        observation = MemoryObservationIdentity(str(uuid4()), "sha256:" + "a" * 64, str(uuid4()))
-        dimensions = binding.vector_space.dimensions
-        vector = struct.pack("<" + str(dimensions) + "f", 1.0, *([0.0] * (dimensions - 1)))
-        store.reserve(
-            owner=owner, observation=observation, expected_generation_pin=None, scope=scope
+    with conversation_storage_scope(harness.home, storage_provider) as provider:
+        binding = resolve_model_embedding_operation_binding(
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            runtime_snapshot=runtime,
+            storage_provider=provider,
+            caller_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
+            provider_id=dependencies.MODEL_EMBED_PROVIDER_ID,
+            model_id=dependencies.MODEL_ID,
         )
-        store.retain(
-            owner=owner,
-            observation=observation,
-            expected_generation_pin=None,
-            generation=generation,
-            items=(
-                MemoryRetainedItem(str(uuid4()), 1, "Synthetic remembered preference.", vector),
-            ),
-            scope=scope,
-        )
+        owner = MemoryCorpusOwner(memory.PROVIDER_ONE_PLUGIN_ID, "fixture.memory.scope.v1")
+        with provider.session() as session, session.transaction() as scope:
+            current = session.settings.get(plugin_id=memory.PROVIDER_ONE_PLUGIN_ID)
+            assert current is not None
+            store = session.memory_corpus
+            assert store.snapshot(owner=owner).generation is None
+            generation = MemoryCorpusGeneration(str(uuid4()), binding.vector_space, current.revision)
+            observation = MemoryObservationIdentity(str(uuid4()), "sha256:" + "a" * 64, str(uuid4()))
+            dimensions = binding.vector_space.dimensions
+            vector = struct.pack("<" + str(dimensions) + "f", 1.0, *([0.0] * (dimensions - 1)))
+            store.reserve(
+                owner=owner, observation=observation, expected_generation_pin=None, scope=scope
+            )
+            store.retain(
+                owner=owner,
+                observation=observation,
+                expected_generation_pin=None,
+                generation=generation,
+                items=(
+                    MemoryRetainedItem(str(uuid4()), 1, "Synthetic remembered preference.", vector),
+                ),
+                scope=scope,
+            )
     assert not any((harness.home / "data" / "plugins").rglob("*.sqlite3"))
 
 

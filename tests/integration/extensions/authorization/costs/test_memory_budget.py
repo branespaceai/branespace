@@ -19,6 +19,10 @@ class MemoryOperationBudgetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.report, cls.diagnostics = capture_memory_turn()
+        if not cls.report["complete"]:
+            raise AssertionError(
+                cls.diagnostics + "\nObserver errors: " + repr(cls.report["observer_errors"])
+            )
 
     def test_memory_turn_does_not_regress(self):
         assert_ratchet(self, self.report)

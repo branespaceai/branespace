@@ -554,6 +554,41 @@ class PublishedCurrentnessTests(unittest.TestCase):
             )
         self.assertIs(self.inspect(strict=True), self.loading)
 
+    def test_writer_observation_neither_borrows_nor_publishes_rolled_back_changes(self):
+        self.assertIs(self.inspect(), self.loading)
+        state = self.mounted._published_currentness
+        before = (state.cursor, set(state.invalidated), state.namespace_changed, state.invalidate_all)
+        provider = self.loading._publication_metadata.storage_provider
+        with (
+            provider.phase_session() as owner,
+            self.assertRaisesRegex(RuntimeError, "abort fixture"),
+            owner.transaction() as (session, scope),
+        ):
+            session.events.append(event_type="fixture.local", source="fixture", actor_id=None, payload={})
+            options = dict(
+                home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted,
+                selected_plugin_ids=(_SELECTED,), storage_session=session, transaction_scope=scope,
+            )
+            with patch.object(type(state.reader), "read", side_effect=AssertionError("independent read")):
+                self.assertIs(currentness._require_mounted_runtime_current(**options), self.loading)
+                session.events.append(
+                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, source=PLUGIN_EVENT_SOURCE,
+                    actor_id=None, payload={
+                        "plugin_id": _SELECTED, "name": "Fixture", "version": "0.1.0",
+                        "manifest_path": str(self.paths[_SELECTED]),
+                        "manifest_digest": manifest_contract_digest(load_manifest(self.paths[_SELECTED])),
+                        "runtime_artifact_revision": self.stages[_SELECTED].runtime_artifact_revision,
+                    },
+                )
+                with self.assertRaises(currentness._MountedRuntimeParticipantChanged):
+                    currentness._require_mounted_runtime_current(**options)
+            self.assertEqual(
+                (state.cursor, state.invalidated, state.namespace_changed, state.invalidate_all), before,
+            )
+            raise RuntimeError("abort fixture")
+        self.assertEqual((state.cursor, state.invalidated, state.namespace_changed, state.invalidate_all), before)
+        self.assertIs(self.inspect(), self.loading)
+
     def test_large_unrelated_configuration_history_does_not_expire_loaded_release(self):
         with closing(connect_database(database_path(self.home))) as connection:
             # One local transaction models an idle host catching up with a

@@ -948,6 +948,7 @@ class _MemoryProfileBindingMixin:
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
+        runtime_observation=None,
     ) -> None:
         """Legacy ADR-121 adapter for prepared coordination currentness."""
 
@@ -967,6 +968,7 @@ class _MemoryProfileBindingMixin:
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
                 final_plan=final_plan,
+                runtime_observation=runtime_observation,
             )
         except _MemoryActiveGenerationPinUnavailable:
             self._revoke_no_raise()

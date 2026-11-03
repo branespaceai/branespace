@@ -793,6 +793,98 @@ Evidence: `/private/tmp/brane-move-owner-census-final.json` and
 logs, archived baseline and paired timings are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-move-receipts-2xkrbefa/`.
 
+## Recall claim owns its metadata observations — 2026-11-03
+
+R&D continuation from `592c83eb4`. Recall's `move.intent` writer now supplies
+Profile, mounted-runtime and prepared-Memory metadata observations. Profile
+observation contexts close before the Computer resource resolver. The resolver
+receives neither storage access nor retained authority; readonly boundaries still
+obtain fresh observations around actual callbacks. The Memory claim and its pure
+fanout preparation consume one runtime observation in the existing writer.
+
+Joined runtime observations never advance shared publication cursors or sticky
+invalidations. An actual activation event inside the writer rejects the affected
+participant, but rolling back that writer leaves the published frontier unchanged.
+The same metadata composition applies to every selected storage adapter. Each
+adapter uses the existing combined admission/frontier program for writer metadata;
+immutable read phases reuse their already-proved admission. Generic writers reuse
+their exact history proof while native scope and writer exclusion remain held.
+No feature-plugin interface or storage-engine selection behavior changes.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Implemented database units | 187 | 172 |
+| Acquisitions | 176 | 161 |
+| Read/transaction starts | 187 | 172 |
+| Unbudgeted acquisitions | 124 | 121 |
+| Python `execute()` | 1,238 | 1,229 |
+| Python `executemany()` | 22 | 22 |
+| Unattributed acquisitions / observer errors | 0 / 0 | 0 / 0 |
+
+The ratchet now asserts one acquisition and one cut for `recall.claim`, formerly
+seven. These are physical ownership improvements, not a claim that this row's
+statement work is finished: its executes fell only from 56 to 54. It still reads
+Run and Move rows four times each and Job and Move-list rows three times each.
+Ten composed fact queries also remain in that writer. Shared operation facts and
+the mutations that invalidate them must replace these repeated reads; one writer
+alone does not satisfy the SQL objective. The full-turn target remains 19 and is
+not met. Its remaining 161 acquisitions include 30 Run reads, 15 Profile reads,
+13 combined currentness reads and 12 Memory participant-fact reads.
+
+The final SQLite ratchet passes in 37.591 seconds, including SQL instrumentation.
+Six focused checks pass for the single claim writer, real grant revocation during
+the resource resolver, Profile observation ending before that resolver, receipt
+validator DML rollback, provisional publication rollback and exact history reuse.
+The import/plugin-boundary and acquisition-fence group passes 65 checks:
+
+```text
+.venv/bin/python -m unittest tests.integration.extensions.authorization.costs.test_memory_budget.MemoryOperationBudgetTests.test_memory_turn_does_not_regress
+.venv/bin/python -m unittest tests.integration.substrate.restore.native.test_history.SQLiteStorageHistoryTests.test_history_reader_reuses_only_its_live_admitted_owner tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_recall_claim_uses_only_its_writer tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_real_recall_revocation_during_resolver_blocks_following_effect tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_profile_observation_ends_before_computer_resource_resolver tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_receipt_validator_write_rolls_back_before_recall_effect tests.integration.extensions.runtime_core.test_published_currentness.PublishedCurrentnessTests.test_writer_observation_neither_borrows_nor_publishes_rolled_back_changes tests.integration.extensions.authorization.costs.test_memory_budget.MemoryOperationBudgetTests.test_memory_turn_does_not_regress
+.venv/bin/python -m unittest tests.architecture.repository.test_import_and_core_boundaries tests.architecture.memory.test_memory_runtime_boundaries tests.integration.extensions.authorization.costs.test_acquisition_fence
+```
+
+The first grouped run passed the six behavior checks but failed its instrumented
+ratchet during observer teardown. The actual turn succeeded. Diagnostics traced
+three already-closed native handles to the fixture seed helper, which created a
+selected storage owner without closing it explicitly. Generator cleanup could
+then close its transports while native profiling was reentrant. The helper now
+uses `conversation_storage_scope`; no scenario input, callback, assertion, budget
+or product-call exclusion changes. Two subsequent ratchet runs pass with zero
+observer errors. The test now exposes incomplete-capture diagnostics instead of
+hiding them behind a generic assertion.
+
+All four native adapters pass the full Memory turn, single-writer claim, real
+resolver-time grant revocation, and receipt-validator DML fault. PostgreSQL also
+passes exact history reuse (5 tests, 53.568 s), as do MySQL (5, 125.976 s) and
+Oracle (5, 186.301 s). SQL Server passes the four Memory checks, then its history
+check fails in existing restore preparation after the new writer assertions
+passed (5 checks, 171.219 s). The exact `592c83eb4` baseline independently fails
+at the same restore preparation: snapshot admission rejects the drained namespace
+(1 check, 14.803 s). This separate issue remains open. All disposable containers
+were removed. These are native contract checks, not native SQL-count captures or
+release qualification; no timing limit was raised.
+
+Additional focused preparation coverage ran 45 checks: 20 passed, 24 native-only
+checks skipped, and one outdated deferred-owner shape assertion failed. That
+failure also reproduces on the baseline. The broader runtime/Profile group ran
+56 checks with eight errors, all independently reproduced on the same baseline:
+seven publication fixtures and one obsolete private coordination hook. Their
+diagnostics remain preserved; they are not reported as passing. Ruff, diff
+whitespace, and changed Python file/immediate-directory structural checks pass.
+Other previously recorded fixture ResourceWarnings and repository policy failures
+remain open; exhaustive suites and release gates were not run.
+
+Three alternating baseline/current timing pairs excluded fixture construction,
+assertions and SQL instrumentation. With native test containers removed, median
+full-turn time was 1.685 → 1.681 seconds and Recall was 0.261 → 0.258 seconds.
+These essentially unchanged samples establish no latency improvement. The exact
+baseline remained `592c83eb4`; its fixture was not rewritten for the comparison.
+
+Evidence: `/private/tmp/brane-claim-owner-s14p8adr/` contains paired baseline/current
+call captures, final acquisition evidence, observer failure and correction logs,
+native launchers and tests, the exact baseline archive, and baseline-failure
+reproductions. Focused logs are `/private/tmp/brane-claim-owned-*.log`.
+
 ## Acceptance
 
 - Extra pure validators add zero acquisitions and zero repeated fact reads.

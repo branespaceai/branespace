@@ -481,6 +481,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
         final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        runtime_observation=None,
     ) -> None:
         """Refresh one complete caller proof while retaining the owner's exact plan."""
 
@@ -496,6 +497,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                 execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
+                runtime_observation=runtime_observation,
             )
             with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
                 if self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan:
@@ -519,6 +521,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
+        runtime_observation=None,
     ) -> None:
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             if (
@@ -540,7 +543,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
-        self._validate_runtime_currentness()
+        self._validate_runtime_currentness(runtime_observation=runtime_observation)
         self._validate_finalized_profile_caller(
             final_plan=final_plan,
             execution_identity=execution_identity,
@@ -993,7 +996,5 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         # plan's cardinality and identity checks inspect their fields.
         if plan_snapshot is None:
             final_plan.__post_init__()
-
-
 
 __all__: tuple[str, ...] = ()
