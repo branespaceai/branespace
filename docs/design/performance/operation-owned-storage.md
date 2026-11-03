@@ -369,10 +369,25 @@ operation has been converted in this instrumentation checkpoint.
 The flag-off fixture emitted an unclosed-SQLite-connection `ResourceWarning`;
 its passing assertion is not a connection-cleanup qualification.
 
-The behavioral resolver mutation test remains outstanding. Its replacement must
-commit a real owner-mediated revocation or permitted dependency change, verify
-that durable change, then assert the next effect is denied. A structural callback
-test or a failed mutation attempt does not satisfy it.
+The behavioral resolver regression is restored in
+`test_real_recall_revocation_during_resolver_blocks_following_effect`. After the
+real resource resolver executes, its return to the host is held while an
+independent thread revokes the exact `memory.recall` grant through
+`ScopedPermissionGrantService.revoke`. After writer cleanup, a new snapshot
+reconciles the revoked projection with canonical authority and verifies the
+increased event revision. Only then may the resolver return. The test proves the
+mutation completed at that boundary and asserts that neither Memory nor the
+model was invoked and the turn did not complete successfully. No synthetic
+Profile event, patched authority result or failed mutation substitutes for this.
+
+```text
+.venv/bin/python -m unittest tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_real_recall_revocation_during_resolver_blocks_following_effect tests.integration.agents.function_tools.native_storage.test_memory.SQLiteMemoryTests.test_profile_observation_ends_before_computer_resource_resolver
+```
+
+Both tests passed on SQLite. This restores behavioral authority coverage; it
+does not prove the resolver is outside every native lease. That ownership defect
+and the 404-to-19 operation conversion remain open. No native-engine run or
+performance reduction is claimed for this test-only follow-up.
 
 ## Acceptance
 

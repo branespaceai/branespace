@@ -262,6 +262,62 @@ class SelectedMemoryContract(SelectedWorkerFixture):
         self.assertTrue(observations)
         self.assertTrue(callbacks)
 
+    def test_real_recall_revocation_during_resolver_blocks_following_effect(self):
+        from branespace.app.services.extensions.runtime.facets.computer_facets import (
+            ComputerResourceResolverReference,
+        )
+
+        custody = self.consume()
+        binding = self.prepared.binding.payload
+        selector = dict(
+            caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.recall",
+            risk_class=RiskClass.HIGH, authority_scope_schema_id="memory.recall.authority_scope.v1",
+            authority_scope_digest=binding["memory_recall_authority_scope_digest"],
+        )
+        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+            before, revision = reader.scoped_permissions.get_current_with_event_revision(**selector)
+        self.assertEqual(before.status.value, "active")
+        entered, committed = Event(), Event()
+        verified, futures = [], []
+        resolve = ComputerResourceResolverReference.resolve
+
+        def revoke():
+            self.assertTrue(entered.wait(5))
+            with self.provider.session() as writer:
+                result = ScopedPermissionGrantService(
+                    grants=writer.scoped_permissions, events=writer.events, transactions=writer,
+                ).revoke(actor_id="fixture.admin", **selector)
+            self.assertTrue(result.grant_found)
+            self.assertFalse(result.already_revoked)
+            # The normal owner wrote both canonical authority and projection.
+            # Reconcile them from a new snapshot after acknowledged cleanup.
+            with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+                after, changed_revision = reader.scoped_permissions.get_current_with_event_revision(**selector)
+            self.assertEqual(after.status.value, "revoked")
+            self.assertGreater(changed_revision, revision)
+            committed.set()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            def resolved(resolver):
+                value = resolve(resolver)
+                if not entered.is_set():
+                    entered.set()
+                    future = executor.submit(revoke)
+                    futures.append(future)
+                    future.result(timeout=5)
+                    self.assertTrue(committed.is_set())
+                    verified.append(True)
+                return value
+
+            with patch.object(ComputerResourceResolverReference, "resolve", resolved):
+                turn = self.execute(custody)
+            for future in futures:
+                future.result(timeout=5)
+        self.assertEqual(verified, [True], "Revocation must commit before the resolver returns")
+        self.assertNotEqual(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertFalse(self.memory_log.exists())
+        self.assertEqual(self.source.requests(), [])
+
     def test_recall_owns_revision_phase_and_retires_it_before_provider(self):
         revision = FunctionToolRunCurrentness.require_callback_delegation_revision
         invoke = SequentialADR121MemoryRecallOwner.invoke_once
