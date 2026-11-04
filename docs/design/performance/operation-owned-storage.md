@@ -1559,3 +1559,92 @@ there, rather than another full inspection. The 15 Run currentness acquisitions
 remain. Provider preparation may disclose data, so removing its authority reads
 requires explicit disclosure ownership, not treating every preparation callback
 as pure host computation.
+
+## Turn publication ownership and plugin checks — 2026-11-04
+
+R&D continuation from `7c78993fb`. Final conversation publication now owns its
+completed Run proof, cancellation observation, output graph and exact turn receipt
+in one writer. It reuses the immutable Run facts proven in that transaction and
+validates only the newly written turn facts afterward. Pure validators retain
+native mutation guards. Acknowledged commit and confirmed cleanup replace the
+normal post-publication full Run inspection. Exceptional failure/uncertainty
+classification retains its explicit reads and permits no effect replay.
+
+The selected writer enters through the existing deferred session contract,
+without a separate admission probe. Known commit with failed cleanup remains
+distinguishable from unknown commit, including through the application error's
+cause. No kernel abstraction, provider-specific SQL, plugin database access or
+permission cache is added. ADR-123/175, the current spine and the existing exact
+companion record the ownership amendment.
+
+| Counter | Previous checkpoint | Current fixed ceiling |
+| --- | ---: | ---: |
+| Database boundaries | 98 | 95 |
+| Acquisitions | 87 | 86 |
+| Read/transaction starts | 98 | 95 |
+| Unbudgeted acquisitions | 49 | 47 |
+| Python `execute()` | 999 | 949 |
+| Python `executemany()` | 22 | 22 |
+
+Publication and its former normal readback fall from two acquisitions, four
+boundaries and 175 executes to one acquisition, one boundary and 125 executes.
+The former writer used 124 executes and the separate inspection 51. The new
+writer's receipt adds turn-fact work; its SQL is not claimed to be minimal. The
+complete unchanged Memory fixture and corpus actions pass with zero unattributed
+acquisitions and observer errors. The ratchet now asserts one `turn.publish`
+acquisition/cut and forbids independent normal Run inspection. The unchanged
+19-boundary acceptance assertion still fails (`95 > 19`). Notifications and the
+four coordination-file connections remain included.
+
+Seven new SQLite checks cover one acquisition/one full Run proof, validator
+mutation before and after output writes, forged returned receipt, normal-owner
+late cancellation, lost commit acknowledgement and failed cleanup. Together with
+the existing publication contract, 18 checks pass. The standard sequential and
+architecture group passes 60 checks. Three image publication/rollback/acknowledgement
+checks, five plain/Memory construction checks, the complete ten-case remote channel
+host module, contextual Web construction and unified input-artifact construction
+pass. These exercise actual plugin/worker/capability paths and original authority
+and output assertions.
+
+The broader checks first reproduced five failures and one stale object-store
+assertion on the unchanged baseline. Public-turn fixtures had reused a worker
+that removes history, omitted the selected Context provider/native preparation,
+or read structured message content from the old object store. The fixtures now
+use the existing public Context contracts and selected message store. The remote
+fixture retains its original tool result rather than the compaction stress input.
+This exposed an actual leftover in remote approval: it referenced the removed
+`self._store`. It now obtains the approval source event through the already-owned
+phase's `tool_approvals` port, implemented by every adapter, without a new
+acquisition. The real remote approval/continuation test passes; authority was not
+bypassed. The separately measured Memory fixture was not changed.
+
+The six portable publication contracts pass on all five engines. PostgreSQL and
+MySQL ran all six in 82.819 and 185.150 seconds. Oracle passed five before the
+unchanged 240-second group deadline interrupted the last fixture's migration;
+the isolated cleanup case passed in 45.538 seconds. SQL Server passed five, then
+the last case failed to reach its injected cleanup fault as the group reached
+244.130 seconds. That case passed alone in 41.427 seconds with no source or limit
+change. Both original group failures are preserved. All owned disposable engines
+and clients were removed. This is focused conformance evidence, not qualification;
+the remote-approval application fix has end-to-end SQLite coverage, not a new
+four-engine remote-channel rehearsal.
+
+With native runners stopped, three alternating uninstrumented baseline/current
+pairs measured complete-action medians of 1.513 → 1.482 seconds. Model medians were
+0.486 → 0.470 seconds, Recall 0.220 → 0.216 and Observe 0.080 → 0.079. Fixtures and
+assertions are excluded. This small local sample is not a Shell/native-engine
+latency guarantee. Existing unclosed SQLite fixture warnings remain unresolved.
+
+Evidence and exact command selectors are under
+`/private/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-turn-publication-7rewf2ds/`:
+`final-census.json`, `final-budget.log`, `comparison.json`, `commands.txt`, native
+logs, baseline failure logs, `latency-medians.json` and `structure.json`. Ruff,
+diff whitespace and the 12 affected Python files/nine directories pass their
+scope checks. No exhaustive or release-qualification suite was run.
+
+The next concentration remains the 11 model/Context currentness acquisitions
+plus four delivery acquisitions, followed by 11 Memory participant reads and
+eight pair-currentness reads. Their exact caller stacks are preserved. Provider
+preparation can disclose data; consolidation must assign those disclosures to
+their actual owners, not retain a permission decision across provider execution.
+The full operation and statement-reduction goal remains incomplete.

@@ -23,6 +23,7 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
 )
 from branespace.app.services.agents.sessions.lifecycle.sequential_completion import (
     SequentialCompletionProofUnavailable,
+    require_function_tool_publication_receipt,
     require_proven_sequential_completion_in_storage,
     require_sequential_completion_execution_profile,
 )
@@ -39,11 +40,15 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_c
     AgentRunSequentialContractValidationError,
     AgentRunSequentialResponse,
 )
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     validate_uuid,
 )
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
 
@@ -58,9 +63,9 @@ def _require_proven_sequential_completion(
     storage,
     expected_history=None,
     scope=None,
-) -> None:
+):
     try:
-        require_proven_sequential_completion_in_storage(
+        return require_proven_sequential_completion_in_storage(
             app_home=app_home,
             response=response,
             invocation_id=invocation_id,
@@ -165,7 +170,9 @@ def complete_sequential_turn(
                 provider, claimed=claimed, expected_history=expected_history
             ) as context,
         ):
-            _require_proven_sequential_completion(
+            transactions, scope = context.session.transactions, context.scope
+            checkpoint = transactions.phase_checkpoint(scope)
+            run_rows = _require_proven_sequential_completion(
                 app_home=app_home, response=response, invocation_id=invocation_id,
                 execution_profile=claimed.execution_profile, bound_turn_id=claimed.turn_id,
                 storage=context.session, expected_history=context.history, scope=context.scope,
@@ -190,7 +197,8 @@ def complete_sequential_turn(
                     raise AgentSessionConflict(
                         "Constructed output authority is no longer current."
                     ) from exc
-            return publish_sequential_output_in_current_transaction(
+            transactions.require_phase_unchanged(scope, checkpoint)
+            terminal = publish_sequential_output_in_current_transaction(
                 context,
                 app_home=app_home,
                 claimed=claimed,
@@ -209,9 +217,18 @@ def complete_sequential_turn(
                 actor_id=actor_id,
                 timestamp=timestamp,
             )
+            if claimed.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
+                checkpoint = transactions.phase_checkpoint(scope)
+                require_function_tool_publication_receipt(
+                    context, run_rows=run_rows, claimed=claimed, terminal=terminal,
+                )
+                transactions.require_phase_unchanged(scope, checkpoint)
+            return terminal
     except AgentSessionError:
         raise
-    except TransactionOutcomeUnknownError as exc:
+    except SequentialCompletionProofUnavailable as exc:
+        raise AgentSessionConflict(str(exc)) from exc
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError) as exc:
         raise AgentSessionOutcomeUnknown("sequential turn completion outcome is unknown.") from exc
     except _SESSION_OPERATION_ERRORS as exc:
         raise AgentSessionUnavailable("durable sequential turn could not be completed.") from exc

@@ -3015,6 +3015,16 @@ rolled-back savepoints. Acknowledged commit and confirmed cleanup precede result
 release; no separate normal readback transaction is required. Unknown commit or
 unconfirmed cleanup withholds the result and cannot authorize a retry.
 
+Under the 2026-11-04 turn-publication amendment, the conversation writer reads
+and validates the complete terminal Run once, then publishes its output or honors
+a pending private-turn cancellation. It validates the exact new canonical turn
+facts against that writer's retained immutable Run facts before commit. The fixed
+publication command does not mutate Run facts; pure validators cannot write or
+replace their transaction. The exact returned terminal is released only after
+acknowledged commit and confirmed cleanup, without another normal Run inspection.
+Independent reads remain available for exceptional uncertainty classification;
+neither lost acknowledgement nor failed cleanup permits effect replay.
+
 The success trace is exactly the existing direct-operator capability trace:
 
 ```text

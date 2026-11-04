@@ -6,6 +6,14 @@ Date: 2026-07-26
 
 Accepted
 
+Amended 2026-11-04 with ADR-175 under the approved operation-owned storage plan:
+conversation publication owns its completed Run proof, cancellation observation,
+output writes and exact turn receipt in one writer. Immutable Run facts proven in
+that transaction are reused while validating its new turn facts. Pure validation
+cannot mutate the writer; acknowledged commit and confirmed cleanup replace the
+normal post-publication Run inspection. Exceptional uncertainty classification
+retains its independent observation and permits no replay.
+
 Amended 2026-11-04 with ADR-095/175 under the approved operation-owned storage
 plan: model settlement owns its terminal facts, Context-generation use and exact
 receipt validation in one writer. The writer consumes the terminal event it just
@@ -541,6 +549,15 @@ Before/after receipt validators cannot mutate the transaction. Unknown commit or
 unconfirmed cleanup withholds the result without retry; known commit stays known.
 Only pure captured Computer binding/runtime metadata is checked at completion;
 resource resolution remains an actual-effect responsibility.
+
+Conversation publication likewise owns one writer. It proves the completed Run
+and exact private turn, observes cancellation, writes the output graph or cancelled
+terminal, and validates the resulting canonical turn facts before commit. The
+completed Run facts stay inside this writer; the fixed publication command does
+not modify them. Their reuse grants no later effect authority. Native guards
+protect pure validation. Acknowledged commit and confirmed cleanup release the
+exact terminal without a separate full Run inspection. Failed or uncertain paths
+retain explicit classification and never replay the model or Memory effects.
 
 Result delivery acquires its current canonical and authority facts coherently,
 including the complete bounded Move prefix. Pure Run, Profile, runtime and Memory

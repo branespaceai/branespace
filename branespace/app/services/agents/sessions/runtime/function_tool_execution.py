@@ -280,13 +280,9 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
             publication_unknown = True
         else:
             if terminal is not None:
-                return _require_terminal_readback(
-                    profile.home,
-                    claimed,
-                    terminal,
-                    storage_provider=provider,
-                    expected_history=history,
-                )
+                # Publication validates its exact receipt in the same writer;
+                # return follows acknowledged commit and confirmed cleanup.
+                return terminal
             publication_unknown = construction is not None and construction.sink_opened
             if construction is not None and not publication_unknown:
                 terminal = service.fail_turn(

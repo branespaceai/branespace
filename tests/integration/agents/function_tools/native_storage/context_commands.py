@@ -1,24 +1,194 @@
-"""Portable authority and acknowledgement checks for the Memory turn's Context writers."""
+"""Portable authority and acknowledgement checks for Context and turn publication."""
 
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.sessions.contracts.errors import (
+    AgentSessionError,
+    AgentSessionOutcomeUnknown,
+)
+from branespace.app.services.agents.sessions.lifecycle import completion
+from branespace.app.services.agents.sessions.runtime import function_tool_execution
 from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
 from branespace.app.services.models.context import journal
-from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
+    AgentSessionTurnState,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_PUBLISHED,
     CONTEXT_GENERATION_USED,
     CONTEXT_OPERATION_STARTED,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionCommittedCleanupError,
+)
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 
 class ContextWriteOwnershipContract:
+    def test_turn_publication_owns_one_acquisition_and_one_run_proof(self):
+        from branespace.app.services.agents.runs.function_tools.inspection import runs
+
+        custody = self.consume()
+        complete, inspect = completion.complete_sequential_turn, runs._inspect_rows
+        active, acquisitions, proofs = [], [], []
+
+        def counted(acquire):
+            @contextmanager
+            def opened(provider, **kwargs):
+                if active:
+                    acquisitions.append(True)
+                with acquire(provider, **kwargs) as owner:
+                    yield owner
+            return opened
+
+        def publish(**kwargs):
+            active.append(True)
+            try:
+                return complete(**kwargs)
+            finally:
+                active.pop()
+
+        def inspect_once(rows):
+            if active:
+                proofs.append(True)
+            return inspect(rows)
+
+        with ExitStack() as patches:
+            for name in ("session", "phase_session", "_resource_read_phase"):
+                acquire = getattr(type(self.provider), name, None)
+                if acquire is not None:
+                    patches.enter_context(patch.object(type(self.provider), name, counted(acquire)))
+            patches.enter_context(patch.object(completion, "complete_sequential_turn", publish))
+            patches.enter_context(patch.object(runs, "_inspect_rows", inspect_once))
+            patches.enter_context(patch.object(function_tool_execution, "inspect_function_tool_run",
+                side_effect=AssertionError("Publication opened another Run inspection")))
+            self.assert_published(self.execute(custody))
+        self.assertEqual((acquisitions, proofs), ([True], [True]))
+
+    def test_turn_publication_receipt_mutation_rolls_back_output(self):
+        self._turn_publication_failure("receipt_mutation")
+
+    def test_turn_publication_proof_mutation_rolls_back_output(self):
+        self._turn_publication_failure("proof_mutation")
+
+    def test_turn_publication_forged_result_rolls_back_output(self):
+        self._turn_publication_failure("forged_result")
+
+    def test_turn_publication_commit_ack_loss_preserves_output_without_replay(self):
+        self._turn_publication_failure("lost_ack")
+
+    def test_turn_publication_cleanup_failure_preserves_output_without_replay(self):
+        self._turn_publication_failure("cleanup")
+
+    def test_turn_publication_honors_late_owner_cancellation(self):
+        custody, complete, requests = self.consume(), completion.complete_sequential_turn, []
+
+        def cancel(**kwargs):
+            claimed = kwargs["claimed"]
+            self.sessions.cancel_turn(session_id=claimed.conversation_id, turn_id=claimed.turn_id,
+                command_origin="local.cli", authority_scope=f"app_home:{self.home}",
+                idempotency_key=str(uuid4()))
+            requests.append(True)
+            return complete(**kwargs)
+
+        with patch.object(completion, "complete_sequential_turn", cancel):
+            turn = self.execute(custody)
+        self.assertEqual(requests, [True])
+        self.assertEqual(turn.state, AgentSessionTurnState.CANCELLED)
+        self._assert_turn_publication(turn, published=False)
+
+    def _turn_publication_failure(self, failure):
+        custody = self.consume()
+        complete, proof = completion.complete_sequential_turn, completion._require_proven_sequential_completion
+        receipt = completion.require_function_tool_publication_receipt
+        publish = completion.publish_sequential_output_in_current_transaction
+        acquire = type(self.provider).phase_session
+        active, attempts, errors = [], [], []
+
+        def invoke(**kwargs):
+            active.append(True)
+            try:
+                return complete(**kwargs)
+            except AgentSessionError as exc:
+                errors.append(exc)
+                raise
+            finally:
+                active.pop()
+
+        def mutate(session):
+            attempts.append(failure)
+            session.events.append(event_type="fixture.publication_validator_mutated",
+                source="fixture.publication", actor_id=None, payload={})
+
+        def prove(**kwargs):
+            rows = proof(**kwargs)
+            if failure == "proof_mutation":
+                mutate(kwargs["storage"])
+            return rows
+
+        def written(context, **kwargs):
+            terminal = publish(context, **kwargs)
+            if failure == "forged_result":
+                attempts.append(failure)
+                return replace(terminal, latest_event_id=str(uuid4()))
+            return terminal
+
+        def validate(context, **kwargs):
+            receipt(context, **kwargs)
+            if failure == "receipt_mutation":
+                mutate(context.session)
+
+        @contextmanager
+        def opened(provider, **kwargs):
+            with acquire(provider, **kwargs) as owner:
+                yield owner
+            if active and failure in {"lost_ack", "cleanup"}:
+                attempts.append(failure)
+                error = (TransactionCommitOutcomeUnknownError if failure == "lost_ack"
+                         else TransactionCommittedCleanupError)
+                raise error("synthetic turn publication acknowledgement failure")
+
+        with (patch.object(completion, "complete_sequential_turn", invoke),
+              patch.object(completion, "_require_proven_sequential_completion", prove),
+              patch.object(completion, "publish_sequential_output_in_current_transaction", written),
+              patch.object(completion, "require_function_tool_publication_receipt", validate),
+              patch.object(type(self.provider), "phase_session", opened)):
+            turn = self.execute(custody)
+        self.assertEqual(attempts, [failure])
+        self.assertEqual(len(errors), 1)
+        committed = failure in {"lost_ack", "cleanup"}
+        if committed:
+            self.assertIsInstance(errors[0], AgentSessionOutcomeUnknown)
+            # Exceptional fresh classification can recover the committed result;
+            # no effect or publication write is repeated to obtain it.
+            self.assertEqual(turn.state, AgentSessionTurnState.COMPLETED)
+            if failure == "cleanup":
+                self.assertIsInstance(errors[0].__cause__, TransactionCommittedCleanupError)
+        else:
+            self.assertEqual(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self._assert_turn_publication(turn, published=committed)
+
+    def _assert_turn_publication(self, turn, *, published):
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"])
+        view = self.sessions.get_turn(session_id=turn.conversation_id, turn_id=turn.turn_id)
+        self.assertEqual(bool(view.output_text_blocks), published)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            events = reader.events.list_events_by_type(event_types=(AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,))
+            self.assertEqual(len(events), int(published))
+            self.assertEqual(reader.events.list_events_by_type(
+                event_types=("fixture.publication_validator_mutated",)), ())
+            rows = reader.function_tool_turns.by_id(turn.turn_id)
+            self.assertEqual(rows.turn, turn)
+
     def test_model_settlement_owns_receipt_and_context_lineage(self):
         custody = self.consume()
         self.assertFalse(hasattr(RunStorage, "model_move_receipt"))

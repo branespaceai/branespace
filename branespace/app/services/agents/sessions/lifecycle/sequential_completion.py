@@ -156,20 +156,54 @@ def _require_function_tool_completion(
     # The sequential package also composes session workspaces while importing.
     # Resolve the inspection function only once module initialization is over.
     from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-        inspect_function_tool_run_in_storage,
+        _inspect_rows,
+        read_function_tool_run_rows_in_storage,
     )
 
-    inspected = inspect_function_tool_run_in_storage(
-        storage,
-        home=home,
-        job_id=payload["job_id"],
-        page_limit=256,
-        expected_history=expected_history,
-        scope=scope,
+    history = storage.history.require_current(
+        storage.admitted_history if expected_history is None else expected_history, scope=scope,
     )
+    rows = read_function_tool_run_rows_in_storage(storage, home=home, job_id=payload["job_id"])
+    inspected = None if rows is None else _inspect_rows(rows)
     require_function_tool_completion_record(
         inspected, payload=payload, invocation_id=invocation_id, profile=profile, turn_id=turn_id
     )
+    storage.history.require_current(history, scope=scope)
+    return rows
+
+
+def require_function_tool_publication_receipt(context, *, run_rows, claimed, terminal):
+    """Validate new turn facts against the immutable Run proven in this writer.
+
+    Only the fixed conversation publisher runs between proof and receipt. It
+    writes the conversation/turn graph, never the already terminal Run or Moves.
+    These facts are not retained beyond this transaction or used as permission.
+    """
+    from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
+        function_tool_run_turn_summary,
+    )
+
+    try:
+        turn_rows = context.session.function_tool_turns.by_id(claimed.turn_id)
+        if turn_rows is None or turn_rows.turn != terminal:
+            raise ValueError("Turn publication receipt differs from its result.")
+        classification, record = function_tool_run_turn_summary(
+            turn_rows, root=run_rows.receipts, tail=run_rows.tail, classification="completed",
+        )
+        if (
+            classification != "completed"
+            or run_rows.success_events[0].sequence >= turn_rows.lifecycle[-1].sequence
+            or record["turn_state"] != terminal.state.value
+            or record["turn_terminal_event_id"] != terminal.latest_event_id
+            or terminal.state.value not in {"completed", "cancelled"}
+            or (terminal.turn_id, terminal.job_id, terminal.run_id, terminal.agent_run_invocation_id)
+            != (claimed.turn_id, claimed.job_id, claimed.run_id, claimed.agent_run_invocation_id)
+        ):
+            raise ValueError("Turn publication identity is inconsistent.")
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise SequentialCompletionProofUnavailable(
+            "sequential Agent Run publication is not durably proven."
+        ) from exc
 
 
 def require_function_tool_completion_record(inspected, *, payload, invocation_id, profile, turn_id):

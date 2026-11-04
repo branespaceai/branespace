@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.construction import (
     execution as construction,
 )
@@ -27,7 +28,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
 )
 from branespace.app.services.construction_flows import coordinator as flow
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
@@ -54,7 +54,12 @@ from tests.integration.agents.function_tools.native_storage.test_memory import (
 )
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
+from tests.integration.agents.function_tools.storage.test_model import existing
 from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION, PATH, route_app
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.agents.sequential.runtime import (
     RESPONSE_CONSTRUCTION_PLUGIN_ID,
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
@@ -66,6 +71,7 @@ ANSWER = "Before https://synthetic.example/filtered after"
 
 class SelectedConstructionFixture(SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
+    setup_worker = SelectedLaunchContract.setup_worker
     arrange_intake = SelectedContextualContract.arrange_intake
     execution_profile = FUNCTION_TOOLS_PROFILE
     model_contract_id = SelectedContextualContract.model_contract_id
@@ -82,6 +88,18 @@ class SelectedConstructionFixture(SelectedWorkerFixture):
 
     def setup_construction(self, setup):
         harness = test_preparation.FunctionToolProfilePreparationTests.harness
+
+        def setup_conversation_context(case):
+            profile = test_preparation.FunctionToolProfilePreparationTests
+            options = test_preparation.options_fixture
+            with (
+                patch.object(existing, "WORKER_SOURCE", existing.WORKER_SOURCE.replace(
+                    "layout=base", "layout=(*context.conversation_history_handles, *base)",
+                )),
+                patch.object(options, "_install", with_context_install(options._install)),
+                patch.object(profile, "harness", with_context_profile(profile.harness)),
+            ):
+                setup(case)
 
         def source(owner, **options):
             return harness(
@@ -100,12 +118,12 @@ class SelectedConstructionFixture(SelectedWorkerFixture):
             if "bound_memory" in self._testMethodName:
                 SelectedMemoryContract.setup_memory(self, setup)
             elif self.execution_profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE:
-                SelectedContextualContract.setup_contextual(self, setup)
+                SelectedContextualContract.setup_contextual(self, setup_conversation_context)
             elif self.execution_profile in {
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 UNIFIED_FUNCTION_TOOLS_PROFILE,
             }:
-                SelectedInstructionContract.setup_instructions(self, setup)
+                SelectedInstructionContract.setup_instructions(self, setup_conversation_context)
             else:
                 self.setup_worker(setup)
         self.source.set_response(
@@ -169,12 +187,12 @@ class SelectedConstructionFixture(SelectedWorkerFixture):
             provenance = reader.events.list_events_by_type(
                 event_types=(CONSTRUCTION_EVENT,), run_id=turn.run_id
             )
+            content = MessageContentReader(reader.structured_content, turn.output_message_id).get(
+                ObjectId(turn.output_content_object_id)
+            )
         self.assertEqual(len(provenance), 1)
         self.assertEqual(provenance[0].payload["output_message_id"], turn.output_message_id)
         self.assertNotIn(ANSWER, json.dumps(dict(provenance[0].payload), default=str))
-        content = LocalObjectStore(root=self.home / "objects").get(
-            ObjectId(turn.output_content_object_id)
-        )
         self.assertIn(output.encode(), content)
         if output != ANSWER:
             self.assertNotIn(ANSWER.encode(), content)
@@ -392,6 +410,14 @@ class SelectedConstructionContract(SelectedConstructionFixture):
             )
 
         self.assert_changed_before_commit(change)
+
+    def test_bound_memory_filter_revocation_before_publication_blocks_output(self):
+        self.assert_changed_before_commit(lambda turn: disable_plugin(
+            home=self.home,
+            plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
+            command_origin="local.cli",
+            storage_provider=self.reopen(),
+        ))
 
     def assert_changed_before_commit(self, change):
         custody = self.consume()

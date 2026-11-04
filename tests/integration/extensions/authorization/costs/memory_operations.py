@@ -33,10 +33,10 @@ _RUN_ROWS = {
     "memory_observation_terminal": "observe.settle",
 }
 # Updated only from a verified complete capture of this exact scenario.
-BEST_DATABASE_UNITS = 98
-BEST_ACQUISITIONS = 87
-BEST_CUTS = 98
-BEST_EXECUTES = 999
+BEST_DATABASE_UNITS = 95
+BEST_ACQUISITIONS = 86
+BEST_CUTS = 95
+BEST_EXECUTES = 949
 BEST_BATCHES = 22
 _CORPUS_ACTIONS = (
     ("recall.generation", ["snapshot"]),
@@ -155,6 +155,19 @@ def name_operations(meter):
                 return publish(owner, *args, **kwargs)
 
         patches.enter_context(patch.object(journal.ContextJournal, "publish", context_publication))
+
+        from branespace.app.services.agents.sessions.lifecycle import completion
+
+        complete = completion.complete_sequential_turn
+
+        @functools.wraps(complete)
+        def turn_publication(*args, **kwargs):
+            provider = kwargs["storage_provider"]
+            with meter.operation("turn.publish", owner=provider, provider=provider,
+                                 budget_row="turn.publish"):
+                return complete(*args, **kwargs)
+
+        patches.enter_context(patch.object(completion, "complete_sequential_turn", turn_publication))
         yield
 
 
@@ -226,15 +239,18 @@ def assert_ratchet(case, report):
         if (row["budget_row"] in {"recall.claim", "observe.claim", "observe.settle",
                                   "observe.generation", "observe.reserve_decline",
                                   "context.begin", "context.publish", "worker.terminal",
-                                  "embedding.claim", "embedding.settle", "model.settle"}
+                                  "embedding.claim", "embedding.settle", "model.settle", "turn.publish"}
                 or row["name"] in {"currentness_facts", "callback.delivery"}):
             case.assertEqual(len(row["acquisitions"]), 1, row["budget_row"])
             case.assertEqual(len(row["cuts"]), 1, row["budget_row"])
         if row["name"] == "callback.delivery":
             case.assertIsNone(row["budget_row"], "Separate delivery is still outside the 19-row budget")
     case.assertEqual([row["budget_row"] for row in report["operations"]
-                      if row["budget_row"] in {"embedding.claim", "embedding.settle", "model.settle"}],
-                     ["embedding.claim", "embedding.settle", "model.settle"])
+                      if row["budget_row"] in {"embedding.claim", "embedding.settle", "model.settle", "turn.publish"}],
+                     ["embedding.claim", "embedding.settle", "model.settle", "turn.publish"])
+    inspection_reads = [row for row in report["acquisitions"] if row["owner"] ==
+        "branespace/app/services/agents/runs/function_tools/inspection/runs.py:inspect_function_tool_run"]
+    case.assertEqual(inspection_reads, [], "Publication validates its receipt inside its own writer")
     memory_events = [row for row in report["acquisitions"] if row["owner"] ==
         "branespace/app/services/memory/operation_authority/invocation_events.py:_append_and_confirm"]
     case.assertEqual(memory_events, [], "Observe intent/outcome belong to claim/settlement")

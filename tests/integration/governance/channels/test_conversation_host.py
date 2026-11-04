@@ -38,6 +38,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from tests.integration.governance.channels import test_run_start as startup
 from tests.integration.governance.channels import test_submission as submission
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 from tests.support.memory.operations import operation_plans as memory
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -47,8 +51,14 @@ class ChannelConversationHostTests(unittest.TestCase):
         if selected is None:
             f = submission.RemoteSubmissionTests()
             self.addCleanup(f.doCleanups)
-            with patch.object(
-                startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE
+            profile = submission.fixture.FunctionToolProfilePreparationTests
+            options = submission.fixture.options_fixture
+            with (
+                patch.object(startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE),
+                patch.object(options, "_install", with_context_install(
+                    options._install, expand_tool_result=False,
+                )),
+                patch.object(profile, "harness", with_context_profile(profile.harness)),
             ):
                 f.setUp()
             selectors = f.f.arguments(f.h)
@@ -252,7 +262,10 @@ class ChannelConversationHostTests(unittest.TestCase):
 
         with (
             patch.object(profile, "harness", with_memory),
-            patch.object(startup.worker_fixture, "WORKER_SOURCE", memory_fixture.WORKER),
+            patch.object(startup.worker_fixture, "WORKER_SOURCE", memory_fixture.WORKER.replace(
+                "layout=handles + base",
+                "layout=(*context.conversation_history_handles, *handles, *base)",
+            )),
         ):
             f, host, texts = self.fixture()
         return f, host, texts, logs[0]

@@ -50,7 +50,10 @@ from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageError,
     ConversationStorageProvider,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 SELECTED_SINGLE_MOVE_PROFILES = (
@@ -267,6 +270,8 @@ def personal_turn_session(execution, *, readonly=False, profiles=None):
 def personal_operation(message):
     try:
         yield
+    except TransactionCommittedCleanupError as exc:
+        raise AgentSessionOutcomeUnknown(message + " Committed result cleanup is unconfirmed.") from exc
     except TransactionOutcomeUnknownError:
         raise AgentSessionOutcomeUnknown(message + " Outcome is unknown.") from None
     except AgentSessionError:

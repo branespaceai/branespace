@@ -20,7 +20,6 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionError,
-    AgentSessionOutcomeUnknown,
 )
 from branespace.app.services.agents.sessions.lifecycle import completion
 from branespace.app.services.agents.sessions.projections.activity import AgentSessionActivityHub
@@ -190,13 +189,12 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         self.assertEqual(len(self.completed_events()), 1)
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_lost_terminal_readback_preserves_committed_answer_without_reexecution(self):
-        with (
-            patch.object(execution, "inspect_function_tool_run", return_value=None),
-            self.assertRaises(AgentSessionOutcomeUnknown),
-        ):
-            execute_function_tool_cli_turn(self.consume())
+    def test_publication_receipt_requires_no_independent_terminal_readback(self):
+        with patch.object(execution, "inspect_function_tool_run",
+                          side_effect=AssertionError("Published turn opened a second Run inspection")):
+            result = execute_function_tool_cli_turn(self.consume())
         terminal = self.read_turn(self.turn.turn_id)
+        self.assertEqual(result, terminal)
         self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(len(self.completed_events()), 1)
         self.assertEqual(len(self.source.requests()), 1)

@@ -96,8 +96,8 @@ def decide_from_remote_channel(self):
         if type(current) is ToolInvocationResult:
             return current
         try:
-            with self._snapshot():
-                event_id = self._store.source_event_id(current.approval)
+            with self._snapshot() as phase:
+                event_id = phase.session.tool_approvals.source_event_id(current.approval)
             decision = self._remote.present(
                 operation_id=current.approval.payload["approval_id"],
                 review=current.rendering,

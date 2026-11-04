@@ -48,7 +48,10 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
@@ -65,9 +68,12 @@ class SequentialTurnSession:
 def sequential_turn_session(provider, *, claimed, expected_history=None, readonly=False):
     committed = False
     try:
-        with provider.session(readonly=readonly) as session:
-            owner = session.read_snapshot() if readonly else session.transaction()
-            with owner as scope:
+        acquisition = (provider.session(readonly=True) if readonly
+                       else provider.phase_session(expected_history=expected_history))
+        with acquisition as owner:
+            boundary = owner.read_snapshot() if readonly else owner.transaction()
+            with boundary as entered:
+                session, scope = (owner, entered) if readonly else entered
                 writer_scope = None if readonly else scope
                 if not readonly:
                     session.require_participants(scope)
@@ -121,13 +127,17 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                 )
                 session.history.require_current(history, scope=writer_scope)
             committed = not readonly
-    except TransactionOutcomeUnknownError:
-        raise
-    except Exception:
         if committed:
-            raise TransactionOutcomeUnknownError(
-                "Sequential turn acknowledgement is unavailable."
-            ) from None
+            cleanup = getattr(session, "_fact_cleanup_receipt", None)
+            if cleanup is None or cleanup.confirmed is not True:
+                raise TransactionCommittedCleanupError("Sequential turn cleanup is unconfirmed.")
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+        raise
+    except BaseException as exc:
+        if committed:
+            raise TransactionCommittedCleanupError(
+                "Committed sequential turn cleanup is unconfirmed."
+            ) from exc
         raise
 
 

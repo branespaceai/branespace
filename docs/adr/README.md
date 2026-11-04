@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-123/175's 2026-11-04 turn-publication amendment keeps the completed Run proof
+and the new conversation/turn receipt in one publication writer. Its validators
+reuse that writer's immutable Run facts and read its new turn facts before commit;
+normal acknowledgement opens no later Run inspection. Cancellation and uncertain
+outcome classification retain their existing owners. The ADR-123 companion fixes
+the order; commit and confirmed cleanup remain prerequisites for release.
+
 ADR-123/095/175's 2026-11-04 model-settlement amendment joins the terminal,
 Context-generation use and exact receipt validation in the original writer.
 No helper terminal lookup or separate Context-use transaction follows. Native

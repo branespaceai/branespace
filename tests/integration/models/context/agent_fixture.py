@@ -15,9 +15,9 @@ from tests.integration.models.context.test_basic_runtime import COMPACTOR, write
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 
-def with_context_install(install):
+def with_context_install(install, *, expand_tool_result=True):
     def staged(root, home, plugin_id, manifest, source, **kwargs):
-        if plugin_id == options.PROVIDER_PLUGIN:
+        if plugin_id == options.PROVIDER_PLUGIN and expand_tool_result:
             source = source.replace(repr(PRIVATE_TOOL_RESULT), repr("T" * 2500))
         if plugin_id == options.MODEL_PLUGIN:
             source = source.replace(
