@@ -254,6 +254,13 @@ class SQLiteEventStore(ObservedEventCommands):
         ).fetchall()
         return tuple(event_from_row(row) for row in rows)
 
+    def read_event_windows(self, windows):
+        from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
+
+        return read_event_windows(
+            self._connection, windows, dialect='sqlite', decode=event_from_row
+        )
+
     @retain_event_read
     def get_events(self, event_ids):
         from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events

@@ -6,7 +6,7 @@ settlement and cancellation. The owner approved this direction after the manual
 Recall → model → Observe walkthrough.
 
 **2026-11-04 standing after bug repair:** the latest unchanged SQLite action is
-31 operations, 674 executes and 12 batches. The fixed ratchet and target both
+31 operations, 660 executes and 12 batches. The fixed ratchet and target both
 remain red. The [consolidated results](storage-performance-results-2026-10-31.md)
 give fresh timings, statement density, verification limits and manual retest
 scope. The dated checkpoints below retain their original evidence; lower counts
@@ -3067,3 +3067,79 @@ recorded failures are still open; the overall goal is incomplete.
 The census, complete Python driver trace, regression failure, exact verification
 logs, isolated baseline and timing samples are under
 `/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/brane-memory-entry-irnr488c/`.
+
+
+### 2026-11-04 — bounded event and Move-page reads
+
+R&D follow-up to `5eecccc86`; evidence:
+`/private/tmp/brane-event-windows-7jtaijhd/`. This checkpoint includes the five
+previously pending Recall files and retains the restored native-consumption guard.
+
+The selected event port now reads aligned independent windows in chunks of 16,
+each at most 256 rows. All five adapters preserve exact typed JSON-string
+correlations, order, overlaps, empty groups and duplicate witnesses. There is no
+new cache or lease; a later writer call observes preceding writes. Native queries
+union bounded sequence keys and join payloads afterward, preserving Oracle CLOBs.
+The infrastructure API digest automatically changes with the kernel port.
+
+Terminal inventory groups root, Memory and child evidence, and reads cited IDs
+as a set. Standard and function-tool inspection acquire a Move page's event and
+relation evidence once, then pass it through the existing role validators.
+Computer custody, prefix ordering, authority, cancellation, cardinality and
+publication checks remain. The measured complete SQLite turn falls from 674 to
+**660 executes**, with **31 operations and 12 batches** unchanged. Run terminal
+falls 61 → 59; publication falls 102 → 90. Bounded role evidence for 1/8/32 model
+Moves takes 3/3/6 queries. The remaining 56 conservative same-snapshot duplicate
+reads are still present; this checkpoint does not claim to remove them.
+
+Three unprofiled action samples are 1.1640/1.2698/1.1624 seconds (median 1.1640).
+No latency improvement is claimed. Zero physical opens occur during the action;
+complete fixture teardown closes 105/105 handles. Fresh budgets replayed against
+`census.json` produce five passes and the same two failures: operation ratchet 29
+and target 19. The execute ceiling is lowered from 668 to 660, not raised.
+
+Verification is recorded in `sqlite-regression.json`, `terminal-final.json`,
+`scaling-context.json`, `standard-context-final.json`, `http-inspection-final.json`,
+`final-focused.json`, `adr-final.json`, `terminal-legacy-paths.json`,
+`launch-readback-verified.json`, and the native directories. Complete SQLite model (23),
+shared Move prefix (10), cancellation (9), terminal (9), event inventory/scaling
+(9), turn observations (10), Standard Context (5), live HTTP inspection (9) and
+selected prefix (2) groups pass across the recorded runs. The first Standard
+Context attempt could not bind its loopback fixture in the sandbox; the explicit
+local-fixture rerun passes all five. Architecture, Ruff and scoped strict
+structure checks are recorded separately.
+
+The native launcher runs two event-window contracts, the complete Memory turn
+and terminal-corruption rollback on PostgreSQL, MySQL, Oracle and SQL Server.
+All behavior passes. The initial Oracle/SQL Server count assertion omitted one
+existing ordinary-snapshot lifetime query; its corrected assertion separately
+counts data and protocol SQL and passes on both. Empty batches return without
+SQL on every adapter. Original failure evidence is
+preserved. Test selectors and launch commands are in `native/commands.json` and
+`native-count-check/commands.json` and `native-empty-check/commands.json`; each
+launcher removes only its own fixtures. The final empty-batch checks pass on all
+three affected native adapters, with zero data or protocol SQL for empty input.
+No native full-suite or release-qualification claim follows.
+
+Pristine `git archive 5eecccc86` comparisons are in `pristine/` and the four
+`baseline-*.json` reports, with zero foreign-source modules. They reproduce seven
+stale terminal/index failures and nine older HTTP/prefix errors. Repaired tests
+now reach current ownership boundaries instead of missing attributes; no failing
+assertion is skipped. Terminal readback is provisional, so a readback exception
+must roll back terminal state. Commit-acknowledgement loss remains unknown after
+commit. The lower terminalizer's known rollback and the coordinator's unclosed
+Run classification are asserted separately.
+
+The additional legacy launch-failure test also fails on pristine `5eecccc86`:
+it called a provisional closure read “postcommit” and expected failed durable
+parents after rollback. Its current assertion proves the fault is reached, the
+lower terminalizer is unavailable, Job/Run/delegation remain unchanged and no
+closure event commits. All three launch-failure tests pass; the other thirteen
+sequential terminal/native-fact cases pass without changes. No product result
+classification was altered by this test repair.
+
+Final capture confirms 31/660/12 with zero observer errors. All measured product
+hashes match the final tree. Ruff, diff checks and strict structure checks pass
+for 21 affected scopes; ADR-175 is 399 lines and its 58 directly relevant ADR
+checks pass. No disposable `brane-event-windows-*` containers remain. The two
+explicit performance budget failures remain the outstanding measured gates.

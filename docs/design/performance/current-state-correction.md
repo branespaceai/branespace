@@ -8,7 +8,7 @@ working composed system. The earlier dated read-model record remains historical.
 **Latest repair result:** the confirmed regressions below are repaired and focused
 checks pass, including representative native-engine cases. The final section records
 the remaining verification limits. The complete Memory census is still 31 operations,
-674 executes and 12 batches; both the performance ratchet and the 19-operation target
+660 executes and 12 batches; both the performance ratchet and the 19-operation target
 remain red. Bug repair does not close the performance goal or qualify a release.
 The [consolidated standing and manual retest scope](storage-performance-results-2026-10-31.md)
 now collect the fresh Memory/OAuth measurements and remaining work; this document
@@ -252,6 +252,9 @@ items; it does not claim an exhaustive repository test result.
 
 | Module or behavior | Origin evidence | Repair status |
 | --- | --- | --- |
+| Terminal/index test migration | Six terminal errors and the index-hook error reproduced from pristine `5eecccc86`; first-failing commits not bisected | Replaced removed transaction/readback hooks with reached current writer hooks. All nine terminal and nine event-inventory cases pass. Provisional readback failure asserts rollback and lower-level unavailability; lost commit acknowledgement asserts unknown with completed durable state. No product outcome was changed to satisfy these tests. |
+| Launch-failure readback test | Incorrect postcommit expectation reproduced from pristine `5eecccc86`; origin untraced | The reached provisional-read fault now proves rollback: unchanged Job/Run/delegation, no closure event and lower-level unavailability. All three launch-failure tests pass. Product classification is unchanged. |
+| HTTP/prefix test migration | Nine errors reproduced from pristine `5eecccc86`. The HTTP resource argument is present in `dd129000a`; the old SQLite prefix module was removed in `47622419e` (source history, not a bisect) | HTTP fixtures now retain and close their required resource owner: nine live-inspection tests pass. The two prefix tests exercise the current selected consumer, including full 257-Move validation behind a one-row requested page and rejection of first-page corruption. |
 | Computer dispatch / operation approvals | Basic success passes `d2992a4d9`, fails `4d5731a84`; verified | Scoped event, graph, operation and approval writers repaired; complete SQLite Computer class 7/7 passing, including restored reached fault injections. Basic dispatch and approval consumption also pass on all four native engines. |
 | Artifact custody | `4d5731a84` changes 15 passes/2 errors to 4 passes/13 errors; verified | All 17 cases now pass. The two dynamic-model cases use a real accepted contextual turn, profile, consent and model initialization; no pending-input bypass remains. Reached provider-entry hooks prove late disclosure loss or ownership corruption withholds previously approved bytes. Native artifact custody remains unverified by this slice. |
 | Cancellation storage ownership | Actual-worker cancellation passes `592c83eb4`, fails `8379c03f9`; verified | Canceller-owned selector now performs both profile observations. Complete SQLite class 9/9 passing; actual-worker cancellation also passes on all four native engines. This does not close the separate late-return race below. |

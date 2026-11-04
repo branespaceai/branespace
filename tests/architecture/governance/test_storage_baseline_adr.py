@@ -46,6 +46,8 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         self.assertIn("relation-set clarification", (ADR_DIRECTORY / "README.md").read_text())
         self.assertIn("validates distinct brane endpoints once", records["175"])
         self.assertIn("A failed command cannot leave a partial event/graph set", records["175"])
+        self.assertIn("Batched event windows preserve independent bounds", records["175"])
+        self.assertIn("a later call observes preceding writes", records["175"])
 
     def test_memory_fanout_metadata_owns_no_authority_acquisition(self):
         from tests.support.architecture.adr_corpus import ADR_DIRECTORY

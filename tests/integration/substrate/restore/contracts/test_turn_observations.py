@@ -12,6 +12,7 @@ from branespace.app.runtime.storage.selection import initialize_selected_core, s
 from branespace.data_layer.agent_custody.turns import personal_reads
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.ports.substrate.events import EventReadWindow
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
@@ -58,6 +59,50 @@ class TurnObservationContract:
     def append_event(session):
         return session.events.append(event_type="fixture.event.reuse", actor_id="fixture.actor",
             source="fixture.test", payload={"schema_version": 1})
+
+    def test_event_windows_keep_exact_correlations_bounds_and_repeated_groups(self):
+        provider = self.event_provider()
+        with provider.session() as session, session.transaction():
+            values = (7, True, ["chosen"], {"nested": "chosen"}, "chosen ", "CHOSEN", "chosen", "chosen")
+            events = tuple(session.events.append(
+                event_type="fixture.event.window", actor_id="fixture.actor", source="fixture.test",
+                payload={"schema_version": 1, "move_id": value, "invocation_id": "parent"},
+            ) for value in values)
+        window = EventReadWindow(("fixture.event.window",), 3, move_id="chosen", invocation_id="parent")
+        windows = (window, replace(window, limit=1), replace(window, move_id="absent"),
+            replace(window, after_sequence=events[-2].sequence), replace(window, event_types=()), window)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            with meter.enabled(), meter.measure("event_windows"):
+                actual = session.events.read_event_windows(windows)
+            self.assertEqual(actual, (events[-2:], (events[-2],), (), (events[-1],), (), events[-2:]))
+            with meter.enabled(), meter.measure("chunked_windows"):
+                self.assertEqual(session.events.read_event_windows((window,) * 17), (events[-2:],) * 17)
+            with meter.enabled(), meter.measure("empty_windows"):
+                self.assertEqual(session.events.read_event_windows(()), ())
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        for name, count in (("event_windows", 1), ("chunked_windows", 2), ("empty_windows", 0)):
+            calls = [call for call in report["calls"] if call["window"] == name
+                     and call["method"] == "execute" and not call["driver_internal"]]
+            reads = [call for call in calls if any("graph_sets/events.py:" in site for site in call["sites"])]
+            self.assertEqual(len(reads), count)
+            # These ordinary native snapshots also verify lifetime once per API
+            # call. Expose that protocol SQL separately from the batched reads.
+            guards = 1 if self.dialect in {"oracle", "sqlserver"} and count else 0
+            self.assertEqual(len(calls) - len(reads), guards)
+
+    def test_event_windows_observe_preceding_writes_and_do_not_retain_absence(self):
+        provider = self.event_provider()
+        window = EventReadWindow(("fixture.event.reuse",), 3)
+        with provider.session() as session, session.transaction():
+            self.assertEqual(session.events.read_event_windows((window,)), ((),))
+            first = self.append_event(session)
+            self.assertEqual(session.events.read_event_windows((window,)), ((first,),))
+            second = self.append_event(session)
+            self.assertEqual(session.events.read_event_windows((window,)), ((first, second),))
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.read_event_windows((window,)), ((first, second),))
 
     def test_committed_events_share_point_sequence_and_batch_reads_across_native_owners(self):
         provider = self.event_provider()

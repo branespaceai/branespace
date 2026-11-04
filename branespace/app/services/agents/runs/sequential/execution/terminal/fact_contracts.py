@@ -12,6 +12,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 from branespace.kernel.domain.extensions.runtime import Move
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.substrate.events import EventReadWindow
 
 
 class SequentialTerminalIntegrityError(RuntimeError):
@@ -20,6 +21,12 @@ class SequentialTerminalIntegrityError(RuntimeError):
 
 class SequentialTerminalIntegrityEvents(Protocol):
     def get_event(self, event_id: str) -> Event | None: ...
+
+    def get_events(self, event_ids: tuple[str, ...]) -> tuple[Event | None, ...]: ...
+
+    def read_event_windows(
+        self, windows: tuple[EventReadWindow, ...]
+    ) -> tuple[tuple[Event, ...], ...]: ...
 
     def list_events_by_type(
         self,

@@ -16,7 +16,7 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.fact_cont
 from branespace.app.services.agents.runs.sequential.execution.terminal.fact_inventory import (
     _MEMORY_TYPES,
     _ROOT_TYPES,
-    _correlated_inventory,
+    _correlated_inventories,
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
@@ -24,6 +24,10 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 )
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialInspectionStructuralInvalid,
+)
+from branespace.app.services.agents.runs.sequential.inspection.selected_facts import (
+    move_rows,
+    read_move_evidence,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -33,8 +37,6 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
 )
 from branespace.kernel.domain.extensions.runtime import (
     JOB_STATE_CHANGED_EVENT_TYPE,
-    MOVE_CREATED_EVENT_TYPE,
-    MOVE_STATE_CHANGED_EVENT_TYPE,
     RUN_STATE_CHANGED_EVENT_TYPE,
     MoveState,
 )
@@ -44,6 +46,7 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts i
 )
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.extensions.runtime import RuntimeReadError
+from branespace.kernel.ports.substrate.events import EventReadWindow
 from branespace.kernel.ports.tools.inspection import (
     FunctionToolMoveRows,
     FunctionToolRunReadError,
@@ -51,11 +54,6 @@ from branespace.kernel.ports.tools.inspection import (
 )
 
 from .selected_facts import (
-    acquisition_rows,
-    computer_rows,
-    memory_rows,
-    model_rows,
-    native_rows,
     receipt_rows,
     receipt_source_ids,
 )
@@ -106,7 +104,10 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
     ):
         if len(chunk) > 100:
             raise ValueError("selected_inspection_read_bound_exceeded")
-        for move in chunk:
+        evidence = read_move_evidence(
+            storage, chunk, invocation_id=metadata["invocation_id"], include_runtime=True
+        )
+        for move, observed in zip(chunk, evidence, strict=True):
             count += 1
             if (
                 move.sequence != count
@@ -118,11 +119,7 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
             ):
                 raise ValueError("selected_inspection_prefix_invalid")
             states[(move.move_type, move.state)] += 1
-            runtime = storage.events.list_events_by_type(
-                event_types=(MOVE_CREATED_EVENT_TYPE, MOVE_STATE_CHANGED_EVENT_TYPE),
-                move_id=move.id,
-                limit=4,
-            )
+            runtime = observed.runtime
             tool, role = None, None
             if move.move_type == TOOL_INVOCATION_MOVE_TYPE:
                 tool = tools[move.id]
@@ -133,22 +130,27 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
                 model_count += 1
                 if model_count > maximum_rounds:
                     raise ValueError("selected_inspection_model_limit")
-                role = model_rows(
-                    storage, move, prior_computer_count=computer_count, prior_recall=prior_recall
+                role = move_rows(
+                    storage,
+                    move,
+                    observed,
+                    prior_computer_count=computer_count,
+                    prior_recall=prior_recall,
                 )
                 if move.id in source_ids:
                     source_models[move.id] = role
-            elif move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
-                role = computer_rows(storage, move, prior_computer_count=computer_count)
-            elif move.move_type == COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE:
-                role = acquisition_rows(storage, move, prior_computer_count=computer_count)
+            elif move.move_type in {
+                SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
+                COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+            }:
+                role = move_rows(storage, move, observed, prior_computer_count=computer_count)
             elif move.move_type == SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE:
                 if prior_recall is not None:
                     raise ValueError("selected_inspection_repeated_memory_recall")
-                role = memory_rows(
+                role = move_rows(
                     storage,
                     move,
-                    invocation_id=metadata["invocation_id"],
+                    observed,
                     prior_computer_count=computer_count,
                 )
                 memory_facts.update(event.id for event in role.events)
@@ -156,7 +158,7 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
                 SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
                 SEQUENTIAL_WEB_SEARCH_MOVE_TYPE,
             }:
-                role = native_rows(storage, move, prior_computer_count=computer_count)
+                role = move_rows(storage, move, observed, prior_computer_count=computer_count)
             else:
                 raise FunctionToolRunReadError("selected_inspection_role_unavailable")
             if role is not None:
@@ -179,21 +181,49 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
     ):
         raise ValueError("selected_inspection_prefix_changed")
     receipts = replace(receipts, source_models=tuple(source_models[key] for key in sources))
-    actual_root = _correlated_inventory(
-        storage.events,
-        event_types=_ROOT_TYPES,
-        maximum=len(root_facts),
-        invocation_id=metadata["invocation_id"],
+    actual_root, actual_memory, job_states, run_states, successes, closures = (
+        _correlated_inventories(
+            storage.events,
+            (
+                (
+                    len(root_facts),
+                    EventReadWindow(_ROOT_TYPES, 256, invocation_id=metadata["invocation_id"]),
+                ),
+                (
+                    len(memory_facts),
+                    EventReadWindow(
+                        _MEMORY_TYPES,
+                        256,
+                        parent_operation_id=metadata["invocation_id"],
+                        capability_name=MEMORY_RECALL_CAPABILITY_NAME,
+                    ),
+                ),
+                (None, EventReadWindow((JOB_STATE_CHANGED_EVENT_TYPE,), 3, job_id=receipts.job.id)),
+                (None, EventReadWindow((RUN_STATE_CHANGED_EVENT_TYPE,), 3, run_id=run.id)),
+                (
+                    None,
+                    EventReadWindow(
+                        (CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
+                        2,
+                        invocation_id=metadata["invocation_id"],
+                    ),
+                ),
+                (
+                    None,
+                    EventReadWindow(
+                        (
+                            SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
+                            SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
+                        ),
+                        2,
+                        invocation_id=metadata["invocation_id"],
+                    ),
+                ),
+            ),
+        )
     )
     if {event.id for event in actual_root} != root_facts:
         raise ValueError("selected_inspection_outer_facts_invalid")
-    actual_memory = _correlated_inventory(
-        storage.events,
-        event_types=_MEMORY_TYPES,
-        maximum=len(memory_facts),
-        parent_operation_id=metadata["invocation_id"],
-        capability_name=MEMORY_RECALL_CAPABILITY_NAME,
-    )
     if {event.id for event in actual_memory} != memory_facts:
         raise ValueError("selected_inspection_memory_facts_invalid")
     pending_approval = storage.sequential_computer_approvals.get_nonterminal_for_run(run.id)
@@ -220,27 +250,8 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
         next_after_sequence=page[-1].move.sequence
         if page and page[-1].move.sequence < count
         else None,
-        job_state_events=storage.events.list_events_by_type(
-            event_types=(JOB_STATE_CHANGED_EVENT_TYPE,),
-            job_id=receipts.job.id,
-            limit=3,
-        ),
-        run_state_events=storage.events.list_events_by_type(
-            event_types=(RUN_STATE_CHANGED_EVENT_TYPE,),
-            run_id=run.id,
-            limit=3,
-        ),
-        success_events=storage.events.list_events_by_type(
-            event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
-            invocation_id=metadata["invocation_id"],
-            limit=2,
-        ),
-        closure_events=storage.events.list_events_by_type(
-            event_types=(
-                SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
-                SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
-            ),
-            invocation_id=metadata["invocation_id"],
-            limit=2,
-        ),
+        job_state_events=job_states,
+        run_state_events=run_states,
+        success_events=successes,
+        closure_events=closures,
     )

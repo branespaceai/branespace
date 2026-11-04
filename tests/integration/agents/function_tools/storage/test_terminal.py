@@ -349,8 +349,8 @@ class SelectedTerminalContract(SelectedHostFixture):
         from branespace.kernel.domain.memory.memory_operations import MEMORY_RECALL_CAPABILITY_NAME
 
         self.arrange_host()
-        with self.storage.transaction():
-            self.storage.events.append(
+        with self.reopen().session() as writer, writer.transaction():
+            writer.events.append(
                 event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
                 source="fixture.unacknowledged",
                 actor_id=None,
@@ -370,9 +370,10 @@ class SelectedTerminalContract(SelectedHostFixture):
         )
 
         self.arrange_host()
-        with self.storage.transaction():
+        with self.reopen().session() as writer, writer.transaction():
+            module = import_module(type(writer.events).__module__)
             foreign_ids = {
-                self.storage.events.append(
+                writer.events.append(
                     event_type=kind,
                     source="fixture.foreign",
                     actor_id=None,
@@ -380,7 +381,6 @@ class SelectedTerminalContract(SelectedHostFixture):
                 ).id
                 for kind in _FACT_EVENT_TYPES
             }
-        module = import_module(type(self.storage.events).__module__)
         name = "event_from_row" if ".sqlite." in module.__name__ else "_event"
         decode = getattr(module, name)
         observed = []
@@ -450,12 +450,23 @@ class SelectedTerminalContract(SelectedHostFixture):
 
     def test_unreadable_pending_approval_blocks_terminal_write(self):
         self.arrange_host()
-        with patch.object(
-            self.storage.sequential_computer_approvals,
-            "get_nonterminal_for_run",
-            side_effect=RuntimeError("synthetic approval read unavailable"),
-        ):
+        writer = self.storage.terminal_commit_writer
+        reached = []
+
+        def unavailable(store, run_id):
+            reached.append(run_id)
+            raise RuntimeError("synthetic approval read unavailable")
+
+        @contextmanager
+        def guarded(owner):
+            self.assertIs(owner, self.storage)
+            with writer() as phase, patch.object(type(phase.session.sequential_computer_approvals),
+                              "get_nonterminal_for_run", unavailable):
+                yield phase
+
+        with patch.object(RunStorage, "terminal_commit_writer", guarded):
             result = self.run_terminal()
+        self.assertEqual(reached, [self.claim.run.id])
         self.assertEqual(result.state, "unavailable", result.reason_code)
         self.assertIsNone(result.response)
         self.assert_no_terminal_publication()
@@ -463,52 +474,71 @@ class SelectedTerminalContract(SelectedHostFixture):
 
     def test_lost_terminal_commit_acknowledgement_stays_unknown(self):
         self.arrange_host()
-        transaction = self.storage.transaction
+        writer = self.storage.terminal_commit_writer
+        reached = []
 
         @contextmanager
-        def lose_acknowledgement():
-            terminal = False
-            with transaction() as scope:
-                yield scope
-                terminal = (
-                    self.storage.runtime.get_run(self.claim.run.id).state is RunState.COMPLETED
-                )
-            if terminal:
-                raise TransactionOutcomeUnknownError("synthetic terminal commit loss")
+        def lose_acknowledgement(owner):
+            self.assertIs(owner, self.storage)
+            with writer() as phase:
+                yield phase
+                reached.append(phase.session.runtime.get_run(self.claim.run.id).state)
+            raise TransactionOutcomeUnknownError("synthetic terminal commit loss")
 
-        with patch.object(self.storage, "transaction", lose_acknowledgement):
+        with patch.object(RunStorage, "terminal_commit_writer", lose_acknowledgement):
             result = self.run_terminal()
+        self.assertEqual(reached, [RunState.COMPLETED])
         self.assert_unknown_after_committed_terminal(result)
 
     def test_lost_terminal_readback_does_not_release_a_response(self):
         self.arrange_host()
-        terminalizer = _terminalizer(self.outer)
-
-        @contextmanager
-        def unavailable():
-            raise RuntimeError("synthetic terminal readback loss")
-            yield
-
-        with patch.object(terminalizer, "_readback_snapshot", unavailable):
-            result = self.run_terminal(terminalizer)
-        self.assert_unknown_after_committed_terminal(result)
-
-    def test_changed_history_at_terminal_readback_stays_unknown(self):
-        self.arrange_host()
-        terminalizer = _terminalizer(self.outer)
-        snapshot = self.outer._selected.snapshot
-        foreign = replace(
-            self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
+        from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
+            SequentialAgentRunTerminalIntegrityFence,
         )
 
-        @contextmanager
-        def changed():
-            with patch.object(self.outer._selected, "history", foreign), snapshot():
-                yield
+        readback = SequentialAgentRunTerminalIntegrityFence.require_terminal_readback
+        reached = []
 
-        with patch.object(terminalizer, "_readback_snapshot", changed):
-            result = self.run_terminal(terminalizer)
-        self.assert_unknown_after_committed_terminal(result)
+        def unavailable(fence, **values):
+            readback(fence, **values)
+            reached.append(values["run"].id)
+            raise RuntimeError("synthetic provisional terminal readback loss")
+
+        with patch.object(SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", unavailable):
+            result = self.run_terminal()
+        self.assertEqual(reached, [self.claim.run.id])
+        self.assert_rejected_before_terminal_commit(result)
+
+    def test_changed_history_at_terminal_writer_prevents_commit(self):
+        self.arrange_host()
+        writer = self.storage.terminal_commit_writer
+        foreign = replace(self.history, identity=replace(self.history.identity, store_id=str(uuid4())))
+        reached = []
+
+        @contextmanager
+        def changed(owner):
+            self.assertIs(owner, self.storage)
+            reached.append(True)
+            with patch.object(self.storage, "_history", foreign), writer() as phase:
+                yield phase
+
+        with patch.object(RunStorage, "terminal_commit_writer", changed):
+            result = self.run_terminal()
+        self.assertEqual(reached, [True])
+        self.assert_rejected_before_terminal_commit(result)
+
+    def assert_rejected_before_terminal_commit(self, result):
+        # Receipt validation now precedes commit. Its loss must roll back the
+        # terminal rows, while the already completed model effect is not retried.
+        # This is the lower terminalizer result; the public coordinator separately
+        # classifies a Run that could not close (covered by native Memory tests).
+        self.assertEqual(result.state, "unavailable", result.reason_code)
+        self.assertIsNone(result.response)
+        self.assert_no_terminal_publication()
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(self.claim.run.id).state, RunState.RUNNING)
+            self.assertIs(reader.runtime.get_job(self.claim.job.id).state, JobState.RUNNING)
+        self.assertEqual(len(self.requests()), 1)
 
     def assert_unknown_after_committed_terminal(self, result):
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)

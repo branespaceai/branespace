@@ -24,6 +24,50 @@ EVENT_READ_FAILED_REASON = "event ledger could not be read."
 
 
 @dataclass(frozen=True, slots=True)
+class EventReadWindow:
+    """One bounded, append-ordered event selection; correlations are exact strings.
+
+    A batch retains a separate result for every window, including repeats and
+    empty results. It runs in its caller's snapshot or writer, grants no authority,
+    and must observe writes made before a later call in the same transaction.
+    """
+
+    event_types: tuple[str, ...]
+    limit: int
+    move_id: str | None = None
+    invocation_id: str | None = None
+    job_id: str | None = None
+    run_id: str | None = None
+    operation_id: str | None = None
+    parent_operation_id: str | None = None
+    capability_name: str | None = None
+    after_sequence: int | None = None
+
+    def __post_init__(self):
+        if type(self.event_types) is not tuple or len(self.event_types) > 32:
+            raise ValueError("Event window requires at most 32 event types.")
+        if type(self.limit) is not int or not 1 <= self.limit <= 256:
+            raise ValueError("Event window limit is invalid.")
+        for value in self.event_types:
+            if type(value) is not str:
+                raise ValueError("Event window type is invalid.")
+            require_non_empty("event_type", value)
+        for field in (
+            "move_id", "invocation_id", "job_id", "run_id", "operation_id",
+            "parent_operation_id", "capability_name",
+        ):
+            value = getattr(self, field)
+            if value is not None:
+                if type(value) is not str:
+                    raise ValueError("Event window correlation is invalid.")
+                require_non_empty(field, value)
+        if self.after_sequence is not None and (
+            type(self.after_sequence) is not int or not 0 <= self.after_sequence < 2**63
+        ):
+            raise ValueError("Event window sequence boundary is invalid.")
+
+
+@dataclass(frozen=True, slots=True)
 class CanonicalEventAppend:
     """One detached append in an already captured history; no effect authority.
 

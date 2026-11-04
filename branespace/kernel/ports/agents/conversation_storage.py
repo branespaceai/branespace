@@ -176,6 +176,7 @@ from branespace.kernel.ports.substrate.events import (
     CanonicalEventAppend,
     EventAppender,
     EventReadResult,
+    EventReadWindow,
 )
 from branespace.kernel.ports.substrate.feedback import FeedbackStore
 from branespace.kernel.ports.substrate.notifications import (
@@ -274,6 +275,12 @@ class ConversationEventStore(EventAppender, Protocol):
         existing Event decoding failures remain errors. No total-history cap,
         canonical-row deduplication, authorization or retained cache is implied.
         """
+        ...
+
+    def read_event_windows(
+        self, windows: tuple[EventReadWindow, ...]
+    ) -> tuple[tuple[Event, ...], ...]:
+        """Aligned bounded windows in this owner; fixed chunks, no acquisition/cache."""
         ...
 
     def get_event_at_sequence(self, sequence: int) -> Event | None: ...

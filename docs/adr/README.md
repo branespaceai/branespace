@@ -171,6 +171,9 @@ ADR-175's 2026-11-04 relation-set clarification assigns bounded canonical graph
 creation to one existing writer command. Distinct brane targets are validated
 once; canonical event ordering, projection atomicity, kernel validation and
 acknowledged commit/cleanup are preserved across all selected adapters.
+The same existing fact-set decision covers bounded event windows in that owner: each
+selection retains its own limit, exact correlation, order and contradictory rows;
+a subsequent call sees preceding writes. It adds neither a cache nor authority.
 
 ADR-121/123's 2026-11-04 Recall-handoff clarification treats a validated result
 under an exact caller-owned intent as internal settlement data. The Run records

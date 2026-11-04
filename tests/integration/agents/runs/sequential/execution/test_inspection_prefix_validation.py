@@ -1,121 +1,75 @@
-from __future__ import annotations
+"""The selected inspection owner proves the complete prefix in bounded pages."""
 
-import sqlite3
 import unittest
-from uuid import NAMESPACE_URL, uuid5
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from branespace.data_layer.sqlite.agents.delegations.inspection_prefix_validation import (
-    validate_full_prefix_in_bounded_chunks,
+from branespace.app.services.agents.runs.function_tools.inspection import selected
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
+from branespace.app.services.agents.runs.sequential.inspection.selected_facts import MoveEvidence
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.ports.tools.inspection import FunctionToolReceiptRows
 
 
 class SequentialAgentInspectionPrefixValidationTests(unittest.TestCase):
-    def test_two_hundred_fifty_seven_rows_are_materialized_in_bounded_chunks(
-        self,
-    ) -> None:
-        connection = _connection_with_moves(total=257)
-        observed_chunk_sizes: list[int] = []
-        observed_sequences: list[int] = []
+    def inspect(self, validate):
+        moves = tuple(SimpleNamespace(id=f"move-{i}", run_id="run", sequence=i,
+            move_type=SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE, state=MoveState.COMPLETED)
+            for i in range(1, 258))
+        run, job = SimpleNamespace(id="run"), SimpleNamespace(id="job", payload={"invocation_id": "root"})
+        delegation = SimpleNamespace(delegation_id="delegation")
+        receipts = FunctionToolReceiptRows(job, run, delegation, (), (), (), (), (), ())
+        prefix = SimpleNamespace(move_count=257, delegation_id="delegation", last_move_id=moves[-1].id,
+                                 last_move_state=MoveState.COMPLETED)
+        self.pages = []
 
-        def validate(*, rows: object, **_values: object) -> None:
-            assert type(rows) is tuple
-            observed_chunk_sizes.append(len(rows))
-            observed_sequences.extend(row.sequence for row in rows)
+        def read(*, run_id, after_sequence, limit):
+            self.assertEqual(run_id, "run")
+            self.assertEqual(limit, 100)
+            page = moves[after_sequence:after_sequence + limit]
+            self.pages.append(len(page))
+            return page
 
-        try:
-            validate_full_prefix_in_bounded_chunks(
-                connection,
-                run_id=_uuid("run"),
-                invocation_id=_uuid("invocation"),
-                total=257,
-                chunk_size=256,
-                job=object(),
-                delegation=object(),
-                fact_loader=lambda **values: values["move"],
-                validator=validate,
-            )
-        finally:
-            connection.close()
-
-        self.assertEqual(observed_chunk_sizes, [256, 1])
-        self.assertEqual(observed_sequences, list(range(1, 258)))
-
-    def test_two_hundred_fifty_seven_row_prefix_rejects_first_chunk_corruption(
-        self,
-    ) -> None:
-        connection = _connection_with_moves(total=257)
-
-        def load_fact(**values: object) -> tuple[object, bool]:
-            move = values["move"]
-            return move, move.sequence == 1
-
-        def validate(*, rows: object, **_values: object) -> None:
-            assert type(rows) is tuple
-            if any(corrupt for _move, corrupt in rows):
-                raise _CorruptPrefix
-
-        try:
-            with self.assertRaises(_CorruptPrefix):
-                validate_full_prefix_in_bounded_chunks(
-                    connection,
-                    run_id=_uuid("run"),
-                    invocation_id=_uuid("invocation"),
-                    total=257,
-                    chunk_size=256,
-                    job=object(),
-                    delegation=object(),
-                    fact_loader=load_fact,
-                    validator=validate,
-                )
-        finally:
-            connection.close()
-
-
-class _CorruptPrefix(RuntimeError):
-    pass
-
-
-def _connection_with_moves(*, total: int) -> sqlite3.Connection:
-    connection = sqlite3.connect(":memory:", isolation_level=None)
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        """
-        CREATE TABLE moves (
-            id TEXT NOT NULL,
-            run_id TEXT NOT NULL,
-            sequence INTEGER NOT NULL,
-            move_type TEXT NOT NULL,
-            state TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+        storage = SimpleNamespace(
+            agent_run_policy=SimpleNamespace(read_captured=lambda **_: SimpleNamespace(
+                policy=SimpleNamespace(maximum_model_rounds=300))),
+            sequential_delegations=SimpleNamespace(get_move_prefix=lambda _: prefix),
+            runtime=SimpleNamespace(count_moves_for_run=lambda **_: 257, read_moves_for_run=read),
+            events=SimpleNamespace(read_event_windows=lambda windows: tuple(() for _ in windows)),
+            sequential_computer_approvals=SimpleNamespace(get_nonterminal_for_run=lambda _: None),
+            function_tool_turns=SimpleNamespace(for_run=lambda **_: None),
         )
-        """
-    )
-    connection.executemany(
-        """
-        INSERT INTO moves (
-            id, run_id, sequence, move_type, state,
-            payload_json, created_at, updated_at
-        ) VALUES (?, ?, ?, 'test.move.v1', 'completed', '{}', ?, ?)
-        """,
-        (
-            (
-                _uuid(f"move-{sequence}"),
-                _uuid("run"),
-                sequence,
-                "2026-08-01T12:00:00Z",
-                "2026-08-01T12:00:00Z",
-            )
-            for sequence in range(1, total + 1)
-        ),
-    )
-    return connection
+        with (
+            patch.object(selected, "receipt_rows", return_value=receipts),
+            patch.object(selected, "read_move_evidence", side_effect=lambda _storage, chunk, **_: tuple(
+                MoveEvidence((), (), ()) for _ in chunk)),
+        ):
+            return selected.read_run_rows(storage, job_id="job", after_sequence=256,
+                                          page_limit=1, validate_move=validate)
 
+    def test_two_hundred_fifty_seven_rows_are_materialized_in_bounded_chunks(self):
+        observed = []
 
-def _uuid(label: str) -> str:
-    return str(uuid5(NAMESPACE_URL, f"branespace.inspection-prefix:{label}"))
+        def validate(row, **_):
+            observed.append(row.move.sequence)
 
+        rows = self.inspect(validate)
+        self.assertEqual(self.pages, [100, 100, 57, 0])
+        self.assertEqual(observed, list(range(1, 258)))
+        self.assertEqual(tuple(row.move.sequence for row in rows.page), (257,))
+        self.assertEqual((rows.move_count, rows.completed_count), (257, 257))
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_two_hundred_fifty_seven_row_prefix_rejects_first_chunk_corruption(self):
+        observed = []
+
+        def validate(row, **_):
+            observed.append(row.move.sequence)
+            if row.move.sequence == 1:
+                raise ValueError("corrupt first Move")
+
+        with self.assertRaisesRegex(ValueError, "corrupt first Move"):
+            self.inspect(validate)
+        self.assertEqual(self.pages, [100])
+        self.assertEqual(observed, [1])

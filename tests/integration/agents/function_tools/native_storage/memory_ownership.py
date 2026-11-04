@@ -29,6 +29,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
 )
 from branespace.app.services.memory.operation_authority import invocation_events
+from branespace.app.services.memory.operation_invocations import recall_execution
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -43,6 +44,34 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class MemoryOwnershipContract:
+    def test_recall_provider_entry_owns_parent_and_lane_read(self):
+        custody, observed = self.consume(), []
+        inspect = recall_execution._revalidate_memory_recall_profile_lane
+        acquire = type(self.provider).phase_session
+
+        def checked(**values):
+            acquisitions = []
+
+            def counted(provider, **kwargs):
+                acquisitions.append(kwargs.get("readonly"))
+                return acquire(provider, **kwargs)
+
+            with (
+                patch.object(type(self.provider), "phase_session", counted),
+                patch.object(type(self.provider), "memory_pair_authority_facts",
+                             side_effect=AssertionError("Parent opened an independent read")),
+                patch.object(type(self.provider), "memory_participant_facts",
+                             side_effect=AssertionError("Lane opened an independent read")),
+            ):
+                result = inspect(**values)
+            observed.append((acquisitions, result))
+            return result
+
+        with patch.object(recall_execution, "_revalidate_memory_recall_profile_lane", checked):
+            turn = self.execute(custody)
+        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(observed, [([True], None)])
+
     def test_consumed_launch_handoff_acquires_no_storage(self):
         custody = self.consume()
         with ExitStack() as patches:
@@ -206,8 +235,9 @@ class MemoryOwnershipContract:
         self.assertEqual(self.memory_log.read_text().splitlines(), ["recall provider call sentinel"])
 
     def test_recall_revocation_during_inert_handle_preparation_blocks_provider(self):
-        from branespace.app.services.memory.operation_invocations import recall_execution
+        self._recall_entry_revocation("recall")
 
+    def _recall_entry_revocation(self, role):
         custody, revoked = self.consume(), []
         prepare = recall_execution._prepare_memory_recall_profile_database_facet
         binding = self.prepared.binding.payload
@@ -218,10 +248,10 @@ class MemoryOwnershipContract:
                 changed = ScopedPermissionGrantService(
                     grants=writer.scoped_permissions, events=writer.events, transactions=writer,
                 ).revoke(
-                    caller_plugin_id=binding["agent_provider_plugin_id"], capability_name="memory.recall",
+                    caller_plugin_id=binding["agent_provider_plugin_id"], capability_name=f"memory.{role}",
                     risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id="memory.recall.authority_scope.v1",
-                    authority_scope_digest=binding["memory_recall_authority_scope_digest"],
+                    authority_scope_schema_id=f"memory.{role}.authority_scope.v1",
+                    authority_scope_digest=binding[f"memory_{role}_authority_scope_digest"],
                     actor_id="fixture.admin",
                 )
             self.assertTrue(changed.grant_found)

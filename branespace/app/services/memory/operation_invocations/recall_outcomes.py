@@ -124,8 +124,11 @@ def _revalidate_memory_recall_profile_lane(
     lane_custody: _MemoryRecallProfileLaneExecutionCustody,
     participant: PreparedMemoryRecallParticipant,
     revalidate_outer_flow: Callable[[], str | None],
+    revalidate_outer_in_session=None,
 ) -> str | None:
-    """Run the outer callback, then validate the lane from one fresh fact set."""
+    """The provider-entry owner shares its read with parent and lane policy."""
+
+    from branespace.app.services.governance.permissions.storage import permission_read_session
 
     if type(prepared_owner) is not _PreparedMemoryRecallProfileCoordination:
         return "unavailable"
@@ -133,22 +136,39 @@ def _revalidate_memory_recall_profile_lane(
         prepared_owner._participant_snapshot(participant)
     except Exception:
         return "unavailable"
-    outer_state = _inspect_outer_revalidation(revalidate_outer_flow)
-    if outer_state is _CurrentMemoryRecallState.DENIED:
-        return _OUTER_AUTHORITY_DENIED
-    if outer_state is not _CurrentMemoryRecallState.READY:
-        return "unavailable"
-    try:
+    def inspect(session=None):
+        outer_state = _inspect_outer_revalidation(
+            revalidate_outer_flow if session is None else
+            lambda: revalidate_outer_in_session(storage_session=session, transaction_scope=None)
+        )
+        if outer_state is _CurrentMemoryRecallState.DENIED:
+            return _OUTER_AUTHORITY_DENIED
+        if outer_state is not _CurrentMemoryRecallState.READY:
+            return "unavailable"
         state = lane_custody._revalidate_claimed_semantic_currentness(
             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
             prepared_owner=prepared_owner,
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
+            storage_session=session,
         )
+        return _OUTER_AUTHORITY_DENIED if state == "authority_denied" else state
+
+    try:
+        if revalidate_outer_in_session is None:
+            return inspect()
+        runtime = mounted_runtime.loading_result_for_host(
+            app_home=app_home, source_roots=plugin_source_roots,
+        )
+        publication = runtime._publication_metadata
+        with permission_read_session(
+            app_home, publication.storage_provider, expected_history=publication.history,
+        ) as session:
+            result = inspect(session)
+        return result
     except Exception:
         return "unavailable"
-    return _OUTER_AUTHORITY_DENIED if state == "authority_denied" else state
 
 
 def _profile_revalidation_result_state(

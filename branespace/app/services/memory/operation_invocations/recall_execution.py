@@ -232,6 +232,7 @@ def _invoke_memory_recall_profile_participant(
                 lane_custody=lane_custody,
                 participant=participant,
                 revalidate_outer_flow=revalidate_outer_flow,
+                revalidate_outer_in_session=revalidate_outer_in_session,
             )
 
         result = _run_memory_recall_profile_participant(

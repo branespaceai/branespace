@@ -5,7 +5,7 @@ import dataclasses
 import pickle
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
@@ -109,8 +109,8 @@ _WORKER_GENERATION_ID = "60000000-0000-4000-8000-000000000001"
 
 class SequentialHttpLiveInspectionTests(unittest.TestCase):
     def test_exact_http_live_slot_projects_current_running_aggregate(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
             control = _control_for_http_lifecycle(arranged)
             result = _inspect_slot(_published_slot(control), arranged)
 
@@ -122,8 +122,8 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
         self.assertIsNone(result.record["pending_computer_approval_id"])
 
     def test_origin_authority_and_identity_drift_fall_back_canonically(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
             for field_name in (
                 "challenge_id",
                 "invocation_id",
@@ -167,8 +167,8 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
         _assert_canonical_unknown(self, result)
 
     def test_prior_uncertainty_preserves_active_effect_flags_or_commit_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
             control = _control_for_http_lifecycle(arranged, prior_uncertainty=True)
             no_active = _inspect_slot(_published_slot(control), arranged)
             probe = control.inspection_probe()
@@ -217,8 +217,8 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
         self.assertFalse(computer_overlay.commit_or_readback_unknown)
 
     def test_close_completes_during_blocked_read_and_discards_stale_live_result(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
             slot = _published_slot(_control_for_http_lifecycle(arranged))
             inspector = SequentialHttpLiveInspector(
                 storage_provider=sqlite_storage_provider(arranged.app_home), expected_history=None
@@ -277,8 +277,8 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
         _assert_canonical_unknown(self, results[0])
 
     def test_probe_rejects_copy_dataclass_pickle_and_corruption_at_use(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary), resources=resources)
             probe = _control_for_http_lifecycle(arranged).inspection_probe()
             _assert_noncopyable_nonserializable(self, probe)
             corrupted = _control_for_http_lifecycle(arranged).inspection_probe()
@@ -485,12 +485,20 @@ class SequentialHttpLiveInspectionWebApprovalTests(unittest.TestCase):
 
 class _WebLiveFixture:
     def __enter__(self):
-        self._temporary = tempfile.TemporaryDirectory()
+        with ExitStack() as resources:
+            self._resources = resources
+            self._arrange()
+            self._resources = resources.pop_all()
+        return self
+
+    def _arrange(self):
+        temporary = self._resources.enter_context(tempfile.TemporaryDirectory())
         self.arranged = http_metadata_cases._http_running_lifecycle(
-            Path(self._temporary.name).resolve()
+            Path(temporary).resolve(), resources=self._resources,
         )
         self.app_home = self.arranged.app_home
-        self.connection = connect_existing_database(database_path(self.app_home))
+        self.connection = self._resources.enter_context(
+            closing(connect_existing_database(database_path(self.app_home))))
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.delegations = SQLiteSequentialRunDelegationStore(
             self.connection,
@@ -523,6 +531,7 @@ class _WebLiveFixture:
             random_bytes=lambda count: bytes((77,)) * count,
             new_uuid=lambda: approval_cases._id(14),
         )
+        self._resources.callback(self.registry.close)
         self.session = self.registry.redeem(
             bootstrap=WebShellPresenterBootstrap(handoff_code=approval_cases._HANDOFF),
             shell_origin=approval_cases._ORIGIN,
@@ -561,13 +570,10 @@ class _WebLiveFixture:
             timestamp_now=approval_cases._TimestampSequence("2026-08-01T12:01:00Z"),
             utc_now=self.utc,
         )
-        return self
+        self._resources.callback(self.presenter.close)
 
-    def __exit__(self, _kind, _value, _traceback) -> None:
-        self.presenter.close()
-        self.registry.close()
-        self.connection.close()
-        self._temporary.cleanup()
+    def __exit__(self, kind, value, traceback) -> None:
+        self._resources.__exit__(kind, value, traceback)
 
     def approve_operation(self, *, operation_id: str):
         ceremony = SequentialComputerOperationApprovalCeremony(

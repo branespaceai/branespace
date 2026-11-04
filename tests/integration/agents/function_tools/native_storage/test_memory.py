@@ -624,6 +624,9 @@ class SelectedMemoryContract(
     def test_observe_grant_revoked_before_writer_admission_blocks_corpus_callback(self):
         self._assert_corpus_revocation_prevents_callback("memory.observe", readonly=False)
 
+    def test_observe_revoked_before_recall_entry_blocks_provider(self):
+        self._recall_entry_revocation("observe")
+
     def test_recall_grant_revoked_before_read_admission_blocks_corpus_callback(self):
         self._assert_corpus_revocation_prevents_callback("memory.recall", readonly=True)
 

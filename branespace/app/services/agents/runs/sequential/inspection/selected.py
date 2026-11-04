@@ -61,7 +61,7 @@ from branespace.kernel.ports.tools.inspection import (
 )
 
 from .inspection import SequentialInspectionStructuralInvalid, SequentialInspectionUnavailable
-from .selected_facts import computer_rows, memory_rows, model_rows, native_rows
+from .selected_facts import move_rows, read_move_evidence
 from .snapshot import (
     sequential_inspection_snapshot_from_rows,
     validate_sequential_inspection_move_chunk,
@@ -215,7 +215,8 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
         if len(chunk) > 100:
             raise ValueError("sequential inspection exceeds its read bound.")
         facts = []
-        for move in chunk:
+        evidence = read_move_evidence(storage, chunk, invocation_id=metadata["invocation_id"])
+        for move, observed in zip(chunk, evidence, strict=True):
             count += 1
             if (
                 move.sequence != count
@@ -228,16 +229,14 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
                 raise ValueError("sequential Move prefix is invalid.")
             states[(move.move_type, move.state)] += 1
             if move.move_type == SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE:
-                bundle = model_rows(
-                    storage, move, prior_computer_count=computer_count, prior_recall=prior_recall
+                bundle = move_rows(
+                    storage, move, observed, prior_computer_count=computer_count, prior_recall=prior_recall
                 )
             elif move.move_type == SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE:
                 if prior_recall is not None:
                     raise ValueError("sequential Recall is duplicated.")
-                bundle = memory_rows(
-                    storage,
-                    move,
-                    invocation_id=metadata["invocation_id"],
+                bundle = move_rows(
+                    storage, move, observed,
                     prior_computer_count=computer_count,
                 )
                 memory_facts.update(event.id for event in bundle.events)
@@ -245,7 +244,7 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
             elif move.move_type == SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE:
                 if move.state is MoveState.FAILED:
                     raise ValueError("sequential computer Move has no terminal proof.")
-                bundle = computer_rows(storage, move, prior_computer_count=computer_count)
+                bundle = move_rows(storage, move, observed, prior_computer_count=computer_count)
                 if bundle.computer_operation is not None:
                     operation = bundle.computer_operation
                     if operation.operation_id in operations:
@@ -253,7 +252,7 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
                     operations[operation.operation_id] = operation
                 computer_count += 1
             elif move.move_type in _NATIVE_TYPES:
-                bundle = native_rows(storage, move, prior_computer_count=computer_count)
+                bundle = move_rows(storage, move, observed, prior_computer_count=computer_count)
             else:
                 raise SequentialInspectionUnavailable("sequential Move role is unavailable.")
             # Specific role readers must not hide a relation or native trace of another role.

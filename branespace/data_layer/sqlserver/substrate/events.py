@@ -143,6 +143,16 @@ class SQLServerEventStore(ObservedEventCommands):
             event_type, source, payload, reservation_payloads=reservations
         )
 
+    def read_event_windows(self, windows):
+        from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
+
+        if type(windows) is tuple and not windows:
+            return ()
+        self._transactions.require_readable(self._connection)
+        return read_event_windows(
+            self._connection, windows, dialect='sqlserver', decode=_event
+        )
+
     @retain_event_read
     def get_events(self, event_ids):
         from branespace.data_layer.agent_custody.graph_sets.read import read_exact_events

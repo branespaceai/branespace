@@ -128,14 +128,14 @@ class SequentialAgentLaunchFailureTerminalizationTests(unittest.TestCase):
                     (),
                 )
 
-    def test_terminal_readback_loss_returns_unknown_without_guessing_success(self) -> None:
+    def test_terminal_readback_loss_rolls_back_uncommitted_closure(self) -> None:
         with _currentness_harness() as harness, _ready_runtime_currentness():
             custody = _prelaunch_custody(harness)
             cleanup = _proven_launch_cleanup(harness)
             actual_get_event = SQLiteEventStore.get_event
             closure_reads = 0
 
-            def lose_postcommit_closure_readback(store, event_id):
+            def lose_provisional_closure_readback(store, event_id):
                 nonlocal closure_reads
                 event = actual_get_event(store, event_id)
                 if event is not None and event.event_type == SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE:
@@ -148,7 +148,7 @@ class SequentialAgentLaunchFailureTerminalizationTests(unittest.TestCase):
                 SQLiteEventStore,
                 "get_event",
                 autospec=True,
-                side_effect=lose_postcommit_closure_readback,
+                side_effect=lose_provisional_closure_readback,
             ):
                 result = terminalize_sequential_agent_worker_launch_failure(
                     app_home=harness.app_home,
@@ -159,17 +159,25 @@ class SequentialAgentLaunchFailureTerminalizationTests(unittest.TestCase):
                     recorded_at="2026-08-01T12:00:03Z",
                 )
 
-            self.assertEqual(result.state, "outcome_unknown")
+            self.assertEqual(closure_reads, 2)
+            self.assertEqual(result.state, "unavailable")
             with closing(connect_existing_database(database_path(harness.app_home))) as connection:
                 runtime = SQLiteRuntimeStore(connection)
-                self.assertIs(runtime.get_job(harness.claim.job.id).state, JobState.FAILED)
+                self.assertIs(runtime.get_job(harness.claim.job.id).state, JobState.RUNNING)
+                self.assertIs(runtime.get_run(harness.claim.run.id).state, RunState.RUNNING)
+                self.assertEqual(SQLiteSequentialRunDelegationStore(connection).get(
+                    harness.claim.delegation.delegation_id), harness.claim.delegation)
+                self.assertEqual(SQLiteEventStore(connection).list_events_by_type(
+                    event_types=(SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,),
+                    invocation_id=harness.claim.delegation.scope.invocation_id, limit=2,
+                ), ())
                 self.assertEqual(
                     len(
                         SQLiteEventStore(connection).list_events_by_type(
                             event_types=(SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,)
                         )
                     ),
-                    1,
+                    0,
                 )
 
 

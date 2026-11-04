@@ -3,7 +3,9 @@
 import json
 import os
 import unittest
+from dataclasses import replace
 from importlib import import_module
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
@@ -36,17 +38,19 @@ class TerminalInventoryContract:
     def read(self, records=()):
         return facts.terminal_fact_inventory(self.events, records=records, invocation_id="root")
 
-    def model_record(self):
+    def model_record(self, *, ordinal=1):
+        move_id = f"move-{ordinal}"
+        child_id = "child" if ordinal == 1 else f"child-{ordinal}"
         selection = self.append(
-            facts.SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE, invocation_id="root"
+            facts.SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE, invocation_id="root", move_id=move_id
         )
         intent = self.append(
             facts.AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
             invocation_id="root",
-            child_model_invocation_id="child",
+            child_model_invocation_id=child_id, move_id=move_id,
         )
         child = tuple(
-            self.append(kind, invocation_id="child")
+            self.append(kind, invocation_id=child_id)
             for kind in (
                 facts.MODEL_INVOCATION_STARTED_EVENT_TYPE,
                 facts._MODEL_TERMINAL_EVENT_TYPES[0],
@@ -54,6 +58,7 @@ class TerminalInventoryContract:
             )
         )
         record = retained(SequentialMoveRole.MODEL_INFERENCE, intent, (selection.id,), child[1:])
+        record = replace(record, callback_ordinal=ordinal, move=replace(record.move, id=move_id, sequence=ordinal))
         return record, (selection, intent, *child)
 
     def test_complete_model_inventory_retains_duplicate_child_witness(self):
@@ -215,19 +220,45 @@ class SQLiteTerminalInventoryTests(TerminalInventoryContract, unittest.TestCase)
     setUp = fixture.SQLiteJournalTests.setUp
     reopen = fixture.SQLiteJournalTests.reopen
 
+    def test_role_inspection_reads_move_pages_in_sets(self):
+        from branespace.app.services.agents.runs.sequential.inspection.selected_facts import (
+            read_move_evidence,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        self.arrange()
+        with self.storage.transaction():
+            records = tuple(self.model_record(ordinal=index + 1) for index in range(32))
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with self.storage.read_snapshot():
+            for size in (1, 8, 32):
+                with meter.enabled(), meter.measure(str(size)):
+                    actual = read_move_evidence(self.storage, tuple(record.move for record, _ in records[:size]),
+                                               invocation_id="root")
+                self.assertEqual(tuple(row.events for row in actual), tuple(events for _, events in records[:size]))
+                self.assertTrue(all(row.relations == row.runtime == () for row in actual))
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual([report["windows"][str(size)]["product"]["execute"] for size in (1, 8, 32)], [3, 3, 6])
+
     def test_parent_query_uses_the_sqlite_index(self):
         self.arrange()
-        connection, observed = self.storage._connection, []
-        connection.set_trace_callback(observed.append)
-        try:
-            with self.storage.read_snapshot():
-                self.memory_filter()
-        finally:
-            connection.set_trace_callback(None)
-        (query,) = [q for q in observed if "WHERE event_type IN (" in q]
-        plan = " ".join(
-            str(tuple(row)) for row in connection.execute("EXPLAIN QUERY PLAN " + query)
-        )
+        from branespace.data_layer.agent_custody.graph_sets import events as selected
+
+        observed, query = [], selected._query
+
+        def capture(*args, **kwargs):
+            result = query(*args, **kwargs)
+            observed.append(result)
+            return result
+
+        with self.storage.read_snapshot(), patch.object(selected, "_query", capture):
+            self.read()
+        (statement, parameters), = observed
+        plan = " ".join(str(tuple(row)) for row in self.storage._connection.execute(
+            "EXPLAIN QUERY PLAN " + statement, parameters))
         self.assertIn("events_memory_parent_lineage", plan)
 
 
