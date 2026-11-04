@@ -108,16 +108,21 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
                 legacy | {"text_composition": "ordered_text.v1"}
             )
 
-    def test_legacy_flat_seventeen_blocks_remain_rejected_before_move(self):
+    def test_flat_input_preserves_order_without_the_retired_block_limit(self):
         harness = self.harness()
         layout = SequentialAgentResolvedModelLayout(
             references=tuple(SequentialAgentModelLayoutReference("base", i) for i in range(17)),
             text_inputs=tuple(f"private input {i}" for i in range(17)),
         )
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke(layout=layout)
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        self.assertIs(harness.invoke(layout=layout).move.state, MoveState.COMPLETED)
+        self.assertEqual(harness.requests()[0]["input"],
+                         [{"type": "text", "text": text} for text in layout.text_inputs])
+        (selection,) = harness.events.list_events_by_type(
+            event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,))
+        self.assertEqual(selection.payload["schema_id"], "agent.run.sequential.model_input_selection.v1")
+        self.assertNotIn("text_composition", selection.payload)
+        self.assertEqual(len(selection.payload["layout_entries"]), len(layout.references))
+        self.assertNotIn(layout.text_inputs[0], repr(harness.events.list_events()))
 
     def test_composed_selection_cannot_claim_another_execution_profile(self):
         harness = self.harness(session_initializer=session_fixture.initialize_session)
@@ -131,14 +136,15 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
         evidence = _evidence_from_record(harness.moves._records[0], events=events)
 
         def read_facts(observed):
-            require_sequential_inspection_move_facts(
-                evidence=evidence,
-                events=observed,
-                relations=harness.moves._relations,
-                metadata=harness.claim.job.payload,
-                delegation=harness.claim.delegation,
-                prior_recall_move=None,
-            )
+            with harness.run_storage.read("test.model_selection_lineage") as phase:
+                require_sequential_inspection_move_facts(
+                    evidence=evidence,
+                    events=observed,
+                    relations=phase.session.relations,
+                    metadata=harness.claim.job.payload,
+                    delegation=harness.claim.delegation,
+                    prior_recall_move=None,
+                )
 
         read_facts(events)
         selection = next(event for event in events if event.id == evidence.selection_event_id)

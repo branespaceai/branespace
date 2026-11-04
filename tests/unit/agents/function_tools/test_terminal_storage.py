@@ -1,4 +1,4 @@
-"""Actual terminal commit/readback leases and detached failure classification."""
+"""Actual terminal writer, receipt validation and detached failure classification."""
 
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -25,15 +25,6 @@ from tests.support.agents.sequential.terminalization import _Lifecycle, _NoopTer
 
 
 class TerminalStorageTests(unittest.TestCase):
-    @contextmanager
-    def fixed_terminal_candidate(self):
-        with (
-            patch.object(RunStorage, "terminal_commit_writer", RunStorage._admitted_terminal_commit_writer),
-            patch.object(SequentialAgentRunTerminalizer, "_persist_terminal",
-                         SequentialAgentRunTerminalizer._persist_terminal_fixed),
-        ):
-            yield
-
     def test_fixed_terminal_rejects_custom_backing_without_invoking_it(self):
         from types import MappingProxyType
 
@@ -66,7 +57,7 @@ class TerminalStorageTests(unittest.TestCase):
                     command.event_payload["untrusted"] = value
                 return original(session, command, scope=scope)
 
-            with self.subTest(kind=kind), self.fixed_terminal_candidate(), patch.object(
+            with self.subTest(kind=kind), patch.object(
                 native, "apply_sequential_terminal", substitute,
             ):
                 result = self.terminalizer.terminalize_success(**self.values)
@@ -113,7 +104,7 @@ class TerminalStorageTests(unittest.TestCase):
             command.replacement.scope.payload["delegation_id"] = str(uuid4())
             return original(session, command, scope=scope)
 
-        with self.fixed_terminal_candidate(), patch.object(
+        with patch.object(
             native, "apply_sequential_terminal", substitute,
         ), patch.object(native._TerminalWrites, "apply") as write:
             result = self.terminalizer.terminalize_success(**self.values)
@@ -142,10 +133,10 @@ class TerminalStorageTests(unittest.TestCase):
             with self.assertRaises(TransactionScopeError):
                 phase.require()
 
-    def test_commit_and_readback_use_distinct_retired_phases(self):
+    def test_commit_and_receipt_validation_use_one_retired_writer(self):
         result = self.terminalizer.terminalize_success(**self.values)
         self.assertEqual(result.state, "succeeded")
-        self.assertEqual(len(self.phases), 2)
+        self.assertEqual(len(self.phases), 1)
         self.assert_released()
         self.assertIs(self.job_state(), JobState.COMPLETED)
 
@@ -206,15 +197,17 @@ class TerminalStorageTests(unittest.TestCase):
         self.assert_released()
         self.assertIs(self.job_state(), JobState.RUNNING)
 
-    def test_missing_readback_never_reports_success_after_committed_terminal_write(self):
-        def fail_readback(phase):
-            fence = self.fence_for_phase(phase)
-            if phase.operation == "run_terminal_readback":
-                raise RuntimeError("terminal readback unavailable")
-            return fence
-
-        self.terminalizer._fence_for_phase = fail_readback
-        result = self.terminalizer.terminalize_success(**self.values)
-        self.assertEqual(result.state, "outcome_unknown")
+    def test_missing_terminal_receipt_rolls_back_without_reporting_success(self):
+        with patch.object(_NoopTerminalFence, "require_terminal_readback",
+                          side_effect=RuntimeError("terminal receipt unavailable")) as readback:
+            result = self.terminalizer.terminalize_success(**self.values)
+        readback.assert_called_once()
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(len(self.phases), 1)
         self.assert_released()
-        self.assertIs(self.job_state(), JobState.COMPLETED)
+        self.assertIs(self.job_state(), JobState.RUNNING)
+        with self.storage.read("test_terminal_rollback") as phase:
+            self.assertEqual(phase.session.sequential_delegations.get(self.values["delegation_id"]),
+                             self.arranged.claim.delegation)
+            self.assertEqual(phase.session.runtime.get_run(self.values["run_id"]), self.arranged.claim.run)
+            self.assertIsNone(phase.session.events.get_event(readback.call_args.kwargs["terminal_event"].id))

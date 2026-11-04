@@ -257,8 +257,8 @@ items; it does not claim an exhaustive repository test result.
 | Embedding invocation events | Two contention subtests never reach trace hook; introducing commit untraced | Rewrite the exact injection. Available inference invocation-event cases passed; do not conflate these modules. |
 | Native consume after admission revocation | Guard bypass `8a2c0f336`; before/after tests commit real model and Context grant revocations | Repaired: native request consumption uses the current operation guard. Both revocations block handoff and subsequent model requests on all five engines; the successful Memory workflow also passes on each. ADR-071/095 and the register explicitly replace the local-only exemption. |
 | Known denial / rollback classified unknown | Terminal mismatch tests in `77017a2c5`; some broad catches predate performance work | Known model-grant denial now retains its fatal reason through acknowledged settlement and failure closure, including after reapproval. Unavailable reads, unknown effects/commits, terminal receipt rollback and broad host readback catches remain distinct; the latter two classifications remain open. |
-| Model Move limit tests | `_relations` removal in `dd129000a`; fixed 16-block limit removed by the approved context cutover in `305c0dd10`; source history | Two failing cases reproduced in pristine `e5f4fde22`: use the scoped relation reader and assert the current contract's ordered flat-input behavior. Repair remains open. |
-| Terminal-storage unit module | Separate readback/candidate methods removed in `f8bc333f0`; source history | Four failing test methods reproduced in pristine `e5f4fde22`: move fault injections to the actual single-writer receipt boundary without dropping rollback, forged-input or lost-acknowledgement checks. Repair remains open. |
+| Model Move limit tests | `_relations` removal in `dd129000a`; fixed 16-block limit removed by the approved context cutover in `305c0dd10`; source history | Repaired: scoped relation reader exercises exact model lineage, and ordered flat input follows the current contract. Both formerly failing cases and the complete module pass. |
+| Terminal-storage unit module | Separate readback/candidate methods removed in `f8bc333f0`; source history | Repaired: fault injections reach the actual single-writer receipt boundary; rollback, forged-input and lost-acknowledgement checks remain. All four formerly failing methods and the complete module pass. |
 | Intermittent native fixture preparation | Observed in the known-denial candidate; introducing commit untraced | SQL Server's first case once found zero mounted Computer resources during setup, before exercising revocation; its isolated rerun passes. Oracle's first case once took 205 seconds, exhausting the batch deadline during the fourth case; the missing case passes separately. Causes remain unproved; failures and diagnostics are retained, with no timeout increase. |
 | Canonical batched relations | `320537016` duplicates relation endpoint/event policy in the adapter | Repaired: ordinary and batch creation share the kernel service's pure endpoint/event preparation function. The adapter retains bulk reads, projection statements and rollback. All six relation contract cases pass on all five engines. |
 | ADR-175 length | Current uninterrupted crossing `39322cfb9`, 399→408 lines; verified; review found 523 | Consolidate to satisfy the existing below-400-line check without losing decisions. |
@@ -477,3 +477,22 @@ not relabeled as clean runs. The SQL Server diagnostic rerun did not reproduce
 the empty catalogue. Source hashes match across these runs, no foreign project
 modules were loaded, and every owned disposable fixture was removed. These are
 test durations, not application latency measurements.
+
+### Stale model and terminal test boundaries
+
+Evidence: `/private/tmp/brane-owner-test-repair-2q3h8uqo/`, based on `8ef1f4c9a`
+with the same separate Recall work. Both complete modules pass **18/18** after
+test-only corrections; the pristine-before evidence remains in the known-denial
+directory. No product behavior or architecture changed. Model lineage inspection
+uses the phase's relation port. The approved 2026-10-25 model-package cutover
+removed the fixed 16-input limit; its replacement case verifies all 17 flat blocks
+retain order and v1 selection lineage without persisting their private text.
+
+Terminal tests now exercise the production command directly instead of patching
+removed candidate methods. The success case asserts one retired writer. The
+receipt-failure injection is reached after native writes but before commit and
+asserts rollback of Job, Run, delegation and event; the result is unavailable,
+not success. Separate lost-commit-acknowledgement coverage still preserves the
+committed result as unknown. Custom backing callbacks and a substituted
+delegation remain rejected before a write fragment. Ruff, diff whitespace and
+strict structure checks pass for both affected test directories.
